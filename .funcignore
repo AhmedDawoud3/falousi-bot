@@ -29,3 +29,4 @@ web/package-lock.json
 web/postcss.config.js
 web/tailwind.config.js
 web/vite.config.js
+.playwright-mcp

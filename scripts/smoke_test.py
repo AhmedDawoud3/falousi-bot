@@ -106,7 +106,8 @@ def main():
     origin = {"Origin": base}
     answer = http.post(f"{base}/login", data={"token": token}, headers=origin)
     cookie = answer.headers.get("set-cookie", "")
-    check("login sets a safe cookie", answer.status_code == 303 and all(flag in cookie for flag in ("HttpOnly", "Secure", "SameSite=Strict")))
+    flags = cookie.lower()  # Azure rewrites these in lower case
+    check("login sets a safe cookie", answer.status_code == 303 and all(flag in flags for flag in ("httponly", "secure", "samesite=strict")))
     check("a link works once", http.post(f"{base}/login", data={"token": token}, headers=origin).status_code == 400)
     session = {"Cookie": cookie.split(";")[0]}
     answer = http.get(f"{base}/api/home", headers=session)
