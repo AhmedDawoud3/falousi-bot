@@ -1,0 +1,31 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(az account show*)",
+      "Bash(az group show*)",
+      "Bash(az functionapp list-runtimes*)",
+      "Bash(az functionapp list*)",
+      "Bash(az functionapp show*)",
+      "Bash(az cognitiveservices account list*)",
+      "Bash(az cognitiveservices account show*)",
+      "Bash(func --version)",
+      "Bash(python -m pytest*)",
+      "Bash(pytest*)",
+      "Bash(ruff*)"
+    ],
+    "deny": [
+      "Read(./local.settings.json)",
+      "Read(./.env)",
+      "Read(./.env.local)",
+      "Bash(az group delete*)",
+      "Bash(az keyvault secret show*)",
+      "Bash(az keyvault secret list*)",
+      "Bash(az cognitiveservices account keys*)",
+      "Bash(az storage account keys*)",
+      "Bash(az role assignment delete*)",
+      "Bash(az ad *)",
+      "Bash(az account clear*)",
+      "Bash(rm -rf*)"
+    ]
+  }
+}

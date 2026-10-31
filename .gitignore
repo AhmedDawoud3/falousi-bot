@@ -1,0 +1,16 @@
+local.settings.json
+.env
+.env.local
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.python_packages/
+.azure/
+__azurite_db_*.json
+__blobstorage__/
+__queuestorage__/
+tests/audio/
+*.ogg
+*.oga
