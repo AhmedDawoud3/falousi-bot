@@ -1,29 +1,30 @@
-"""Speech to text. Audio stays in memory and is never stored here."""
+"""Speech to text with MAI-Transcribe-2. Audio stays in memory and is never stored here."""
 
-import openai
+import json
+from urllib.parse import urlsplit
 
-# The /openai/v1/ route answers DeploymentNotFound for audio, though chat works there (docs/DECISIONS.md).
-API_VERSION = "2024-10-21"
-HINT = (
-    "مصاريف باللهجة المصرية بالجنيه: قهوة، فول، بنزين، تاكسي، شحن عداد. "
-    "خمستاشر، تمنتاشر، ميتين، تلتمية، خمسميت، ألفين، تلات تلاف. "
-    "تمن كيلو، ربع كيلو. فاضل كام، امسح اللي فات، لا غلط، معايا دلوقتي، قبضت."
-)
+API_URL = "https://{resource}.cognitiveservices.azure.com/speechtotext/transcriptions:transcribe"
+API_VERSION = "2025-10-15"
+# Words only: biasing toward number words once turned «تلاتين ألف» into «تلتمية ألف» (docs/DECISIONS.md).
+PHRASES = ["قبضت", "أبضت", "فاضل كام", "امسح اللي فات", "لا غلط", "معايا دلوقتي", "تمن كيلو", "ربع كيلو", "سندوتش فول"]
 
 
-def audio_client(base_url, api_key, http_client=None):
-    return openai.AzureOpenAI(
-        azure_endpoint=base_url.split("/openai/")[0],
-        api_key=api_key,
-        api_version=API_VERSION,
-        max_retries=1,
-        http_client=http_client,
+def transcribe(http, base_url, api_key, audio):
+    """Return the transcript, or an empty string if nothing was heard. HTTP errors raise."""
+    definition = {
+        "locales": ["ar"],
+        "enhancedMode": {"enabled": True, "model": "MAI-Transcribe-2"},
+        "phraseList": {"phrases": PHRASES},
+    }
+    response = http.post(
+        API_URL.format(resource=urlsplit(base_url).hostname.split(".")[0]),
+        params={"api-version": API_VERSION},
+        headers={"Ocp-Apim-Subscription-Key": api_key},
+        files={
+            "audio": ("note.ogg", audio, "audio/ogg"),
+            "definition": (None, json.dumps(definition), "application/json"),
+        },
+        timeout=30,
     )
-
-
-def transcribe(client, deployment, audio, filename, hint=True):
-    options = {"prompt": HINT} if hint else {}
-    result = client.audio.transcriptions.create(
-        model=deployment, file=(filename, audio), language="ar", timeout=30, **options
-    )
-    return result.text
+    response.raise_for_status()
+    return (response.json().get("combinedPhrases") or [{}])[0].get("text", "")

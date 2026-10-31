@@ -111,6 +111,8 @@ All amount limits apply to spending items; a spending amount above 100,000 is `u
 - Missing amount: no pending row. Reply with the no-amount template; the owner says it again in full.
 - Form entries in the web app are typed, so they save without confirmation.
 - `income`, `transfer`: same confidence and threshold rules as `add`.
+- `trade` by voice or text: always ask to confirm, because spoken trades are the least reliable input.
+- Every parsed amount is compared with the numbers in the transcript. A mismatch drops confidence to `low`, so the owner confirms it; if the transcript holds one number, the confirmation shows that number.
 
 Confirmation flow, while a `pending` row exists:
 - Normalize the message (strip punctuation and diacritics, unify alef and final ha/ta marbuta forms) and compare it to the word lists before any model call. Confirm: «أيوه», «ايوه», «اه», «صح», «تمام», «ok». Cancel: «لا», «لأ».
@@ -155,6 +157,7 @@ Money formatting: `1,234` (drop `.00` when the amount is a whole number).
 - saved (dated in a previous month, appended): `(اتسجل على الشهر اللي فات.)`
 - ask to confirm: `سمعت {amount} ج على «{note}». صح؟ قول «أيوه» أو ابعت المبلغ الصح.`
 - ask to confirm (several): `سمعت {n}:\n• {amount} ج: {note}\n...\nصح؟ قول «أيوه» أو «لأ».`
+- ask to confirm (trade): `سمعت: {side} {quantity} {ticker} بـ {price} ج. صح؟ قول «أيوه» أو «لأ».`
 - cancelled: `لغيت: {amount} ج على «{note}».`
 - pending reminder (appended): `لسه مستني تأكيد {amount} ج على «{note}».`
 - pending expired (prepended): `ماسجلتش {amount} ج على «{note}»: عدّت 10 دقايق من غير تأكيد.`
@@ -256,7 +259,7 @@ Security:
 ## 13. Configuration
 Secrets come from Key Vault references in Azure and from `local.settings.json` locally (never committed). See `local.settings.json.example`.
 
-`TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `ALLOWED_CHAT_ID`, `WEB_SESSION_SECRET`, `WEB_BASE_URL`, `INBOUND_EMAIL_SECRET`, `FOUNDRY_BASE_URL`, `FOUNDRY_API_KEY`, `TRANSCRIBE_DEPLOYMENT`, `PARSE_DEPLOYMENT`, `ANALYSIS_DEPLOYMENT`, `VISION_DEPLOYMENT`, `TABLES_CONNECTION` (local Azurite) or `TABLES_ACCOUNT_URL` (production, managed identity), `MONTHLY_FREE_BUDGET_DEFAULT` (8000), `CONFIRM_AMOUNT_THRESHOLD` (2000), `MAX_VOICE_SECONDS` (60), `DAILY_VOICE_LIMIT` (60), `AI_MONTHLY_CAP_USD` (75), `AGENT_MAX_STEPS` (20), `AGENT_EVERY_N_ENTRIES` (20), `AGENT_MAX_MESSAGES_PER_DAY` (3), `TIMEZONE` (Africa/Cairo).
+`TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `ALLOWED_CHAT_ID`, `WEB_SESSION_SECRET`, `WEB_BASE_URL`, `INBOUND_EMAIL_SECRET`, `FOUNDRY_BASE_URL`, `FOUNDRY_API_KEY`, `PARSE_DEPLOYMENT`, `ANALYSIS_DEPLOYMENT`, `VISION_DEPLOYMENT`, `TABLES_CONNECTION` (local Azurite) or `TABLES_ACCOUNT_URL` (production, managed identity), `MONTHLY_FREE_BUDGET_DEFAULT` (8000), `CONFIRM_AMOUNT_THRESHOLD` (2000), `MAX_VOICE_SECONDS` (60), `DAILY_VOICE_LIMIT` (60), `AI_MONTHLY_CAP_USD` (75), `AGENT_MAX_STEPS` (20), `AGENT_EVERY_N_ENTRIES` (20), `AGENT_MAX_MESSAGES_PER_DAY` (3), `TIMEZONE` (Africa/Cairo).
 
 Foundry: check current documentation for the correct OpenAI-compatible base URL and whether an API version parameter is needed. Do not guess the endpoint format.
 
@@ -267,7 +270,7 @@ Foundry: check current documentation for the correct OpenAI-compatible base URL 
 - Slow work (chat questions, agent runs, email reading) goes through a Storage Queue trigger, so the webhook answers quickly.
 - Timeouts: Telegram file download 10 s, transcription 30 s, parsing 20 s. One retry with backoff on 429/5xx, none otherwise.
 - Telegram voice notes are OGG/Opus; browsers record WebM/Opus or MP4. Test the real formats early. If Foundry rejects one, convert in-process (PyAV, `pip install av`, ask first) rather than depending on a system ffmpeg.
-- Transcription: pass `language="ar"` and a short `prompt` with Egyptian vocabulary and number words. Compare with and without at Gate G1.
+- Transcription: MAI-Transcribe-2 through the Speech file API, locale `ar`, with a phrase list of Egyptian words and no number words (see `docs/DECISIONS.md`). An empty transcript gives the failure message without calling the parser.
 - Weekly backup: a timer sends an export of all tables to the owner's Telegram chat. `scripts/restore.py` loads one into a fresh storage account and is tested against Azurite.
 
 ## 15. Build slices and decision gates

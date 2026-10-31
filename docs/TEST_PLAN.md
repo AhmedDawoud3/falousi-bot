@@ -32,9 +32,9 @@ What to say (suggested):
 | 19 | اشتريت عشرة سهم من التجاري بميتين جنيه للسهم | trade buy 10 at 200 |
 | 20 | الفين وميتين جنيه شحن عداد | 2200 |
 
-Script `scripts/eval_stt.py` runs each file through transcription plus parsing and prints a table: transcript, parsed result, expected, pass/fail. These are scripted test phrases, not real expenses, so showing them is fine. Run it for each candidate transcription deployment, with and without the transcription `prompt` hint.
+Script `scripts/eval_stt.py` runs each file through transcription plus parsing and prints a table: transcript, parsed result, expected, pass/fail. These are scripted test phrases, not real expenses, so showing them is fine.
 
-Thresholds (Gate G1): at least 18 of 20 pass. If 16 or 17, try the prompt hint, another model deployment, or Azure AI Speech `ar-EG`, then re-run. Below 16, stop and report.
+Thresholds (Gate G1): at least 18 of 20 pass. If 16 or 17, try another model, then re-run. Below 16, stop and report. `docs/DECISIONS.md` has the comparison of every model tried.
 
 ## B. Parser regression (text only, no audio)
 `tests/fixtures/phrases.jsonl`, one JSON object per line: `intent`, `amounts` (list), optional `note_hint` (substrings expected in the note), `date_offset_days`, optional `low_confidence: true`, `kind`, `side`, `quantity`, `price`. `scripts/eval_parser.py` (also a `pytest -m live` test) runs them against the live model and reports accuracy per intent. Target at least 90% overall, and 100% on the injection and low-confidence cases (ids 22, 23, 33, 34, 48). Add every real-world failure you meet as a new fixture.

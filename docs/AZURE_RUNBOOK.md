@@ -30,12 +30,10 @@ az cognitiveservices account create -n $AI -g $RG -l $LOC --kind AIServices --sk
 az cognitiveservices model list -l $LOC -o table        # confirm current versions and SKUs first
 az cognitiveservices account deployment create -g $RG -n $AI --deployment-name transcribe \
   --model-name gpt-transcribe --model-version <version> --model-format OpenAI --sku-name GlobalStandard --sku-capacity <n>
-az cognitiveservices account deployment create -g $RG -n $AI --deployment-name transcribe-mini \
-  --model-name gpt-4o-mini-transcribe --model-version <version> --model-format OpenAI --sku-name GlobalStandard --sku-capacity <n>
 az cognitiveservices account deployment create -g $RG -n $AI --deployment-name parse \
   --model-name gpt-5.4-mini --model-version <version> --model-format OpenAI --sku-name GlobalStandard --sku-capacity <n>
 ```
-The analysis and vision deployments are created in the slices that need them, after a price check. Prefer `DataZoneStandard` (EU) where quota exists, since this is financial data; check with `az cognitiveservices usage list -l $LOC`. Part 1 is done: see `docs/DECISIONS.md` for the real names.
+MAI-Transcribe-2, the live speech-to-text model, needs no deployment. `transcribe` is a spare in case that preview service changes. The analysis and vision deployments are created in the slices that need them, after a price check. Prefer `DataZoneStandard` (EU) where quota exists, since this is financial data; check with `az cognitiveservices usage list -l $LOC`. Part 1 is done: see `docs/DECISIONS.md` for the real names.
 
 The owner copies the endpoint and key from the portal into `local.settings.json`. Do not run `az cognitiveservices account keys list`.
 
@@ -100,7 +98,7 @@ az functionapp config appsettings set -g $RG -n $FN --settings \
   INBOUND_EMAIL_SECRET="@Microsoft.KeyVault(SecretUri=https://$KV.vault.azure.net/secrets/inbound-email-secret/)" \
   FOUNDRY_API_KEY="@Microsoft.KeyVault(SecretUri=https://$KV.vault.azure.net/secrets/foundry-api-key/)" \
   TABLES_ACCOUNT_URL="https://$ST.table.core.windows.net" WEB_BASE_URL="https://$FN.azurewebsites.net" \
-  ALLOWED_CHAT_ID=<owner chat id> FOUNDRY_BASE_URL=<verified> TRANSCRIBE_DEPLOYMENT=<picked at G1> PARSE_DEPLOYMENT=parse \
+  ALLOWED_CHAT_ID=<owner chat id> FOUNDRY_BASE_URL=<verified> PARSE_DEPLOYMENT=parse \
   ANALYSIS_DEPLOYMENT=<picked> VISION_DEPLOYMENT=<picked> \
   MONTHLY_FREE_BUDGET_DEFAULT=8000 CONFIRM_AMOUNT_THRESHOLD=2000 MAX_VOICE_SECONDS=60 DAILY_VOICE_LIMIT=60 \
   AI_MONTHLY_CAP_USD=75 AGENT_MAX_STEPS=20 AGENT_EVERY_N_ENTRIES=20 AGENT_MAX_MESSAGES_PER_DAY=3 TIMEZONE=Africa/Cairo

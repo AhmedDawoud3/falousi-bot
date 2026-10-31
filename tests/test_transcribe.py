@@ -1,33 +1,46 @@
+import json
+import re
+
 import httpx
+import pytest
 
-from falousi.transcribe import API_VERSION, audio_client, transcribe
+from falousi.transcribe import API_VERSION, PHRASES, transcribe
+
+BASE_URL = "https://example.openai.azure.com/openai/v1/"
+NUMBER_WORDS = re.compile(r"خمس|تلات|تلت|ميتين|مية|الف|ألف|عشر|سبع|تمان|تسع|ستة|اتنين")
 
 
-def recording_client(requests):
+def client_returning(requests, payload, status=200):
     def handler(request):
         requests.append(request)
-        return httpx.Response(200, json={"text": "قهوة بخمسين"})
+        return httpx.Response(status, json=payload)
 
-    return audio_client(
-        "https://example.openai.azure.com/openai/v1/",
-        "key",
-        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
-    )
+    return httpx.Client(transport=httpx.MockTransport(handler))
 
 
-def test_audio_uses_the_deployments_route_not_v1():
+def test_calls_the_speech_file_api_on_the_same_resource():
     requests = []
-    assert transcribe(recording_client(requests), "transcribe", b"ogg", "note.ogg") == "قهوة بخمسين"
-    url = requests[0].url
-    assert url.host == "example.openai.azure.com"
-    assert url.path == "/openai/deployments/transcribe/audio/transcriptions"
-    assert url.params["api-version"] == API_VERSION
+    http = client_returning(requests, {"combinedPhrases": [{"text": "لا غلط، 75."}]})
+    assert transcribe(http, BASE_URL, "key", b"ogg") == "لا غلط، 75."
+    request = requests[0]
+    assert request.url.host == "example.cognitiveservices.azure.com"
+    assert request.url.path == "/speechtotext/transcriptions:transcribe"
+    assert request.url.params["api-version"] == API_VERSION
+    assert request.headers["Ocp-Apim-Subscription-Key"] == "key"
+    body = request.read()
+    assert b"MAI-Transcribe-2" in body
+    assert json.dumps(["ar"]).encode() in body
 
 
-def test_hint_is_optional():
-    requests = []
-    client = recording_client(requests)
-    transcribe(client, "transcribe", b"ogg", "note.ogg", hint=True)
-    transcribe(client, "transcribe", b"ogg", "note.ogg", hint=False)
-    assert b'name="prompt"' in requests[0].read()
-    assert b'name="prompt"' not in requests[1].read()
+def test_nothing_heard_is_an_empty_string():
+    assert transcribe(client_returning([], {"combinedPhrases": []}), BASE_URL, "key", b"ogg") == ""
+    assert transcribe(client_returning([], {}), BASE_URL, "key", b"ogg") == ""
+
+
+def test_http_errors_raise():
+    with pytest.raises(httpx.HTTPStatusError):
+        transcribe(client_returning([], {}, status=500), BASE_URL, "key", b"ogg")
+
+
+def test_phrase_list_has_no_number_words():
+    assert not [phrase for phrase in PHRASES if NUMBER_WORDS.search(phrase)]

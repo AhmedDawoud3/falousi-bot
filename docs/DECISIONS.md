@@ -85,6 +85,32 @@ Audio measurements backed the re-recording: notes 16 and 20 were about 10 dB qui
 - **Latency:** about 2 to 3.5 s for transcription plus parsing when not rate-limited.
 - **Rate limit, probably:** `transcribe` has capacity 10, and repeated eval runs slowed sharply. One user won't reach this, but eval runs need time.
 
+## 2026-10-31: speech-to-text decision: MAI-Transcribe-2
+The owner asked for the best model regardless of cost. All were scored on the same 20 notes, where a pass means intent, amounts and date are right.
+
+| Model | Notes right, of 20 | Median transcription | Comment |
+|---|---|---|---|
+| **MAI-Transcribe-2, word phrase list** | **18, then 18** | **0.57 s** | Chosen |
+| MAI-Transcribe-2, words and number words | 18 | 0.56 s | Number words risk wrong amounts |
+| MAI-Transcribe-2, no phrase list | 17, then 17 | 0.59 s | |
+| `gpt-transcribe`, hint | 17, then 17 | about 1 s | Spare deployment |
+| `gpt-transcribe`, no hint | 16, then 15 | about 2.3 s, rate-limited | |
+| `whisper`, hint | 13 | 0.90 s | Wrong amounts on notes 10, 17, 20 |
+| `gpt-audio-1.5` | 13 | 2.19 s | Erratic: empty replies, JSON, English, invented words |
+| Azure AI Speech `ar-EG` | 11 | 1.07 s | Good digits, poor words |
+| `gpt-4o-transcribe`, hint | 10 | 0.47 s | Without the hint, 3: answered in other languages |
+| `gpt-4o-mini-transcribe`, hint | 6 | 0.59 s | Echoed the hint as a transcript |
+
+Not scored: `gpt-4o-transcribe-diarize` (nonsense on note 11, and it rejects prompts), and the streaming and realtime models (`gpt-live-transcribe`, `gpt-realtime-*`, `MAI-Transcribe-2-Streaming`), since this app sends finished files. LLM Speech mode returned `InvalidModel` on this resource.
+
+- **Why MAI:** the highest score, identical across runs, the fastest useful option, and it fixed the dangerous miss (note 11, 75). It writes amounts as digits, which removes most number-word risk.
+- **Phrase list has no number words:** one trial list with them turned «تلاتين ألف» into «تلتمية ألف», which is 300,000. A test keeps number words out.
+- **API:** `POST https://{resource}.cognitiveservices.azure.com/speechtotext/transcriptions:transcribe?api-version=2025-10-15`, using the same key. It needs no deployment, and the code derives the host from `FOUNDRY_BASE_URL`, so `TRANSCRIBE_DEPLOYMENT` is gone. This replaces the `AzureOpenAI` route noted above.
+- **Price:** USD 0.54 per hour of audio, about USD 0.27 a month at 30 minutes.
+- **Risks:** it is a preview service, so it can change. `gpt-transcribe` stays deployed as a spare. Whether processing stays in the EU is not confirmed.
+- **Remaining misses:** note 4, «قبضت تلاتين ألف» heard as «أبضت تلثين حرف», saves nothing. Note 19, the spoken trade, loses the price, so spoken trades always ask for confirmation.
+- **Removed after testing:** deployments `transcribe-mini`, `transcribe-4o`, `transcribe-diarize`, `whisper`, `listen`, `transcribe-mai`. The final gate run happened after this removal.
+
 ### Prices checked 2026-10-31, Azure retail API, `swedencentral`, USD
 | Item | Price |
 |---|---|

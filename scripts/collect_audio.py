@@ -13,7 +13,7 @@ import time
 from common import EVAL_DATA, ROOT, Telegram, check, describe_error, foundry_client, load_jsonl, load_settings, run
 
 from falousi.parser import parse_text
-from falousi.transcribe import audio_client, transcribe
+from falousi.transcribe import transcribe
 
 AUDIO_DIR = ROOT / "tests" / "audio"
 IDLE_LIMIT_SECONDS = 45 * 60
@@ -27,11 +27,11 @@ def first_missing(total):
     return next((n for n in range(1, total + 1) if not audio_path(n).exists()), total + 1)
 
 
-def try_note(client, speech, audio, label):
+def try_note(client, http, audio, label):
     """Return the verdict line for the bot's reply, surviving any API failure."""
     try:
         started = time.perf_counter()
-        heard = transcribe(speech, os.environ["TRANSCRIBE_DEPLOYMENT"], audio, "note.ogg")
+        heard = transcribe(http, os.environ["FOUNDRY_BASE_URL"], os.environ["FOUNDRY_API_KEY"], audio)
         transcribed = time.perf_counter()
         parsed = parse_text(client, os.environ["PARSE_DEPLOYMENT"], heard, **EVAL_DATA)
         finished = time.perf_counter()
@@ -50,15 +50,11 @@ def main():
     arguments.add_argument("--redo", type=int, nargs="*", default=[], help="note numbers to delete and record again")
     options = arguments.parse_args()
 
-    load_settings(
-        "TELEGRAM_BOT_TOKEN", "ALLOWED_CHAT_ID", "FOUNDRY_BASE_URL", "FOUNDRY_API_KEY",
-        "TRANSCRIBE_DEPLOYMENT", "PARSE_DEPLOYMENT",
-    )
+    load_settings("TELEGRAM_BOT_TOKEN", "ALLOWED_CHAT_ID", "FOUNDRY_BASE_URL", "FOUNDRY_API_KEY", "PARSE_DEPLOYMENT")
     AUDIO_DIR.mkdir(parents=True, exist_ok=True)
     labels = load_jsonl(ROOT / "tests" / "fixtures" / "voice_labels.jsonl")
     total = len(labels)
     client = foundry_client()
-    speech = audio_client(os.environ["FOUNDRY_BASE_URL"], os.environ["FOUNDRY_API_KEY"])
     telegram = Telegram()
     chat = int(os.environ["ALLOWED_CHAT_ID"])
 
@@ -104,7 +100,7 @@ def main():
             elif "voice" in message and number <= total:
                 audio = telegram.download(message["voice"]["file_id"])
                 audio_path(number).write_bytes(audio)
-                verdict = try_note(client, speech, audio, labels[number - 1])
+                verdict = try_note(client, telegram.http, audio, labels[number - 1])
                 previous = number
                 number = first_missing(total)
                 say(f"{verdict}\n\n{next_prompt(number) if number <= total else 'خلصنا، شكراً.'}")

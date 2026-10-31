@@ -54,3 +54,7 @@
 {"id":54,"text":"غدا بره بخمسميت وتمانين","intent":"add","amounts":[580],"date_offset_days":0}
 {"id":55,"text":"هدوم بتمنميت وتلاتين","intent":"add","amounts":[830],"date_offset_days":0}
 {"id":56,"text":"كافيه بتلتميت وخمسة وعشرين","intent":"add","amounts":[325],"date_offset_days":0}
+{"id":57,"text":"لا غلط، آآ 75.","intent":"correct_last","amounts":[75],"date_offset_days":0}
+{"id":58,"text":"آآ 2 قهوة ب- ب 80 جنيه.","intent":"add","amounts":[80],"date_offset_days":0}
+{"id":59,"text":"هو ب50 وسندويتش ااا 15.","intent":"add","amounts":[50,15],"date_offset_days":0}
+{"id":60,"text":"أبض تلاتين ألف.","intent":"income","amounts":[30000],"kind":"income","date_offset_days":0}

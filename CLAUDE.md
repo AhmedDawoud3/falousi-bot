@@ -14,7 +14,7 @@ Read `SPEC.md` before doing anything. Read `docs/AZURE_RUNBOOK.md` before touchi
 ## Stack (decided; do not re-litigate without writing a note in docs/DECISIONS.md)
 - Python 3.12, Azure Functions Python v2 programming model on Flex Consumption: HTTP (Telegram webhook, web API, inbound email, static web files, health), timer and queue triggers in one Function App.
 - Azure Table Storage for data. Azurite for local development and tests.
-- `openai` SDK pointed at the Foundry OpenAI-compatible endpoint, for parsing and for the agent's plain tool loop. `pydantic` for validation. `httpx` for Telegram. `pytest` and `ruff`.
+- `openai` SDK pointed at the Foundry OpenAI-compatible endpoint, for parsing and for the agent's plain tool loop. `pydantic` for validation. `httpx` for Telegram and for speech-to-text (MAI-Transcribe-2 through the Speech file API). `pytest` and `ruff`.
 - `azure-functions`, `azure-data-tables`, `azure-identity`, `tzdata` (Windows has no timezone database without it).
 - React + Vite + Tailwind in `web/`, with hand-drawn SVG charts. The build output is served by the Function App.
 - No Telegram framework, no agent framework, no database server.
