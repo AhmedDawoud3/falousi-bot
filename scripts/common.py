@@ -69,6 +69,12 @@ def foundry_client():
     )
 
 
+def served_model(client, deployment):
+    """Ask which model really answers. A reused deployment name keeps serving the old model for a while."""
+    reply = client.chat.completions.create(model=deployment, messages=[{"role": "user", "content": "Reply with OK"}])
+    return reply.model
+
+
 def load_jsonl(path):
     return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
 

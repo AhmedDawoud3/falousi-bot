@@ -112,7 +112,7 @@ All amount limits apply to spending items; a spending amount above 100,000 is `u
 - Form entries in the web app are typed, so they save without confirmation.
 - `income`, `transfer`: same confidence and threshold rules as `add`.
 - `trade` by voice or text: always ask to confirm, because spoken trades are the least reliable input.
-- Every parsed amount is compared with the numbers in the transcript. A mismatch drops confidence to `low`, so the owner confirms it; if the transcript holds one number, the confirmation shows that number.
+- When the transcript contains digits, every parsed amount must match one of them, allowing for a following «ونص» or «وربع». A mismatch drops confidence to `low`, so the owner confirms it.
 
 Confirmation flow, while a `pending` row exists:
 - Normalize the message (strip punctuation and diacritics, unify alef and final ha/ta marbuta forms) and compare it to the word lists before any model call. Confirm: «أيوه», «ايوه», «اه», «صح», «تمام», «ok». Cancel: «لا», «لأ».
@@ -213,7 +213,7 @@ Telegram messages are sent as plain text, with no `parse_mode`. Alerts fire once
 - Valid reader output is saved directly and reported on Telegram. Invalid or low-confidence output goes to the inbox as a proposal.
 
 ## 11. AI features and agent
-**Models:** `PARSE_DEPLOYMENT` is fast, for logging. `ANALYSIS_DEPLOYMENT` is powerful, for the agent and insights. `VISION_DEPLOYMENT` reads screenshots. Exact picks come from evaluation and are recorded in `docs/DECISIONS.md`.
+**Models:** `PARSE_DEPLOYMENT` handles logging, `gpt-6.1-sol` at `low` reasoning, chosen for accuracy. `ANALYSIS_DEPLOYMENT` is for the agent and insights. `VISION_DEPLOYMENT` reads screenshots. Exact picks come from evaluation and are recorded in `docs/DECISIONS.md`.
 
 **Cost cap:** every model call adds estimated USD to `ai-usage-YYYY-MM`, from token usage and a price table in code. At `AI_MONTHLY_CAP_USD` the agent, insights and chat questions pause and the owner is told once. Voice and text logging never pause.
 

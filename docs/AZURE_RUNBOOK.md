@@ -31,7 +31,7 @@ az cognitiveservices model list -l $LOC -o table        # confirm current versio
 az cognitiveservices account deployment create -g $RG -n $AI --deployment-name transcribe \
   --model-name gpt-transcribe --model-version <version> --model-format OpenAI --sku-name GlobalStandard --sku-capacity <n>
 az cognitiveservices account deployment create -g $RG -n $AI --deployment-name parse \
-  --model-name gpt-5.4-mini --model-version <version> --model-format OpenAI --sku-name GlobalStandard --sku-capacity <n>
+  --model-name gpt-6.1-sol --model-version <version> --model-format OpenAI --sku-name DataZoneStandard --sku-capacity <n>
 ```
 MAI-Transcribe-2, the live speech-to-text model, needs no deployment. `transcribe` is a spare in case that preview service changes. The analysis and vision deployments are created in the slices that need them, after a price check. Prefer `DataZoneStandard` (EU) where quota exists, since this is financial data; check with `az cognitiveservices usage list -l $LOC`. Part 1 is done: see `docs/DECISIONS.md` for the real names.
 

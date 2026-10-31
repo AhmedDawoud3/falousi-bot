@@ -111,6 +111,31 @@ Not scored: `gpt-4o-transcribe-diarize` (nonsense on note 11, and it rejects pro
 - **Remaining misses:** note 4, «قبضت تلاتين ألف» heard as «أبضت تلثين حرف», saves nothing. Note 19, the spoken trade, loses the price, so spoken trades always ask for confirmation.
 - **Removed after testing:** deployments `transcribe-mini`, `transcribe-4o`, `transcribe-diarize`, `whisper`, `listen`, `transcribe-mai`. The final gate run happened after this removal.
 
+## 2026-10-31: parser decision: `gpt-6.1-sol`
+`gpt-5.4-mini` was borderline at 88% to 93% on the 60 text cases, with confident wrong amounts. The owner asked for the best model regardless of cost, so stronger models were scored on the same cases, with the voice notes through MAI-Transcribe-2.
+
+| Parser | Text cases, of 60 | Voice, of 20 | Median parse | Wrong amounts seen |
+|---|---|---|---|---|
+| **`gpt-6.1-sol`, default reasoning** | **60, then 60** | **18** | 1.75 s | **None** |
+| **`gpt-6.1-sol`, `low` reasoning** | **60** | see below | 1.80 s | **None** |
+| `gpt-6.1-terra` | 59, then a 500 error | 18 | 1.16 s | Price 0.6 on a trade |
+| `gpt-6-luna` | 58, then 59 | 18 | 1.26 to 2.38 s | 575 for 570 once |
+| `gpt-5.6-luna` | 57, then 56 | 18 | 0.98 to 2.47 s | 575 for 570, 2,550 for 2,500 |
+| `gpt-5.4-mini` | 53 to 56 | 18 | 0.87 s | 575, 1,575, 588 |
+
+- **Decision:** `gpt-6.1-sol` at `low` reasoning, deployment name still `parse`, `DataZoneStandard` (EU), capacity 50. It is the only one with no wrong amounts. `low` matched the accuracy and cut the slowest case from up to 6.42 s to 3.50 s. `none` is not supported. This replaces `gpt-5.4-mini`.
+- **Data location:** parsed text now stays in the EU data zone. Whether MAI-Transcribe-2 processing does is still unconfirmed.
+- **Cost:** about USD 0.005 a note, USD 1.50 a month at 10 notes a day (estimate). This is small against the USD 75 cap.
+- **The S1 amount check gets simpler:** MAI writes amounts as digits and this parser reads number words correctly, so a full number-word reader in code is no longer justified. S1 only checks amounts against digits in the transcript, and a mismatch asks for confirmation. This replaces the plan in the S0 parser findings above.
+- **Removed after testing:** deployments `parse-56luna`, `parse-6luna`, `parse-61terra`, `parse-61sol`.
+- **Surprise, reusing a deployment name is slow:** after deleting `parse` and recreating it on `gpt-6.1-sol` at 18:53 UTC, the control plane showed the new model at once, but the endpoint answered only with the old model for 14 minutes. At 19:20 UTC it was still mixed: 6 of 30 calls got `gpt-5.4-mini`. One eval run measured the old model by accident before this was noticed. Evals now print the served model. In future, use a new deployment name when changing a model.
+- **Open item:** at the start of S1, sample `parse` again. If the old model still answers, create a new deployment name and change `PARSE_DEPLOYMENT`.
+
+## 2026-10-31: Gate G1 passed
+- **Voice:** MAI-Transcribe-2 plus `gpt-6.1-sol`: 18 of 20 on all runs, against a target of 18. Median about 2 s for transcription plus parsing, slowest 4.84 s. The cold start is not measured yet.
+- **Text:** 60 of 60 on three runs under the fresh deployment name `parse-61sol`, with no wrong amounts, against a target of 90%. All safety cases passed. Three more runs on `parse` also scored 60 of 60, but routing was mixed during them, so they are supporting evidence only.
+- **Caveats:** 20 scripted notes in one voice is a small sample. Three of the notes were re-recorded because their audio was measurably flawed. Models were chosen on these same notes, so real-world accuracy may be lower. Add every real failure as a new fixture.
+
 ### Prices checked 2026-10-31, Azure retail API, `swedencentral`, USD
 | Item | Price |
 |---|---|

@@ -100,7 +100,7 @@ def _system_prompt(categories, goals, accounts):
     return prompt
 
 
-def parse_text(client, deployment, text, categories=(), goals=(), accounts=(), reasoning_effort=None):
+def parse_text(client, deployment, text, categories=(), goals=(), accounts=(), reasoning_effort="low"):
     """Return a validated ParseResult. Invalid model output becomes UNKNOWN; transport errors raise."""
     options = {"reasoning_effort": reasoning_effort} if reasoning_effort else {}
     try:
