@@ -1,0 +1,551 @@
+"""What happens to a message: policy applied to storage. Imports nothing from any port."""
+
+import json
+import os
+import re
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from uuid import uuid4
+
+from falousi import dates, export, messages, policy
+from falousi.money import fmt, to_pt
+from falousi.store import time_key
+
+MAX_SPENDING_PT = 10_000_000
+MAX_BUDGET_PT = 1_000_000_000
+PENDING_MINUTES = 10
+LAST_COUNT = 5
+SPENDING_KINDS = {"free", "fixed", "goal"}
+EXPORT_MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
+FIRST_ACCOUNTS = (
+    ("cash", "كاش", "cash", True),
+    ("bank", "بنك", "bank", False),
+    ("thndr", "ثاندر", "investment", False),
+)
+
+
+@dataclass(frozen=True)
+class Settings:
+    budget_default_pt: int = 800_000
+    confirm_threshold_pt: int = 200_000
+    max_voice_seconds: int = 60
+    daily_voice_limit: int = 60
+
+    @classmethod
+    def from_env(cls):
+        return cls(
+            budget_default_pt=to_pt(os.environ.get("MONTHLY_FREE_BUDGET_DEFAULT", "8000")),
+            confirm_threshold_pt=to_pt(os.environ.get("CONFIRM_AMOUNT_THRESHOLD", "2000")),
+            max_voice_seconds=int(os.environ.get("MAX_VOICE_SECONDS", "60")),
+            daily_voice_limit=int(os.environ.get("DAILY_VOICE_LIMIT", "60")),
+        )
+
+
+@dataclass(frozen=True)
+class Reply:
+    text: str = ""
+    filename: str = ""
+    document: bytes = b""
+
+
+@dataclass(frozen=True)
+class Month:
+    key: str
+    free_rows: list
+    budget_pt: int
+
+    @property
+    def used_pt(self):
+        return sum(row["amount_pt"] for row in self.free_rows)
+
+    @property
+    def remaining_pt(self):
+        return self.budget_pt - self.used_pt
+
+
+def _pending_what(entry):
+    """The one-line description of a waiting entry, for reminders and expiry notices."""
+    if entry["action"] == "trade":
+        trade = entry["trade"]
+        amount = to_pt(trade["quantity"] * trade["price_pt"] / 100)
+        return messages.what(amount, f"{messages.SIDES[trade['side']]} {trade['quantity']:g} {trade['ticker']}")
+    items = entry["items"]
+    notes = "، ".join(item["note"] for item in items if item["note"])
+    return messages.what(sum(item["amount_pt"] for item in items), notes)
+
+
+def _question(entry):
+    items = entry.get("items", [])
+    if entry["action"] == "trade":
+        return messages.ASK_TRADE.format(**_trade_fields(entry["trade"]))
+    if entry["action"] == "balance":
+        template = messages.BALANCE_GAP if items[0]["kind"] == "free" else messages.BALANCE_SURPLUS
+        return template.format(
+            expected=fmt(entry["expected_pt"]), stated=fmt(entry["stated_pt"]), gap=fmt(items[0]["amount_pt"])
+        )
+    if len(items) > 1:
+        lines = "\n".join(messages.item_line(item["amount_pt"], item["note"]) for item in items)
+        return messages.ASK_MANY.format(n=len(items), lines=lines)
+    return messages.ASK_ONE.format(what=messages.what(items[0]["amount_pt"], items[0]["note"]))
+
+
+def _trade_fields(trade):
+    return {
+        "side": messages.SIDES[trade["side"]],
+        "quantity": f"{trade['quantity']:g}",
+        "ticker": trade["ticker"],
+        "price": fmt(trade["price_pt"]),
+    }
+
+
+class Core:
+    def __init__(self, store, parse, settings):
+        self.store = store
+        self.parse = parse
+        self.settings = settings
+        self._config()
+
+    # Messages
+
+    def handle_text(self, text, source, channel, message_id, now):
+        lead, pending = self._live_pending(now)
+        if pending:
+            word = policy.confirmation_word(text)
+            if word:
+                self.store.delete("state", "pending")
+                if word == "yes":
+                    return messages.join(lead, self._commit(pending, now))
+                return messages.join(lead, messages.CANCELLED.format(what=_pending_what(pending)))
+
+        parsed = self.parse(text, **self._labels())
+        suspect = not policy.amounts_match_digits(text, [to_pt(item.amount) for item in parsed.items])
+        if pending:
+            answer = self._answer_with_amount(pending, parsed, suspect, now)
+            if answer:
+                return messages.join(lead, answer)
+
+        origin = {
+            "raw_text": text,
+            "source": source,
+            "channel": channel,
+            "message_id": str(message_id),
+            "date": dates.local_date(now, parsed.date_offset_days),
+        }
+        return messages.join(lead, self._dispatch(parsed, suspect, origin, now), self._reminder(pending))
+
+    def voice_refusal(self, seconds, now):
+        """A reply refusing this voice note, or None after counting it."""
+        if seconds > self.settings.max_voice_seconds:
+            return messages.VOICE_TOO_LONG.format(n=self.settings.max_voice_seconds)
+        row = f"usage-{dates.local_date(now)}"
+        usage = self.store.get("state", row) or {}
+        if usage.get("voice_count", 0) >= self.settings.daily_voice_limit:
+            return messages.DAILY_LIMIT
+        self.store.merge(
+            "state",
+            row,
+            {"voice_count": usage.get("voice_count", 0) + 1, "voice_seconds": usage.get("voice_seconds", 0) + seconds},
+        )
+        return None
+
+    # Commands
+
+    def command(self, text, now):
+        lead, pending = self._live_pending(now)
+        name, _, argument = text.strip().partition(" ")
+        reply = self._run_command(name.split("@")[0].lower(), argument.strip(), now)
+        return replace(reply, text=messages.join(lead, reply.text, self._reminder(pending)))
+
+    def _run_command(self, name, argument, now):
+        match name:
+            case "/month":
+                return Reply(self._month_summary(now))
+            case "/last":
+                return Reply(self._last())
+            case "/undo":
+                return Reply(self._undo())
+            case "/budget":
+                return Reply(self._set_budget(argument, now))
+            case "/export":
+                return self._export(argument, now)
+            case _:  # /web arrives with the web app in S2
+                return Reply(messages.HELP)
+
+    def _month_summary(self, now):
+        month = self._month(now)
+        return messages.MONTH.format(
+            used=fmt(month.used_pt),
+            budget=fmt(month.budget_pt),
+            remaining=fmt(month.remaining_pt),
+            count=len(month.free_rows),
+        )
+
+    def _last(self):
+        rows = self.store.newest_transactions(LAST_COUNT)
+        if not rows:
+            return messages.LAST_EMPTY
+        lines = "\n".join(messages.last_line(row["date"], row["amount_pt"], row["note"]) for row in rows)
+        return messages.LAST.format(n=len(rows), lines=lines)
+
+    def _undo(self):
+        rows = self.store.newest_transactions(1)
+        if not rows:
+            return messages.NOTHING_TO_UNDO
+        self.store.merge("transactions", rows[0]["RowKey"], {"deleted": True})
+        return messages.UNDONE.format(what=messages.what(rows[0]["amount_pt"], rows[0]["note"]))
+
+    def _set_budget(self, argument, now):
+        amount = policy.parse_amount(argument)
+        if not amount or amount > MAX_BUDGET_PT:
+            return messages.BUDGET_INVALID
+        self.store.merge("plans", dates.current_month(now), {"free_pt": amount})
+        self.store.merge("state", "config", {"monthly_budget_pt": amount})
+        return messages.BUDGET_SET.format(budget=fmt(amount))
+
+    def _export(self, argument, now):
+        period = argument or dates.current_month(now)
+        if period == "all":
+            rows = self.store.rows("transactions", "deleted eq false")
+        elif EXPORT_MONTH.fullmatch(period):
+            rows = self._month_rows(period)
+        else:
+            return Reply(messages.EXPORT_INVALID)
+        if not rows:
+            return Reply(messages.EXPORT_EMPTY)
+        return Reply(filename=f"falousi-{period}.csv", document=export.transactions_csv(rows))
+
+    # Pending confirmation
+
+    def _live_pending(self, now):
+        """The waiting entry, or a notice that it expired."""
+        entry = self._pending()
+        if entry and datetime.fromisoformat(entry["expires_at"]) <= now:
+            self.store.delete("state", "pending")
+            return messages.EXPIRED.format(what=_pending_what(entry)), None
+        return "", entry
+
+    def _pending(self):
+        row = self.store.get("state", "pending")
+        return json.loads(row["data"]) if row else None
+
+    def _ask(self, entry, now):
+        """One entry waits at a time, so a new question replaces the old one, and says so."""
+        replaced = self._pending()
+        entry["expires_at"] = (now + timedelta(minutes=PENDING_MINUTES)).isoformat()
+        self.store.put("state", "pending", {"data": json.dumps(entry, ensure_ascii=False)})
+        notice = messages.CANCELLED.format(what=_pending_what(replaced)) if replaced else ""
+        return messages.join(notice, _question(entry))
+
+    def _reminder(self, pending):
+        current = self._pending() if pending else None
+        if current and current["message_id"] == pending["message_id"]:
+            return messages.REMINDER.format(what=_pending_what(pending))
+        return ""
+
+    def _answer_with_amount(self, pending, parsed, suspect, now):
+        """A bare amount or a spoken correction answers the question. It never edits a saved entry."""
+        said = parsed.items[0] if len(parsed.items) == 1 else None
+        if not said or not (parsed.intent == "correct_last" or (parsed.intent == "add" and not said.note)):
+            return None
+        items = pending.get("items", [])
+        amount = to_pt(said.amount)
+        replaceable = pending["action"] != "balance" and len(items) == 1
+        if suspect or not replaceable or (items[0]["kind"] in SPENDING_KINDS and amount > MAX_SPENDING_PT):
+            return _question(pending)
+        items[0]["amount_pt"] = amount
+        items[0]["note"] = said.note or items[0]["note"]
+        self.store.delete("state", "pending")
+        return self._commit(pending, now)
+
+    def _commit(self, entry, now):
+        if entry["action"] == "trade":
+            return self._save_trade(entry, now)
+        return self._saved_reply(self._save_items(entry, now), entry["action"], now)
+
+    # Intents
+
+    def _dispatch(self, parsed, suspect, origin, now):
+        match parsed.intent:
+            case "add" | "income" | "transfer":
+                return self._log(parsed, suspect, origin, now)
+            case "balance_check":
+                return self._balance_check(parsed, origin, now)
+            case "trade":
+                return self._ask_trade(parsed, origin, now)
+            case "correct_last":
+                return self._correct_last(parsed, suspect, now)
+            case "undo":
+                return self._undo()
+            case "remaining":
+                return self._month_summary(now)
+            case _:  # `ask` is answered by the agent in S5
+                return messages.HELP
+
+    def _log(self, parsed, suspect, origin, now):
+        if not parsed.items:
+            return messages.NO_AMOUNT
+        items = self._items(parsed)
+        if parsed.intent == "add" and any(item["amount_pt"] > MAX_SPENDING_PT for item in items):
+            return messages.HELP
+        accounts = {account["name"]: account for account in self.store.rows("accounts")}
+        account = self._account_key(accounts, parsed.account)
+        to_account = ""
+        if parsed.intent == "transfer":
+            to_account = accounts[parsed.to_account]["RowKey"] if parsed.to_account in accounts else ""
+            if not to_account or to_account == account:
+                return messages.HELP
+        entry = origin | {"action": parsed.intent, "items": items, "account": account, "to_account": to_account}
+        threshold = self.settings.confirm_threshold_pt
+        if parsed.confidence == "low" or suspect or any(item["amount_pt"] >= threshold for item in items):
+            return self._ask(entry, now)
+        return self._commit(entry, now)
+
+    def _items(self, parsed):
+        goals = {goal["name"]: goal for goal in self.store.rows("goals", "status eq 'active'")}
+        items = []
+        for item in parsed.items:
+            kind = parsed.intent if parsed.intent != "add" else item.kind
+            if parsed.intent == "add" and kind not in SPENDING_KINDS:
+                kind = "free"
+            goal = goals.get(item.goal) if kind == "goal" else None
+            items.append(
+                {
+                    "amount_pt": to_pt(item.amount),
+                    "note": item.note,
+                    "kind": kind if goal or kind != "goal" else "free",
+                    "category": item.category,
+                    "goal_id": goal["RowKey"] if goal else "",
+                    "goal": goal["name"] if goal else "",
+                }
+            )
+        return items
+
+    @staticmethod
+    def _account_key(accounts, name):
+        if name in accounts:
+            return accounts[name]["RowKey"]
+        return next(account["RowKey"] for account in accounts.values() if account.get("is_default"))
+
+    def _balance_check(self, parsed, origin, now):
+        if len(parsed.items) != 1:
+            return messages.NO_AMOUNT
+        stated = to_pt(parsed.items[0].amount)
+        rows = self.store.rows("accounts")
+        by_name = {account["name"]: account for account in rows}
+        balances = policy.account_balances(rows, self.store.rows("transactions", "deleted eq false"))
+        if parsed.account in by_name:
+            expected = balances[by_name[parsed.account]["RowKey"]]
+        else:
+            expected = sum(balances[row["RowKey"]] for row in rows if row["type"] != "investment")
+        gap = expected - stated
+        if not gap:
+            return messages.BALANCE_MATCHES.format(stated=fmt(stated))
+        item = {
+            "amount_pt": abs(gap),
+            "note": messages.UNLOGGED_NOTE if gap > 0 else messages.SURPLUS_NOTE,
+            "kind": "free" if gap > 0 else "income",
+            "category": "",
+            "goal_id": "",
+            "goal": "",
+        }
+        entry = origin | {
+            "action": "balance",
+            "items": [item],
+            "account": self._account_key(by_name, parsed.account),
+            "to_account": "",
+            "expected_pt": expected,
+            "stated_pt": stated,
+            "source": "reconcile",
+            "date": dates.local_date(now),
+        }
+        return self._ask(entry, now)
+
+    def _ask_trade(self, parsed, origin, now):
+        """Spoken trades are the least reliable input, so they always wait for a yes."""
+        trade = parsed.trade
+        fields = {"side": trade.side, "ticker": trade.ticker, "quantity": trade.quantity, "price_pt": to_pt(trade.price)}
+        return self._ask(origin | {"action": "trade", "trade": fields}, now)
+
+    def _correct_last(self, parsed, suspect, now):
+        if len(parsed.items) != 1 or parsed.confidence == "low" or suspect:
+            return messages.NO_AMOUNT
+        amount = to_pt(parsed.items[0].amount)
+        if amount > MAX_SPENDING_PT:
+            return messages.HELP
+        rows = self.store.newest_transactions(1)
+        if not rows:
+            return messages.NOTHING_TO_CORRECT
+        note = parsed.items[0].note or rows[0]["note"]
+        self.store.merge("transactions", rows[0]["RowKey"], {"amount_pt": amount, "note": note})
+        month = self._month(now)
+        corrected = messages.CORRECTED.format(what=messages.what(amount, note), remaining=fmt(month.remaining_pt))
+        return messages.join(corrected, self._alerts(month, [rows[0]["category"]], now))
+
+    # Saving
+
+    def _save_items(self, entry, now):
+        created = dates.epoch_ms(now)
+        rows = []
+        for index, item in enumerate(entry["items"]):
+            short_id = uuid4().hex[:8]
+            rows.append(
+                {
+                    "RowKey": time_key(created + index, short_id),
+                    "id": short_id,
+                    "created_utc": now.isoformat(),
+                    "date": entry["date"],
+                    "amount_pt": item["amount_pt"],
+                    "kind": item["kind"],
+                    "category": self._category(item["category"]),
+                    "note": item["note"],
+                    "raw_text": entry["raw_text"],
+                    "source": entry["source"],
+                    "channel": entry["channel"],
+                    "account": entry["account"],
+                    "to_account": entry["to_account"],
+                    "goal_id": item["goal_id"],
+                    "estimated": entry["action"] == "balance",
+                    "guess": "",
+                    "message_id": entry["message_id"],
+                    "agent_run_id": "",
+                    "deleted": False,
+                }
+            )
+        self.store.add_transactions(rows)
+        return [row | {"goal": item["goal"]} for row, item in zip(rows, entry["items"])]
+
+    def _category(self, label):
+        key = policy.normalize(label)
+        if not key:
+            return ""
+        row = self.store.get("categories", key)
+        if row:
+            return row["canonical"]
+        self.store.merge("categories", key, {"canonical": label})
+        return label
+
+    def _save_trade(self, entry, now):
+        trade = entry["trade"]
+        short_id = uuid4().hex[:8]
+        self.store.merge(
+            "trades",
+            time_key(dates.epoch_ms(now), short_id),
+            {
+                "ticker": trade["ticker"],
+                "side": trade["side"],
+                "quantity": float(trade["quantity"]),
+                "price_pt": trade["price_pt"],
+                "fees_pt": 0,
+                "trade_date": entry["date"],
+                "source": entry["source"],
+                "source_ref": entry["message_id"],
+                "deleted": False,
+            },
+        )
+        return messages.SAVED_TRADE.format(**_trade_fields(trade))
+
+    def _saved_reply(self, rows, action, now):
+        month = self._month(now)
+        amounts = {"remaining": fmt(month.remaining_pt), "budget": fmt(month.budget_pt)}
+        first = rows[0]
+        kinds = {row["kind"] for row in rows}
+        if len(rows) > 1:
+            lines = "\n".join(messages.item_line(row["amount_pt"], row["note"]) for row in rows)
+            main = messages.SAVED_MANY.format(n=len(rows), lines=lines, **amounts)
+        elif first["kind"] == "income":
+            main = messages.SAVED_INCOME.format(amount=fmt(first["amount_pt"]))
+        elif first["kind"] == "transfer":
+            account = self.store.get("accounts", first["to_account"])["name"]
+            main = messages.SAVED_TRANSFER.format(amount=fmt(first["amount_pt"]), account=account)
+        elif first["kind"] == "goal":
+            main = messages.SAVED_GOAL.format(what=messages.what(first["amount_pt"], first["note"]), goal=first["goal"])
+        elif action == "balance":
+            main = messages.BALANCE_SAVED.format(gap=fmt(first["amount_pt"]), **amounts)
+        else:
+            main = messages.SAVED_ONE.format(what=messages.what(first["amount_pt"], first["note"]), **amounts)
+
+        fixed = messages.SAVED_FIXED if "fixed" in kinds else ""
+        earlier = messages.SAVED_PREVIOUS_MONTH if dates.month_of(first["date"]) != month.key else ""
+        counted = [row["category"] for row in rows if row["kind"] == "free" and not earlier]
+        alerts = self._alerts(month, counted, now) if counted else ""
+        return messages.join(main, fixed, earlier, alerts)
+
+    # Month numbers
+
+    def _month_rows(self, key):
+        return [row for row in self.store.transactions_since(dates.month_start_ms(key)) if row["date"].startswith(key)]
+
+    def _month(self, now):
+        key = dates.current_month(now)
+        free = [row for row in self._month_rows(key) if row["kind"] == "free"]
+        return Month(key, free, self._budget(key))
+
+    def _budget(self, key):
+        """Each month keeps its own number. A new month copies the latest one."""
+        plan = self.store.get("plans", key)
+        if plan:
+            return plan["free_pt"]
+        budget = self._config()["monthly_budget_pt"]
+        self.store.merge("plans", key, {"free_pt": budget})
+        return budget
+
+    def _alerts(self, month, categories, now):
+        """Once a month per threshold, and once a month per category limit."""
+        config = self._config()
+        same_month = config.get("alerts_sent_month") == month.key
+        sent80 = same_month and config.get("alert80_sent", False)
+        sent100 = same_month and config.get("alert100_sent", False)
+        fired = policy.budget_alert(month.used_pt, month.budget_pt, sent80, sent100)
+        lines = []
+        if fired == 100:
+            sent100 = True
+            over = -month.remaining_pt
+            lines.append(messages.ALERT_NEGATIVE.format(abs_remaining=fmt(over)) if over else messages.ALERT_100)
+        elif fired == 80:
+            sent80 = True
+            lines.append(messages.ALERT_80.format(days_left=dates.days_left(now)))
+
+        limit_alerts = json.loads(config.get("limit_alerts", "{}"))
+        for label in set(filter(None, categories)):
+            key = policy.normalize(label)
+            limit = (self.store.get("categories", key) or {}).get("limit_pt")
+            used = sum(row["amount_pt"] for row in month.free_rows if policy.normalize(row["category"]) == key)
+            if limit and used > limit and limit_alerts.get(key) != month.key:
+                limit_alerts[key] = month.key
+                lines.append(messages.CATEGORY_LIMIT.format(category=label, used=fmt(used), limit=fmt(limit)))
+
+        if lines:
+            self.store.merge(
+                "state",
+                "config",
+                {
+                    "alerts_sent_month": month.key,
+                    "alert80_sent": sent80,
+                    "alert100_sent": sent100,
+                    "limit_alerts": json.dumps(limit_alerts, ensure_ascii=False),
+                },
+            )
+        return "\n".join(lines)
+
+    # Reference data
+
+    def _config(self):
+        config = self.store.get("state", "config")
+        if config:
+            return config
+        for key, name, kind, is_default in FIRST_ACCOUNTS:
+            self.store.merge(
+                "accounts",
+                key,
+                {"name": name, "type": kind, "is_default": is_default, "opening_balance_pt": 0, "archived": False},
+            )
+        config = {"monthly_budget_pt": self.settings.budget_default_pt}
+        self.store.merge("state", "config", config)
+        return config
+
+    def _labels(self):
+        return {
+            "categories": [row["canonical"] for row in self.store.rows("categories")],
+            "goals": [row["name"] for row in self.store.rows("goals", "status eq 'active'")],
+            "accounts": [row["name"] for row in self.store.rows("accounts")],
+        }

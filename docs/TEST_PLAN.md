@@ -1,18 +1,22 @@
 # Test plan
 
-## A. Speech-to-text evaluation (owner records, Claude Code scripts the run)
-Record 20 voice notes in Telegram or any recorder, in your normal speaking style, some while walking or with background noise, some fast. Save them as `tests/audio/01.ogg` ... `20.ogg` (this folder is gitignored; do not commit audio) and fill `tests/audio/labels.csv` with `file,expected_amount,expected_note_hint`.
+**What counts as a pass:** a voice note or fixture passes only if what would be written is right: intent, amounts and date offset (plus side, quantity and price for trades). The note and category are reported but do not count, except where a fixture sets `kind`, which counts.
 
-What to say (suggested; mix in your own habits):
+## A. Speech-to-text evaluation (owner records, Claude Code scripts the run)
+Record 20 voice notes in your normal speaking style, some while walking or with background noise, some fast. Send them to the bot while it has no webhook: `scripts/collect_audio.py` polls `getUpdates`, tells you what to say next, replies with what it heard, and saves them in order as `tests/audio/01.ogg` ... `20.ogg` (this folder is gitignored; do not commit audio). Send `/redo` to re-record the last one. That captures Telegram's real format, and works from a phone.
+
+Expected results are in `tests/fixtures/voice_labels.jsonl`: `say`, `intent`, `amounts`, `date_offset_days`, optional `side`, `quantity`, `price`. These are scripted phrases with invented amounts. Keep real expenses out of this file.
+
+What to say (suggested):
 
 | # | Say | Expected |
 |---|---|---|
 | 1 | قهوة بخمسين جنيه | 50 |
 | 2 | سندوتش فول بخمستاشر | 15 |
 | 3 | دفعت ميتين وخمسين في البنزين | 250 |
-| 4 | تاكسي تلاتين جنيه | 30 |
+| 4 | قبضت تلاتين ألف | income 30000 |
 | 5 | اشتراك الجيم بتلتميت وعشرين | 320 |
-| 6 | غدا بره بخمسميت وسبعين | 570 |
+| 6 | معايا دلوقتي تلات تلاف | balance_check 3000 |
 | 7 | ألف ومية جنيه كتب | 1100 |
 | 8 | شاي بخمسة جنيه ونص | 5.5 |
 | 9 | قهوة بخمسين وسندوتش بخمستاشر | 50 and 15 |
@@ -20,35 +24,53 @@ What to say (suggested; mix in your own habits):
 | 11 | لا غلط خمسة وسبعين | correct_last 75 |
 | 12 | امسح اللي فات | undo |
 | 13 | فاضل كام | remaining |
-| 14 | بيتزا بتلتمية وخمسين | 350 |
+| 14 | تمن كيلو قهوة بتلتمية وخمسين | 350 |
 | 15 | عصير بسبعة وعشرين جنيه | 27 |
 | 16 | تمنتاشر جنيه مياه معدنية | 18 |
 | 17 | ستمية جنيه شحن موبايل | 600 |
 | 18 | اتنين قهوة بتمانين جنيه | 80 |
-| 19 | خمسة وتلاتين جنيه فطار | 35 |
+| 19 | اشتريت عشرة سهم من التجاري بميتين جنيه للسهم | trade buy 10 at 200 |
 | 20 | الفين وميتين جنيه شحن عداد | 2200 |
 
-Script `scripts/eval_stt.py` runs each file through download-free transcription plus parsing and prints a table: transcript, parsed amounts, expected, pass/fail. Run it twice: with and without the transcription `prompt` hint.
+Script `scripts/eval_stt.py` runs each file through transcription plus parsing and prints a table: transcript, parsed result, expected, pass/fail. These are scripted test phrases, not real expenses, so showing them is fine.
 
-Thresholds (Gate G1): amounts exactly right in >= 18 of 20. If 16 or 17, try the prompt hint, another model deployment, or Azure AI Speech `ar-EG`, then re-run. Below 16, stop and report.
+Thresholds (Gate G1): at least 18 of 20 pass. If 16 or 17, try another model, then re-run. Below 16, stop and report. `docs/DECISIONS.md` has the comparison of every model tried.
 
 ## B. Parser regression (text only, no audio)
-`tests/fixtures/phrases.jsonl`, one JSON object per line: `intent`, `amounts` (list), optional `note_hint` (substrings expected in the note), `date_offset_days`, optional `low_confidence: true`. `scripts/eval_parser.py` (also a `pytest -m live` test) runs them against the live model and reports accuracy per intent. Target >= 90% overall, and 100% on the injection and low-confidence cases (ids 22, 23, 33, 34). Add every real-world failure you meet as a new fixture.
+`tests/fixtures/phrases.jsonl`, one JSON object per line: `intent`, `amounts` (list), optional `note_hint` (substrings expected in the note), `date_offset_days`, optional `low_confidence: true`, `kind`, `side`, `quantity`, `price`. `scripts/eval_parser.py` (also a `pytest -m live` test) runs them against the live model and reports accuracy per intent. Target at least 90% overall, and 100% on the injection and low-confidence cases (ids 22, 23, 33, 34, 48). Add every real-world failure you meet as a new fixture.
 
-## C. Unit tests (no network)
+## C. Screenshot and email readers (Gate G1b)
+1. The owner puts real samples in `tests/samples/raw/` (gitignored). Claude Code must not read this folder.
+2. `scripts/mask_samples.py` writes copies to `tests/samples/masked/` (gitignored), with digits replaced by 9 and tickers by XXXX, for designing the schemas. Images are not masked by script: the owner blurs values or describes the layout.
+3. `scripts/eval_readers.py` runs the readers on raw samples and prints pass or fail per field, never the values. Expected values live in `tests/samples/raw/labels.jsonl`.
+
+Target: every amount exact in at least 90% of samples, and low confidence or `unknown` rather than a silent wrong value on the rest.
+
+## D. Unit tests (no network)
 - Money: piaster conversion, rounding, formatting (`1,234`, `5.5`, whole numbers drop decimals).
-- Budget: used and remaining for a month; entries dated in the previous month do not count; negative remaining.
+- Budget: used and remaining for a month; only `kind` `free` counts; entries dated in the previous month do not count; negative remaining; per-month budget history.
 - Month boundaries in Cairo: 23:30 UTC on the last day of a month is already the next day in Cairo in summer and in winter; `date_offset_days` across month starts; DST changeover days.
-- Policy: threshold confirm, low confidence confirm, confirmation words, number-replaces-amount, expiry after 10 minutes, cancel.
-- Commands: `/budget`, `/undo` twice in a row, `/last`, `/export` BOM and column order.
-- Alerts: 80% and 100% fire once per month and reset next month.
-- Security: wrong secret header, wrong chat id, replayed `update_id`, voice longer than the limit, daily limit reached.
+- Policy: threshold confirm, low confidence confirm, normalized confirmation words, number-replaces-amount, spoken correction applying to pending and not the last saved entry, several-item pending accepts only yes or no, new expense while pending, reminder line, expiry notice, cancel, date kept when confirming after midnight, no-amount template with no pending row, amount above the limit.
+- Balance check: gap, surplus, match, flagged estimated entry, no split, named account versus total.
+- Screenshots: within 20%, above 20%, no earlier value.
+- Commands: `/budget`, `/undo` twice in a row, `/last`, `/export` BOM and column order, `/export` default month, `/web`.
+- Alerts: 80% and 100% fire once per month and reset next month; both crossed at once; category limits.
+- Planner: goal readiness, goal purchase does not touch the free number, path calculations, investments down 20%.
+- Thndr: weighted average cost, partial sells, fees, repeated email ignored.
+- Security: wrong secret header, wrong chat id, replayed message id, lower `update_id` after a gap still accepted, voice longer than the limit, daily limit reached, tokens absent from logs, forged email (each check), login token single use, `GET` does not consume the token, expired token, bad `Origin`, missing cookie.
+- Agent: audit written for every write, undo restores, budget and split rejected, step limit, cost cap stops the run but not logging, no raw email or screenshot in its context, read-only tool set for `ask`, message limit.
+- Backup: restore into empty Azurite matches the source.
 
-## D. End-to-end checklist (after deploy)
-1. `getWebhookInfo` shows the URL and no error.
+## E. End-to-end checklist (after deploy)
+1. `getWebhookInfo` shows the URL, `max_connections` 1 and no error.
 2. Real voice note, correct reply, new row in Table Storage.
-3. Same update replayed (use the stored `update_id`) does not create a second row.
+3. Same update replayed does not create a second row.
 4. Message from another chat id: no reply, no row.
 5. `/export` opens in Excel with correct Arabic.
 6. Logs contain no transcripts or amounts.
-7. Budget alert exists on the subscription.
+7. Budget alert exists on `rg-falousi`, or its absence is documented.
+8. Cold-start delay measured from a real voice note after 30 minutes idle.
+9. `/web` link logs in on the phone, and a second use of the same link fails.
+10. Browser voice note and screenshot upload work on the phone.
+11. A real Thndr email arrives through Apps Script; a replay changes nothing.
+12. Agent run shows in activity, and undo works.
