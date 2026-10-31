@@ -23,6 +23,7 @@ EVAL_DATA = {
     "categories": ["قهوة", "أكل", "مواصلات", "بنزين", "بيت وفواتير"],
     "goals": [],
     "accounts": ["كاش", "بنك", "ثاندر"],
+    "people": ["أحمد", "ماما"],
 }
 AMOUNT_TOLERANCE = 0.001
 
@@ -95,6 +96,16 @@ def check(parsed, expected):
     for field in ("side", "quantity", "price"):
         if field in expected and getattr(parsed.trade, field, None) != expected[field]:
             failures.append(field)
+    if "kinds" in expected and sorted(item.kind for item in parsed.items) != sorted(expected["kinds"]):
+        failures.append("kinds")
+    if "others" in expected:
+        got_others = sorted([other.amount, other.paid] for item in parsed.items for other in item.others)
+        if got_others != sorted(expected["others"]):
+            failures.append("others")
+    if "paid_by" in expected and not any(expected["paid_by"] in (item.paid_by or "") for item in parsed.items):
+        failures.append("paid_by")
+    if "person" in expected and not any(expected["person"] in (item.person or "") for item in parsed.items):
+        failures.append("person")
     return failures
 
 

@@ -44,6 +44,8 @@ def app_settings():
         settings[name] = f"@Microsoft.KeyVault(SecretUri=https://{VAULT}.vault.azure.net/secrets/{secret}/)"
     settings["TABLES_ACCOUNT_URL"] = f"https://{STORAGE}.table.core.windows.net"
     settings["AzureWebJobsStorage__accountName"] = STORAGE
+    settings["WEB_BASE_URL"] = f"https://{FUNCTION_APP}.azurewebsites.net"
+    settings["ANALYSIS_DEPLOYMENT"] = os.environ["PARSE_DEPLOYMENT"]
     return settings
 
 

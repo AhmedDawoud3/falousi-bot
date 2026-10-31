@@ -20,3 +20,13 @@ SPEC.md
 pyproject.toml
 requirements-dev.txt
 falousi/__pycache__
+web/src
+web/public
+web/node_modules
+web/index.html
+web/package.json
+web/package-lock.json
+web/postcss.config.js
+web/tailwind.config.js
+web/vite.config.js
+.playwright-mcp

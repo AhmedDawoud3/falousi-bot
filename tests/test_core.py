@@ -83,7 +83,7 @@ def test_category_is_remembered_and_passed_to_the_parser(bot, store):
     assert [row["canonical"] for row in store.rows("categories")] == ["قهوة"]
     assert {row["category"] for row in bot.saved()} == {"قهوة"}
     bot.say("أي حاجة")
-    assert bot.labels == {"categories": ["قهوة"], "goals": [], "accounts": ["بنك", "كاش", "ثاندر"]}
+    assert bot.labels == {"categories": ["قهوة"], "goals": [], "accounts": ["بنك", "كاش", "ثاندر"], "people": []}
 
 
 def test_model_never_gets_a_saved_entry_from_unknown(bot):
@@ -508,7 +508,7 @@ def test_category_limit_fires_once_a_month(bot, store):
 
 
 def test_help_for_start_help_and_unknown_commands(bot):
-    for name in ("/start", "/help", "/web", "/nonsense"):
+    for name in ("/start", "/help", "/nonsense"):
         assert "ابعت فويس" in bot.command(name).text
 
 

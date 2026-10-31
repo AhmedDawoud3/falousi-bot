@@ -36,7 +36,7 @@ class Telegram:
         )
 
 
-def handle_update(update, core, telegram, listen, chat_id, now):
+def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, read_photo=None):
     """`listen` turns audio into a transcript. Other chats and repeats are ignored without a word."""
     message = update.get("message")
     if not message or message.get("chat", {}).get("id") != chat_id:
@@ -45,24 +45,30 @@ def handle_update(update, core, telegram, listen, chat_id, now):
     if not core.store.claim("telegram", message_id):
         return
     try:
-        reply = _route(message, core, telegram, listen, now)
+        reply = _route(message, core, telegram, listen, now, on_ask, read_photo)
     except Exception as error:  # noqa: BLE001
         log.error("message %s failed: %s", message_id, type(error).__name__)
         reply = Reply(messages.FAILURE)
     if reply.document:
         telegram.send_document(chat_id, reply.filename, reply.document)
     if reply.text:
-        telegram.call("sendMessage", chat_id=chat_id, text=reply.text)
+        options = {"link_preview_options": {"is_disabled": True}} if reply.no_preview else {}
+        telegram.call("sendMessage", chat_id=chat_id, text=reply.text, **options)
     log.info("message %s handled", message_id)
 
 
-def _route(message, core, telegram, listen, now):
+def _route(message, core, telegram, listen, now, on_ask, read_photo):
     message_id = message["message_id"]
     text = message.get("text")
     if text:
         if text.startswith("/"):
             return core.command(text, now)
-        return Reply(core.handle_text(text, "text", "telegram", message_id, now))
+        return Reply(core.handle_text(text, "text", "telegram", message_id, now, on_ask))
+    photos = message.get("photo")
+    if photos and read_photo:
+        largest = max(photos, key=lambda photo: photo.get("file_size", 0))
+        result = read_photo(telegram.download(largest["file_id"]), "image/jpeg")
+        return Reply(core.handle_screenshot(result, "telegram", message_id, now))
     voice = message.get("voice")
     if not voice:
         return Reply(messages.HELP)
@@ -72,4 +78,4 @@ def _route(message, core, telegram, listen, now):
     transcript = listen(telegram.download(voice["file_id"])).strip()
     if not transcript:
         return Reply(messages.FAILURE)
-    return Reply(core.handle_text(transcript, "voice", "telegram", message_id, now))
+    return Reply(core.handle_text(transcript, "voice", "telegram", message_id, now, on_ask))

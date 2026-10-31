@@ -7,16 +7,19 @@ Usage: python scripts/smoke_test.py https://<host>
 import os
 import sys
 import time
+from datetime import UTC, datetime
 
 import httpx
 from common import ROOT, load_settings, run
 from configure_app import STORAGE
 
+from falousi.auth import create_login_token
 from falousi.store import connect
 from falousi.telegram import Telegram
 
 DONE_MESSAGE = "ده كان اختبار بعد الرفع، ومسحت اللي اتسجل فيه."
 SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token"
+QUESTION_SECONDS = 120
 
 
 def main():
@@ -88,6 +91,39 @@ def main():
 
     post(voice, message_id=voice_id)
     check("replay adds no row", len(rows(voice_id)) == 1)
+
+    answer = http.get(base)
+    check("web app loads", answer.status_code == 200 and "root" in answer.text)
+    check("security headers", "default-src 'self'" in answer.headers.get("content-security-policy", ""))
+    answer = http.get(f"{base}/api/home")
+    check("API without a session: empty 401", answer.status_code == 401 and not answer.content)
+    check("expired link is refused", "<form" not in http.get(f"{base}/login", params={"token": "made-up"}).text)
+    answer = http.post(f"{base}/api/inbound/thndr", json={"id": "x"}, headers={"X-Inbound-Secret": "wrong"})
+    check("forged email: empty 200", answer.status_code == 200 and not answer.content)
+
+    token = create_login_token(store, datetime.now(UTC))
+    check("looking at a link keeps it", "<form" in http.get(f"{base}/login", params={"token": token}).text)
+    origin = {"Origin": base}
+    answer = http.post(f"{base}/login", data={"token": token}, headers=origin)
+    cookie = answer.headers.get("set-cookie", "")
+    flags = cookie.lower()  # Azure rewrites these in lower case
+    check("login sets a safe cookie", answer.status_code == 303 and all(flag in flags for flag in ("httponly", "secure", "samesite=strict")))
+    check("a link works once", http.post(f"{base}/login", data={"token": token}, headers=origin).status_code == 400)
+    session = {"Cookie": cookie.split(";")[0]}
+    answer = http.get(f"{base}/api/home", headers=session)
+    check("signed in, home loads", answer.status_code == 200 and "remaining_pt" in answer.json())
+    for route in ("planner", "dashboard", "investments", "people", "settings", "inbox", "entries"):
+        check(f"signed in, {route} loads", http.get(f"{base}/api/{route}", headers=session).status_code == 200)
+    answer = http.post(f"{base}/api/entries", json={"amount": 1}, headers=session)
+    check("a write without Origin is refused", answer.status_code == 403)
+
+    runs_before = len(store.rows("agentruns"))
+    post({"text": "صرفت كام على القهوة الشهر ده؟"})
+    deadline = time.monotonic() + QUESTION_SECONDS
+    while time.monotonic() < deadline and len(store.rows("agentruns")) == runs_before:
+        time.sleep(3)
+    runs = store.rows("agentruns")
+    check("a question goes through the queue to the agent", len(runs) > runs_before and runs[0]["status"] == "done")
 
     for message_id in created:
         for row in rows(message_id):

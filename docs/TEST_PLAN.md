@@ -46,12 +46,15 @@ Thresholds (Gate G1): at least 18 of 20 pass. If 16 or 17, try another model, th
 
 Target: every amount exact in at least 90% of samples, and low confidence or `unknown` rather than a silent wrong value on the rest.
 
+When it passes: set `THNDR_READER_ENABLED=1` and `VISION_DEPLOYMENT` in the app settings, then install `scripts/thndr_forward.gs` (runbook step 13).
+
 ## D. Unit tests (no network)
 - Money: piaster conversion, rounding, formatting (`1,234`, `5.5`, whole numbers drop decimals).
 - Budget: used and remaining for a month; only `kind` `free` counts; entries dated in the previous month do not count; negative remaining; per-month budget history.
 - Month boundaries in Cairo: 23:30 UTC on the last day of a month is already the next day in Cairo in summer and in winter; `date_offset_days` across month starts; DST changeover days.
 - Policy: threshold confirm, low confidence confirm, normalized confirmation words, number-replaces-amount, spoken correction applying to pending and not the last saved entry, several-item pending accepts only yes or no, new expense while pending, reminder line, expiry notice, cancel, date kept when confirming after midnight, no-amount template with no pending row, amount above the limit.
 - Balance check: gap, surplus, match, flagged estimated entry, no split, named account versus total.
+- Shared money: lending, repayment, borrowing, family money with a top-up, their part received in the same message, someone else paid, several steps in one message, undo removes the group, corrections keep other people's parts, and cash + owed to me − I owe = −my spending for every shape.
 - Screenshots: within 20%, above 20%, no earlier value.
 - Commands: `/budget`, `/undo` twice in a row, `/last`, `/export` BOM and column order, `/export` default month, `/web`.
 - Alerts: 80% and 100% fire once per month and reset next month; both crossed at once; category limits.

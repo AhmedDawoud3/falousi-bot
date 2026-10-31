@@ -1,0 +1,89 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #eef3ef;
+  --panel: #f8fbf8;
+  --ink: #12302b;
+  --muted: #55706a;
+  --line: #c8d6cf;
+  --brand: #0d6b62;
+  --brand-soft: #d7ebe6;
+  --on-brand: #ffffff;
+  --wait: #a35f08;
+  --wait-soft: #f6e8cf;
+  --stop: #ad2f27;
+  --stop-soft: #f6dedb;
+  --note: #0b4f49;
+  --note-ink: #eaf5f1;
+  --note-muted: #b5d6cd;
+  --note-line: #6fb3a6;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d1a18;
+    --panel: #13231f;
+    --ink: #e3eee9;
+    --muted: #93aba4;
+    --line: #2c423c;
+    --brand: #5fcabc;
+    --brand-soft: #143832;
+    --on-brand: #0d1a18;
+    --wait: #e8b25f;
+    --wait-soft: #3a2b12;
+    --stop: #ef8d84;
+    --stop-soft: #3f1c19;
+    --note: #123f39;
+    color-scheme: dark;
+  }
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-feature-settings: "tnum";
+}
+
+.note-card {
+  background: var(--note);
+  color: var(--note-ink);
+}
+.note-muted {
+  color: var(--note-muted);
+}
+.note-track {
+  background: color-mix(in srgb, var(--note-ink) 18%, transparent);
+}
+.note-fill {
+  background: var(--note-ink);
+}
+
+input,
+select,
+textarea {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 9px 11px;
+  width: 100%;
+  min-width: 0;
+  color: var(--ink);
+}
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.chart {
+  direction: ltr;
+}
+.chart text {
+  fill: var(--muted);
+  font-size: 12px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .meter-fill {
+    transition: width 0.5s ease;
+  }
+}

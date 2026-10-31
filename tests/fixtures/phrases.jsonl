@@ -69,3 +69,23 @@
 {"id":69,"text":"600 جنيه شحن موبايل.","intent":"add","amounts":[600],"kind":"free","date_offset_days":0}
 {"id":70,"text":"اشترك الجيم ب320.","intent":"add","amounts":[320],"kind":"fixed","date_offset_days":0}
 {"id":71,"text":"فاتورة النت 400","intent":"add","amounts":[400],"kind":"fixed","date_offset_days":0}
+{"id":72,"text":"سلفت أحمد خمسميت جنيه","intent":"person","amounts":[500],"kinds":["to_person"],"person":"أحمد","date_offset_days":0}
+{"id":73,"text":"أحمد رجعلي ميتين","intent":"person","amounts":[200],"kinds":["from_person"],"person":"أحمد","date_offset_days":0}
+{"id":74,"text":"استلفت من أحمد ألف جنيه","intent":"person","amounts":[1000],"kinds":["from_person"],"person":"أحمد","date_offset_days":0}
+{"id":75,"text":"رجعت لأحمد ألف جنيه","intent":"person","amounts":[1000],"kinds":["to_person"],"person":"أحمد","date_offset_days":0}
+{"id":76,"text":"ماما إديتني ألف جنيه عشان البقالة","intent":"person","amounts":[1000],"kinds":["from_person"],"person":"ماما","date_offset_days":0}
+{"id":77,"text":"جبت بقالة بألف ومتين، ألف منهم من فلوس ماما","intent":"add","amounts":[1200],"others":[[1000,true]],"date_offset_days":0}
+{"id":78,"text":"صاحبي إداني مية وحطيت عليهم مية وخمسين واشترينا أكل بميتين وخمسين","intent":"add","amounts":[250],"others":[[100,true]],"date_offset_days":0}
+{"id":79,"text":"جبت أكل بتلتمية ليا أنا وأحمد وأحمد عليه ميتين","intent":"add","amounts":[300],"others":[[200,false]],"date_offset_days":0}
+{"id":80,"text":"قسمنا الأكل تلتمية على تلاتة أنا وأحمد ومحمد","intent":"add","amounts":[300],"others":[[100,false],[100,false]],"date_offset_days":0}
+{"id":81,"text":"أحمد دفعلي أكل بمية","intent":"add","amounts":[100],"paid_by":"أحمد","date_offset_days":0}
+{"id":82,"text":"أحمد دفع الأكل كله بتلتمية ونصيبي مية وخمسين","intent":"add","amounts":[150],"paid_by":"أحمد","date_offset_days":0}
+{"id":83,"text":"ماما إديتني خمسميت جبت بيهم خضار بتلتمية ورجعتلها ميتين","intent":"person","amounts":[500,300,200],"kinds":["from_person","free","to_person"],"others":[[300,true]],"date_offset_days":0}
+{"id":84,"text":"ماما إديتني ألف جنيه","intent":"income","amounts":[1000],"date_offset_days":0}
+{"id":85,"text":"دفعت خمسميت ورجعلي مية وعشرين أكل","intent":"add","amounts":[380],"date_offset_days":0}
+{"id":86,"text":"تلات قهوات كل واحدة بأربعين","intent":"add","amounts":[120],"date_offset_days":0}
+{"id":87,"text":"الأكل بميتين وبقشيش عشرين","intent":"add","amounts":[220],"date_offset_days":0}
+{"id":88,"text":"ألف وتلتمية وخمسة وسبعين جنيه ونص بنزين","intent":"add","amounts":[1375.5],"date_offset_days":0}
+{"id":89,"text":"سلفت أحمد عشرة دولار","intent":"person","amounts":[],"low_confidence":true,"date_offset_days":0}
+{"id":90,"text":"حولت لأحمد ألف جنيه","intent":"person","amounts":[1000],"kinds":["to_person"],"person":"أحمد","date_offset_days":0}
+{"id":91,"text":"سلفني أحمد تلتمية وجبت بيهم دوا","intent":"person","amounts":[300,300],"kinds":["from_person","free"],"others":[],"date_offset_days":0}
