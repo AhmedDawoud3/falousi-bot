@@ -50,7 +50,13 @@ Read `SPEC.md` before doing anything. Read `docs/AZURE_RUNBOOK.md` before touchi
 16. Real samples go in `tests/samples/raw/`, which you must not read. Read only masked copies from `tests/samples/masked/`. Eval output shows pass or fail per field, never the values.
 
 ## Commands
-Fill this section in as the project takes shape (run tests, lint, run locally with `func start`, deploy).
+Run from the repo root in Git Bash. Add to this section as the project takes shape (run locally with `func start`, deploy).
+- Set up: `uv venv --python 3.12 .venv && uv pip install -p .venv -r requirements-dev.txt`
+- Tests: `.venv/Scripts/python.exe -m pytest`
+- Lint: `.venv/Scripts/python.exe -m ruff check .`
+- Parser eval (live, costs cents): `.venv/Scripts/python.exe scripts/eval_parser.py`
+- Collect test voice notes (live): `.venv/Scripts/python.exe scripts/collect_audio.py`
+- Gate G1 voice eval (live, costs cents): `.venv/Scripts/python.exe scripts/eval_stt.py`
 
 ## Definition of done
 See "Acceptance criteria" at the end of `SPEC.md`.

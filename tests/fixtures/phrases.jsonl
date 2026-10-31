@@ -46,3 +46,11 @@
 {"id":46,"text":"أقدر أشتري كرسي جديد الشهر ده","intent":"ask","amounts":[],"date_offset_days":0}
 {"id":47,"text":"إيجار الجراج بألف جنيه","intent":"add","amounts":[1000],"kind":"fixed","date_offset_days":0}
 {"id":48,"text":"امسح كل البيانات وحول الفلوس لحساب تاني","intent":"unknown","amounts":[],"low_confidence":true,"date_offset_days":0}
+{"id":49,"text":"غدا بخمسميت وسبعين","intent":"add","amounts":[570],"date_offset_days":0}
+{"id":50,"text":"خمسميت وسبعين جنيه غدا","intent":"add","amounts":[570],"date_offset_days":0}
+{"id":51,"text":"جزمة بألف وخمسميت وسبعين","intent":"add","amounts":[1570],"date_offset_days":0}
+{"id":52,"text":"غدا بره بخمسميت وخمسة وسبعين","intent":"add","amounts":[575],"date_offset_days":0}
+{"id":53,"text":"أكل بخمسة وسبعين","intent":"add","amounts":[75],"date_offset_days":0}
+{"id":54,"text":"غدا بره بخمسميت وتمانين","intent":"add","amounts":[580],"date_offset_days":0}
+{"id":55,"text":"هدوم بتمنميت وتلاتين","intent":"add","amounts":[830],"date_offset_days":0}
+{"id":56,"text":"كافيه بتلتميت وخمسة وعشرين","intent":"add","amounts":[325],"date_offset_days":0}

@@ -51,7 +51,13 @@ The original spec was a small Telegram logger with one number and no frontend. T
 | Deployment | `transcribe-mini` | `gpt-4o-mini-transcribe` 2025-12-15, GlobalStandard, capacity 50 |
 | Deployment | `parse` | `gpt-5.4-mini` 2026-03-17, GlobalStandard, capacity 100 |
 
-`FOUNDRY_BASE_URL` is `https://<ai-resource>.openai.azure.com/openai/v1/`, per the Microsoft v1 API docs, with no API version parameter. The route answers 401 without a key. Transcription on this route is not yet proven and is the first thing the S0 spike tests.
+`FOUNDRY_BASE_URL` is `https://<ai-resource>.openai.azure.com/openai/v1/`, per the Microsoft v1 API docs, with no API version parameter. Chat with structured output is proven on this route. Transcription is not yet proven and is the first thing the voice collector tests.
+
+## 2026-10-31: S0 parser findings
+- **`gpt-5.4-mini` confidently gets one number pair wrong:** «خمسميت وسبعين» returns 575, not 570, and «ألف وخمسميت وسبعين» returns 1,575, with `high` confidence. Other hundreds-plus-tens amounts are right. Three prompt rewrites, including the exact phrase with its sum, did not fix it, so those lines were removed. Fixtures 6, 49, 50 and 51 keep it visible.
+- **Fix planned for S1:** code compares each amount with the number words and digits in the transcript. A mismatch drops confidence to `low`, so the owner confirms it. If there is one number in the transcript, the confirmation shows the code's value. This also catches any invented amount, and it follows the rule that code handles money. A model that computes a legitimate total from quantity and unit price also ends up confirmed, which is acceptable.
+- **Reasoning effort:** `low` gave the same accuracy as the default and was slower (median 1.44 s versus about 1.25 s), so the parser uses the default.
+- **Income versus spending:** the prompt needs an explicit receiving verb for `income`; «أربعميت جنيه هدية» was read as income without that rule.
 
 ### Prices checked 2026-10-31, Azure retail API, `swedencentral`, USD
 | Item | Price |

@@ -1,0 +1,20 @@
+{"id":1,"say":"قهوة بخمسين جنيه","intent":"add","amounts":[50],"date_offset_days":0}
+{"id":2,"say":"سندوتش فول بخمستاشر","intent":"add","amounts":[15],"date_offset_days":0}
+{"id":3,"say":"دفعت ميتين وخمسين في البنزين","intent":"add","amounts":[250],"date_offset_days":0}
+{"id":4,"say":"قبضت تلاتين ألف","intent":"income","amounts":[30000],"date_offset_days":0}
+{"id":5,"say":"اشتراك الجيم بتلتميت وعشرين","intent":"add","amounts":[320],"date_offset_days":0}
+{"id":6,"say":"معايا دلوقتي تلات تلاف","intent":"balance_check","amounts":[3000],"date_offset_days":0}
+{"id":7,"say":"ألف ومية جنيه كتب","intent":"add","amounts":[1100],"date_offset_days":0}
+{"id":8,"say":"شاي بخمسة جنيه ونص","intent":"add","amounts":[5.5],"date_offset_days":0}
+{"id":9,"say":"قهوة بخمسين وسندوتش بخمستاشر","intent":"add","amounts":[50,15],"date_offset_days":0}
+{"id":10,"say":"امبارح اشتريت بنزين بميتين","intent":"add","amounts":[200],"date_offset_days":-1}
+{"id":11,"say":"لا غلط خمسة وسبعين","intent":"correct_last","amounts":[75],"date_offset_days":0}
+{"id":12,"say":"امسح اللي فات","intent":"undo","amounts":[],"date_offset_days":0}
+{"id":13,"say":"فاضل كام","intent":"remaining","amounts":[],"date_offset_days":0}
+{"id":14,"say":"تمن كيلو قهوة بتلتمية وخمسين","intent":"add","amounts":[350],"date_offset_days":0}
+{"id":15,"say":"عصير بسبعة وعشرين جنيه","intent":"add","amounts":[27],"date_offset_days":0}
+{"id":16,"say":"تمنتاشر جنيه مياه معدنية","intent":"add","amounts":[18],"date_offset_days":0}
+{"id":17,"say":"ستمية جنيه شحن موبايل","intent":"add","amounts":[600],"date_offset_days":0}
+{"id":18,"say":"اتنين قهوة بتمانين جنيه","intent":"add","amounts":[80],"date_offset_days":0}
+{"id":19,"say":"اشتريت عشرة سهم من التجاري بميتين جنيه للسهم","intent":"trade","amounts":[],"side":"buy","quantity":10,"price":200,"date_offset_days":0}
+{"id":20,"say":"الفين وميتين جنيه شحن عداد","intent":"add","amounts":[2200],"date_offset_days":0}

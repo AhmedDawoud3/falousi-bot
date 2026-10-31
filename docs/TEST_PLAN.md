@@ -3,9 +3,9 @@
 **What counts as a pass:** a voice note or fixture passes only if what would be written is right: intent, amounts and date offset (plus side, quantity and price for trades). The note and category are reported but do not count, except where a fixture sets `kind`, which counts.
 
 ## A. Speech-to-text evaluation (owner records, Claude Code scripts the run)
-Record 20 voice notes in your normal speaking style, some while walking or with background noise, some fast. Send them to the bot while it has no webhook: `scripts/collect_audio.py` polls `getUpdates` and saves them in order as `tests/audio/01.ogg` ... `20.ogg` (this folder is gitignored; do not commit audio). That captures Telegram's real format, and works from a phone.
+Record 20 voice notes in your normal speaking style, some while walking or with background noise, some fast. Send them to the bot while it has no webhook: `scripts/collect_audio.py` polls `getUpdates`, tells you what to say next, replies with what it heard, and saves them in order as `tests/audio/01.ogg` ... `20.ogg` (this folder is gitignored; do not commit audio). Send `/redo` to re-record the last one. That captures Telegram's real format, and works from a phone.
 
-Expected results are pre-filled in `tests/audio/labels.jsonl`: `file`, `intent`, `amounts`, `date_offset_days`, optional `side`, `quantity`, `price`. Edit a line if you mix in your own habits.
+Expected results are in `tests/fixtures/voice_labels.jsonl`: `say`, `intent`, `amounts`, `date_offset_days`, optional `side`, `quantity`, `price`. These are scripted phrases with invented amounts. Keep real expenses out of this file.
 
 What to say (suggested):
 
