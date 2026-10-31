@@ -1,8 +1,55 @@
 # Decisions and surprises
 
-Claude Code: append an entry whenever you make a choice that is not obvious from SPEC.md, hit something unexpected, or deviate from the runbook. One short entry each: date, decision, reason.
+Claude Code: append an entry whenever you make a choice that is not obvious from SPEC.md, hit something unexpected, or deviate from the runbook. One short entry each: date, decision, reason. Keep private facts out of this file; they belong in `private/`.
 
-## Known tradeoffs from the design phase
-- Telegram sees the voice notes (they pass through Telegram's servers). Accepted for lowest capture friction. A web/PWA adapter is possible later behind the adapter interface.
-- Dedupe by `last_update_id` is not race-proof under concurrent retries. Accepted for a single sequential user.
-- A separate Claude-hosted dashboard cannot call this API directly; data moves by CSV export/import.
+## Known tradeoffs
+- Telegram sees voice notes, screenshots and weekly backups, and its cloud chats are not end-to-end encrypted. Accepted for lowest capture friction and an off-Azure backup.
+- A full-write agent can corrupt records. Audit and undo limit the damage but do not prevent it. Owner's choice over the recommended propose-only option.
+- Agent-logged repeating items can double-count with ones the owner logs. Accepted; visible as `source` `agent`.
+- Model-invented categories fragment labels. Accepted; the model sees existing labels and a merge job cleans up.
+- CSV is not sanitized against spreadsheet formulas. Only the owner's input and validated reader output reach it, and escaping would alter the data.
+- A crash after a claim row loses that message; the owner resends. Chosen over any chance of a double save.
+
+## 2026-10-31: scope rewrite after design review
+The original spec was a small Telegram logger with one number and no frontend. The owner reversed that in a design review. Everything below supersedes the old text.
+
+- **Product:** web app is the main product, Telegram a port. Single user, EGP only.
+- **Delivery:** one release, built in slices so voice logging works early. Owner chose "everything in one go"; Gates G1, G1b and G2 stay as stops.
+- **Categories and limits:** one headline free number, plus model-invented categories with optional limits. A separate closed `kind` field decides what counts against the free number, because free-form labels are too unstable to control the main number.
+- **Full finance tracking:** accounts with a default, income, transfers, investments. Non-investment accounts are summed for «معايا X» unless one is named.
+- **Unlogged money:** code computes the gap; one flagged entry; the model's guess is a visible suggestion only.
+- **Agent:** free-roaming with full write access, amending hard rule 5. Guards added: no network tool, no raw emails or screenshots, step limit, audit with undo per run, daily change list, budget and split are proposal-only, chat questions are read-only. Email makes outsiders able to send data in, so raw external content must never reach a write-capable model.
+- **Coach:** active, at most 3 messages a day, never criticizes goal money or spending within the free number. This reconciles "active coach" with the owner's wish not to feel guilty.
+- **Planner:** added because the actual goal is "when can I buy this without guilt". Goals with money set aside, paths side by side, monthly split including investment deposits. No stock picks.
+- **Agent framework:** plain `openai` tool loop, no LangGraph. Measured on Windows: 17 packages versus 43, imports about 1.5 s versus 2.7 s. The agent needs no pauses, branching or checkpoints, and no official Table Storage checkpointer is known.
+- **Storage:** stays Table Storage. Serverless SQL resumes too slowly for the 5-second goal, and at this volume aggregating in Python is fine.
+- **Frontend:** React + Vite + Tailwind, owner's choice over a no-build option. Accepts a build step and an npm tree to secure.
+- **Login:** one-time bot link. A `GET` cannot consume the token, because Telegram and scanners fetch links for previews.
+- **Dedupe:** claim row per message id instead of `last_update_id`. Telegram's next `update_id` is random after a week with no updates, so `<=` could silently drop every message forever. `max_connections=1` makes delivery sequential.
+- **Pending collision:** a new expense saves separately, pending keeps waiting with a reminder, and expiry is announced on the next reply.
+- **Missing amount:** template only, no pending row. `clarification` removed from the schema, so no model-written text reaches replies from the parser.
+- **G1 pass definition:** intent, amounts and date, stricter than the old "amounts only".
+- **Smaller calls:** `/export` with no argument means the current month. `/last` shows date and amount. Spending above 100,000 becomes `unknown`. A note-only correction is not supported. Pending keeps its computed date. Form entries skip confirmation. Screenshots with no earlier value count as a big change.
+- **Samples:** owner's real samples are read only by scripts; Claude Code sees masked copies and pass or fail. Enforced by a deny rule.
+- **Secrets in scripts:** scripts load `local.settings.json` at runtime and never print values. `httpx` logging is silenced because it puts the bot token in URLs.
+- **README bug fixed:** the old PowerShell secret generator produced 16 characters from `Get-Random -Count 48` over 16 values, about 44 bits and not cryptographic. Replaced with `secrets.token_hex`.
+
+## 2026-10-31: Azure
+- **No transcription deployment existed** on any account, and `eastus`/`westus` cannot host one. The project creates its own AI resource in `rg-falousi`, region `swedencentral`, which also has the chat models and Flex Consumption. This means own key, teardown with the group, and budget coverage.
+- **Credit:** monthly AI spend is bounded by a configurable cap. `AI_MONTHLY_CAP_USD` is one setting, so it can change without code.
+- **Budget alert scope:** resource group, not subscription, because the subscription holds other projects. The consumption API returned empty prices on this subscription (173 usage rows for October, no costs), and the Cost Management query returned 429, so budget support on this offer is unverified. A hard cap in code does not depend on it.
+- **Data zone:** prefer `DataZoneStandard` (EU) where offered, about 10% more, since this is financial data.
+- **Always-on:** decided after measuring the real cold start.
+
+### Prices checked 2026-10-31, Azure retail API, `swedencentral`, USD
+| Item | Price |
+|---|---|
+| `gpt-transcribe` global / data zone | 0.27 / 0.297 per hour of audio |
+| `gpt-5.4-mini` global | 0.75 input, 4.50 output per 1M tokens |
+| `gpt-5.6-luna` short context, global | 0.20 input, 1.20 output per 1M tokens |
+| `gpt-6.1-sol` short context, global | 2.00 input, 10.00 output per 1M tokens |
+| `gpt-6.1-sol` long context, global | 4.00 input, 15.00 output per 1M tokens |
+| Flex on-demand execution | 0.000026 per GB-second, free tier first |
+| Flex always-ready baseline | 0.000004 per GB-second: about 5.18 a month at 512 MB, 20.74 at 2 GB |
+
+Rough monthly estimate at expected volume: voice and parsing under 1, agent and analysis on `gpt-6.1-sol` 20 to 25, hosting under 1.

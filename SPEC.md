@@ -1,15 +1,17 @@
 # SPEC: falousi-bot
 
 ## 1. Goal
-Make logging a free expense take under 5 seconds: the owner sends a Telegram voice note like «قهوة بخمسين», and the bot replies right away with what it saved and how much of the month's free-to-spend number is left.
+Answer two questions with almost no effort: "how much can I still spend freely this month?" and "when can I buy this without guilt?"
 
-Why it exists: existing expense apps either demand too many fields (category, account, date) or cannot export data. The owner follows an "anti-budget": fixed items and savings are automated, and only ONE number is tracked, the free-to-spend amount. So the app records an amount plus a short note, nothing else.
+Logging must take under 5 seconds: the owner sends a voice note like «قهوة بخمسين», by Telegram or in the web app, and gets the saved item and the remaining free-to-spend number back right away. Everything richer (categories, dashboards, plans, coaching) is derived without asking the owner for extra fields.
+
+The web app is the main product. Telegram is one port into the same core.
 
 ### Non-goals (do not build)
-Categories, multiple users, multiple accounts or currencies, charts, receipts or photos, bank sync, a web UI, recurring expenses, notifications other than the replies and alerts below.
+Multiple users, currencies other than EGP, bank sync, stock picks or trade timing, market price feeds, storing audio or images, an agent with internet access.
 
 ## 2. How it feels (reference exchanges)
-Bot replies are Egyptian Arabic. Amounts use Latin digits with thousands separators.
+Telegram replies are Egyptian Arabic. Amounts use Latin digits with thousands separators.
 
 ```
 Owner (voice): «قهوة بخمسين»
@@ -27,111 +29,272 @@ Bot: عدّلت لـ 75 ج على «ميه». فاضل 3,150 ج.
 
 Owner (voice): «ألفين وميتين شحن عداد»      (>= confirm threshold)
 Bot: سمعت 2,200 ج على «شحن عداد». صح؟ قول «أيوه» أو ابعت المبلغ الصح.
+Owner (voice): «قهوة بخمسين»                 (new expense while waiting)
+Bot: تمام. 50 ج على «قهوة».
+     فاضل 3,100 ج من 8,000 ج.
+     لسه مستني تأكيد 2,200 ج على «شحن عداد».
 Owner: أيوه
-Bot: تمام. 2,200 ج على «شحن عداد». فاضل 950 ج من 8,000 ج.
+Bot: تمام. 2,200 ج على «شحن عداد». فاضل 900 ج من 8,000 ج.
+
+Owner (voice): «معايا دلوقتي تلات تلاف»      (balance check)
+Bot: المفروض معاك 3,500 ج، وإنت قلت 3,000 ج. يعني 500 ج مش متسجلين. أسجلهم؟ قول «أيوه» أو «لأ».
+     ممكن يكون: مصاريف أكل وقهوة.
+Owner: أيوه
+Bot: تمام. 500 ج «مش متسجل». فاضل 400 ج من 8,000 ج.
 ```
 
 ## 3. Data model (Azure Table Storage)
-Single user and low volume, so one partition is fine.
+Single user and low volume. Small tables, one partition each, aggregation in Python.
 
-Table `expenses`: PartitionKey `e`. RowKey `{inverted_epoch_ms:013d}-{short_id}` where `inverted_epoch_ms = 10**13 - created_epoch_ms`, so newest rows sort first.
-Properties: `id` (short id), `created_utc` (ISO), `date` (`YYYY-MM-DD`, Cairo local date after applying `date_offset_days`), `amount_pt` (integer piasters, 1 EGP = 100; never store floats), `note` (<= 80 chars), `raw_text` (transcript or typed text), `source` (`voice`|`text`), `update_id` (int), `deleted` (bool, soft delete).
+`RowKey` for time-ordered tables: `{inverted_epoch_ms:013d}-{short_id}` where `inverted_epoch_ms = 10**13 - created_epoch_ms`, so newest rows sort first. Items from one message use `created_epoch_ms + index`, so "last" is the last item said.
 
-Table `state`: PartitionKey `s`.
-- RowKey `config`: `monthly_budget_pt`, `last_update_id`, `alerts_sent_month` (`YYYY-MM`), `alert80_sent` (bool), `alert100_sent` (bool).
-- RowKey `pending`: JSON of an awaiting-confirmation entry (items, raw_text, source, date_offset_days) plus `expires_at` (10 minutes).
-- RowKey `usage-YYYY-MM-DD`: `voice_count`, `voice_seconds`.
+| Table | Key | Properties |
+|---|---|---|
+| `transactions` (PK `t`) | time-ordered | `id`, `created_utc`, `date` (Cairo `YYYY-MM-DD`), `amount_pt` (integer piasters, never floats), `kind`, `category`, `note` (<= 80 chars), `raw_text`, `source` (`voice`, `text`, `form`, `screenshot`, `email`, `agent`, `reconcile`), `channel` (`telegram`, `web`, `system`), `account`, `to_account` (transfers), `goal_id`, `estimated` (bool), `guess` (AI suggestion for estimated entries), `message_id`, `agent_run_id`, `deleted` (soft delete) |
+| `accounts` (PK `a`) | slug | `name`, `type` (`cash`, `bank`, `wallet`, `investment`), `is_default`, `opening_balance_pt`, `opened_date`, `archived` |
+| `trades` (PK `tr`) | time-ordered | `ticker`, `side` (`buy`, `sell`), `quantity`, `price_pt`, `fees_pt`, `trade_date`, `source`, `source_ref`, `deleted` |
+| `valuations` (PK `v`) | time-ordered | `account`, `ticker` (optional), `quantity` (optional), `value_pt`, `as_of`, `source` |
+| `goals` (PK `g`) | id | `name`, `price_pt`, `priority`, `status` (`active`, `bought`, `dropped`), `bought_txn_id` |
+| `plans` (PK `pl`) | `YYYY-MM` | `free_pt`, `goal_allocations` (JSON of goal id to piasters), `invest_pt`, `safety_pt`, `income_pt` |
+| `paths` (PK `p`) | id | `name`, `income_end_date` (optional), `monthly_cost_pt`, `upfront_cost_pt`, `months`, `notes` |
+| `categories` (PK `c`) | normalized label | `canonical`, `limit_pt` (optional) |
+| `agent_runs` (PK `r`) | time-ordered | `trigger`, `status`, `steps`, `usd`, `summary` |
+| `audit` (PK `au`) | time-ordered | `run_id`, `table`, `row`, `action`, `before`, `after`, `undone` |
+| `proposals` (PK `pr`) | time-ordered | `run_id`, `type`, `payload`, `reason`, `status` (`open`, `approved`, `rejected`) |
+| `agent_notes` (PK `n`) | id | `text`, `updated_utc` |
+| `state` (PK `s`) | see below | |
 
-Month sums: query rows with `date >= first_of_month and date < first_of_next_month and deleted eq false`. "Last" means newest created, not newest `date`.
+`state` rows:
+- `config`: `monthly_budget_pt`, `monthly_income_pt`, `alerts_sent_month` (`YYYY-MM`), `alert80_sent`, `alert100_sent`, `limit_alerts` (JSON), `profile` (owner-written text), `agent_settings` (JSON).
+- `pending`: awaiting-confirmation entry (items, raw_text, source, computed `date`, kind) plus `expires_at` (10 minutes).
+- `msg-{channel}-{id}`: claim row for dedupe (section 14).
+- `login-{token_hash}`: one-time login token with expiry.
+- `usage-YYYY-MM-DD`: `voice_count`, `voice_seconds`.
+- `ai-usage-YYYY-MM`: `usd`, token counts by deployment.
 
-## 4. Parser contract
-One chat-completion call with a JSON schema (structured output). The system prompt lives in `prompts/parse_system.md`.
+Account balance = `opening_balance_pt` + income − spending ± transfers, for non-deleted rows.
+
+## 4. Closed parsers
+All three are single model calls with a JSON schema, no tools, validated with pydantic. Anything invalid becomes `unknown`.
+
+### Voice and text parser
+System prompt: `prompts/parse_system.md`. The prompt receives the current category labels, active goal names and account names as data.
 
 ```json
 {
-  "intent": "add | correct_last | undo | remaining | unknown",
-  "items": [ { "amount": 50.0, "note": "قهوة" } ],
+  "intent": "add | income | transfer | balance_check | trade | correct_last | undo | remaining | ask | unknown",
+  "items": [ { "amount": 50.0, "note": "قهوة", "kind": "free", "category": "قهوة", "goal": null } ],
+  "account": null,
+  "to_account": null,
+  "trade": null,
   "date_offset_days": 0,
-  "confidence": "high | medium | low",
-  "clarification": null
+  "confidence": "high | medium | low"
 }
 ```
-- `amount` is EGP, positive, up to 2 decimals. `date_offset_days` is an integer from -7 to 0 (0 today, -1 yesterday, -2 the day before). The model never computes calendar dates; code does.
-- `items` is empty for `undo`, `remaining`, `unknown`, and when no amount was said.
-- Validate with pydantic. Anything invalid becomes `unknown` and asks the owner to repeat.
-- The prompt must teach Egyptian number words (see the dictionary in the prompt file). The fixtures in `tests/fixtures/phrases.jsonl` are the regression suite for it.
+- `amount` is EGP, positive, up to 2 decimals. `date_offset_days` is an integer from -7 to 0. The model never computes calendar dates; code does.
+- `kind` is closed: `free`, `fixed`, `goal`, `income`, `transfer`. Only `free` counts against the free-to-spend number. `category` is a free-form label invented by the model, which should reuse an existing label when one fits.
+- `trade` is `{side, ticker, quantity, price}` for spoken trades.
+- `items` is empty for `undo`, `remaining`, `ask`, `unknown`, `trade`, and when no amount was said.
+- The prompt must teach Egyptian number words and the difference between a quantity and an amount («تمن كيلو», «ربع كيلو»). `tests/fixtures/phrases.jsonl` is the regression suite.
+
+### Screenshot reader
+Input: one image, from Telegram or web. Output: `doc_type` (`holdings`, `balance`, `receipt`, `trade`, `unknown`) plus typed fields for that type, and `confidence`. The exact schema is fixed at Gate G1b against masked samples.
+
+### Thndr email reader
+Input: one email body and attachments, after the checks in section 10. Output: trades and statement balances as typed fields, and `confidence`. The exact schema, and how attachments are read, is fixed at Gate G1b.
 
 ## 5. Policy (code, not model)
-- `add` with confidence high or medium, every amount in (0, 100000], and every amount below `CONFIRM_AMOUNT_THRESHOLD`: save immediately and echo what was saved.
-- `add` with confidence low, a missing amount, or any amount >= `CONFIRM_AMOUNT_THRESHOLD`: do not save. Store a `pending` row and ask. A confirmation word («أيوه», «ايوه», «اه», «صح», «تمام», «ok») saves it. A number replaces the amount and saves. «لا» or «لأ» cancels it. It expires after 10 minutes.
-- Missing amount: ask the owner to repeat with an example.
-- `correct_last`: change the amount (and the note if given) of the newest non-deleted expense. If none, reply that there is nothing to correct.
-- `undo`: soft-delete the newest non-deleted expense.
+All amount limits apply to spending items; a spending amount above 100,000 is `unknown`.
+
+- `add` with confidence high or medium and every amount below `CONFIRM_AMOUNT_THRESHOLD`: save immediately and echo what was saved.
+- `add` with confidence low or any amount >= `CONFIRM_AMOUNT_THRESHOLD`: do not save. Store `pending` and ask. The whole message waits, including any smaller items in it.
+- Missing amount: no pending row. Reply with the no-amount template; the owner says it again in full.
+- Form entries in the web app are typed, so they save without confirmation.
+- `income`, `transfer`: same confidence and threshold rules as `add`.
+
+Confirmation flow, while a `pending` row exists:
+- Normalize the message (strip punctuation and diacritics, unify alef and final ha/ta marbuta forms) and compare it to the word lists before any model call. Confirm: «أيوه», «ايوه», «اه», «صح», «تمام», «ok». Cancel: «لا», «لأ».
+- A message that parses to one amount with no note, as `add` or `correct_last`, replaces the pending amount and saves. It never edits the last saved entry. This works only when pending has one item; with several items the bot asks for yes or no.
+- Anything else is handled normally and independently. The pending entry keeps waiting until confirmed, cancelled or expired, and the reply adds a reminder line.
+- After `expires_at`, the next reply starts with a line saying it was not saved.
+- The entry's `date` is computed when first received and stored, so confirming after midnight does not move it.
+
+Other intents:
+- `correct_last`: needs exactly one item with an amount. Changes the amount (and the note if given) of the newest non-deleted transaction; low confidence asks to repeat. If none exists, reply that there is nothing to correct. Correcting a date or only a note goes through undo and re-add, or the web table.
+- `undo`: soft-delete the newest non-deleted transaction.
 - `remaining`: reply with the month summary.
-- `unknown`: reply with the short help text.
-- Voice notes longer than `MAX_VOICE_SECONDS` are rejected before any API call. More than `DAILY_VOICE_LIMIT` voice notes per day get a text-only reply. Both exist to cap Foundry cost.
+- `ask`: answered by the agent's read-only tool set (section 11).
+- `unknown`, and unsupported message types: reply with the short help text.
+- Voice notes longer than `MAX_VOICE_SECONDS` are rejected before any API call. More than `DAILY_VOICE_LIMIT` voice notes per day get a text-only reply.
+
+Balance check (`balance_check`):
+- Code computes `expected` from accounts: the named account if one was said, otherwise the sum of non-investment accounts. `gap = expected - stated`.
+- Gap zero: reply that it matches.
+- Gap positive: ask to confirm, then save one transaction: `kind` `free`, `source` `reconcile`, `estimated` true, dated today, note «مش متسجل». The model may fill `guess` (likely spending, shown as a suggestion only). It is never split across days or categories.
+- Gap negative: ask to confirm, then save an estimated `income` entry for the surplus.
+
+Screenshots:
+- Save directly if every value is within 20% of the last known value for that item.
+- Ask to confirm when a value moves more than 20% or has no earlier value.
 
 ## 6. Commands
-`/start` and `/help` (short usage), `/month` (summary), `/last` (last 5 entries with numbers), `/undo`, `/budget <amount>` (set monthly free-to-spend, stored in `config`), `/export [all|YYYY-MM]` (CSV file).
+`/start` and `/help` (short usage), `/month` (summary), `/last` (last 5 entries with date and amount), `/undo`, `/budget <amount>` (set this month's free-to-spend), `/export [all|YYYY-MM]` (CSV file; no argument means the current month), `/web` (send a login link).
 
-CSV: UTF-8 **with BOM** (so Excel shows Arabic correctly), columns `id,date,time_cairo,amount_egp,note,raw_text,source`, dot decimals with 2 places, deleted rows excluded. The column order is a contract: the owner's separate dashboard will import `date,amount_egp,note` from it.
+CSV: UTF-8 **with BOM** (so Excel shows Arabic correctly), columns `id,date,time_cairo,amount_egp,note,raw_text,source,kind,category,account,estimated`, dot decimals with 2 places, deleted rows excluded. New columns are only ever appended.
 
 ## 7. Bot messages (exact templates)
 Money formatting: `1,234` (drop `.00` when the amount is a whole number).
 
 - saved (one item): `تمام. {amount} ج على «{note}».\nفاضل {remaining} ج من {budget} ج.`
+- saved (no note): `تمام. {amount} ج.\nفاضل {remaining} ج من {budget} ج.`
 - saved (several): `سجلت {n}:\n• {amount} ج: {note}\n...\nفاضل {remaining} ج من {budget} ج.`
+- saved (kind fixed, appended): `(ثابت، مش من الرقم الحر)`
+- saved (goal): `تمام. {amount} ج على «{note}» من فلوس «{goal}».`
+- saved (income): `تمام. دخل {amount} ج.`
+- saved (transfer): `تمام. حولت {amount} ج لـ «{account}».`
+- saved (dated in a previous month, appended): `(اتسجل على الشهر اللي فات.)`
 - ask to confirm: `سمعت {amount} ج على «{note}». صح؟ قول «أيوه» أو ابعت المبلغ الصح.`
+- ask to confirm (several): `سمعت {n}:\n• {amount} ج: {note}\n...\nصح؟ قول «أيوه» أو «لأ».`
+- cancelled: `لغيت: {amount} ج على «{note}».`
+- pending reminder (appended): `لسه مستني تأكيد {amount} ج على «{note}».`
+- pending expired (prepended): `ماسجلتش {amount} ج على «{note}»: عدّت 10 دقايق من غير تأكيد.`
 - no amount: `مسمعتش المبلغ. قول تاني، مثلاً: «قهوة بخمسين».`
 - corrected: `عدّلت لـ {amount} ج على «{note}». فاضل {remaining} ج.`
 - undone: `مسحت: {amount} ج على «{note}».`
 - nothing to undo/correct: `مفيش حاجة أمسحها.` / `مفيش حاجة أعدّلها.`
 - /month: `الشهر ده: صرفت {used} ج من {budget} ج. فاضل {remaining} ج. ({count} عملية)`
+- /last: `آخر {n}:\n{date}: {amount} ج: {note}\n...` or, when empty, `مفيش مصاريف لسه.`
+- help and unknown: `ابعت فويس أو اكتب المصروف، مثلاً: «قهوة بخمسين».\nأو اسأل: «فاضل كام».\n/month /last /undo /budget /export /web`
+- balance gap: `المفروض معاك {expected} ج، وإنت قلت {stated} ج. يعني {gap} ج مش متسجلين. أسجلهم؟ قول «أيوه» أو «لأ».`, plus `ممكن يكون: {guess}.` when present
+- balance surplus: `المفروض معاك {expected} ج، وإنت قلت {stated} ج. يعني {gap} ج زيادة. أسجلهم دخل؟ قول «أيوه» أو «لأ».`
+- balance saved: `تمام. {gap} ج «مش متسجل». فاضل {remaining} ج من {budget} ج.`
+- balance matches: `مظبوط. معاك {stated} ج.`
+- screenshot confirm: `قريت:\n• {label}: {value}\n...\nصح؟ قول «أيوه» أو ابعت الصح.`
+- screenshot saved: `تمام. سجلت اللي في الصورة.`
+- email trade: `من ثاندر: {side} {quantity} {ticker} بـ {price} ج.`
 - alert at 80%: `صرفت 80% من الرقم الحر وفاضل {days_left} يوم في الشهر.`
-- alert at 100% or negative: `الرقم الحر خلص وبقى بالسالب {abs_remaining} ج. وقّف المصاريف الحرة لحد آخر الشهر.`
+- alert at exactly 100%: `الرقم الحر خلص. وقّف المصاريف الحرة لحد آخر الشهر.`
+- alert when negative: `الرقم الحر خلص وبقى بالسالب {abs_remaining} ج. وقّف المصاريف الحرة لحد آخر الشهر.`
+- category limit: `عدّيت حد «{category}»: صرفت {used} ج من {limit} ج.`
 - budget set: `الرقم الحر الشهري بقى {budget} ج.`
+- budget invalid: `اكتبها كده: /budget 8000`
+- export invalid: `اكتبها كده: /export all أو /export 2026-10`
+- export empty: `مفيش مصاريف في الفترة دي.`
+- login link: `لينك الدخول (5 دقايق، مرة واحدة):\n{url}`
+- AI cap reached: `وقفت تحليل الذكاء الاصطناعي الشهر ده عشان وصل للحد. التسجيل شغال عادي.`
 - voice too long: `الرسالة الصوتية طويلة. خليها أقل من {n} ثانية.`
 - daily limit: `وصلت الحد اليومي للرسايل الصوتية. اكتب المصروف.`
 - transcription/parse failure: `حصلت مشكلة وأنا بسمع. جرّب تاني أو اكتب المبلغ.`
 
-Alerts fire once per month per threshold (tracked in `config`) and are appended to the saved reply. The remaining number can go negative; show it.
+Telegram messages are sent as plain text, with no `parse_mode`. Alerts fire once per month per threshold, are appended to the saved or corrected reply, and count only the current month. If one save crosses both thresholds, only the 100% alert fires. The remaining number can go negative; show it.
 
 ## 8. Budget math
 - Month = Cairo calendar month (`zoneinfo("Africa/Cairo")`). Egypt observes DST; never hardcode an offset.
-- `used = sum(amount_pt)` of non-deleted rows whose `date` is in the current month. `remaining = budget - used`.
-- Everything the owner free-spends counts, including sadaqah and food outside. Fixed and automated items are not logged here.
+- `used = sum(amount_pt)` of non-deleted rows with `kind` `free` whose `date` is in the current month. `remaining = budget - used`.
 - `date_offset_days` is applied to the Cairo local date of receipt. An entry dated in a previous month counts toward that month, not the current one.
+- Each month keeps its own budget in `plans`, so history compares against that month's number. A new month copies the previous value.
+- Current-month queries use a `RowKey` bound at the start of the month, because `date` can never be later than `created_utc`. No full scans on every reply.
+- Guidance (web): safe per day = `remaining / days_left` including today; projected month-end from pace, shown from day 5; run-out date when the pace exceeds the budget.
 
-## 9. Configuration
+## 9. Planner
+- **Goals:** items with price and priority. The monthly plan allocates money to them, separate from the free number. A goal's saved amount is the sum of its allocations. A purchase matched to a goal has `kind` `goal` and never touches the free number. A goal shows "ready" when saved >= price.
+- **Monthly split:** `plans` holds income, free, goal allocations, investment deposit and safety money. The owner sets it; the agent can propose changes in the inbox.
+- **Paths:** scenarios side by side, each with an optional date when income stops, monthly cost, upfront cost and duration. For each path, code computes: salaries left, money available by that date, money needed, months of runway, what is left after goals, and the same figures if investments fall 20%.
+- It never says which stock to buy or when.
+
+## 10. Thndr
+- Trades arrive from emails, from speech or from screenshots. Current values arrive from screenshots.
+- Code computes profit and loss with weighted average cost, including fees when present.
+- Emails: a Google Apps Script in the owner's account runs every few minutes, finds new Thndr mail, and posts it to `POST /api/inbound/thndr` with header `X-Inbound-Secret`. The app holds no Gmail access. The script stores the secret in Script Properties and marks mail it has sent with a label.
+- The endpoint rejects anything without the secret, with a sender other than `no-reply@system.thndr.app` or `no-reply@mail.thndr.app`, or without a DKIM pass for `thndr.app` in `Authentication-Results`. Dedupe by Gmail message id.
+- Valid reader output is saved directly and reported on Telegram. Invalid or low-confidence output goes to the inbox as a proposal.
+
+## 11. AI features and agent
+**Models:** `PARSE_DEPLOYMENT` is fast, for logging. `ANALYSIS_DEPLOYMENT` is powerful, for the agent and insights. `VISION_DEPLOYMENT` reads screenshots. Exact picks come from evaluation and are recorded in `docs/DECISIONS.md`.
+
+**Cost cap:** every model call adds estimated USD to `ai-usage-YYYY-MM`, from token usage and a price table in code. At `AI_MONTHLY_CAP_USD` the agent, insights and chat questions pause and the owner is told once. Voice and text logging never pause.
+
+**Agent:** a plain loop over the `openai` SDK with code-defined tools.
+- Triggers: daily timer, every `AGENT_EVERY_N_ENTRIES` entries, weekly report, monthly review. The timer runs hourly and code checks what is due in Cairo time, because cron is UTC.
+- Limits: at most `AGENT_MAX_STEPS` tool calls per run, no network tool, no raw emails or screenshots.
+- Read tools: query and summarize transactions, goals, plans, paths, holdings, profit and loss, profile, agent notes.
+- Write tools: create, edit and soft-delete transactions; set and merge categories; write and delete agent notes; send a message; create a proposal.
+- Proposal only: the free-to-spend number, the monthly split, and profile edits.
+- Every write goes to `audit`. The web app offers undo per run. A daily message lists what changed.
+- It logs repeating items it notices, as `source` `agent`.
+
+**Coach behavior:** an active coach that points out habits and nudges, at most `AGENT_MAX_MESSAGES_PER_DAY` messages a day. It never criticizes spending from a goal's money or spending within the free number. It uses numbers that code computed, and it says "I don't know" rather than invent one.
+
+**Knowledge:** the owner's `profile` is the trusted source. `agent_notes` are its own notes, viewable and deletable in the web app.
+
+**Features:** ask your money (`ask` intent, read-only tools), written insights (generated daily, cached), scheduled reports, note and category merging, and a guess for unlogged money.
+
+## 12. Web app
+React + Vite + Tailwind in `web/`, built to static files served by the Function App. Arabic (right-to-left) and English toggle. Installable, with a service worker that caches the shell so screens appear instantly during a cold start.
+
+Screens:
+- Home: free number, guidance, chat box with text and mic, screenshot upload, quick form.
+- Entries: table with edit and delete for any entry.
+- Dashboards: on-track, month history, top notes, categories, net worth, insights. Charts are hand-drawn SVG.
+- Planner: goals, monthly split, paths.
+- Investments: trades, holdings, profit and loss.
+- Inbox and agent activity: proposals, runs, undo.
+- Settings: budget, accounts, categories and limits, profile, agent notes and settings, AI usage, language.
+
+Login:
+- `/web` in Telegram sends a one-time link valid for 5 minutes, with link previews disabled.
+- `GET` shows a Continue button; only the `POST` consumes the token, so preview bots and scanners cannot use it up.
+- Success sets a signed `HttpOnly; Secure; SameSite=Strict` cookie for 30 days, and redirects to strip the token from the URL. Rotating `WEB_SESSION_SECRET` logs out everywhere.
+
+Security:
+- Writes check `Origin`. Unauthenticated API calls get an empty 401.
+- `Content-Security-Policy` with `default-src 'self'`, and `Referrer-Policy: no-referrer`.
+- Notes and model text are always rendered as text.
+- Uploads are capped in size and share `MAX_VOICE_SECONDS` and `DAILY_VOICE_LIMIT` with Telegram.
+- Web messages carry a client-generated id for dedupe.
+
+## 13. Configuration
 Secrets come from Key Vault references in Azure and from `local.settings.json` locally (never committed). See `local.settings.json.example`.
 
-`TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `ALLOWED_CHAT_ID`, `FOUNDRY_BASE_URL`, `FOUNDRY_API_KEY`, `TRANSCRIBE_DEPLOYMENT`, `PARSE_DEPLOYMENT`, `TABLES_CONNECTION` (local Azurite) or `TABLES_ACCOUNT_URL` (production, managed identity), `MONTHLY_FREE_BUDGET_DEFAULT` (8000), `CONFIRM_AMOUNT_THRESHOLD` (2000), `MAX_VOICE_SECONDS` (60), `DAILY_VOICE_LIMIT` (60), `TIMEZONE` (Africa/Cairo).
+`TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `ALLOWED_CHAT_ID`, `WEB_SESSION_SECRET`, `WEB_BASE_URL`, `INBOUND_EMAIL_SECRET`, `FOUNDRY_BASE_URL`, `FOUNDRY_API_KEY`, `TRANSCRIBE_DEPLOYMENT`, `PARSE_DEPLOYMENT`, `ANALYSIS_DEPLOYMENT`, `VISION_DEPLOYMENT`, `TABLES_CONNECTION` (local Azurite) or `TABLES_ACCOUNT_URL` (production, managed identity), `MONTHLY_FREE_BUDGET_DEFAULT` (8000), `CONFIRM_AMOUNT_THRESHOLD` (2000), `MAX_VOICE_SECONDS` (60), `DAILY_VOICE_LIMIT` (60), `AI_MONTHLY_CAP_USD` (75), `AGENT_MAX_STEPS` (20), `AGENT_EVERY_N_ENTRIES` (20), `AGENT_MAX_MESSAGES_PER_DAY` (3), `TIMEZONE` (Africa/Cairo).
 
-Foundry: the owner will supply the endpoint, key and deployment names. Check current Foundry documentation for the correct OpenAI-compatible base URL and whether an API version parameter is needed. Do not guess the endpoint format. If no transcription deployment exists, stop and report; the fallback is Azure AI Speech with `ar-EG`.
+Foundry: check current documentation for the correct OpenAI-compatible base URL and whether an API version parameter is needed. Do not guess the endpoint format.
 
-## 10. Errors and idempotency
+## 14. Errors and idempotency
 - Telegram retries webhooks on non-2xx. Always return 200 once the secret and chat id are verified, even on internal errors (send the failure message to the owner instead).
-- Ignore updates with `update_id <= config.last_update_id`; update it after processing. Single user and sequential processing make this enough; note the race in DECISIONS.md.
+- Dedupe by exact message id, never by a highest-seen number. Telegram's next `update_id` is random after a week with no updates, so a high-water mark could silently drop everything. Before processing, insert the claim row `msg-{channel}-{id}`; a conflict means a repeat, so return 200 and stop. A crash after the claim loses that message and the owner resends it.
+- Set `max_connections=1` on `setWebhook`, so Telegram delivers one update at a time.
+- Slow work (chat questions, agent runs, email reading) goes through a Storage Queue trigger, so the webhook answers quickly.
 - Timeouts: Telegram file download 10 s, transcription 30 s, parsing 20 s. One retry with backoff on 429/5xx, none otherwise.
-- Telegram voice notes are OGG/Opus. Test the real format early. If Foundry rejects it, convert in-process (PyAV, `pip install av`, bundles FFmpeg libraries) rather than depending on a system ffmpeg.
-- Transcription: pass `language="ar"` and a short `prompt` with Egyptian vocabulary and number words (the same dictionary as the parser prompt) to improve accuracy. Compare with and without in Milestone 0.
+- Telegram voice notes are OGG/Opus; browsers record WebM/Opus or MP4. Test the real formats early. If Foundry rejects one, convert in-process (PyAV, `pip install av`, ask first) rather than depending on a system ffmpeg.
+- Transcription: pass `language="ar"` and a short `prompt` with Egyptian vocabulary and number words. Compare with and without at Gate G1.
+- Weekly backup: a timer sends an export of all tables to the owner's Telegram chat. `scripts/restore.py` loads one into a fresh storage account and is tested against Azurite.
 
-## 11. Milestones and decision gates
-**M0, spikes (do these first, no Azure):**
-(a) Send a real Telegram voice note through download, transcription and parse in a throwaway script. (b) Run `tests/fixtures/phrases.jsonl` text-only through the parser. (c) The owner records the 20 voice notes in `docs/TEST_PLAN.md` and you run the STT evaluation.
-**Gate G1:** stop and report. Proceed only if amounts are exactly right in >= 18 of 20 voice notes and >= 90% of fixtures. If not, present options (different model, Azure AI Speech `ar-EG`, post-correction step, typed input) with a recommendation. Do not build on a parser that fails the gate.
+## 15. Build slices and decision gates
+One release, built in this order, so voice logging works early.
 
-**M1, local core:** webhook handler with secret and chat-id checks, dedupe, adapter interface, add flow, Table Storage via Azurite, unit tests.
-**M2, full behavior:** commands, correction, undo, confirmation policy, alerts, CSV export, usage limits.
-**Gate G2:** show the owner a transcript of a local end-to-end session (mocked Foundry) before touching Azure.
-**M3, Azure:** follow `docs/AZURE_RUNBOOK.md`, deploy, set the Telegram webhook, smoke-test with a real voice note.
-**M4, hardening:** logging without PII, README with run/deploy/teardown, `docs/TEARDOWN.md`, final review against the acceptance criteria.
+**S0, spikes:** create the resource group, budget alert and AI resource (runbook part 1). (a) Send a real Telegram voice note through download, transcription and parse in a throwaway script. (b) Run `tests/fixtures/phrases.jsonl` text-only through the parser. (c) The owner records the 20 voice notes in `docs/TEST_PLAN.md` and you run the STT evaluation.
+**Gate G1:** stop and report. Proceed only if at least 18 of 20 voice notes pass and at least 90% of fixtures pass, where a pass means intent, amounts and date are all right. If not, present options (different model, Azure AI Speech `ar-EG`, post-correction step, typed input) with a recommendation. Do not build on a parser that fails the gate.
 
-## 12. Acceptance criteria
-1. A voice note «قهوة بخمسين» produces the saved reply with the correct remaining number in under 8 seconds on a warm function.
-2. Requests without the correct secret header, or from another chat id, get an empty 200 and cause no side effects (tested).
-3. No secrets, transcripts, amounts or notes in logs or in git history (checked by grep in CI step or a test).
-4. `pytest` passes, including month-boundary tests (last day and first day of a month, DST changes in Cairo) and piaster math (no float drift).
+**S1, core and Telegram port:** webhook with secret and chat-id checks, claim-row dedupe, core with no port imports, all intents, accounts, policy, commands, alerts, CSV, usage limits, backup and restore, Table Storage via Azurite, unit tests.
+**Gate G2:** show the owner a transcript of a local end-to-end session (mocked Foundry) before touching hosting.
+**S1 deploy:** runbook part 2, set the Telegram webhook, smoke-test with a real voice note. Measure the real cold-start delay and report it with the exact always-on price; the owner decides.
+
+**S2, web shell and planner:** login, home with chat, mic and form, entries table, goals, monthly split, paths, guidance, language toggle.
+**S3, dashboards:** on-track, month history, top notes, categories, net worth. Show a design to the owner before building charts.
+**Gate G1b:** before S4 code, with masked samples: fix the screenshot and email schemas, and report per-field accuracy on real samples. Every amount must be exact in at least 90% of samples, with no silent wrong value. Otherwise present options.
+**S4, Thndr:** screenshot reader, Apps Script, inbound endpoint, trades, holdings, profit and loss.
+**S5, agent:** tools, audit and undo, cost cap, triggers, proposals inbox, coach, ask your money, insights, reports, merging.
+**S6, hardening:** logging without financial data, README with run/deploy/teardown, `docs/TEARDOWN.md`, final review against the acceptance criteria.
+
+## 16. Acceptance criteria
+1. A voice note «قهوة بخمسين» produces the saved reply with the correct remaining number in under 8 seconds on a warm function. The cold-start delay is measured and reported.
+2. Requests without the correct secret header, or from another chat id, get an empty 200 and cause no side effects (tested). Web API calls without a valid session get an empty 401, and writes with a bad `Origin` are rejected (tested).
+3. No secrets, transcripts, amounts or notes in logs or in git history (checked by a test). No private facts in tracked files.
+4. `pytest` passes, including month-boundary tests (last day and first day of a month, DST changes in Cairo), piaster math (no float drift), planner paths, profit and loss, and claim-row dedupe including a lower `update_id` after a gap.
 5. `/export` returns a BOM-prefixed CSV that opens correctly in Excel with Arabic notes.
-6. A budget alert on the Azure subscription exists and the monthly cost estimate is documented.
-7. `docs/TEARDOWN.md` removes everything created (single resource group delete, to be run only by the owner).
+6. A budget alert on `rg-falousi` exists, or its absence on this subscription offer is documented, and the monthly cost estimate is documented.
+7. `docs/TEARDOWN.md` removes everything created (single resource group delete plus removing the Apps Script trigger, to be run only by the owner).
+8. Agent tests show: every write appears in `audit`, undo restores the previous state, it cannot change the budget or monthly split, it stops at the step limit and at the cost cap, and it never receives raw email or screenshot content.
+9. A forged email (wrong secret, wrong sender, or no DKIM pass) changes nothing (tested).
+10. A backup restored into an empty Azurite matches the source tables (tested).

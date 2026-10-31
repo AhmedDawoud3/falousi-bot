@@ -1,6 +1,6 @@
 local.settings.json
 .env
-.env.local
+.env.*
 .venv/
 __pycache__/
 *.pyc
@@ -11,6 +11,11 @@ __pycache__/
 __azurite_db_*.json
 __blobstorage__/
 __queuestorage__/
+node_modules/
+web/dist/
+private/
 tests/audio/
+tests/samples/
 *.ogg
 *.oga
+.claude/settings.local.json

@@ -17,6 +17,8 @@
       "Read(./local.settings.json)",
       "Read(./.env)",
       "Read(./.env.local)",
+      "Read(./.env.*)",
+      "Read(./tests/samples/raw/**)",
       "Bash(az group delete*)",
       "Bash(az keyvault secret show*)",
       "Bash(az keyvault secret list*)",
