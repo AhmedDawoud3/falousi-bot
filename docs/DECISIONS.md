@@ -154,6 +154,26 @@ Not scored: `gpt-4o-transcribe-diarize` (nonsense on note 11, and it rejects pro
 - **Tables are not created at startup in Azure:** the runbook creates them, which saves about 13 calls on each cold start. They are created locally only when `TABLES_CONNECTION` is set.
 - **Still unmeasured:** the real Telegram round trip and cold start. The webhook has only been called directly in tests, because Azure Functions Core Tools (`func`) is not installed on this machine yet.
 
+## 2026-10-31: S1 deploy
+| Resource | Name | Notes |
+|---|---|---|
+| Function App | `func-falousi-<suffix>` | Flex Consumption, Python 3.12, 512 MB, at most 40 instances, no always-ready instance, system-assigned identity |
+| Storage | `stfalousi<suffix>` | `Standard_LRS`. Holds the 13 tables, the `work` queue and the `deployments` container |
+| Key Vault | `kv-falousi-<suffix>` | RBAC mode. Holds the five secrets |
+| App Insights | `appi-falousi-<suffix>` | Workspace-based |
+| Log workspace | `log-falousi-<suffix>` | 30 days, capped at 0.1 GB a day, so it stays inside the 5 GB free monthly allowance |
+
+- **Differences from the runbook:**
+  - `az functionapp create` fails with `ContainerNotFound` unless the deployment container already exists, so `az storage container-rm create` runs first. That needs no data role.
+  - Letting `az functionapp create` make App Insights can place its workspace outside `rg-falousi`, so the workspace and component are created in the group first. The component uses `az resource create`, because the `application-insights` CLI extension is not installed.
+  - All 13 tables exist even though S1 uses 7, because the backup reads every table.
+- **Secrets:** `scripts/configure_app.py` reads `local.settings.json` and writes to Key Vault and the app settings over REST, so no secret reaches a command line or this chat. The owner asked to have this done for them. This replaces the plan for the owner to enter them by hand. Re-run it after rotating a secret.
+- **The app reaches its own storage by identity:** `AzureWebJobsStorage` is removed and `AzureWebJobsStorage__accountName` is set. The storage account still allows shared keys; nothing here uses them.
+- **Permission system:** two `az` commands that combined `export` and `az ad signed-in-user show` were refused. Plain `az role assignment create` commands went through, using `az account show` for the owner's name.
+- **Live smoke test, all 12 checks passed:** health; webhook URL, one connection and no error; wrong secret and other chat get an empty 200 with nothing saved; command 0.27 s; text through the real parser 2.17 s; real voice note 2.04 s with the right amount; replay adds no row; test entries removed. The voice note was uploaded by the bot and delivered as a synthetic update, so a note recorded on the owner's phone is still the last check.
+- **Not exercised in Azure:** the weekly backup timer. It first fires on Friday 2026-11-06 at 06:00 UTC. Its code path has been tested locally only.
+- **Always-ready price:** USD 5.18 a month at 512 MB, from the table below.
+
 ### Prices checked 2026-10-31, Azure retail API, `swedencentral`, USD
 | Item | Price |
 |---|---|

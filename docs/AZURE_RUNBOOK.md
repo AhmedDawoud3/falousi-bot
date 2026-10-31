@@ -38,6 +38,7 @@ MAI-Transcribe-2, the live speech-to-text model, needs no deployment. `transcrib
 The owner copies the endpoint and key from the portal into `local.settings.json`. Do not run `az cognitiveservices account keys list`.
 
 ## Part 2: Hosting (after Gate G2)
+Done on 2026-10-31. The real names and the differences from this sketch are in `docs/DECISIONS.md`. In short: create the deployment container and a log workspace inside the group first, `scripts/configure_app.py` replaces steps 9 and 10, and `scripts/set_webhook.py` and `scripts/smoke_test.py` replace the `curl` in steps 11 and 12.
 
 ### 4. Preconditions
 ```bash

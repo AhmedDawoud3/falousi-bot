@@ -57,6 +57,9 @@ Run from the repo root in Git Bash. Add to this section as the project takes sha
 - Gate G2 transcript: `PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe -m pytest tests/test_session.py::test_gate_g2_conversation -s`
 - Lint: `.venv/Scripts/python.exe -m ruff check .`
 - Restore a backup into empty storage: `.venv/Scripts/python.exe scripts/restore.py <backup.json>`
+- Deploy code: `func azure functionapp publish func-falousi-<suffix> --python`
+- Push secrets and settings after changing them: `.venv/Scripts/python.exe scripts/configure_app.py <subscription id>`
+- Check the live app (messages the owner's chat): `.venv/Scripts/python.exe scripts/smoke_test.py https://<app>.azurewebsites.net`
 - Parser eval (live, costs cents): `.venv/Scripts/python.exe scripts/eval_parser.py`
 - Collect test voice notes (live): `.venv/Scripts/python.exe scripts/collect_audio.py`
 - Gate G1 voice eval (live, costs cents): `.venv/Scripts/python.exe scripts/eval_stt.py`

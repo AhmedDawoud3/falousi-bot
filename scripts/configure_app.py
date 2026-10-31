@@ -1,0 +1,84 @@
+"""Push secrets to Key Vault and settings to the Function App. Prints names only, never values.
+
+Reads local.settings.json and signs in through the Azure CLI. It talks REST, so no secret reaches a command line.
+Safe to run again after rotating a secret. Usage: python scripts/configure_app.py <subscription id>
+"""
+
+import os
+import sys
+
+import httpx
+from azure.identity import AzureCliCredential
+from common import load_settings, run
+
+RESOURCE_GROUP = "rg-falousi"
+VAULT = "kv-falousi-<suffix>"
+FUNCTION_APP = "func-falousi-<suffix>"
+STORAGE = "stfalousi<suffix>"
+SECRETS = {
+    "telegram-bot-token": "TELEGRAM_BOT_TOKEN",
+    "telegram-webhook-secret": "TELEGRAM_WEBHOOK_SECRET",
+    "web-session-secret": "WEB_SESSION_SECRET",
+    "inbound-email-secret": "INBOUND_EMAIL_SECRET",
+    "foundry-api-key": "FOUNDRY_API_KEY",
+}
+COPIED = (
+    "ALLOWED_CHAT_ID",
+    "FOUNDRY_BASE_URL",
+    "PARSE_DEPLOYMENT",
+    "MONTHLY_FREE_BUDGET_DEFAULT",
+    "CONFIRM_AMOUNT_THRESHOLD",
+    "MAX_VOICE_SECONDS",
+    "DAILY_VOICE_LIMIT",
+    "AI_MONTHLY_CAP_USD",
+    "AGENT_MAX_STEPS",
+    "AGENT_EVERY_N_ENTRIES",
+    "AGENT_MAX_MESSAGES_PER_DAY",
+    "TIMEZONE",
+)
+
+
+def app_settings():
+    settings = {name: os.environ[name] for name in COPIED}
+    for secret, name in SECRETS.items():
+        settings[name] = f"@Microsoft.KeyVault(SecretUri=https://{VAULT}.vault.azure.net/secrets/{secret}/)"
+    settings["TABLES_ACCOUNT_URL"] = f"https://{STORAGE}.table.core.windows.net"
+    settings["AzureWebJobsStorage__accountName"] = STORAGE
+    return settings
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    load_settings(*SECRETS.values(), *COPIED)
+    credential = AzureCliCredential()
+    http = httpx.Client(timeout=60)
+
+    token = credential.get_token("https://vault.azure.net/.default").token
+    for secret, name in SECRETS.items():
+        url = f"https://{VAULT}.vault.azure.net/secrets/{secret}"
+        response = http.put(
+            url,
+            params={"api-version": "7.4"},
+            headers={"Authorization": f"Bearer {token}"},
+            json={"value": os.environ[name]},
+        )
+        response.raise_for_status()
+        print(f"vault: {secret} stored")
+
+    site = (
+        f"https://management.azure.com/subscriptions/{sys.argv[1]}/resourceGroups/{RESOURCE_GROUP}"
+        f"/providers/Microsoft.Web/sites/{FUNCTION_APP}/config/appsettings"
+    )
+    headers = {"Authorization": f"Bearer {credential.get_token('https://management.azure.com/.default').token}"}
+    params = {"api-version": "2023-12-01"}
+    current = http.post(f"{site}/list", params=params, headers=headers)
+    current.raise_for_status()
+    merged = current.json()["properties"] | app_settings()
+    merged.pop("AzureWebJobsStorage", None)  # the app reaches its own storage through its managed identity
+    http.put(site, params=params, headers=headers, json={"properties": merged}).raise_for_status()
+    print(f"app settings written: {', '.join(sorted(merged))}")
+
+
+if __name__ == "__main__":
+    run(main)
