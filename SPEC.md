@@ -281,7 +281,7 @@ Security:
 ## 13. Configuration
 Secrets come from Key Vault references in Azure and from `local.settings.json` locally (never committed). See `local.settings.json.example`.
 
-`TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `ALLOWED_CHAT_ID`, `WEB_SESSION_SECRET`, `WEB_BASE_URL`, `INBOUND_EMAIL_SECRET`, `FOUNDRY_BASE_URL`, `FOUNDRY_API_KEY`, `PARSE_DEPLOYMENT`, `ANALYSIS_DEPLOYMENT`, `VISION_DEPLOYMENT`, `TABLES_CONNECTION` (local Azurite) or `TABLES_ACCOUNT_URL` (production, managed identity), `MONTHLY_FREE_BUDGET_DEFAULT` (8000), `CONFIRM_AMOUNT_THRESHOLD` (2000), `MAX_VOICE_SECONDS` (60), `DAILY_VOICE_LIMIT` (60), `AI_MONTHLY_CAP_USD` (75), `AGENT_MAX_STEPS` (20), `AGENT_EVERY_N_ENTRIES` (20), `AGENT_MAX_MESSAGES_PER_DAY` (3), `TIMEZONE` (Africa/Cairo).
+`TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `ALLOWED_CHAT_ID`, `WEB_SESSION_SECRET`, `WEB_BASE_URL`, `INBOUND_EMAIL_SECRET`, `FOUNDRY_BASE_URL`, `FOUNDRY_API_KEY`, `PARSE_DEPLOYMENT`, `ANALYSIS_DEPLOYMENT`, `VISION_DEPLOYMENT`, `TABLES_CONNECTION` (local Azurite) or `TABLES_ACCOUNT_URL` (production, managed identity), `THNDR_READER_ENABLED` (off until Gate G1b), `MONTHLY_FREE_BUDGET_DEFAULT` (8000), `CONFIRM_AMOUNT_THRESHOLD` (2000), `MAX_VOICE_SECONDS` (60), `DAILY_VOICE_LIMIT` (60), `AI_MONTHLY_CAP_USD` (75), `AGENT_MAX_STEPS` (20), `AGENT_EVERY_N_ENTRIES` (20), `AGENT_MAX_MESSAGES_PER_DAY` (3), `TIMEZONE` (Africa/Cairo).
 
 Foundry: check current documentation for the correct OpenAI-compatible base URL and whether an API version parameter is needed. Do not guess the endpoint format.
 
@@ -291,7 +291,7 @@ Foundry: check current documentation for the correct OpenAI-compatible base URL 
 - Set `max_connections=1` on `setWebhook`, so Telegram delivers one update at a time.
 - Slow work (chat questions, agent runs, email reading) goes through a Storage Queue trigger, so the webhook answers quickly.
 - Timeouts: Telegram file download 10 s, transcription 30 s, parsing 20 s. One retry with backoff on 429/5xx, none otherwise.
-- Telegram voice notes are OGG/Opus; browsers record WebM/Opus or MP4. Test the real formats early. If Foundry rejects one, convert in-process (PyAV, `pip install av`, ask first) rather than depending on a system ffmpeg.
+- Telegram voice notes are OGG/Opus. The speech service rejects the WebM and MP4 that browsers record, so the web app records 16 kHz WAV in the page itself.
 - Transcription: MAI-Transcribe-2 through the Speech file API, locale `ar`, with a phrase list of Egyptian words and no number words (see `docs/DECISIONS.md`). An empty transcript gives the failure message without calling the parser.
 - Weekly backup: a timer sends an export of all tables to the owner's Telegram chat. `scripts/restore.py` loads one into a fresh storage account and is tested against Azurite.
 

@@ -8,6 +8,7 @@ import json
 import logging
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import azure.functions as func
 import httpx
@@ -58,11 +59,13 @@ class World:
 
     def __init__(self):
         self.sent = []
+        self.queued = []
         self.documents = []
         self.model_calls = 0
         self.next_id = 100
         self.transcript = []
         self.broken_telegram = False
+        self.work = SimpleNamespace(set=self.queued.append)
         self.http = httpx.Client(transport=httpx.MockTransport(self.answer))
 
     def answer(self, request):
@@ -107,7 +110,7 @@ class World:
         body = json.dumps({"update_id": 1, "message": message}).encode()
         headers = {"X-Telegram-Bot-Api-Secret-Token": secret} if secret else {}
         request = func.HttpRequest("POST", "/api/telegram", headers=headers, body=body)
-        response = function_app.telegram_webhook.build().get_user_function()(request)
+        response = function_app.telegram_webhook.build().get_user_function()(request, self.work)
         assert response.status_code == 200
         assert response.get_body() == b""
         replies = self.sent[before:]
@@ -214,7 +217,7 @@ def test_lower_update_id_after_a_gap_is_still_accepted(world, store):
         request = func.HttpRequest(
             "POST", "/api/telegram", headers={"X-Telegram-Bot-Api-Secret-Token": SECRET}, body=body
         )
-        function_app.telegram_webhook.build().get_user_function()(request)
+        function_app.telegram_webhook.build().get_user_function()(request, world.work)
     assert len(store.rows("transactions")) == 2
 
 
@@ -266,7 +269,7 @@ def test_failed_backup_logs_only_the_error_class(world, caplog):
 
 def test_functions_are_registered():
     names = {function.get_function_name() for function in function_app.app.get_functions()}
-    assert names == {"telegram_webhook", "health", "weekly_backup", "web"}
+    assert names == {"telegram_webhook", "health", "weekly_backup", "web", "answer_question", "agent_tick"}
 
 
 def test_core_imports_no_port():

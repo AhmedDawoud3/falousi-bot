@@ -266,6 +266,21 @@ def test_goal_readiness_and_the_month_it_will_be_ready(web):
     assert web.get("planner", at=later)["goals"][0]["ready"]
 
 
+def test_a_new_month_carries_the_split_and_stops_at_the_goals_price(web):
+    chair = goal(web, "كرسي", 7500)
+    guitar = goal(web, "جيتار", 25000)
+    split = {"income": 20000, "fixed": 2000, "free": 8000, "safety": 1000, "goal_allocations": {chair: 5000, guitar: 1000}}
+    web.post("plans/2026-10", split, method="PUT")
+    later = datetime(2026, 11, 3, tzinfo=UTC)
+    view = web.get("planner", at=later)
+    assert view["plan"]["income_pt"] == 2000000
+    assert view["plan"]["fixed_pt"] == 200000
+    assert view["plan"]["goal_allocations"] == {chair: 250000, guitar: 100000}
+    goals = {row["id"]: row for row in view["goals"]}
+    assert goals[chair]["ready"]
+    assert goals[guitar]["saved_pt"] == 200000
+
+
 def test_goal_with_no_allocation_has_no_date(web):
     goal(web, "جيتار", 25000)
     entry = web.get("planner")["goals"][0]

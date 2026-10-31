@@ -1,5 +1,6 @@
 """Web port: JSON API, login pages and static files. Every rule stays in the core and planner (SPEC section 12)."""
 
+import hmac
 import json
 import mimetypes
 import re
@@ -7,8 +8,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
-from falousi import auth, dates, investments, planner, policy
-from falousi.money import to_pt
+from falousi import auth, dates, investments, messages, planner, policy, readers
+from falousi.money import fmt, to_pt
+from falousi.store import time_key
 
 DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
 MAX_AUDIO_BYTES = 10_000_000
@@ -18,8 +20,7 @@ SPENDING_KINDS = ("free", "fixed", "goal")
 FORM_KINDS = (*SPENDING_KINDS, "income", "transfer", "to_person", "from_person")
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
-        "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; "
-        "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+        "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     ),
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
@@ -104,13 +105,17 @@ def entry_view(row, names=None):
 
 
 class WebApi:
-    def __init__(self, core, secret, base_url, listen, agent=None):
+    def __init__(self, core, secret, base_url, listen, agent=None, inbound_secret="", read_email=None, read_screenshot=None, notify=None):
         self.core = core
         self.store = core.store
         self.secret = secret
         self.base_url = base_url.rstrip("/")
         self.listen = listen
         self.agent = agent
+        self.inbound_secret = inbound_secret
+        self.read_email = read_email
+        self.read_screenshot = read_screenshot
+        self.notify = notify
 
     # Entry point
 
@@ -151,6 +156,8 @@ class WebApi:
     # API
 
     def _api(self, method, route, query, headers, body, now):
+        if route == "inbound/thndr" and method == "POST":
+            return self._inbound(headers, body, now)
         if not auth.session_is_valid(self.secret, headers.get("cookie"), now):
             return _empty(401)
         if method != "GET" and not self._origin_ok(headers):
@@ -169,6 +176,7 @@ class WebApi:
             (r"home", {"GET": self.home}),
             (r"message", {"POST": self.message}),
             (r"voice", {"POST": self.voice}),
+            (r"screenshot", {"POST": self.screenshot}),
             (r"entries", {"GET": self.entries, "POST": self.add_entry}),
             (r"entries/([\w-]+)", {"PATCH": self.edit_entry, "DELETE": self.delete_entry}),
             (r"planner", {"GET": self.planner_view}),
@@ -220,6 +228,8 @@ class WebApi:
                 "accounts": self._account_views(),
                 "categories": [row["canonical"] for row in self.store.rows("categories")],
                 "people": [{"key": key, "name": name} for key, name in names.items()],
+                "reads_screenshots": bool(self.read_screenshot),
+                "insight": (self.store.get("state", "insight") or {}).get("text", "") if self.agent else "",
             }
         )
 
@@ -231,7 +241,70 @@ class WebApi:
             return _json({"reply": ""})
         if text.startswith("/"):
             return _json({"reply": self.core.command(text, now).text})
-        return _json({"reply": self.core.handle_text(text, "text", "web", message_id, now)})
+        return _json({"reply": self.core.handle_text(text, "text", "web", message_id, now, self._on_ask(now))})
+
+    def _on_ask(self, now):
+        return (lambda question: self.agent.answer(question, now)) if self.agent else None
+
+    def screenshot(self, *, headers, body, now, **_):
+        """Images stay in memory for the length of this call."""
+        if not self.read_screenshot:
+            return _empty(404)
+        message_id = _text(headers.get("x-message-id"), "id", 64, True)
+        if len(body) > MAX_AUDIO_BYTES:
+            raise Invalid("image")
+        if not self.store.claim("web", message_id):
+            return _json({"reply": ""})
+        result = self.read_screenshot(body, headers.get("content-type", "image/jpeg"))
+        return _json({"reply": self.core.handle_screenshot(result, "web", message_id, now)})
+
+    def _inbound(self, headers, body, now):
+        """Forged mail changes nothing: every check answers the same empty 200, and only then is the mail read."""
+        given = headers.get("x-inbound-secret", "")
+        if not self.inbound_secret or not hmac.compare_digest(given.encode(), self.inbound_secret.encode()):
+            return _empty(200)
+        data = self._body(body)
+        if not readers.sender_is_allowed(data.get("from")) or not readers.dkim_passed(data.get("authentication_results")):
+            return _empty(200)
+        if not self.read_email:
+            return _empty(503)  # switched off until Gate G1b: the script keeps the mail and tries again
+        reference = _text(data.get("id"), "id", 100, True)
+        if not self.store.claim("email", reference):
+            return _empty(200)
+        result = self.read_email(_text(data.get("subject", ""), "subject", 300), _text(data.get("body", ""), "body", 100_000))
+        trades = [
+            {
+                "ticker": trade.ticker,
+                "side": trade.side,
+                "quantity": trade.quantity,
+                "price_pt": to_pt(trade.price),
+                "fees_pt": to_pt(trade.fees or 0),
+                "date": trade.date or "",
+            }
+            for trade in result.trades
+        ]
+        balance = to_pt(result.balance) if result.balance is not None and result.balance >= 0 else None
+        if result.confidence == "low":
+            if trades or balance is not None or result.doc != "other":
+                self._propose_review(trades, balance, reference, now)
+            return _empty(200)
+        for trade in trades:
+            self.core.save_trade(trade, trade["date"] or dates.local_date(now), "email", reference, now)
+            if self.notify:
+                self.notify(
+                    messages.EMAIL_TRADE.format(
+                        side=messages.SIDES[trade["side"]], quantity=f"{trade['quantity']:g}", ticker=trade["ticker"], price=fmt(trade["price_pt"])
+                    )
+                )
+        if balance is not None:
+            self.core.save_valuation("thndr", "", balance, dates.local_date(now), "email", now)
+        return _empty(200)
+
+    def _propose_review(self, trades, balance, reference, now):
+        key = time_key(dates.epoch_ms(now), uuid4().hex[:8])
+        payload = {"trades": trades, "balance_pt": balance, "ref": reference}
+        fields = {"run_id": "", "type": "email_review", "payload": json.dumps(payload, ensure_ascii=False), "reason": messages.EMAIL_REVIEW, "status": "open", "created_utc": now.isoformat()}
+        self.store.merge("proposals", key, fields)
 
     def voice(self, *, headers, body, now, **_):
         message_id = _text(headers.get("x-message-id"), "id", 64, True)
@@ -246,7 +319,8 @@ class WebApi:
         heard = self.listen(body, headers.get("content-type", "audio/webm")).strip()
         if not heard:
             return _json({"reply": self.core.failure_text()})
-        return _json({"reply": self.core.handle_text(heard, "voice", "web", message_id, now), "heard": heard})
+        reply = self.core.handle_text(heard, "voice", "web", message_id, now, self._on_ask(now))
+        return _json({"reply": reply, "heard": heard})
 
     # Entries
 

@@ -74,6 +74,11 @@ def account_balances(accounts, transactions):
     return balances
 
 
+def within_a_fifth(value_pt, known_pt):
+    """False when a value moved more than 20% or has no earlier value, so a screenshot must be confirmed."""
+    return known_pt is not None and abs(value_pt - known_pt) * 5 <= known_pt
+
+
 def my_share(row):
     """What a row really cost the owner. Older rows have no split, so all of it was theirs."""
     return row.get("my_share_pt", row["amount_pt"])

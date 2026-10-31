@@ -53,7 +53,7 @@ ST=stfalousi<suffix>
 az storage account create -n $ST -g $RG -l $LOC --sku Standard_LRS \
   --allow-blob-public-access false --min-tls-version TLS1_2
 # the owner needs "Storage Table Data Contributor" and "Storage Queue Data Contributor" on the account
-for t in transactions accounts trades valuations goals plans paths categories agentruns audit proposals agentnotes state; do
+for t in transactions accounts trades valuations goals plans paths categories people agentruns audit proposals agentnotes state; do
   az storage table create --account-name $ST --name $t --auth-mode login
 done
 az storage queue create --account-name $ST --name work --auth-mode login

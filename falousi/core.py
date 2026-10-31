@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from uuid import uuid4
 
-from falousi import auth, dates, export, messages, policy
+from falousi import auth, dates, export, messages, planner, policy
 from falousi.money import fmt, to_pt
 from falousi.store import time_key
 
@@ -69,6 +69,8 @@ class Month:
 
 def _pending_what(entry):
     """The one-line description of a waiting entry, for reminders and expiry notices."""
+    if entry["action"] == "screenshot":
+        return messages.what(sum(value["value_pt"] for value in entry["values"]), messages.SCREENSHOT_NOTE)
     if entry["action"] == "trade":
         trade = entry["trade"]
         amount = to_pt(trade["quantity"] * trade["price_pt"] / 100)
@@ -84,15 +86,20 @@ def _involves_people(items):
 
 def _question(entry):
     items = entry.get("items", [])
+    if entry["action"] == "screenshot":
+        lines = "\n".join(messages.item_line(value["value_pt"], value["ticker"]) for value in entry["values"])
+        return messages.SCREENSHOT_ASK.format(lines=lines)
     if entry["action"] == "trade":
         return messages.ASK_TRADE.format(**_trade_fields(entry["trade"]))
     if _involves_people(items):
         return messages.ASK_PEOPLE.format(lines="\n".join(messages.people_line(item) for item in items))
     if entry["action"] == "balance":
         template = messages.BALANCE_GAP if items[0]["kind"] == "free" else messages.BALANCE_SURPLUS
-        return template.format(
+        question = template.format(
             expected=fmt(entry["expected_pt"]), stated=fmt(entry["stated_pt"]), gap=fmt(items[0]["amount_pt"])
         )
+        guess = messages.BALANCE_GUESS.format(guess=entry["guess"]) if entry.get("guess") else ""
+        return messages.join(question, guess)
     if len(items) > 1:
         lines = "\n".join(messages.item_line(item["amount_pt"], item["note"]) for item in items)
         return messages.ASK_MANY.format(n=len(items), lines=lines)
@@ -109,15 +116,16 @@ def _trade_fields(trade):
 
 
 class Core:
-    def __init__(self, store, parse, settings):
+    def __init__(self, store, parse, settings, guess=None):
         self.store = store
         self.parse = parse
         self.settings = settings
+        self.guess = guess
         self._config()
 
     # Messages
 
-    def handle_text(self, text, source, channel, message_id, now):
+    def handle_text(self, text, source, channel, message_id, now, on_ask=None):
         lead, pending = self._live_pending(now)
         if pending:
             word = policy.confirmation_word(text)
@@ -142,7 +150,55 @@ class Core:
             "message_id": str(message_id),
             "date": dates.local_date(now, parsed.date_offset_days),
         }
-        return messages.join(lead, self._dispatch(parsed, suspect, origin, now), self._reminder(pending))
+        return messages.join(lead, self._dispatch(parsed, suspect, origin, now, on_ask), self._reminder(pending))
+
+    def handle_screenshot(self, result, channel, message_id, now):
+        """Saves a read screenshot when every value is close to the last known one, and asks otherwise."""
+        lead, pending = self._live_pending(now)
+        reply = self._read_screenshot(result, channel, str(message_id), now)
+        return messages.join(lead, reply, self._reminder(pending))
+
+    def _read_screenshot(self, result, channel, message_id, now):
+        origin = {
+            "raw_text": "",
+            "source": "screenshot",
+            "channel": channel,
+            "message_id": message_id,
+            "date": dates.local_date(now),
+        }
+        if result.doc_type == "receipt" and result.receipt_amount and result.receipt_amount > 0:
+            item = {
+                "amount_pt": to_pt(result.receipt_amount),
+                "note": (result.receipt_note or messages.SCREENSHOT_NOTE).strip()[:80],
+                "kind": "free",
+                "category": "",
+                "goal_id": "",
+                "goal": "",
+                "person": "",
+                "paid_by": "",
+                "others": [],
+            }
+            account = self.default_account()
+            return self._ask(origin | {"action": "add", "items": [item], "account": account, "to_account": ""}, now)
+        if result.doc_type == "trade" and result.trade:
+            trade = result.trade
+            fields = {
+                "side": trade.side,
+                "ticker": trade.ticker,
+                "quantity": trade.quantity,
+                "price_pt": to_pt(trade.price),
+                "fees_pt": to_pt(trade.fees or 0),
+            }
+            return self._ask(origin | {"action": "trade", "trade": fields}, now)
+        values = [{"ticker": row.ticker, "value_pt": to_pt(row.value)} for row in result.holdings]
+        if result.balance is not None and result.balance >= 0:
+            values.append({"ticker": "", "value_pt": to_pt(result.balance)})
+        if not values or result.doc_type == "unknown":
+            return messages.HELP
+        known = planner.latest_values(self.store.rows("valuations"))
+        close = all(policy.within_a_fifth(value["value_pt"], known.get(("thndr", value["ticker"]))) for value in values)
+        entry = origin | {"action": "screenshot", "values": values}
+        return self._commit(entry, now) if close and result.confidence != "low" else self._ask(entry, now)
 
     def voice_refusal(self, seconds, now):
         """A reply refusing this voice note, or None after counting it."""
@@ -373,7 +429,7 @@ class Core:
             return None
         items = pending.get("items", [])
         amount = to_pt(said.amount)
-        replaceable = pending["action"] != "balance" and len(items) == 1 and not _involves_people(items)
+        replaceable = pending["action"] not in ("balance", "screenshot") and len(items) == 1 and not _involves_people(items)
         if suspect or not replaceable or (items[0]["kind"] in SPENDING_KINDS and amount > MAX_SPENDING_PT):
             return _question(pending)
         items[0]["amount_pt"] = amount
@@ -384,6 +440,10 @@ class Core:
     def _commit(self, entry, now):
         if entry["action"] == "trade":
             return self._save_trade(entry, now)
+        if entry["action"] == "screenshot":
+            for value in entry["values"]:
+                self.save_valuation("thndr", value["ticker"], value["value_pt"], entry["date"], "screenshot", now)
+            return messages.SCREENSHOT_SAVED
         rows, balances = self._save_items(entry, now)
         if balances is not None:
             return self._saved_people_reply(entry, rows, balances, now)
@@ -391,7 +451,7 @@ class Core:
 
     # Intents
 
-    def _dispatch(self, parsed, suspect, origin, now):
+    def _dispatch(self, parsed, suspect, origin, now, on_ask=None):
         match parsed.intent:
             case "add" | "income" | "transfer" | "person":
                 return self._log(parsed, suspect, origin, now)
@@ -405,7 +465,9 @@ class Core:
                 return self._undo()
             case "remaining":
                 return self._month_summary(now)
-            case _:  # `ask` is answered by the agent in S5
+            case "ask" if on_ask:
+                return on_ask(origin["raw_text"])
+            case _:
                 return messages.HELP
 
     def _log(self, parsed, suspect, origin, now):
@@ -485,7 +547,12 @@ class Core:
             "goal_id": "",
             "goal": "",
         }
+        guess = ""
+        if gap > 0 and self.guess:
+            month_rows = self._month_rows(dates.current_month(now))
+            guess = self.guess([row["note"] for row in month_rows if row["kind"] == "free" and row["note"]], fmt(gap))
         entry = origin | {
+            "guess": guess,
             "action": "balance",
             "items": [item],
             "account": self._account_key(by_name, parsed.account),
@@ -537,7 +604,7 @@ class Core:
             "message_id": entry["message_id"],
             "estimated": entry["action"] == "balance",
             "group_id": uuid4().hex[:8] if people else "",
-            "guess": "",
+            "guess": entry.get("guess", ""),
             "agent_run_id": "",
             "deleted": False,
         }
@@ -663,11 +730,26 @@ class Core:
     def _budget(self, key):
         """Each month keeps its own number. A new month copies the latest one."""
         plan = self.store.get("plans", key)
-        if plan:
+        if plan and "free_pt" in plan:
             return plan["free_pt"]
         budget = self._config()["monthly_budget_pt"]
-        self.store.merge("plans", key, {"free_pt": budget})
+        self.store.merge("plans", key, self._carried_split(key) | {"free_pt": budget})
         return budget
+
+    def _carried_split(self, key):
+        """The whole split carries forward, so goals keep filling. A finished or dropped goal stops taking money."""
+        earlier = [plan for plan in self.store.rows("plans") if plan["RowKey"] < key]
+        if not earlier:
+            return {}
+        latest = max(earlier, key=lambda plan: plan["RowKey"])
+        allocations = {}
+        for goal in self.store.rows("goals", "status eq 'active'"):
+            left = planner.goal_view(goal, earlier, key)["left_pt"]
+            amount = min(left, planner.allocations(latest).get(goal["RowKey"], 0))
+            if amount:
+                allocations[goal["RowKey"]] = amount
+        carried = {name: latest[name] for name in ("income_pt", "fixed_pt", "invest_pt", "safety_pt") if name in latest}
+        return carried | {"goal_allocations": json.dumps(allocations)}
 
     def _alerts(self, month, categories, now):
         """Once a month per threshold, and once a month per category limit."""

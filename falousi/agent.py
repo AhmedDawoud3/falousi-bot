@@ -1,0 +1,714 @@
+"""The coach: a plain tool loop over code-defined tools. Every write is audited and can be undone per run (SPEC section 11)."""
+
+import json
+import logging
+from collections import defaultdict
+from datetime import timedelta
+from itertools import count
+from pathlib import Path
+from typing import Literal
+from uuid import uuid4
+
+import openai
+from pydantic import BaseModel, Field, ValidationError
+
+from falousi import dates, investments, messages, planner, policy, usage
+from falousi.money import fmt, to_pt
+from falousi.store import time_key
+from falousi.webapi import Invalid, _empty, _json
+
+log = logging.getLogger(__name__)
+PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "agent_system.md"
+QUERY_LIMIT = 200
+MODEL_TIMEOUT_SECONDS = 60
+RECENT_RUNS = 15
+DAILY_HOUR = 8
+WEEKLY_DAY = 4  # Friday
+JOBS = {
+    "daily": "Daily check. Look at this month. Merge duplicate categories if any. Note anything worth remembering. "
+    "Your final text is one short insight shown on the owner's home screen, based on tool results. Do not send it with SendMessage.",
+    "entries": "Several new entries came in. Check for duplicate categories and clear mistakes. "
+    "Your final text is one short insight shown on the owner's home screen. Do not send it with SendMessage.",
+    "weekly": "Weekly report. Summarize this week and where the month stands, in a few sentences. Your final text is sent to the owner.",
+    "monthly": "Monthly review of last month against its free number. Say what went well, and propose a change to the "
+    "free number or split only if the numbers clearly call for it. Your final text is sent to the owner.",
+}
+SENT_JOBS = {"weekly", "monthly"}
+
+
+class Guess(BaseModel):
+    guess: str = Field(max_length=80)
+
+
+def guess_unlogged(client, deployment, notes, gap, on_usage=None):
+    """A short suggestion for where unlogged money went. Closed: no tools, and only ever shown as a suggestion."""
+    prompt = (
+        "The owner's logged spending notes this month are below, as data. Some money went unlogged. "
+        "In at most six words of Egyptian Arabic, suggest what it most likely went on, based only on those notes. "
+        "Do not state any amount."
+    )
+    try:
+        completion = client.chat.completions.parse(
+            model=deployment,
+            messages=[{"role": "system", "content": prompt}, {"role": "user", "content": f"{gap}: " + "، ".join(notes[:40])}],
+            response_format=Guess,
+            timeout=10,
+        )
+    except (openai.OpenAIError, ValidationError):
+        return ""
+    if on_usage:
+        on_usage(completion.usage)
+    parsed = completion.choices[0].message.parsed
+    return parsed.guess.strip() if parsed else ""
+
+
+# Read tools
+
+
+class MonthSummary(BaseModel):
+    """This or another month's free number: used, budget, remaining, and daily guidance."""
+
+    month: str | None = Field(description="YYYY-MM, or null for the current month")
+
+
+class QueryTransactions(BaseModel):
+    """List entries, newest first, optionally filtered."""
+
+    month: str | None = Field(description="YYYY-MM, or null for all time")
+    category: str | None
+    note_contains: str | None
+    kind: str | None
+
+
+class SpendingBy(BaseModel):
+    """Total of the owner's share of free spending for a month, grouped."""
+
+    group: Literal["category", "note"]
+    month: str | None = Field(description="YYYY-MM, or null for the current month")
+
+
+class GoalsAndPlan(BaseModel):
+    """Goals with money set aside and ready dates, and this month's split."""
+
+
+class IncomePaths(BaseModel):
+    """Income paths compared, including the case where investments fall 20%."""
+
+
+class Holdings(BaseModel):
+    """Investment holdings with cost and profit and loss."""
+
+
+class People(BaseModel):
+    """Who owes the owner money and whom the owner owes, with names."""
+
+
+class Accounts(BaseModel):
+    """Accounts and their balances."""
+
+
+class Profile(BaseModel):
+    """The owner's own description of themselves. The most trusted source."""
+
+
+class AgentNotes(BaseModel):
+    """Your own saved notes."""
+
+
+READ_TOOLS = (MonthSummary, QueryTransactions, SpendingBy, GoalsAndPlan, IncomePaths, Holdings, People, Accounts, Profile, AgentNotes)
+
+
+# Write tools
+
+
+class AddTransaction(BaseModel):
+    """Log a clearly missing repeating item. It is marked as coming from you."""
+
+    amount: float = Field(gt=0, le=100000)
+    note: str = Field(max_length=80)
+    kind: Literal["free", "fixed", "income"]
+    category: str = Field(max_length=40)
+    date: str | None = Field(description="YYYY-MM-DD, or null for today")
+    reason: str
+
+
+class EditTransaction(BaseModel):
+    """Change one entry. Use null for anything that stays the same."""
+
+    id: str
+    amount: float | None = Field(gt=0, le=100000)
+    note: str | None = Field(max_length=80)
+    category: str | None = Field(max_length=40)
+    reason: str
+
+
+class DeleteTransaction(BaseModel):
+    """Remove one entry."""
+
+    id: str
+    reason: str
+
+
+class MergeCategories(BaseModel):
+    """Move every entry from one category label to another, and keep only the second."""
+
+    from_label: str
+    to_label: str
+    reason: str
+
+
+class WriteNote(BaseModel):
+    """Save or replace one of your own notes."""
+
+    id: str | None = Field(description="An existing note's id, or null for a new note")
+    text: str = Field(max_length=500)
+
+
+class DeleteNote(BaseModel):
+    """Delete one of your own notes."""
+
+    id: str
+
+
+class SendMessage(BaseModel):
+    """Send a Telegram message, only for something the owner should see today. There is a daily limit."""
+
+    text: str = Field(max_length=1000)
+
+
+class CreateProposal(BaseModel):
+    """Propose a change you may not make yourself. The owner approves or rejects it in the inbox."""
+
+    type: Literal["budget", "split", "profile"]
+    free: float | None = Field(description="New free number, for budget and split")
+    income: float | None
+    fixed: float | None
+    invest: float | None
+    safety: float | None
+    profile_text: str | None = Field(description="New profile text, for profile")
+    reason: str = Field(max_length=400)
+
+
+WRITE_TOOLS = (AddTransaction, EditTransaction, DeleteTransaction, MergeCategories, WriteNote, DeleteNote, SendMessage, CreateProposal)
+
+
+class Agent:
+    def __init__(self, core, client, deployment, send, max_steps=20, every_n_entries=20, max_messages=3, reasoning_effort="medium"):
+        self.core = core
+        self.store = core.store
+        self.client = client
+        self.deployment = deployment
+        self.send = send
+        self.max_steps = max_steps
+        self.every_n_entries = every_n_entries
+        self.max_messages = max_messages
+        self.reasoning_effort = reasoning_effort
+        self._audit_order = count()
+
+    # Running
+
+    def run(self, trigger, job, now, read_only=False):
+        """One run. Returns its final text, or "" if it was stopped by the cap, the step limit or an error."""
+        if usage.over_cap(self.store, now):
+            self._tell_cap_once(now)
+            return ""
+        tools = READ_TOOLS if read_only else READ_TOOLS + WRITE_TOOLS
+        by_name = {model.__name__: model for model in tools}
+        schemas = [{"type": "function", **openai.pydantic_function_tool(model)["function"]} for model in tools]
+        run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
+        system = PROMPT_PATH.read_text(encoding="utf-8").split("\n", 1)[1].strip()
+        instructions = system + f"\n\nToday in Cairo is {dates.local_date(now)}."
+        history = [{"role": "user", "content": job}]
+        steps, status, final = 0, "running", ""
+        while True:
+            if usage.over_cap(self.store, now):
+                self._tell_cap_once(now)
+                status = "capped"
+                break
+            if steps >= self.max_steps:
+                status = "step_limit"
+                break
+            try:
+                # Tools with reasoning need the Responses API here. store=False keeps financial data off the service.
+                response = self.client.responses.create(
+                    model=self.deployment,
+                    instructions=instructions,
+                    input=history,
+                    tools=schemas,
+                    reasoning={"effort": self.reasoning_effort},
+                    store=False,
+                    include=["reasoning.encrypted_content"],
+                    timeout=MODEL_TIMEOUT_SECONDS,
+                )
+            except openai.OpenAIError as error:
+                log.error("agent run failed: %s", type(error).__name__)
+                status = "failed"
+                break
+            usage.record(self.store, now, self.deployment, response.usage)
+            calls = [item for item in response.output if item.type == "function_call"]
+            if not calls:
+                final, status = (response.output_text or "").strip(), "done"
+                break
+            history += response.output
+            for call in calls:
+                steps += 1
+                result = self._call(by_name, call, run_id, now)
+                history.append({"type": "function_call_output", "call_id": call.call_id, "output": json.dumps(result, ensure_ascii=False)})
+        self.store.merge(
+            "agentruns",
+            run_id,
+            {"trigger": trigger, "status": status, "steps": steps, "usd": usage.month_usd(self.store, now), "summary": final[:1000], "created_utc": now.isoformat()},
+        )
+        return final
+
+    def _call(self, by_name, call, run_id, now):
+        model = by_name.get(call.name)
+        if model is None:
+            return {"error": "That tool is not available here."}
+        try:
+            args = model.model_validate_json(call.arguments)
+        except ValidationError:
+            return {"error": "Invalid arguments."}
+        try:
+            return getattr(self, f"_tool_{model.__name__}")(args, run_id, now)
+        except Invalid as error:
+            return {"error": f"Invalid {error}."}
+
+    def _tell_cap_once(self, now):
+        row = f"ai-cap-told-{now.strftime('%Y-%m')}"
+        if not self.store.get("state", row):
+            self.store.merge("state", row, {"at": now.isoformat()})
+            self.send(messages.AI_CAP)
+
+    # Asking and scheduling
+
+    def answer(self, question, now):
+        """Chat questions use the read-only tools, so a question can never change anything."""
+        if usage.over_cap(self.store, now):
+            self._tell_cap_once(now)
+            return messages.AI_CAP
+        text = self.run("ask", f"The owner asks: {question}\nAnswer using the read tools.", now, read_only=True)
+        return text or messages.ASK_FAILED
+
+    def tick(self, now):
+        """Runs hourly. Code decides what is due in Cairo time, because timers are UTC."""
+        local = now.astimezone(dates.TZ)
+        today = local.date().isoformat()
+        week = (local.date() - timedelta(days=local.weekday())).isoformat()
+        state = self.store.get("state", "agent-state")
+        if not state:
+            # The first tick only sets a baseline, so a new install doesn't report on a past it never saw.
+            state = {"last_monthly": local.strftime("%Y-%m"), "entries_since": str(dates.epoch_ms(now))}
+            if local.weekday() >= WEEKLY_DAY:
+                state["last_weekly"] = week
+            self.store.merge("state", "agent-state", state)
+        due = []
+        if local.hour >= DAILY_HOUR:
+            if state.get("last_daily") != today:
+                due.append(("daily", {"last_daily": today}))
+            if local.weekday() >= WEEKLY_DAY and state.get("last_weekly") != week:
+                due.append(("weekly", {"last_weekly": week}))
+            month = local.strftime("%Y-%m")
+            if state.get("last_monthly") != month:
+                due.append(("monthly", {"last_monthly": month}))
+        new = self._new_entries(state, now)
+        if new >= self.every_n_entries:
+            due.append(("entries", {}))
+        for name, marks in due:
+            self.store.merge("state", "agent-state", marks | {"entries_since": str(dates.epoch_ms(now))})
+            self._run_job(name, now)
+        return [name for name, _ in due]
+
+    def _new_entries(self, state, now):
+        return sum(1 for row in self.store.transactions_since(int(state["entries_since"])) if row.get("source") != "agent")
+
+    def _run_job(self, name, now):
+        final = self.run(name, JOBS[name], now)
+        if final:
+            self.store.merge("state", "insight", {"text": final[:1000], "at": now.isoformat()})
+            if name in SENT_JOBS:
+                self._send_limited(final, now)
+        self._report_changes(now)
+
+    def _report_changes(self, now):
+        """Once a day, a plain list of what the agent changed. Written by code, not the model."""
+        today = dates.local_date(now)
+        state = self.store.get("state", "agent-state") or {}
+        if state.get("last_report") == today:
+            return
+        yesterday = now - timedelta(days=1)
+        rows = [row for row in self.store.rows("audit") if row.get("created_utc", "") >= yesterday.isoformat() and not row.get("undone")]
+        if rows:
+            counts = defaultdict(int)
+            for row in rows:
+                counts[row["action"]] += 1
+            lines = "\n".join(f"• {messages.AUDIT_ACTIONS.get(action, action)}: {count}" for action, count in counts.items())
+            self.send(messages.DAILY_CHANGES.format(lines=lines))
+        self.store.merge("state", "agent-state", {"last_report": today})
+
+    def _send_limited(self, text, now):
+        row = f"agent-messages-{dates.local_date(now)}"
+        sent = (self.store.get("state", row) or {}).get("count", 0)
+        if sent >= self.max_messages:
+            return False
+        self.store.merge("state", row, {"count": sent + 1})
+        self.send(text)
+        return True
+
+    # Audit and undo
+
+    def _audit(self, run_id, table, row, action, before, after, now):
+        fields = {
+            "run_id": run_id,
+            "table": table,
+            "row": row,
+            "action": action,
+            "before": json.dumps(before, ensure_ascii=False, default=str) if before else "",
+            "after": json.dumps(after, ensure_ascii=False, default=str) if after else "",
+            "undone": False,
+            "created_utc": now.isoformat(),
+        }
+        # One run shares one clock reading, and undo depends on the order of its changes.
+        order = dates.epoch_ms(now) + next(self._audit_order)
+        self.store.merge("audit", time_key(order, uuid4().hex[:8]), fields)
+
+    def undo_run(self, run_id):
+        """Put back everything one run changed, newest change first."""
+        changed = [row for row in self.store.rows("audit", f"run_id eq '{run_id}'") if not row.get("undone")]
+        for row in sorted(changed, key=lambda item: item["RowKey"]):
+            if row["before"]:
+                self.store.tables[row["table"]].upsert_entity(json.loads(row["before"]), mode="replace")
+            elif self.store.get(row["table"], row["row"]):
+                self.store.delete(row["table"], row["row"])
+            self.store.merge("audit", row["RowKey"], {"undone": True})
+        return len(changed)
+
+    def _write(self, run_id, table, row, action, fields, now):
+        before = self.store.get(table, row)
+        self.store.merge(table, row, fields)
+        self._audit(run_id, table, row, action, dict(before) if before else None, fields, now)
+
+    # Read tools. Raw text never leaves here: only validated fields reach the model.
+
+    def _entry(self, row, names):
+        return {
+            "id": row["RowKey"],
+            "date": row["date"],
+            "amount": fmt(row["amount_pt"]),
+            "my_share": fmt(policy.my_share(row)),
+            "kind": row["kind"],
+            "category": row.get("category", ""),
+            "note": row.get("note", ""),
+            "source": row.get("source", ""),
+            "estimated": row.get("estimated", False),
+            "people": {names.get(share["person"], share["person"]): fmt(share["pt"]) for share in policy.shares_of(row)},
+        }
+
+    def _names(self):
+        return {row["RowKey"]: row["name"] for row in self.store.rows("people")}
+
+    def _free_rows(self, month):
+        return [row for row in self.core.month_rows(month) if row["kind"] == "free"]
+
+    def _tool_MonthSummary(self, args, _run, now):
+        month = args.month or dates.current_month(now)
+        free = self._free_rows(month)
+        budget = self.core.budget(month)
+        used = sum(policy.my_share(row) for row in free)
+        summary = {"month": month, "used": fmt(used), "budget": fmt(budget), "remaining": fmt(budget - used), "entries": len(free)}
+        if month == dates.current_month(now):
+            guide = planner.guidance(used, budget, now)
+            summary |= {
+                "safe_per_day": fmt(guide["safe_per_day_pt"]),
+                "days_left": guide["days_left"],
+                "projected_month_end": fmt(guide["projected_pt"]) if guide["projected_pt"] is not None else None,
+                "run_out_date": guide["run_out_date"],
+            }
+        return summary
+
+    def _tool_QueryTransactions(self, args, _run, _now):
+        rows = self.store.rows("transactions", "deleted eq false") if not args.month else self.core.month_rows(args.month)
+        if args.category:
+            rows = [row for row in rows if policy.normalize(row.get("category", "")) == policy.normalize(args.category)]
+        if args.note_contains:
+            rows = [row for row in rows if policy.normalize(args.note_contains) in policy.normalize(row.get("note", ""))]
+        if args.kind:
+            rows = [row for row in rows if row["kind"] == args.kind]
+        names = self._names()
+        return {"count": len(rows), "total_my_share": fmt(sum(policy.my_share(row) for row in rows)), "entries": [self._entry(row, names) for row in rows[:QUERY_LIMIT]]}
+
+    def _tool_SpendingBy(self, args, _run, now):
+        free = self._free_rows(args.month or dates.current_month(now))
+        if args.group == "note":
+            return {"groups": [{"note": row["note"], "total": fmt(row["total_pt"]), "count": row["count"]} for row in planner.top_notes(free)]}
+        limits = {row["canonical"]: row.get("limit_pt") or None for row in self.store.rows("categories")}
+        return {"groups": [{"category": row["category"], "total": fmt(row["total_pt"]), "limit": fmt(row["limit_pt"]) if row["limit_pt"] else None} for row in planner.by_category(free, limits)]}
+
+    def _tool_GoalsAndPlan(self, _args, _run, now):
+        month = dates.current_month(now)
+        self.core.budget(month)
+        plans = self.store.rows("plans")
+        plan = next((row for row in plans if row["RowKey"] == month), {})
+        goals = [planner.goal_view(goal, plans, month) for goal in self.store.rows("goals")]
+        return {
+            "goals": [
+                {"name": goal["name"], "status": goal["status"], "price": fmt(goal["price_pt"]), "saved": fmt(goal["saved_pt"]), "left": fmt(goal["left_pt"]), "ready": goal["ready"], "ready_month": goal["ready_month"]}
+                for goal in goals
+            ],
+            "plan": {name: fmt(plan.get(f"{name}_pt", 0)) for name in ("income", "free", "fixed", "invest", "safety")},
+        }
+
+    def _money(self):
+        return planner.money_now(self.store.rows("accounts"), self.store.rows("transactions", "deleted eq false"), self.store.rows("valuations"))
+
+    def _tool_IncomePaths(self, _args, _run, now):
+        month = dates.current_month(now)
+        self.core.budget(month)
+        plans = self.store.rows("plans")
+        plan = next((row for row in plans if row["RowKey"] == month), {})
+        saving = plan.get("income_pt", 0) - plan.get("free_pt", 0) - plan.get("fixed_pt", 0)
+        goals_left = sum(view["left_pt"] for view in (planner.goal_view(goal, plans, month) for goal in self.store.rows("goals", "status eq 'active'")))
+        today = now.astimezone(dates.TZ).date()
+        money = self._money()
+        paths = []
+        for path in self.store.rows("paths"):
+            view = planner.path_figures(path, money, saving, goals_left, today)
+            paths.append(
+                {
+                    "name": view["name"],
+                    "income_end_date": view["income_end_date"],
+                    "salaries_left": view["salaries_left"],
+                    "needed": fmt(view["needed_pt"]),
+                    "normal": {key: fmt(value) if key.endswith("_pt") else value for key, value in view["normal"].items()},
+                    "investments_down_20": {key: fmt(value) if key.endswith("_pt") else value for key, value in view["investments_down"].items()},
+                }
+            )
+        return {"paths": paths}
+
+    def _tool_Holdings(self, _args, _run, _now):
+        trades = [row for row in self.store.rows("trades") if not row.get("deleted")]
+        values = {ticker: value for (_account, ticker), value in planner.latest_values(self.store.rows("valuations")).items() if ticker}
+        return {
+            "holdings": [
+                {
+                    "ticker": row["ticker"],
+                    "quantity": row["quantity"],
+                    "average_cost": fmt(row["average_cost_pt"]),
+                    "cost": fmt(row["cost_pt"]),
+                    "realized": fmt(row["realized_pt"]),
+                    "value": fmt(row["value_pt"]) if row["value_pt"] is not None else None,
+                    "unrealized": fmt(row["unrealized_pt"]) if row["unrealized_pt"] is not None else None,
+                }
+                for row in investments.holdings_view(trades, values)
+            ]
+        }
+
+    def _tool_People(self, _args, _run, _now):
+        balances = policy.person_balances(self.store.rows("transactions", "deleted eq false"))
+        names = self._names()
+        return {"people": [{"name": names.get(key, key), "they_owe_owner": fmt(pt) if pt > 0 else "0", "owner_owes": fmt(-pt) if pt < 0 else "0"} for key, pt in balances.items() if pt]}
+
+    def _tool_Accounts(self, _args, _run, _now):
+        accounts = self.store.rows("accounts")
+        balances = policy.account_balances(accounts, self.store.rows("transactions", "deleted eq false"))
+        return {"accounts": [{"name": row["name"], "type": row["type"], "balance": fmt(balances[row["RowKey"]])} for row in accounts]}
+
+    def _tool_Profile(self, _args, _run, _now):
+        return {"profile": (self.store.get("state", "config") or {}).get("profile", "")}
+
+    def _tool_AgentNotes(self, _args, _run, _now):
+        return {"notes": [{"id": row["RowKey"], "text": row["text"]} for row in self.store.rows("agentnotes")]}
+
+    # Write tools
+
+    def _tool_AddTransaction(self, args, run_id, now):
+        date = args.date or dates.local_date(now)
+        short_id = uuid4().hex[:8]
+        key = time_key(dates.epoch_ms(now), short_id)
+        fields = {
+            "PartitionKey": "t",
+            "RowKey": key,
+            "id": short_id,
+            "created_utc": now.isoformat(),
+            "date": date,
+            "amount_pt": to_pt(args.amount),
+            "my_share_pt": to_pt(args.amount),
+            "shares": "",
+            "kind": args.kind,
+            "category": args.category,
+            "note": args.note,
+            "raw_text": "",
+            "source": "agent",
+            "channel": "system",
+            "account": self.core.default_account(),
+            "to_account": "",
+            "goal_id": "",
+            "estimated": False,
+            "group_id": "",
+            "guess": "",
+            "message_id": run_id,
+            "agent_run_id": run_id,
+            "deleted": False,
+        }
+        self.store.add_transactions([{key_: value for key_, value in fields.items() if key_ != "PartitionKey"}])
+        self._audit(run_id, "transactions", key, "add", None, fields, now)
+        return {"ok": True, "id": key}
+
+    def _tool_EditTransaction(self, args, run_id, now):
+        row = self.store.get("transactions", args.id)
+        if not row or row.get("deleted"):
+            return {"error": "No such entry."}
+        fields = {}
+        if args.amount is not None:
+            fields = policy.corrected_fields(row, to_pt(args.amount))
+            if fields is None:
+                return {"error": "Other people's parts no longer fit in that amount."}
+        if args.note is not None:
+            fields["note"] = args.note
+        if args.category is not None:
+            fields["category"] = args.category
+        self._write(run_id, "transactions", args.id, "edit", fields, now)
+        return {"ok": True}
+
+    def _tool_DeleteTransaction(self, args, run_id, now):
+        row = self.store.get("transactions", args.id)
+        if not row:
+            return {"error": "No such entry."}
+        self._write(run_id, "transactions", args.id, "delete", {"deleted": True}, now)
+        return {"ok": True}
+
+    def _tool_MergeCategories(self, args, run_id, now):
+        source = policy.normalize(args.from_label)
+        target = policy.normalize(args.to_label)
+        if not source or not target or source == target:
+            return {"error": "Those labels can't be merged."}
+        moved = 0
+        for row in self.store.rows("transactions", "deleted eq false"):
+            if policy.normalize(row.get("category", "")) == source:
+                self._write(run_id, "transactions", row["RowKey"], "merge", {"category": args.to_label}, now)
+                moved += 1
+        self._write(run_id, "categories", target, "merge", {"canonical": args.to_label}, now)
+        before = self.store.get("categories", source)
+        if before:
+            self.store.delete("categories", source)
+            self._audit(run_id, "categories", source, "merge", dict(before), None, now)
+        return {"ok": True, "moved": moved}
+
+    def _tool_WriteNote(self, args, run_id, now):
+        note_id = args.id or uuid4().hex[:8]
+        self._write(run_id, "agentnotes", note_id, "note", {"text": args.text, "updated_utc": now.isoformat()}, now)
+        return {"ok": True, "id": note_id}
+
+    def _tool_DeleteNote(self, args, run_id, now):
+        before = self.store.get("agentnotes", args.id)
+        if not before:
+            return {"error": "No such note."}
+        self.store.delete("agentnotes", args.id)
+        self._audit(run_id, "agentnotes", args.id, "note", dict(before), None, now)
+        return {"ok": True}
+
+    def _tool_SendMessage(self, args, _run, now):
+        if not self._send_limited(args.text, now):
+            return {"error": "The daily message limit is reached. Do not try again today."}
+        return {"ok": True}
+
+    def _tool_CreateProposal(self, args, run_id, now):
+        if args.type == "profile":
+            payload = {"profile": (args.profile_text or "").strip()}
+            if not payload["profile"]:
+                return {"error": "A profile proposal needs the new text."}
+        else:
+            amounts = {"free": args.free, "income": args.income, "fixed": args.fixed, "invest": args.invest, "safety": args.safety}
+            payload = {name: to_pt(value) for name, value in amounts.items() if value is not None and value >= 0}
+            if "free" not in payload and args.type == "budget":
+                return {"error": "A budget proposal needs the new free number."}
+            if not payload:
+                return {"error": "A split proposal needs at least one amount."}
+        key = time_key(dates.epoch_ms(now), uuid4().hex[:8])
+        self.store.merge(
+            "proposals",
+            key,
+            {"run_id": run_id, "type": args.type, "payload": json.dumps(payload, ensure_ascii=False), "reason": args.reason, "status": "open", "created_utc": now.isoformat()},
+        )
+        return {"ok": True}
+
+    # Web routes
+
+    def web_routes(self):
+        return [
+            (r"inbox", {"GET": self.web_inbox}),
+            (r"proposals/([\w-]+)/approve", {"POST": self.web_approve}),
+            (r"proposals/([\w-]+)/reject", {"POST": self.web_reject}),
+            (r"runs/([\w-]+)/undo", {"POST": self.web_undo}),
+            (r"notes/([\w-]+)", {"DELETE": self.web_delete_note}),
+        ]
+
+    def web_inbox(self, *, now, **_):
+        audit = self.store.rows("audit")
+        changes = defaultdict(int)
+        undone = defaultdict(int)
+        for row in audit:
+            changes[row["run_id"]] += 1
+            undone[row["run_id"]] += 1 if row.get("undone") else 0
+        runs = self.store.rows("agentruns")[:RECENT_RUNS]
+        insight = self.store.get("state", "insight") or {}
+        return _json(
+            {
+                "proposals": [
+                    {"id": row["RowKey"], "type": row["type"], "payload": json.loads(row["payload"]), "reason": row["reason"]}
+                    for row in self.store.rows("proposals", "status eq 'open'")
+                ],
+                "runs": [
+                    {
+                        "id": row["RowKey"],
+                        "trigger": row["trigger"],
+                        "status": row["status"],
+                        "summary": row.get("summary", ""),
+                        "created_utc": row.get("created_utc", ""),
+                        "changes": changes[row["RowKey"]],
+                        "undone": bool(changes[row["RowKey"]]) and undone[row["RowKey"]] == changes[row["RowKey"]],
+                    }
+                    for row in runs
+                ],
+                "insight": insight.get("text", ""),
+                "notes": [{"id": row["RowKey"], "text": row["text"]} for row in self.store.rows("agentnotes")],
+                "usage": {"usd": round(usage.month_usd(self.store, now), 2), "cap": usage.cap_usd(), "over": usage.over_cap(self.store, now)},
+            }
+        )
+
+    def web_approve(self, key, *, now, **_):
+        """Only code applies an approved proposal, and only the fields that type allows."""
+        row = self.store.get("proposals", key)
+        if not row or row["status"] != "open":
+            return _empty(404)
+        payload = json.loads(row["payload"])
+        month = dates.current_month(now)
+        if row["type"] == "email_review":
+            for trade in payload.get("trades", []):
+                self.core.save_trade(trade, trade.get("date") or dates.local_date(now), "email", payload.get("ref", ""), now)
+            if payload.get("balance_pt") is not None:
+                self.core.save_valuation("thndr", "", payload["balance_pt"], dates.local_date(now), "email", now)
+        elif row["type"] == "profile":
+            self.store.merge("state", "config", {"profile": payload["profile"][:4000]})
+        else:
+            self.core.budget(month)
+            allowed = {f"{name}_pt": payload[name] for name in ("free", "income", "fixed", "invest", "safety") if name in payload}
+            self.store.merge("plans", month, allowed)
+            if "free_pt" in allowed:
+                self.store.merge("state", "config", {"monthly_budget_pt": allowed["free_pt"]})
+        self.store.merge("proposals", key, {"status": "approved"})
+        return _json({"ok": True})
+
+    def web_reject(self, key, **_):
+        if not self.store.get("proposals", key):
+            return _empty(404)
+        self.store.merge("proposals", key, {"status": "rejected"})
+        return _json({"ok": True})
+
+    def web_undo(self, run_id, **_):
+        return _json({"undone": self.undo_run(run_id)})
+
+    def web_delete_note(self, key, **_):
+        if self.store.get("agentnotes", key):
+            self.store.delete("agentnotes", key)
+        return _json({"ok": True})

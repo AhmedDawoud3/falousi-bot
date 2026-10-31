@@ -128,7 +128,9 @@ def _system_prompt(categories, goals, accounts, people):
     return prompt
 
 
-def parse_text(client, deployment, text, categories=(), goals=(), accounts=(), people=(), reasoning_effort="low"):
+def parse_text(
+    client, deployment, text, categories=(), goals=(), accounts=(), people=(), reasoning_effort="low", on_usage=None
+):
     """Return a validated ParseResult. Invalid model output becomes UNKNOWN; transport errors raise."""
     options = {"reasoning_effort": reasoning_effort} if reasoning_effort else {}
     try:
@@ -148,4 +150,6 @@ def parse_text(client, deployment, text, categories=(), goals=(), accounts=(), p
         if error.code == "content_filter":
             return UNKNOWN
         raise
+    if on_usage:
+        on_usage(completion.usage)
     return completion.choices[0].message.parsed or UNKNOWN
