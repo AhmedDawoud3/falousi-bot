@@ -1,16 +1,16 @@
 """Shared helpers for spike and eval scripts. Never print a secret value."""
 
 import json
-import logging
 import os
 import sys
 from pathlib import Path
 
-import httpx
 import openai
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+
+from falousi.net import quiet_http_logs
 
 SECRET_NAMES = (
     "TELEGRAM_BOT_TOKEN",
@@ -35,9 +35,7 @@ def load_settings(*required):
     missing = [name for name in required if not os.environ.get(name)]
     if missing:
         sys.exit(f"Missing settings: {', '.join(missing)}")
-    # httpx logs full URLs at INFO, and Telegram URLs contain the bot token.
-    for name in ("httpx", "httpcore", "openai"):
-        logging.getLogger(name).setLevel(logging.WARNING)
+    quiet_http_logs()
 
 
 def scrub(text):
@@ -100,19 +98,7 @@ def check(parsed, expected):
     return failures
 
 
-class Telegram:
-    def __init__(self):
-        self.base = f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}"
-        self.files = f"https://api.telegram.org/file/bot{os.environ['TELEGRAM_BOT_TOKEN']}"
-        self.http = httpx.Client(timeout=40)
-
-    def call(self, method, **params):
-        response = self.http.post(f"{self.base}/{method}", json=params)
-        response.raise_for_status()
-        return response.json()["result"]
-
-    def download(self, file_id):
-        path = self.call("getFile", file_id=file_id)["file_path"]
-        response = self.http.get(f"{self.files}/{path}", timeout=10)
-        response.raise_for_status()
-        return response.content
+def note_misses(parsed, expected):
+    """Reported, not scored: expected words missing from the notes."""
+    notes = " ".join(item.note for item in parsed.items)
+    return [word for word in expected.get("note_hint", []) if word not in notes]

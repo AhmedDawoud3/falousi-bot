@@ -37,9 +37,19 @@ def test_nothing_heard_is_an_empty_string():
     assert transcribe(client_returning([], {}), BASE_URL, "key", b"ogg") == ""
 
 
-def test_http_errors_raise():
+def test_http_errors_raise_after_one_retry(monkeypatch):
+    monkeypatch.setattr("falousi.net.RETRY_SECONDS", 0)
+    requests = []
     with pytest.raises(httpx.HTTPStatusError):
-        transcribe(client_returning([], {}, status=500), BASE_URL, "key", b"ogg")
+        transcribe(client_returning(requests, {}, status=500), BASE_URL, "key", b"ogg")
+    assert len(requests) == 2
+
+
+def test_client_errors_are_not_retried():
+    requests = []
+    with pytest.raises(httpx.HTTPStatusError):
+        transcribe(client_returning(requests, {}, status=400), BASE_URL, "key", b"ogg")
+    assert len(requests) == 1
 
 
 def test_phrase_list_has_no_number_words():

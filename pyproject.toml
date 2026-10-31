@@ -1,6 +1,8 @@
 [tool.pytest.ini_options]
-pythonpath = [".", "scripts"]
+pythonpath = [".", "scripts", "tests"]
 testpaths = ["tests"]
+addopts = "-m 'not live'"
+markers = ["live: real Foundry and Telegram calls, costs cents (run with -m live)"]
 
 [tool.ruff]
 line-length = 120

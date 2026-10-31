@@ -92,9 +92,10 @@ System prompt: `prompts/parse_system.md`. The prompt receives the current catego
 }
 ```
 - `amount` is EGP, positive, up to 2 decimals. `date_offset_days` is an integer from -7 to 0. The model never computes calendar dates; code does.
-- `kind` is closed: `free`, `fixed`, `goal`, `income`, `transfer`. Only `free` counts against the free-to-spend number. `category` is a free-form label invented by the model, which should reuse an existing label when one fits.
+- `kind` is closed: `free`, `fixed`, `goal`, `income`, `transfer`. Only `free` counts against the free-to-spend number. `fixed` needs a named rent, bill or subscription; anything else, including top-ups such as «شحن عداد», is `free`. `category` is a free-form label invented by the model, which should reuse an existing label when one fits.
 - `trade` is `{side, ticker, quantity, price}` for spoken trades.
 - `items` is empty for `undo`, `remaining`, `ask`, `unknown`, `trade`, and when no amount was said.
+- A message that is only a number is `add`, with one item, an empty note and `low` confidence, because it is usually the answer to "صح؟".
 - The prompt must teach Egyptian number words and the difference between a quantity and an amount («تمن كيلو», «ربع كيلو»). `tests/fixtures/phrases.jsonl` is the regression suite.
 
 ### Screenshot reader
@@ -116,8 +117,9 @@ All amount limits apply to spending items; a spending amount above 100,000 is `u
 
 Confirmation flow, while a `pending` row exists:
 - Normalize the message (strip punctuation and diacritics, unify alef and final ha/ta marbuta forms) and compare it to the word lists before any model call. Confirm: «أيوه», «ايوه», «اه», «صح», «تمام», «ok». Cancel: «لا», «لأ».
-- A message that parses to one amount with no note, as `add` or `correct_last`, replaces the pending amount and saves. It never edits the last saved entry. This works only when pending has one item; with several items the bot asks for yes or no.
+- A message that parses to one amount with no note as `add`, or to one amount as `correct_last`, replaces the pending amount (and the note, if a correction gives one) and saves. It never edits the last saved entry. This works only when pending has one spending, income or transfer item; otherwise the bot asks its question again.
 - Anything else is handled normally and independently. The pending entry keeps waiting until confirmed, cancelled or expired, and the reply adds a reminder line.
+- One entry waits at a time. A new message that itself needs confirmation replaces the waiting one, and the reply says which one was cancelled.
 - After `expires_at`, the next reply starts with a line saying it was not saved.
 - The entry's `date` is computed when first received and stored, so confirming after midnight does not move it.
 
@@ -155,6 +157,7 @@ Money formatting: `1,234` (drop `.00` when the amount is a whole number).
 - saved (income): `تمام. دخل {amount} ج.`
 - saved (transfer): `تمام. حولت {amount} ج لـ «{account}».`
 - saved (dated in a previous month, appended): `(اتسجل على الشهر اللي فات.)`
+- saved (trade): `تمام. {side} {quantity} {ticker} بـ {price} ج.`
 - ask to confirm: `سمعت {amount} ج على «{note}». صح؟ قول «أيوه» أو ابعت المبلغ الصح.`
 - ask to confirm (several): `سمعت {n}:\n• {amount} ج: {note}\n...\nصح؟ قول «أيوه» أو «لأ».`
 - ask to confirm (trade): `سمعت: {side} {quantity} {ticker} بـ {price} ج. صح؟ قول «أيوه» أو «لأ».`

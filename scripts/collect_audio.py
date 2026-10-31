@@ -10,9 +10,10 @@ import os
 import sys
 import time
 
-from common import EVAL_DATA, ROOT, Telegram, check, describe_error, foundry_client, load_jsonl, load_settings, run
+from common import EVAL_DATA, ROOT, check, describe_error, foundry_client, load_jsonl, load_settings, run
 
 from falousi.parser import parse_text
+from falousi.telegram import Telegram
 from falousi.transcribe import transcribe
 
 AUDIO_DIR = ROOT / "tests" / "audio"

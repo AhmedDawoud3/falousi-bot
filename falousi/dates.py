@@ -1,0 +1,39 @@
+"""Calendar rules in the owner's timezone. Egypt observes DST, so offsets are never hardcoded."""
+
+import calendar
+import os
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+TZ = ZoneInfo(os.environ.get("TIMEZONE", "Africa/Cairo"))
+
+
+def local_date(now, offset_days=0):
+    return (now.astimezone(TZ).date() + timedelta(days=offset_days)).isoformat()
+
+
+def month_of(date):
+    return date[:7]
+
+
+def current_month(now):
+    return month_of(local_date(now))
+
+
+def epoch_ms(moment):
+    return int(moment.timestamp() * 1000)
+
+
+def month_start_ms(month):
+    year, number = map(int, month.split("-"))
+    return epoch_ms(datetime(year, number, 1, tzinfo=TZ))
+
+
+def days_left(now):
+    """Days left in the month, counting today."""
+    today = now.astimezone(TZ).date()
+    return calendar.monthrange(today.year, today.month)[1] - today.day + 1
+
+
+def local_time(iso_utc):
+    return datetime.fromisoformat(iso_utc).astimezone(TZ).strftime("%H:%M")

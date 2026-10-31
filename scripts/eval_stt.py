@@ -40,7 +40,9 @@ def main():
         total_seconds.append(time.perf_counter() - started)
         failures = check(parsed, label)
         passed += not failures
-        print(f"{label['id']:>2} {'pass' if not failures else 'FAIL ' + str(failures)} | said: {label['say']} | heard: {heard}")
+        notes = [item.note for item in parsed.items]
+        verdict = "pass" if not failures else f"FAIL {failures}"
+        print(f"{label['id']:>2} {verdict} | said: {label['say']} | heard: {heard} | notes: {notes}")
 
     verdict = "meets gate" if passed >= GATE_PASS else "below gate"
     print(f"\n{passed}/{len(labels)} {verdict}. Median transcription {statistics.median(stt_seconds):.2f}s, "

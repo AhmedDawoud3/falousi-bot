@@ -58,3 +58,14 @@
 {"id":58,"text":"آآ 2 قهوة ب- ب 80 جنيه.","intent":"add","amounts":[80],"date_offset_days":0}
 {"id":59,"text":"هو ب50 وسندويتش ااا 15.","intent":"add","amounts":[50,15],"date_offset_days":0}
 {"id":60,"text":"أبض تلاتين ألف.","intent":"income","amounts":[30000],"kind":"income","date_offset_days":0}
+{"id":61,"text":"2300","intent":"add","amounts":[2300],"low_confidence":true,"date_offset_days":0}
+{"id":62,"text":"ألفين وتلتمية","intent":"add","amounts":[2300],"low_confidence":true,"date_offset_days":0}
+{"id":63,"text":"خمسين","intent":"add","amounts":[50],"low_confidence":true,"date_offset_days":0}
+{"id":64,"text":"أهوام بخمسين جنيه.","intent":"add","amounts":[50],"note_hint":["قهوة"],"date_offset_days":0}
+{"id":65,"text":"هو ب50 وسندوتش ااا 15.","intent":"add","amounts":[50,15],"note_hint":["قهوة","سندوتش"],"date_offset_days":0}
+{"id":66,"text":"آآ، هو تمن كيلو القهوة ب350.","intent":"add","amounts":[350],"note_hint":["قهوة"],"date_offset_days":0}
+{"id":67,"text":"أهوى بخمسين جنيه.","intent":"add","amounts":[50],"note_hint":["قهوة"],"date_offset_days":0}
+{"id":68,"text":"2200 جنيه شحن عداد.","intent":"add","amounts":[2200],"kind":"free","date_offset_days":0}
+{"id":69,"text":"600 جنيه شحن موبايل.","intent":"add","amounts":[600],"kind":"free","date_offset_days":0}
+{"id":70,"text":"اشترك الجيم ب320.","intent":"add","amounts":[320],"kind":"fixed","date_offset_days":0}
+{"id":71,"text":"فاتورة النت 400","intent":"add","amounts":[400],"kind":"fixed","date_offset_days":0}

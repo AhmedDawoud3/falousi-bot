@@ -1,0 +1,75 @@
+"""Telegram port: turns updates into core calls. Never log a URL or an exception message here,
+because Telegram URLs contain the bot token."""
+
+import logging
+import os
+
+import httpx
+
+from falousi import messages
+from falousi.core import Reply
+from falousi.net import with_retry
+
+log = logging.getLogger(__name__)
+
+
+class Telegram:
+    def __init__(self, token=None, http=None):
+        token = token or os.environ["TELEGRAM_BOT_TOKEN"]
+        self.base = f"https://api.telegram.org/bot{token}"
+        self.files = f"https://api.telegram.org/file/bot{token}"
+        self.http = http or httpx.Client()
+
+    def call(self, method, **params):
+        response = with_retry(lambda: self.http.post(f"{self.base}/{method}", json=params, timeout=40))
+        return response.json()["result"]
+
+    def download(self, file_id):
+        path = self.call("getFile", file_id=file_id)["file_path"]
+        return with_retry(lambda: self.http.get(f"{self.files}/{path}", timeout=10)).content
+
+    def send_document(self, chat_id, filename, data):
+        with_retry(
+            lambda: self.http.post(
+                f"{self.base}/sendDocument", data={"chat_id": chat_id}, files={"document": (filename, data)}, timeout=40
+            )
+        )
+
+
+def handle_update(update, core, telegram, listen, chat_id, now):
+    """`listen` turns audio into a transcript. Other chats and repeats are ignored without a word."""
+    message = update.get("message")
+    if not message or message.get("chat", {}).get("id") != chat_id:
+        return
+    message_id = message["message_id"]
+    if not core.store.claim("telegram", message_id):
+        return
+    try:
+        reply = _route(message, core, telegram, listen, now)
+    except Exception as error:  # noqa: BLE001
+        log.error("message %s failed: %s", message_id, type(error).__name__)
+        reply = Reply(messages.FAILURE)
+    if reply.document:
+        telegram.send_document(chat_id, reply.filename, reply.document)
+    if reply.text:
+        telegram.call("sendMessage", chat_id=chat_id, text=reply.text)
+    log.info("message %s handled", message_id)
+
+
+def _route(message, core, telegram, listen, now):
+    message_id = message["message_id"]
+    text = message.get("text")
+    if text:
+        if text.startswith("/"):
+            return core.command(text, now)
+        return Reply(core.handle_text(text, "text", "telegram", message_id, now))
+    voice = message.get("voice")
+    if not voice:
+        return Reply(messages.HELP)
+    refusal = core.voice_refusal(voice.get("duration", 0), now)
+    if refusal:
+        return Reply(refusal)
+    transcript = listen(telegram.download(voice["file_id"])).strip()
+    if not transcript:
+        return Reply(messages.FAILURE)
+    return Reply(core.handle_text(transcript, "voice", "telegram", message_id, now))

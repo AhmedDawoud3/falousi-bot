@@ -1,0 +1,27 @@
+"""Load a weekly backup file into empty storage: python scripts/restore.py backup.json
+
+Uses TABLES_CONNECTION or TABLES_ACCOUNT_URL from local.settings.json. Refuses storage that holds data."""
+
+import sys
+from pathlib import Path
+
+from common import load_settings, run
+
+from falousi import export
+from falousi.store import connect
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    load_settings()
+    store = connect()
+    store.create_tables()
+    if not export.is_empty(store):
+        sys.exit("This storage already holds data. Restore only into empty storage.")
+    export.restore(store, Path(sys.argv[1]).read_bytes())
+    print("Restored.")
+
+
+if __name__ == "__main__":
+    run(main)

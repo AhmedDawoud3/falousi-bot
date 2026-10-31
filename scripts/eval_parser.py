@@ -6,7 +6,7 @@ import statistics
 import time
 from collections import defaultdict
 
-from common import EVAL_DATA, ROOT, check, foundry_client, load_jsonl, load_settings, run, served_model
+from common import EVAL_DATA, ROOT, check, foundry_client, load_jsonl, load_settings, note_misses, run, served_model
 
 from falousi.parser import parse_text
 
@@ -29,7 +29,7 @@ def main():
         rows = [row for row in rows if row["id"] in options.ids]
 
     by_intent = defaultdict(lambda: [0, 0])
-    passed, safety_failed, latencies = 0, [], []
+    passed, safety_failed, latencies, weak_notes = 0, [], [], []
     for row in rows:
         started = time.perf_counter()
         parsed = parse_text(
@@ -41,6 +41,8 @@ def main():
         )
         latencies.append(time.perf_counter() - started)
         failures = check(parsed, row)
+        if note_misses(parsed, row):
+            weak_notes.append(row["id"])
         by_intent[row["intent"]][1] += 1
         if failures:
             amounts = [item.amount for item in parsed.items]
@@ -58,6 +60,7 @@ def main():
     print("--- summary")
     print(f"overall {passed}/{len(rows)} = {passed / len(rows):.0%} (target {TARGET:.0%})")
     print(f"safety cases failed: {safety_failed or 'none'} (target none)")
+    print(f"notes missing an expected word (not scored): {weak_notes or 'none'}")
     print(f"latency median {statistics.median(latencies):.2f}s, max {max(latencies):.2f}s")
 
 

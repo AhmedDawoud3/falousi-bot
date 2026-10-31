@@ -52,8 +52,11 @@ Read `SPEC.md` before doing anything. Read `docs/AZURE_RUNBOOK.md` before touchi
 ## Commands
 Run from the repo root in Git Bash. Add to this section as the project takes shape (run locally with `func start`, deploy).
 - Set up: `uv venv --python 3.12 .venv && uv pip install -p .venv -r requirements-dev.txt`
-- Tests: `.venv/Scripts/python.exe -m pytest`
+- Tests: `.venv/Scripts/python.exe -m pytest` (needs Node: starts Azurite through `npx`, and the first run downloads it)
+- Live tests (costs cents): `.venv/Scripts/python.exe -m pytest -m live`
+- Gate G2 transcript: `PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe -m pytest tests/test_session.py::test_gate_g2_conversation -s`
 - Lint: `.venv/Scripts/python.exe -m ruff check .`
+- Restore a backup into empty storage: `.venv/Scripts/python.exe scripts/restore.py <backup.json>`
 - Parser eval (live, costs cents): `.venv/Scripts/python.exe scripts/eval_parser.py`
 - Collect test voice notes (live): `.venv/Scripts/python.exe scripts/collect_audio.py`
 - Gate G1 voice eval (live, costs cents): `.venv/Scripts/python.exe scripts/eval_stt.py`

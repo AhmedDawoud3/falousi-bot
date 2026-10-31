@@ -1,3 +1,7 @@
 openai==3.42.0
 pydantic==2.14.2
 httpx==0.28.1
+azure-functions==1.25.0
+azure-data-tables==12.7.0
+azure-identity==1.27.0
+tzdata==2026.6

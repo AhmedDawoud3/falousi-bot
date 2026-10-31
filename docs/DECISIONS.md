@@ -129,12 +129,30 @@ Not scored: `gpt-4o-transcribe-diarize` (nonsense on note 11, and it rejects pro
 - **The S1 amount check gets simpler:** MAI writes amounts as digits and this parser reads number words correctly, so a full number-word reader in code is no longer justified. S1 only checks amounts against digits in the transcript, and a mismatch asks for confirmation. This replaces the plan in the S0 parser findings above.
 - **Removed after testing:** deployments `parse-56luna`, `parse-6luna`, `parse-61terra`, `parse-61sol`.
 - **Surprise, reusing a deployment name is slow:** after deleting `parse` and recreating it on `gpt-6.1-sol` at 18:53 UTC, the control plane showed the new model at once, but the endpoint answered only with the old model for 14 minutes. At 19:20 UTC it was still mixed: 6 of 30 calls got `gpt-5.4-mini`. One eval run measured the old model by accident before this was noticed. Evals now print the served model. In future, use a new deployment name when changing a model.
-- **Open item:** at the start of S1, sample `parse` again. If the old model still answers, create a new deployment name and change `PARSE_DEPLOYMENT`.
 
 ## 2026-10-31: Gate G1 passed
 - **Voice:** MAI-Transcribe-2 plus `gpt-6.1-sol`: 18 of 20 on all runs, against a target of 18. Median about 2 s for transcription plus parsing, slowest 4.84 s. The cold start is not measured yet.
 - **Text:** 60 of 60 on three runs under the fresh deployment name `parse-61sol`, with no wrong amounts, against a target of 90%. All safety cases passed. Three more runs on `parse` also scored 60 of 60, but routing was mixed during them, so they are supporting evidence only.
 - **Caveats:** 20 scripted notes in one voice is a small sample. Three of the notes were re-recorded because their audio was measurably flawed. Models were chosen on these same notes, so real-world accuracy may be lower. Add every real failure as a new fixture.
+
+## 2026-10-31: S1 core and Telegram port
+- **Open item closed:** `parse` answered with `gpt-6.1-sol` on 30 of 30 calls at the start of S1, so no new deployment name was needed.
+- **A bare number returned nothing:** «2300» and «ألفين وتلتمية» parsed to no items, which broke "ابعت المبلغ الصح". The prompt now reads a number alone as `add` with an empty note and `low` confidence. Fixtures 61 to 63.
+- **Speech garbles the coffee word:** in a full run with real models, every amount was right, but «قهوة» arrived as «أهوام», «أهواب» or «هو», so the saved note was garbage. The gate never saw this, because notes aren't scored. The phrase list alone did not fix it. The parser now writes the word the speaker meant, and drops fillers. Fixtures 64 to 67. Evals now report missing note words, unscored. The phrase list gained common spending words, which fixed «شحن عداد» and «شحن موبايل». It still has no number words.
+- **Gate G1 re-run on the final prompt and phrase list:** voice 18 of 20, with the same two misses. Text 71 of 71, then 71 of 71. Safety cases all pass, and no note misses an expected word. Voice median 2.66 s, slowest 4.77 s. Parsing alone was slower in these runs than earlier, with a median of about 2.7 s and a slowest case of 6.92 s, up from about 2 s and 4.67 s before the last prompt change. One late run can't separate the longer prompt from service load. A slow parse plus transcription and Telegram could approach the 8-second target, so check this in the deployed app.
+- **Note 19 correction:** the earlier note said a spoken trade "always asks for confirmation". With this transcript the price is gone, so the parser returns no trade and the owner gets the help text. Nothing is saved. A trade heard with a price does wait for a yes.
+- **`fixed` needs a named rent, bill or subscription:** the same run with real models saved «شحن عداد» as `free` once and `fixed` later, moving the headline number by 2,300. Over 5 repeats, top-ups were `fixed` every time and «اشترك الجيم» split 2 to 3. The spec's reference exchange counts «شحن عداد» against the free number, so top-ups are `free`, and `free` is the default. The owner can overrule this. Fixtures 68 to 71 hold it.
+- **One entry waits at a time:** the spec did not cover a second message needing confirmation while one waits. The new one replaces the old one and the reply says so, because the newest message is most likely the one the owner cares about.
+- **Any correction while waiting goes to the waiting entry:** the spec covered only a correction with no note. Applying one with a note to the last saved entry would change the wrong record.
+- **`saved (trade)` template added:** the spec's list had none.
+- **Deferred to the slice that owns them:** `/web` and `ask` reply with the help text until S2 and S5. The balance `guess` and AI usage accounting arrive in S5. Parsing cost is small enough that a few weeks of untracked usage does not threaten the cap.
+- **First-run accounts:** كاش (default), بنك and ثاندر, with opening balances of 0. They become editable in S2. Until then, the first «معايا X» shows a surplus, and saying yes records it as estimated income, which sets the starting balance.
+- **Trades don't move account balances yet.** S4 owns investment accounting.
+- **Tests use real Azurite through `npx`, with no fake store,** so conflicts, batches and query order are tested for real. The suite needs Node. The first run downloads Azurite.
+- **Table integers are 32-bit:** the SDK raises above about 21 million EGP in piasters. `/budget` caps at 10 million. A larger income gets the failure reply.
+- **Retries:** `with_retry` follows the spec. The `openai` SDK's `max_retries=1` also retries timeouts and connection errors, a small deviation accepted over writing a custom retry.
+- **Tables are not created at startup in Azure:** the runbook creates them, which saves about 13 calls on each cold start. They are created locally only when `TABLES_CONNECTION` is set.
+- **Still unmeasured:** the real Telegram round trip and cold start. The webhook has only been called directly in tests, because Azure Functions Core Tools (`func`) is not installed on this machine yet.
 
 ### Prices checked 2026-10-31, Azure retail API, `swedencentral`, USD
 | Item | Price |
