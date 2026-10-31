@@ -1,0 +1,683 @@
+"""Web port: JSON API, login pages and static files. Every rule stays in the core and planner (SPEC section 12)."""
+
+import json
+import mimetypes
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from uuid import uuid4
+
+from falousi import auth, dates, investments, planner, policy
+from falousi.money import to_pt
+
+DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
+MAX_AUDIO_BYTES = 10_000_000
+HISTORY_MONTHS = 12
+RECENT_ENTRIES = 8
+SPENDING_KINDS = ("free", "fixed", "goal")
+FORM_KINDS = (*SPENDING_KINDS, "income", "transfer", "to_person", "from_person")
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; "
+        "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+    ),
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+}
+LOGIN_PAGE = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>فلوسي</title>
+<link rel="stylesheet" href="/login.css"></head><body><main>
+<h1>فلوسي</h1><p>{message}</p>{form}</main></body></html>"""
+LOGIN_FORM = """<form method="post" action="/login"><input type="hidden" name="token" value="{token}">
+<button type="submit">دخول</button></form>"""
+LOGIN_ASK = "دوس دخول عشان تفتح حسابك."
+LOGIN_BAD = "اللينك انتهى أو اتستخدم قبل كده. ابعت /web للبوت وخد لينك جديد."
+
+
+@dataclass
+class Response:
+    status: int = 200
+    body: bytes = b""
+    headers: dict = field(default_factory=dict)
+    content_type: str = ""
+
+
+def _json(data, status=200):
+    return Response(status, json.dumps(data, ensure_ascii=False).encode(), content_type="application/json; charset=utf-8")
+
+
+def _empty(status):
+    return Response(status)
+
+
+class Invalid(Exception):
+    """A request the owner should correct. The message is one of ours, never from an exception."""
+
+
+def _pt(value, name="amount", minimum=1):
+    try:
+        pt = to_pt(value)
+    except Exception as error:
+        raise Invalid(name) from error
+    if pt < minimum or pt > policy.MAX_STORED_PT:
+        raise Invalid(name)
+    return pt
+
+
+def _month(value):
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", value or ""):
+        raise Invalid("month")
+    return value
+
+
+def _date(value):
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value or ""):
+        raise Invalid("date")
+    return value
+
+
+def _text(value, name, limit=80, required=False):
+    if not isinstance(value, str) or (required and not value.strip()):
+        raise Invalid(name)
+    return value.strip()[:limit]
+
+
+def entry_view(row, names=None):
+    names = names or {}
+    return {
+        "id": row["RowKey"],
+        "date": row["date"],
+        "amount_pt": row["amount_pt"],
+        "my_share_pt": policy.my_share(row),
+        "kind": row["kind"],
+        "category": row.get("category", ""),
+        "note": row.get("note", ""),
+        "account": row.get("account", ""),
+        "to_account": row.get("to_account", ""),
+        "source": row.get("source", ""),
+        "estimated": row.get("estimated", False),
+        "shares": [
+            {"person": share["person"], "name": names.get(share["person"], share["person"]), "pt": share["pt"]}
+            for share in policy.shares_of(row)
+        ],
+    }
+
+
+class WebApi:
+    def __init__(self, core, secret, base_url, listen, agent=None):
+        self.core = core
+        self.store = core.store
+        self.secret = secret
+        self.base_url = base_url.rstrip("/")
+        self.listen = listen
+        self.agent = agent
+
+    # Entry point
+
+    def handle(self, method, path, query, headers, body, now):
+        path = "/" + path.strip("/")
+        if path == "/login":
+            return self._secured(self._login(method, query, headers, body, now))
+        if path.startswith("/api/"):
+            return self._secured(self._api(method, path[5:], query, headers, body, now))
+        return self._secured(self._static(path))
+
+    @staticmethod
+    def _secured(response):
+        response.headers = SECURITY_HEADERS | response.headers
+        return response
+
+    def _origin_ok(self, headers):
+        return headers.get("origin", "").rstrip("/") == self.base_url
+
+    # Login
+
+    def _login(self, method, query, headers, body, now):
+        if method == "GET":
+            token = query.get("token", "")
+            if auth.token_is_valid(self.store, token, now):
+                html = LOGIN_PAGE.format(message=LOGIN_ASK, form=LOGIN_FORM.format(token=re.sub(r"[^\w-]", "", token)))
+            else:
+                html = LOGIN_PAGE.format(message=LOGIN_BAD, form="")
+            return Response(body=html.encode(), content_type="text/html; charset=utf-8")
+        if method != "POST" or not self._origin_ok(headers):
+            return _empty(403)
+        fields = dict(part.split("=", 1) for part in body.decode().split("&") if "=" in part)
+        if not auth.consume_login_token(self.store, fields.get("token", ""), now):
+            html = LOGIN_PAGE.format(message=LOGIN_BAD, form="")
+            return Response(400, html.encode(), content_type="text/html; charset=utf-8")
+        return Response(303, headers={"Location": "/", "Set-Cookie": auth.session_cookie(self.secret, now)})
+
+    # API
+
+    def _api(self, method, route, query, headers, body, now):
+        if not auth.session_is_valid(self.secret, headers.get("cookie"), now):
+            return _empty(401)
+        if method != "GET" and not self._origin_ok(headers):
+            return _empty(403)
+        for pattern, handlers in self._routes():
+            match = re.fullmatch(pattern, route)
+            if match and method in handlers:
+                try:
+                    return handlers[method](*match.groups(), query=query, headers=headers, body=body, now=now)
+                except Invalid as error:
+                    return _json({"error": str(error)}, 400)
+        return _empty(404)
+
+    def _routes(self):
+        routes = [
+            (r"home", {"GET": self.home}),
+            (r"message", {"POST": self.message}),
+            (r"voice", {"POST": self.voice}),
+            (r"entries", {"GET": self.entries, "POST": self.add_entry}),
+            (r"entries/([\w-]+)", {"PATCH": self.edit_entry, "DELETE": self.delete_entry}),
+            (r"planner", {"GET": self.planner_view}),
+            (r"goals", {"POST": self.add_goal}),
+            (r"goals/([\w-]+)", {"PATCH": self.edit_goal, "DELETE": self.delete_goal}),
+            (r"plans/(\d{4}-\d{2})", {"PUT": self.save_plan}),
+            (r"paths", {"POST": self.add_path}),
+            (r"paths/([\w-]+)", {"PATCH": self.edit_path, "DELETE": self.delete_path}),
+            (r"settings", {"GET": self.settings, "PATCH": self.save_settings}),
+            (r"accounts", {"POST": self.add_account}),
+            (r"accounts/([\w-]+)", {"PATCH": self.edit_account}),
+            (r"categories/(.+)", {"PATCH": self.edit_category}),
+            (r"people", {"GET": self.people}),
+            (r"people/(.+)/settle", {"POST": self.settle_person}),
+            (r"dashboard", {"GET": self.dashboard}),
+            (r"investments", {"GET": self.investments_view}),
+            (r"trades", {"POST": self.add_trade}),
+            (r"trades/([\w-]+)", {"DELETE": self.delete_trade}),
+            (r"valuations", {"POST": self.add_valuation}),
+        ]
+        return routes + (self.agent.web_routes() if self.agent else [])
+
+    def _names(self):
+        return {row["RowKey"]: row["name"] for row in self.store.rows("people")}
+
+    def _body(self, body):
+        try:
+            return json.loads(body or b"{}")
+        except ValueError as error:
+            raise Invalid("body") from error
+
+    # Home and logging
+
+    def home(self, *, now, **_):
+        month = self.core.month(now)
+        rows = self.store.newest_transactions(RECENT_ENTRIES)
+        names = self._names()
+        pending = self.core.pending_question(now)
+        return _json(
+            {
+                "month": month.key,
+                "budget_pt": month.budget_pt,
+                "used_pt": month.used_pt,
+                "remaining_pt": month.remaining_pt,
+                "count": len(month.free_rows),
+                "guidance": planner.guidance(month.used_pt, month.budget_pt, now),
+                "pending": pending,
+                "recent": [entry_view(row, names) for row in rows],
+                "accounts": self._account_views(),
+                "categories": [row["canonical"] for row in self.store.rows("categories")],
+                "people": [{"key": key, "name": name} for key, name in names.items()],
+            }
+        )
+
+    def message(self, *, body, now, **_):
+        data = self._body(body)
+        message_id = _text(data.get("id"), "id", 64, True)
+        text = _text(data.get("text"), "text", 500, True)
+        if not self.store.claim("web", message_id):
+            return _json({"reply": ""})
+        if text.startswith("/"):
+            return _json({"reply": self.core.command(text, now).text})
+        return _json({"reply": self.core.handle_text(text, "text", "web", message_id, now)})
+
+    def voice(self, *, headers, body, now, **_):
+        message_id = _text(headers.get("x-message-id"), "id", 64, True)
+        if len(body) > MAX_AUDIO_BYTES:
+            raise Invalid("audio")
+        if not self.store.claim("web", message_id):
+            return _json({"reply": ""})
+        seconds = int(float(headers.get("x-seconds") or 0))
+        refusal = self.core.voice_refusal(seconds, now)
+        if refusal:
+            return _json({"reply": refusal})
+        heard = self.listen(body, headers.get("content-type", "audio/webm")).strip()
+        if not heard:
+            return _json({"reply": self.core.failure_text()})
+        return _json({"reply": self.core.handle_text(heard, "voice", "web", message_id, now), "heard": heard})
+
+    # Entries
+
+    def entries(self, *, query, now, **_):
+        month = query.get("month") or dates.current_month(now)
+        rows = self.store.rows("transactions", "deleted eq false") if month == "all" else self.core.month_rows(_month(month))
+        names = self._names()
+        return _json({"month": month, "entries": [entry_view(row, names) for row in rows]})
+
+    def add_entry(self, *, body, now, **_):
+        data = self._body(body)
+        kind = data.get("kind", "free")
+        if kind not in FORM_KINDS:
+            raise Invalid("kind")
+        others = [
+            {"person": _text(other.get("person"), "person", 40, True), "pt": _pt(other.get("amount")), "paid": bool(other.get("paid"))}
+            for other in data.get("others") or []
+        ]
+        amount = _pt(data.get("amount"))
+        if sum(other["pt"] for other in others) > amount:
+            raise Invalid("others")
+        person = _text(data.get("person", ""), "person", 40)
+        if kind in ("to_person", "from_person") and not person:
+            raise Invalid("person")
+        item = {
+            "amount_pt": amount,
+            "note": _text(data.get("note", ""), "note"),
+            "kind": kind,
+            "category": _text(data.get("category", ""), "category", 40),
+            "goal_id": _text(data.get("goal_id", ""), "goal", 40),
+            "goal": "",
+            "person": person,
+            "paid_by": _text(data.get("paid_by", ""), "paid_by", 40),
+            "others": others,
+        }
+        date = _date(data.get("date") or dates.local_date(now))
+        account = _text(data.get("account", ""), "account", 40) or self.core.default_account()
+        to_account = _text(data.get("to_account", ""), "to_account", 40)
+        if kind == "transfer" and (not to_account or to_account == account):
+            raise Invalid("to_account")
+        known = {row["RowKey"] for row in self.store.rows("accounts")}
+        if account not in known or (to_account and to_account not in known):
+            raise Invalid("account")
+        return _json(self.core.save_form_entry(item, account, to_account, date, _text(data.get("id", ""), "id", 64), now))
+
+    def edit_entry(self, row_key, *, body, **_):
+        data = self._body(body)
+        row = self.store.get("transactions", row_key)
+        if not row:
+            return _empty(404)
+        fields = {}
+        if "amount" in data:
+            fields = policy.corrected_fields(row, _pt(data["amount"]))
+            if fields is None:
+                raise Invalid("others")
+        if "note" in data:
+            fields["note"] = _text(data["note"], "note")
+        if "category" in data:
+            fields["category"] = _text(data["category"], "category", 40)
+        if "date" in data:
+            fields["date"] = _date(data["date"])
+        if "kind" in data:
+            if data["kind"] not in SPENDING_KINDS and data["kind"] != "income":
+                raise Invalid("kind")
+            fields["kind"] = data["kind"]
+        if "account" in data:
+            if not self.store.get("accounts", data["account"]):
+                raise Invalid("account")
+            fields["account"] = data["account"]
+        self.store.merge("transactions", row_key, fields)
+        return _json({"ok": True})
+
+    def delete_entry(self, row_key, **_):
+        row = self.store.get("transactions", row_key)
+        if not row:
+            return _empty(404)
+        group = row.get("group_id")
+        together = self.store.rows("transactions", f"group_id eq '{group}'") if group else [row]
+        for each in together:
+            self.store.merge("transactions", each["RowKey"], {"deleted": True})
+        return _json({"ok": True, "removed": len(together)})
+
+    # Planner
+
+    def _money(self):
+        rows = self.store.rows("transactions", "deleted eq false")
+        return planner.money_now(self.store.rows("accounts"), rows, self.store.rows("valuations"))
+
+    def planner_view(self, *, query, now, **_):
+        month = _month(query.get("month") or dates.current_month(now))
+        self.core.budget(month)
+        plans = self.store.rows("plans")
+        plan = next((row for row in plans if row["RowKey"] == month), {})
+        goals = [planner.goal_view(goal, plans, month) for goal in self.store.rows("goals")]
+        goals.sort(key=lambda goal: (goal["status"] != "active", goal["priority"]))
+        money = self._money()
+        income = plan.get("income_pt", 0)
+        spoken_for = plan.get("free_pt", 0) + plan.get("fixed_pt", 0)
+        monthly_saving = income - spoken_for
+        goals_left = sum(goal["left_pt"] for goal in goals if goal["status"] == "active")
+        today = now.astimezone(dates.TZ).date()
+        paths = [
+            planner.path_figures(path, money, monthly_saving, goals_left, today) for path in self.store.rows("paths")
+        ]
+        return _json(
+            {
+                "month": month,
+                "plan": {
+                    "income_pt": income,
+                    "free_pt": plan.get("free_pt", 0),
+                    "fixed_pt": plan.get("fixed_pt", 0),
+                    "invest_pt": plan.get("invest_pt", 0),
+                    "safety_pt": plan.get("safety_pt", 0),
+                    "goal_allocations": planner.allocations(plan),
+                },
+                "goals": goals,
+                "paths": paths,
+                "money": money,
+                "monthly_saving_pt": monthly_saving,
+            }
+        )
+
+    def add_goal(self, *, body, **_):
+        data = self._body(body)
+        goal_id = uuid4().hex[:8]
+        self.store.merge(
+            "goals",
+            goal_id,
+            {
+                "name": _text(data.get("name"), "name", 60, True),
+                "price_pt": _pt(data.get("price")),
+                "priority": int(data.get("priority") or 0),
+                "status": "active",
+            },
+        )
+        return _json({"id": goal_id})
+
+    def edit_goal(self, goal_id, *, body, **_):
+        data = self._body(body)
+        fields = {}
+        if "name" in data:
+            fields["name"] = _text(data["name"], "name", 60, True)
+        if "price" in data:
+            fields["price_pt"] = _pt(data["price"])
+        if "priority" in data:
+            fields["priority"] = int(data["priority"])
+        if "status" in data:
+            if data["status"] not in ("active", "bought", "dropped"):
+                raise Invalid("status")
+            fields["status"] = data["status"]
+        if not self.store.get("goals", goal_id):
+            return _empty(404)
+        self.store.merge("goals", goal_id, fields)
+        return _json({"ok": True})
+
+    def delete_goal(self, goal_id, **_):
+        if not self.store.get("goals", goal_id):
+            return _empty(404)
+        self.store.merge("goals", goal_id, {"status": "dropped"})
+        return _json({"ok": True})
+
+    def save_plan(self, month, *, body, now, **_):
+        data = self._body(body)
+        _month(month)
+        known = {goal["RowKey"] for goal in self.store.rows("goals")}
+        allocation = {
+            key: _pt(value, "allocation", 0) for key, value in (data.get("goal_allocations") or {}).items() if key in known
+        }
+        fields = {
+            "goal_allocations": json.dumps(allocation),
+            "income_pt": _pt(data.get("income", 0), "income", 0),
+            "free_pt": _pt(data.get("free", 0), "free", 0),
+            "fixed_pt": _pt(data.get("fixed", 0), "fixed", 0),
+            "invest_pt": _pt(data.get("invest", 0), "invest", 0),
+            "safety_pt": _pt(data.get("safety", 0), "safety", 0),
+        }
+        self.store.merge("plans", month, fields)
+        if month == dates.current_month(now):
+            self.store.merge("state", "config", {"monthly_budget_pt": fields["free_pt"]})
+        return _json({"ok": True})
+
+    def _path_fields(self, data):
+        fields = {}
+        if "name" in data:
+            fields["name"] = _text(data["name"], "name", 60, True)
+        if "income_end_date" in data:
+            fields["income_end_date"] = _date(data["income_end_date"]) if data["income_end_date"] else ""
+        if "monthly_cost" in data:
+            fields["monthly_cost_pt"] = _pt(data["monthly_cost"], "monthly_cost", 0)
+        if "upfront_cost" in data:
+            fields["upfront_cost_pt"] = _pt(data["upfront_cost"], "upfront_cost", 0)
+        if "months" in data:
+            fields["months"] = max(0, int(data["months"]))
+        if "notes" in data:
+            fields["notes"] = _text(data["notes"], "notes", 400)
+        return fields
+
+    def add_path(self, *, body, **_):
+        fields = self._path_fields(self._body(body))
+        if "name" not in fields:
+            raise Invalid("name")
+        path_id = uuid4().hex[:8]
+        self.store.merge("paths", path_id, fields)
+        return _json({"id": path_id})
+
+    def edit_path(self, path_id, *, body, **_):
+        if not self.store.get("paths", path_id):
+            return _empty(404)
+        self.store.merge("paths", path_id, self._path_fields(self._body(body)))
+        return _json({"ok": True})
+
+    def delete_path(self, path_id, **_):
+        if self.store.get("paths", path_id):
+            self.store.delete("paths", path_id)
+        return _json({"ok": True})
+
+    # Settings
+
+    def _account_views(self):
+        accounts = self.store.rows("accounts")
+        balances = policy.account_balances(accounts, self.store.rows("transactions", "deleted eq false"))
+        return [
+            {
+                "id": row["RowKey"],
+                "name": row["name"],
+                "type": row["type"],
+                "is_default": row.get("is_default", False),
+                "opening_balance_pt": row.get("opening_balance_pt", 0),
+                "archived": row.get("archived", False),
+                "balance_pt": balances[row["RowKey"]],
+            }
+            for row in accounts
+        ]
+
+    def settings(self, *, now, **_):
+        config = self.store.get("state", "config") or {}
+        return _json(
+            {
+                "budget_pt": self.core.budget(dates.current_month(now)),
+                "profile": config.get("profile", ""),
+                "accounts": self._account_views(),
+                "categories": [
+                    {"key": row["RowKey"], "canonical": row["canonical"], "limit_pt": row.get("limit_pt")}
+                    for row in self.store.rows("categories")
+                ],
+            }
+        )
+
+    def save_settings(self, *, body, now, **_):
+        data = self._body(body)
+        if "budget" in data:
+            amount = _pt(data["budget"], "budget")
+            self.store.merge("plans", dates.current_month(now), {"free_pt": amount})
+            self.store.merge("state", "config", {"monthly_budget_pt": amount})
+        if "profile" in data:
+            self.store.merge("state", "config", {"profile": _text(data["profile"], "profile", 4000)})
+        return _json({"ok": True})
+
+    def add_account(self, *, body, **_):
+        data = self._body(body)
+        kind = data.get("type", "cash")
+        if kind not in ("cash", "bank", "wallet", "investment"):
+            raise Invalid("type")
+        account_id = uuid4().hex[:8]
+        self.store.merge(
+            "accounts",
+            account_id,
+            {
+                "name": _text(data.get("name"), "name", 40, True),
+                "type": kind,
+                "is_default": False,
+                "opening_balance_pt": _pt(data.get("opening_balance", 0), "opening_balance", 0),
+                "archived": False,
+            },
+        )
+        return _json({"id": account_id})
+
+    def edit_account(self, account_id, *, body, **_):
+        data = self._body(body)
+        if not self.store.get("accounts", account_id):
+            return _empty(404)
+        fields = {}
+        if "name" in data:
+            fields["name"] = _text(data["name"], "name", 40, True)
+        if "opening_balance" in data:
+            fields["opening_balance_pt"] = _pt(data["opening_balance"], "opening_balance", 0)
+        if "archived" in data:
+            fields["archived"] = bool(data["archived"])
+        if data.get("is_default"):
+            for row in self.store.rows("accounts"):
+                self.store.merge("accounts", row["RowKey"], {"is_default": row["RowKey"] == account_id})
+        self.store.merge("accounts", account_id, fields)
+        return _json({"ok": True})
+
+    def edit_category(self, key, *, body, **_):
+        data = self._body(body)
+        if not self.store.get("categories", key):
+            return _empty(404)
+        limit = data.get("limit")
+        self.store.merge("categories", key, {"limit_pt": _pt(limit, "limit", 0) if limit else 0})
+        return _json({"ok": True})
+
+    # People
+
+    def people(self, **_):
+        balances = policy.person_balances(self.store.rows("transactions", "deleted eq false"))
+        return _json(
+            {
+                "people": [
+                    {"key": row["RowKey"], "name": row["name"], "balance_pt": balances.get(row["RowKey"], 0)}
+                    for row in self.store.rows("people")
+                ]
+            }
+        )
+
+    def settle_person(self, key, *, body, now, **_):
+        """Forgive what they owe (it becomes my spending), or keep what I hold (it needs no repaying)."""
+        balance = policy.person_balances(self.store.rows("transactions", "deleted eq false")).get(key, 0)
+        if not balance:
+            raise Invalid("settled")
+        self.core.settle_person(key, balance, now)
+        return _json({"ok": True})
+
+    # Dashboards
+
+    def dashboard(self, *, query, now, **_):
+        key = _month(query.get("month") or dates.current_month(now))
+        rows = self.store.rows("transactions", "deleted eq false")
+        accounts = self.store.rows("accounts")
+        valuations = self.store.rows("valuations")
+        plans = self.store.rows("plans")
+        budget = self.core.budget(key)
+        free = [row for row in rows if row["kind"] == "free" and row["date"].startswith(key)]
+        limits = {row["canonical"]: row.get("limit_pt") or None for row in self.store.rows("categories")}
+        months = planner.recent_months(key, HISTORY_MONTHS)
+        today = now.astimezone(dates.TZ).date()
+        return _json(
+            {
+                "month": key,
+                "on_track": planner.on_track(free, budget, key, today),
+                "history": planner.month_history(rows, plans, months, budget),
+                "top_notes": planner.top_notes(free),
+                "categories": planner.by_category(free, limits),
+                "net_worth": planner.net_worth_history(accounts, rows, valuations, months),
+                "money": planner.money_now(accounts, rows, valuations),
+            }
+        )
+
+    # Investments
+
+    def investments_view(self, **_):
+        trades = [row for row in self.store.rows("trades") if not row.get("deleted")]
+        valuations = self.store.rows("valuations")
+        ticker_values = {
+            ticker: value for (_account, ticker), value in planner.latest_values(valuations).items() if ticker
+        }
+        return _json(
+            {
+                "holdings": investments.holdings_view(trades, ticker_values),
+                "trades": [
+                    {
+                        "id": row["RowKey"],
+                        "ticker": row["ticker"],
+                        "side": row["side"],
+                        "quantity": row["quantity"],
+                        "price_pt": row["price_pt"],
+                        "fees_pt": row.get("fees_pt", 0),
+                        "trade_date": row.get("trade_date", ""),
+                        "source": row.get("source", ""),
+                    }
+                    for row in trades
+                ],
+                "account_values": [
+                    {"account": account, "value_pt": value}
+                    for (account, ticker), value in planner.latest_values(valuations).items()
+                    if not ticker
+                ],
+            }
+        )
+
+    def add_trade(self, *, body, now, **_):
+        data = self._body(body)
+        if data.get("side") not in ("buy", "sell"):
+            raise Invalid("side")
+        quantity = float(data.get("quantity") or 0)
+        if quantity <= 0:
+            raise Invalid("quantity")
+        self.core.save_trade(
+            {
+                "ticker": _text(data.get("ticker"), "ticker", 40, True),
+                "side": data["side"],
+                "quantity": quantity,
+                "price_pt": _pt(data.get("price"), "price"),
+                "fees_pt": _pt(data.get("fees", 0), "fees", 0),
+            },
+            _date(data.get("date") or dates.local_date(now)),
+            "form",
+            "",
+            now,
+        )
+        return _json({"ok": True})
+
+    def delete_trade(self, row_key, **_):
+        if not self.store.get("trades", row_key):
+            return _empty(404)
+        self.store.merge("trades", row_key, {"deleted": True})
+        return _json({"ok": True})
+
+    def add_valuation(self, *, body, now, **_):
+        data = self._body(body)
+        self.core.save_valuation(
+            _text(data.get("account", "thndr"), "account", 40),
+            _text(data.get("ticker", ""), "ticker", 40),
+            _pt(data.get("value"), "value", 0),
+            _date(data.get("as_of") or dates.local_date(now)),
+            "form",
+            now,
+        )
+        return _json({"ok": True})
+
+    # Static files
+
+    def _static(self, path):
+        relative = path.lstrip("/") or "index.html"
+        target = (DIST / relative).resolve()
+        if not target.is_relative_to(DIST.resolve()) or not target.is_file():
+            target = DIST / "index.html"  # the app routes on the client
+            if not target.is_file():
+                return _empty(404)
+        content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        if target.suffix == ".webmanifest":
+            content_type = "application/manifest+json"
+        cache = "public, max-age=31536000, immutable" if "/assets/" in target.as_posix() else "no-cache"
+        return Response(body=target.read_bytes(), content_type=content_type, headers={"Cache-Control": cache})

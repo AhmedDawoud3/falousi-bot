@@ -19,3 +19,4 @@ tests/samples/
 *.ogg
 *.oga
 .claude/settings.local.json
+.playwright-mcp/

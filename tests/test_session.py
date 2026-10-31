@@ -266,7 +266,7 @@ def test_failed_backup_logs_only_the_error_class(world, caplog):
 
 def test_functions_are_registered():
     names = {function.get_function_name() for function in function_app.app.get_functions()}
-    assert names == {"telegram_webhook", "health", "weekly_backup"}
+    assert names == {"telegram_webhook", "health", "weekly_backup", "web"}
 
 
 def test_core_imports_no_port():

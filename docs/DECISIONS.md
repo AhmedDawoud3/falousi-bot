@@ -174,6 +174,20 @@ Not scored: `gpt-4o-transcribe-diarize` (nonsense on note 11, and it rejects pro
 - **Not exercised in Azure:** the weekly backup timer. It first fires on Friday 2026-11-06 at 06:00 UTC. Its code path has been tested locally only.
 - **Always-ready price:** USD 5.18 a month at 512 MB, from the table below.
 
+## 2026-11-01: shared money
+The owner asked for lending, shared purchases and money from family, including "someone gives me money, I add mine and we buy something".
+
+- **Two numbers per row:** `amount_pt` is cash that moved and `my_share_pt` is what it cost the owner. Only `my_share_pt` touches the free number. This makes all the owner's examples the same mechanism instead of special cases.
+- **One running balance per person:** positive means they owe the owner, and negative means the owner owes or holds money for them. Lending, repaying, holding family money and splits all change the same number. Balances are computed from rows, never stored.
+- **"Their money" tops itself up:** a part marked `paid` first uses money already held for that person, and logs any missing part as received. So «من فلوس ماما» works whether or not the handover was logged earlier, and cash stays right.
+- **Always confirm when another person is involved,** even for small amounts, with the breakdown shown. Names and splits mishear easily, and a wrong one is hard to spot later. Owner can overrule this.
+- **Gift or loan:** money from someone with no purpose and no promise to return it is `income`. With a purpose or a promise it is `from_person`. A spoken message can be wrong about this, and the confirmation shows which it chose.
+- **Borrowed money you spend is your own spending:** borrowing 300 and buying medicine counts 300 against the free number and leaves a 300 debt.
+- **The model never states the owner's share:** code computes it from the price and other people's parts, so the two can't disagree.
+- **A number can't replace a split while it waits:** the bot repeats the breakdown and takes yes or no, because a bare number can't say which part changed.
+- **New table `people`:** add it to any storage created before this date.
+- **Parser:** 91 fixtures, including 20 for these cases and complex amounts such as tips, change and per-unit prices.
+
 ### Prices checked 2026-10-31, Azure retail API, `swedencentral`, USD
 | Item | Price |
 |---|---|

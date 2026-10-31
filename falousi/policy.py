@@ -1,6 +1,8 @@
 """Pure rules: no storage, no model, no port (SPEC sections 5 and 7)."""
 
+import json
 import re
+from collections import defaultdict
 
 from falousi.money import to_pt
 
@@ -12,6 +14,7 @@ FRACTIONS_PT = {"نص": 50, "ربع": 25}
 CONFIRM_WORDS = {"ايوه", "اه", "صح", "تمام", "ok"}
 CANCEL_WORDS = {"لا"}
 AMOUNT = re.compile(r"\d[\d,]*(?:\.\d{1,2})?")
+MAX_STORED_PT = 2_000_000_000  # table integers are 32-bit
 
 
 def normalize(text):
@@ -62,10 +65,49 @@ def account_balances(accounts, transactions):
     """Opening balance + income - spending +- transfers, for non-deleted rows."""
     balances = {account["RowKey"]: account.get("opening_balance_pt", 0) for account in accounts}
     for row in transactions:
-        if row["kind"] == "income":
+        if row["kind"] in ("income", "from_person"):
             balances[row["account"]] += row["amount_pt"]
         else:
             balances[row["account"]] -= row["amount_pt"]
             if row["kind"] == "transfer":
                 balances[row["to_account"]] += row["amount_pt"]
     return balances
+
+
+def my_share(row):
+    """What a row really cost the owner. Older rows have no split, so all of it was theirs."""
+    return row.get("my_share_pt", row["amount_pt"])
+
+
+def display_amount(row):
+    """The amount to show: what left the pocket or, when someone else paid, the owner's part."""
+    return row["amount_pt"] or my_share(row)
+
+
+def shares_of(row):
+    return json.loads(row.get("shares") or "[]")
+
+
+def person_balances(rows):
+    """Per person: positive means they owe the owner, negative means the owner owes or holds money for them."""
+    balances = defaultdict(int)
+    for row in rows:
+        for share in shares_of(row):
+            balances[share["person"]] += share["pt"]
+    return balances
+
+
+def corrected_fields(row, amount_pt):
+    """The fields a corrected amount changes, or None when other people's parts no longer fit inside it."""
+    shares = shares_of(row)
+    if row["kind"] in ("to_person", "from_person"):
+        sign = 1 if row["kind"] == "to_person" else -1
+        moved = [{"person": share["person"], "pt": sign * amount_pt} for share in shares]
+        return {"amount_pt": amount_pt, "shares": json.dumps(moved, ensure_ascii=False)}
+    if not row["amount_pt"] and shares:  # someone else paid, so no cash moved
+        moved = [{"person": share["person"], "pt": -amount_pt} for share in shares]
+        return {"my_share_pt": amount_pt, "shares": json.dumps(moved, ensure_ascii=False)}
+    others = sum(share["pt"] for share in shares if share["pt"] > 0)
+    if others > amount_pt:
+        return None
+    return {"amount_pt": amount_pt, "my_share_pt": amount_pt - others}

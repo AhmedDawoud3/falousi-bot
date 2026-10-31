@@ -6,25 +6,52 @@ from pathlib import Path
 from typing import Literal
 
 import openai
-from pydantic import BaseModel, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "parse_system.md"
 ITEMLESS_INTENTS = {"undo", "remaining", "ask", "unknown", "trade"}
 
 
-class Item(BaseModel):
+def _is_money(value):
+    if value <= 0 or Decimal(str(value)).as_tuple().exponent < -2:
+        raise ValueError("amount must be positive with up to 2 decimals")
+    return value
+
+
+class Other(BaseModel):
+    """Someone else's part of a purchase. `paid` means the money already came from them; otherwise they owe it."""
+
+    person: str
     amount: float
-    note: str
-    kind: Literal["free", "fixed", "goal", "income", "transfer"]
-    category: str
-    goal: str | None
+    paid: bool
 
     @field_validator("amount")
     @classmethod
     def amount_is_money(cls, value):
-        if value <= 0 or Decimal(str(value)).as_tuple().exponent < -2:
-            raise ValueError("amount must be positive with up to 2 decimals")
-        return value
+        return _is_money(value)
+
+    @field_validator("person")
+    @classmethod
+    def person_is_named(cls, value):
+        if not value.strip():
+            raise ValueError("person needs a name")
+        return value.strip()[:40]
+
+
+class Item(BaseModel):
+    amount: float
+    note: str
+    kind: Literal["free", "fixed", "goal", "income", "transfer", "to_person", "from_person"]
+    category: str
+    goal: str | None
+    person: str | None = None
+    paid_by: str | None = None
+    others: list[Other] = Field(default_factory=list)
+
+    @field_validator("amount")
+    @classmethod
+    def amount_is_money(cls, value):
+        return _is_money(value)
 
     @field_validator("note")
     @classmethod
@@ -51,6 +78,7 @@ class ParseResult(BaseModel):
         "add",
         "income",
         "transfer",
+        "person",
         "balance_check",
         "trade",
         "correct_last",
@@ -93,21 +121,21 @@ def _prompt_template():
     return PROMPT_PATH.read_text(encoding="utf-8").split("\n", 1)[1].strip()
 
 
-def _system_prompt(categories, goals, accounts):
+def _system_prompt(categories, goals, accounts, people):
     prompt = _prompt_template()
-    for name, values in (("categories", categories), ("goals", goals), ("accounts", accounts)):
+    for name, values in (("categories", categories), ("goals", goals), ("accounts", accounts), ("people", people)):
         prompt = prompt.replace(f"{{{name}}}", ", ".join(values) or "(none)")
     return prompt
 
 
-def parse_text(client, deployment, text, categories=(), goals=(), accounts=(), reasoning_effort="low"):
+def parse_text(client, deployment, text, categories=(), goals=(), accounts=(), people=(), reasoning_effort="low"):
     """Return a validated ParseResult. Invalid model output becomes UNKNOWN; transport errors raise."""
     options = {"reasoning_effort": reasoning_effort} if reasoning_effort else {}
     try:
         completion = client.chat.completions.parse(
             model=deployment,
             messages=[
-                {"role": "system", "content": _system_prompt(categories, goals, accounts)},
+                {"role": "system", "content": _system_prompt(categories, goals, accounts, people)},
                 {"role": "user", "content": text},
             ],
             response_format=ParseResult,

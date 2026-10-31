@@ -1,0 +1,193 @@
+"""Pure money planning: goals, guidance, income paths and dashboards. All math is integer piasters (SPEC sections 8, 9)."""
+
+import calendar
+import json
+from collections import defaultdict
+from datetime import date
+
+from falousi.dates import TZ
+from falousi.policy import account_balances, my_share, person_balances
+
+INVESTMENT_DROP_PERCENT = 20
+TOP_NOTES = 8
+
+
+def _month_index(month):
+    year, number = map(int, month.split("-"))
+    return year * 12 + number - 1
+
+
+def _month_key(index):
+    return f"{index // 12:04d}-{index % 12 + 1:02d}"
+
+
+def add_months(month, count):
+    return _month_key(_month_index(month) + count)
+
+
+def recent_months(month, count):
+    return [add_months(month, offset) for offset in range(1 - count, 1)]
+
+
+def allocations(plan):
+    return json.loads(plan.get("goal_allocations") or "{}")
+
+
+def goal_view(goal, plans, month):
+    """How much is set aside, and the month it will be ready at this month's allocation."""
+    goal_id = goal["RowKey"]
+    so_far = [plan for plan in plans if plan["RowKey"] <= month]
+    saved = sum(allocations(plan).get(goal_id, 0) for plan in so_far)
+    latest = max(so_far, key=lambda plan: plan["RowKey"], default=None)
+    monthly = allocations(latest).get(goal_id, 0) if latest else 0
+    left = max(0, goal["price_pt"] - saved)
+    months_to_go = -(-left // monthly) if monthly and left else None
+    return {
+        "id": goal_id,
+        "name": goal["name"],
+        "price_pt": goal["price_pt"],
+        "priority": goal.get("priority", 0),
+        "status": goal.get("status", "active"),
+        "saved_pt": saved,
+        "left_pt": left,
+        "monthly_pt": monthly,
+        "ready": left == 0,
+        "ready_month": month if left == 0 else add_months(month, months_to_go) if months_to_go else None,
+    }
+
+
+def guidance(used_pt, budget_pt, now):
+    """Safe per day counts today. The pace projection appears from day 5, when it starts to mean something."""
+    today = now.astimezone(TZ).date()
+    days_in_month = calendar.monthrange(today.year, today.month)[1]
+    days_left = days_in_month - today.day + 1
+    remaining = budget_pt - used_pt
+    projected = used_pt * days_in_month // today.day if today.day >= 5 else None
+    run_out = None
+    if projected is not None and projected > budget_pt and used_pt:
+        day = min(days_in_month, max(today.day, -(-budget_pt * today.day // used_pt)))
+        run_out = date(today.year, today.month, day).isoformat()
+    return {
+        "safe_per_day_pt": max(0, remaining) // days_left,
+        "days_left": days_left,
+        "projected_pt": projected,
+        "run_out_date": run_out,
+    }
+
+
+def money_now(accounts, transactions, valuations):
+    """Cash, investments and what people owe, as of now. A person's balance counts both ways."""
+    balances = account_balances(accounts, transactions)
+    investment_keys = {account["RowKey"] for account in accounts if account["type"] == "investment"}
+    cash = sum(pt for key, pt in balances.items() if key not in investment_keys)
+    invested_cash = sum(pt for key, pt in balances.items() if key in investment_keys)
+    valued = latest_values(valuations)
+    investments = sum(valued.values()) if valued else invested_cash
+    people = sum(person_balances(transactions).values())
+    return {"cash_pt": cash, "investments_pt": investments, "people_pt": people, "total_pt": cash + investments + people}
+
+
+def latest_values(valuations):
+    """The newest value per account and ticker. Rows arrive newest first."""
+    values = {}
+    for row in valuations:
+        if not row.get("deleted"):
+            values.setdefault((row["account"], row.get("ticker", "")), row["value_pt"])
+    return values
+
+
+def _whole_months_until(today, end):
+    return max(0, (end.year - today.year) * 12 + end.month - today.month)
+
+
+def path_figures(path, money, monthly_saving_pt, goals_left_pt, today):
+    """What one income path leaves you with, and the same if investments fall 20%."""
+    end = date.fromisoformat(path["income_end_date"]) if path.get("income_end_date") else None
+    months = path.get("months", 0)
+    salaries = _whole_months_until(today, end) if end else months
+    needed = path.get("upfront_cost_pt", 0) + path.get("monthly_cost_pt", 0) * months
+
+    def figures(investments):
+        available = money["cash_pt"] + money["people_pt"] + investments + salaries * monthly_saving_pt
+        spendable = available - path.get("upfront_cost_pt", 0)
+        cost = path.get("monthly_cost_pt", 0)
+        return {
+            "available_pt": available,
+            "left_after_path_pt": available - needed,
+            "left_after_goals_pt": available - needed - goals_left_pt,
+            "runway_months": max(0, spendable) // cost if cost else None,
+        }
+
+    fallen = money["investments_pt"] * (100 - INVESTMENT_DROP_PERCENT) // 100
+    return {
+        "id": path["RowKey"],
+        "name": path["name"],
+        "income_end_date": path.get("income_end_date", ""),
+        "monthly_cost_pt": path.get("monthly_cost_pt", 0),
+        "upfront_cost_pt": path.get("upfront_cost_pt", 0),
+        "months": months,
+        "notes": path.get("notes", ""),
+        "salaries_left": salaries,
+        "needed_pt": needed,
+        "normal": figures(money["investments_pt"]),
+        "investments_down": figures(fallen),
+    }
+
+
+def on_track(free_rows, budget_pt, month, today):
+    """Spending so far day by day, against an even pace, for one month."""
+    year, number = map(int, month.split("-"))
+    days_in_month = calendar.monthrange(year, number)[1]
+    by_day = defaultdict(int)
+    for row in free_rows:
+        by_day[int(row["date"][8:10])] += my_share(row)
+    last_day = today.day if today.strftime("%Y-%m") == month else days_in_month
+    total, days = 0, []
+    for day in range(1, last_day + 1):
+        total += by_day[day]
+        days.append({"day": day, "used_pt": total, "pace_pt": budget_pt * day // days_in_month})
+    return {"days_in_month": days_in_month, "budget_pt": budget_pt, "days": days}
+
+
+def month_history(rows, plans, months, default_budget_pt):
+    budgets = {plan["RowKey"]: plan.get("free_pt", default_budget_pt) for plan in plans}
+    used = defaultdict(int)
+    income = defaultdict(int)
+    for row in rows:
+        if row["kind"] == "free":
+            used[row["date"][:7]] += my_share(row)
+        elif row["kind"] == "income":
+            income[row["date"][:7]] += row["amount_pt"]
+    return [
+        {"month": month, "used_pt": used[month], "budget_pt": budgets.get(month, default_budget_pt), "income_pt": income[month]}
+        for month in months
+    ]
+
+
+def top_notes(free_rows):
+    totals = defaultdict(lambda: [0, 0])
+    for row in free_rows:
+        label = row["note"] or row.get("category") or "-"
+        totals[label][0] += my_share(row)
+        totals[label][1] += 1
+    ranked = sorted(totals.items(), key=lambda pair: -pair[1][0])[:TOP_NOTES]
+    return [{"note": note, "total_pt": total, "count": count} for note, (total, count) in ranked]
+
+
+def by_category(free_rows, limits):
+    totals = defaultdict(int)
+    for row in free_rows:
+        totals[row.get("category") or ""] += my_share(row)
+    ranked = sorted(totals.items(), key=lambda pair: -pair[1])
+    return [{"category": label, "total_pt": total, "limit_pt": limits.get(label)} for label, total in ranked]
+
+
+def net_worth_history(accounts, rows, valuations, months):
+    """Net worth at each month's end, using the newest value known by then."""
+    points = []
+    for month in months:
+        through = [row for row in rows if row["date"][:7] <= month]
+        values = [row for row in valuations if row.get("as_of", "")[:7] <= month]
+        money = money_now(accounts, through, values)
+        points.append({"month": month} | money)
+    return points

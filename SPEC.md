@@ -51,6 +51,7 @@ Single user and low volume. Small tables, one partition each, aggregation in Pyt
 | Table | Key | Properties |
 |---|---|---|
 | `transactions` (PK `t`) | time-ordered | `id`, `created_utc`, `date` (Cairo `YYYY-MM-DD`), `amount_pt` (integer piasters, never floats), `kind`, `category`, `note` (<= 80 chars), `raw_text`, `source` (`voice`, `text`, `form`, `screenshot`, `email`, `agent`, `reconcile`), `channel` (`telegram`, `web`, `system`), `account`, `to_account` (transfers), `goal_id`, `estimated` (bool), `guess` (AI suggestion for estimated entries), `message_id`, `agent_run_id`, `deleted` (soft delete) |
+| `people` (PK `pe`) | normalized name | `name`. Balances are never stored; code sums them from `shares`. |
 | `accounts` (PK `a`) | slug | `name`, `type` (`cash`, `bank`, `wallet`, `investment`), `is_default`, `opening_balance_pt`, `opened_date`, `archived` |
 | `trades` (PK `tr`) | time-ordered | `ticker`, `side` (`buy`, `sell`), `quantity`, `price_pt`, `fees_pt`, `trade_date`, `source`, `source_ref`, `deleted` |
 | `valuations` (PK `v`) | time-ordered | `account`, `ticker` (optional), `quantity` (optional), `value_pt`, `as_of`, `source` |
@@ -72,7 +73,15 @@ Single user and low volume. Small tables, one partition each, aggregation in Pyt
 - `usage-YYYY-MM-DD`: `voice_count`, `voice_seconds`.
 - `ai-usage-YYYY-MM`: `usd`, token counts by deployment.
 
-Account balance = `opening_balance_pt` + income − spending ± transfers, for non-deleted rows.
+Account balance = `opening_balance_pt` + income − spending ± transfers ± money moved with people, for non-deleted rows.
+
+**Shared money.** Each transaction also has `my_share_pt`, `shares` (JSON list of `{person, pt}`) and `group_id`:
+- `amount_pt` is cash that moved. `my_share_pt` is what it really cost the owner, and it is what counts against the free number. A row with no `my_share_pt` is all the owner's.
+- In `shares`, positive `pt` means that person owes the owner more; negative means the owner owes or holds more for them. A person's balance is the sum.
+- `kind` also has `to_person` (cash out) and `from_person` (cash in), which never count as spending or income.
+- When someone else paid, `amount_pt` is 0, `my_share_pt` is the owner's part, and the share is negative.
+- A forgiven loan or kept money becomes a settling row with `amount_pt` 0.
+- Rows from one message that involves people share a `group_id`, so undo removes them together.
 
 ## 4. Closed parsers
 All three are single model calls with a JSON schema, no tools, validated with pydantic. Anything invalid becomes `unknown`.
@@ -82,8 +91,8 @@ System prompt: `prompts/parse_system.md`. The prompt receives the current catego
 
 ```json
 {
-  "intent": "add | income | transfer | balance_check | trade | correct_last | undo | remaining | ask | unknown",
-  "items": [ { "amount": 50.0, "note": "قهوة", "kind": "free", "category": "قهوة", "goal": null } ],
+  "intent": "add | income | transfer | person | balance_check | trade | correct_last | undo | remaining | ask | unknown",
+  "items": [ { "amount": 50.0, "note": "قهوة", "kind": "free", "category": "قهوة", "goal": null, "person": null, "paid_by": null, "others": [] } ],
   "account": null,
   "to_account": null,
   "trade": null,
@@ -94,6 +103,9 @@ System prompt: `prompts/parse_system.md`. The prompt receives the current catego
 - `amount` is EGP, positive, up to 2 decimals. `date_offset_days` is an integer from -7 to 0. The model never computes calendar dates; code does.
 - `kind` is closed: `free`, `fixed`, `goal`, `income`, `transfer`. Only `free` counts against the free-to-spend number. `fixed` needs a named rent, bill or subscription; anything else, including top-ups such as «شحن عداد», is `free`. `category` is a free-form label invented by the model, which should reuse an existing label when one fits.
 - `trade` is `{side, ticker, quantity, price}` for spoken trades.
+- `others` lists other people's parts of a purchase as `{person, amount, paid}`. `amount` on the item stays the whole price. `paid` is true when their part already came from them; code then logs any part not yet received as a `from_person` row. The owner's share is never in the schema: code computes it.
+- `paid_by` names someone who paid when the owner handed over nothing; the item's `amount` is then only the owner's part.
+- `person` names who the money moved with on `to_person` and `from_person` items. One message can hold several steps, in order.
 - `items` is empty for `undo`, `remaining`, `ask`, `unknown`, `trade`, and when no amount was said.
 - A message that is only a number is `add`, with one item, an empty note and `low` confidence, because it is usually the answer to "صح؟".
 - The prompt must teach Egyptian number words and the difference between a quantity and an amount («تمن كيلو», «ربع كيلو»). `tests/fixtures/phrases.jsonl` is the regression suite.
@@ -113,6 +125,7 @@ All amount limits apply to spending items; a spending amount above 100,000 is `u
 - Form entries in the web app are typed, so they save without confirmation.
 - `income`, `transfer`: same confidence and threshold rules as `add`.
 - `trade` by voice or text: always ask to confirm, because spoken trades are the least reliable input.
+- Anything involving another person (`to_person`, `from_person`, `others`, `paid_by`): always ask to confirm with the full breakdown, because names and splits are easy to mishear. Other people's parts cannot exceed the price; if they do, nothing waits and the bot asks to say it again.
 - When the transcript contains digits, every parsed amount must match one of them, allowing for a following «ونص» or «وربع». A mismatch drops confidence to `low`, so the owner confirms it.
 
 Confirmation flow, while a `pending` row exists:
@@ -125,7 +138,7 @@ Confirmation flow, while a `pending` row exists:
 
 Other intents:
 - `correct_last`: needs exactly one item with an amount. Changes the amount (and the note if given) of the newest non-deleted transaction; low confidence asks to repeat. If none exists, reply that there is nothing to correct. Correcting a date or only a note goes through undo and re-add, or the web table.
-- `undo`: soft-delete the newest non-deleted transaction.
+- `undo`: soft-delete the newest non-deleted transaction, and every row sharing its `group_id`.
 - `remaining`: reply with the month summary.
 - `ask`: answered by the agent's read-only tool set (section 11).
 - `unknown`, and unsupported message types: reply with the short help text.
@@ -142,9 +155,9 @@ Screenshots:
 - Ask to confirm when a value moves more than 20% or has no earlier value.
 
 ## 6. Commands
-`/start` and `/help` (short usage), `/month` (summary), `/last` (last 5 entries with date and amount), `/undo`, `/budget <amount>` (set this month's free-to-spend), `/export [all|YYYY-MM]` (CSV file; no argument means the current month), `/web` (send a login link).
+`/start` and `/help` (short usage), `/month` (summary), `/last` (last 5 entries with date and amount), `/undo`, `/budget <amount>` (set this month's free-to-spend), `/people` (who owes what), `/export [all|YYYY-MM]` (CSV file; no argument means the current month), `/web` (send a login link).
 
-CSV: UTF-8 **with BOM** (so Excel shows Arabic correctly), columns `id,date,time_cairo,amount_egp,note,raw_text,source,kind,category,account,estimated`, dot decimals with 2 places, deleted rows excluded. New columns are only ever appended.
+CSV: UTF-8 **with BOM** (so Excel shows Arabic correctly), columns `id,date,time_cairo,amount_egp,note,raw_text,source,kind,category,account,estimated,my_share_egp,people`, dot decimals with 2 places, deleted rows excluded. New columns are only ever appended.
 
 ## 7. Bot messages (exact templates)
 Money formatting: `1,234` (drop `.00` when the amount is a whole number).
@@ -158,6 +171,12 @@ Money formatting: `1,234` (drop `.00` when the amount is a whole number).
 - saved (transfer): `تمام. حولت {amount} ج لـ «{account}».`
 - saved (dated in a previous month, appended): `(اتسجل على الشهر اللي فات.)`
 - saved (trade): `تمام. {side} {quantity} {ticker} بـ {price} ج.`
+- ask to confirm (people): `سمعت:\n{lines}\nصح؟ قول «أيوه» أو «لأ».`
+- saved (people): `تمام. سجلت:\n{lines}`, then `فاضل {remaining} ج من {budget} ج.` if free money was used, then one balance line per person.
+- people lines: `• ادّيت {person} {amount} ج`, `• خدت {amount} ج من {person}`, `• {amount} ج: {note} (نصيبك {mine} ج، {person} {pt} ج)`, `• {amount} ج: {note} (دفعهم {person}، وعليك ترجعهم)`
+- balance lines: `عند {name} {x} ج ليك.`, `عليك {x} ج لـ {name}.`, `خالصين إنت و{name}.`
+- /people: `الفلوس بينك وبين الناس:\n• {balance line}` or `مفيش فلوس بينك وبين حد.`
+- split confused: `مفهمتش التقسيمة. قولها تاني بالمبالغ وأسماء الناس.`
 - ask to confirm: `سمعت {amount} ج على «{note}». صح؟ قول «أيوه» أو ابعت المبلغ الصح.`
 - ask to confirm (several): `سمعت {n}:\n• {amount} ج: {note}\n...\nصح؟ قول «أيوه» أو «لأ».`
 - ask to confirm (trade): `سمعت: {side} {quantity} {ticker} بـ {price} ج. صح؟ قول «أيوه» أو «لأ».`
@@ -196,7 +215,7 @@ Telegram messages are sent as plain text, with no `parse_mode`. Alerts fire once
 
 ## 8. Budget math
 - Month = Cairo calendar month (`zoneinfo("Africa/Cairo")`). Egypt observes DST; never hardcode an offset.
-- `used = sum(amount_pt)` of non-deleted rows with `kind` `free` whose `date` is in the current month. `remaining = budget - used`.
+- `used = sum(my_share_pt)` of non-deleted rows with `kind` `free` whose `date` is in the current month. `remaining = budget - used`.
 - `date_offset_days` is applied to the Cairo local date of receipt. An entry dated in a previous month counts toward that month, not the current one.
 - Each month keeps its own budget in `plans`, so history compares against that month's number. A new month copies the previous value.
 - Current-month queries use a `RowKey` bound at the start of the month, because `date` can never be later than `created_utc`. No full scans on every reply.

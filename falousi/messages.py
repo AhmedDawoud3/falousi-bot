@@ -2,7 +2,14 @@
 
 from falousi.money import fmt
 
-HELP = "ابعت فويس أو اكتب المصروف، مثلاً: «قهوة بخمسين».\nأو اسأل: «فاضل كام».\n/month /last /undo /budget /export /web"
+HELP = "ابعت فويس أو اكتب المصروف، مثلاً: «قهوة بخمسين».\nأو اسأل: «فاضل كام».\n/month /last /undo /budget /people /export /web"
+ASK_PEOPLE = "سمعت:\n{lines}\nصح؟ قول «أيوه» أو «لأ»."
+SAVED_PEOPLE = "تمام. سجلت:\n{lines}"
+LEFT = "فاضل {remaining} ج من {budget} ج."
+PEOPLE_LIST = "الفلوس بينك وبين الناس:\n{lines}"
+PEOPLE_EMPTY = "مفيش فلوس بينك وبين حد."
+LOGIN_LINK = "لينك الدخول (5 دقايق، مرة واحدة):\n{url}"
+SPLIT_CONFUSED = "مفهمتش التقسيمة. قولها تاني بالمبالغ وأسماء الناس."
 SAVED_ONE = "تمام. {what}.\nفاضل {remaining} ج من {budget} ج."
 SAVED_MANY = "سجلت {n}:\n{lines}\nفاضل {remaining} ج من {budget} ج."
 SAVED_FIXED = "(ثابت، مش من الرقم الحر)"
@@ -56,6 +63,32 @@ def item_line(amount_pt, note):
 
 def last_line(date, amount_pt, note):
     return f"{date}: {fmt(amount_pt)} ج: {note}" if note else f"{date}: {fmt(amount_pt)} ج"
+
+
+def people_line(item):
+    """One step of a message that involves other people, as shown when asking and when saved."""
+    amount = fmt(item["amount_pt"])
+    if item["kind"] == "to_person":
+        return f"• ادّيت {item['person']} {amount} ج"
+    if item["kind"] == "from_person":
+        return f"• خدت {amount} ج من {item['person']}"
+    label = f"{amount} ج: {item['note']}" if item["note"] else f"{amount} ج"
+    if item.get("paid_by"):
+        return f"• {label} (دفعهم {item['paid_by']}، وعليك ترجعهم)"
+    others = item.get("others") or []
+    if not others:
+        return f"• {label}"
+    mine = item["amount_pt"] - sum(other["pt"] for other in others)
+    parts = "، ".join(f"{other['person']} {fmt(other['pt'])} ج" for other in others)
+    return f"• {label} (نصيبك {fmt(mine)} ج، {parts})"
+
+
+def balance_line(name, pt):
+    if pt > 0:
+        return f"عند {name} {fmt(pt)} ج ليك."
+    if pt < 0:
+        return f"عليك {fmt(-pt)} ج لـ {name}."
+    return f"خالصين إنت و{name}."
 
 
 def join(*parts):

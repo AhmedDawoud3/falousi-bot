@@ -7,7 +7,7 @@ from helpers import add, result
 
 from falousi import export
 
-COLUMNS = "id,date,time_cairo,amount_egp,note,raw_text,source,kind,category,account,estimated"
+COLUMNS = "id,date,time_cairo,amount_egp,note,raw_text,source,kind,category,account,estimated,my_share_egp,people"
 
 
 def read_csv(document):
@@ -21,7 +21,7 @@ def test_export_has_bom_columns_and_arabic(bot):
     assert reply.filename == "falousi-2026-10.csv"
     header, row = read_csv(reply.document)
     assert ",".join(header) == COLUMNS
-    assert row[1:] == ["2026-10-15", "15:00", "50.00", "قهوة", "قهوة بخمسين", "text", "free", "قهوة", "cash", "False"]
+    assert row[1:] == ["2026-10-15", "15:00", "50.00", "قهوة", "قهوة بخمسين", "text", "free", "قهوة", "cash", "False", "50.00", ""]
 
 
 def test_export_defaults_to_the_current_month_and_excludes_deleted(bot):

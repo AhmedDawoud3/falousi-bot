@@ -52,6 +52,7 @@ Target: every amount exact in at least 90% of samples, and low confidence or `un
 - Month boundaries in Cairo: 23:30 UTC on the last day of a month is already the next day in Cairo in summer and in winter; `date_offset_days` across month starts; DST changeover days.
 - Policy: threshold confirm, low confidence confirm, normalized confirmation words, number-replaces-amount, spoken correction applying to pending and not the last saved entry, several-item pending accepts only yes or no, new expense while pending, reminder line, expiry notice, cancel, date kept when confirming after midnight, no-amount template with no pending row, amount above the limit.
 - Balance check: gap, surplus, match, flagged estimated entry, no split, named account versus total.
+- Shared money: lending, repayment, borrowing, family money with a top-up, their part received in the same message, someone else paid, several steps in one message, undo removes the group, corrections keep other people's parts, and cash + owed to me − I owe = −my spending for every shape.
 - Screenshots: within 20%, above 20%, no earlier value.
 - Commands: `/budget`, `/undo` twice in a row, `/last`, `/export` BOM and column order, `/export` default month, `/web`.
 - Alerts: 80% and 100% fire once per month and reset next month; both crossed at once; category limits.

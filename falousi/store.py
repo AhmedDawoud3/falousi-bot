@@ -15,6 +15,7 @@ PARTITIONS = {
     "plans": "pl",
     "paths": "p",
     "categories": "c",
+    "people": "pe",
     "agentruns": "r",
     "audit": "au",
     "proposals": "pr",

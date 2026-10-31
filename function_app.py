@@ -12,7 +12,7 @@ import azure.functions as func
 import httpx
 import openai
 
-from falousi import export
+from falousi import export, webapi
 from falousi.core import Core, Settings
 from falousi.dates import local_date
 from falousi.net import quiet_http_logs
@@ -33,6 +33,7 @@ class Deps:
     listen: object
     chat_id: int
     webhook_secret: str
+    web: webapi.WebApi
 
 
 def build(http):
@@ -46,10 +47,16 @@ def build(http):
     store = connect()
     if os.environ.get("TABLES_CONNECTION"):
         store.create_tables()
+    core = Core(store, parse, Settings.from_env())
+
+    def listen(audio, content_type="audio/ogg"):
+        return transcribe(http, base_url, api_key, audio, content_type)
+
     return Deps(
-        core=Core(store, parse, Settings.from_env()),
+        core=core,
         telegram=Telegram(os.environ["TELEGRAM_BOT_TOKEN"], http),
-        listen=lambda audio: transcribe(http, base_url, api_key, audio),
+        listen=listen,
+        web=webapi.WebApi(core, os.environ.get("WEB_SESSION_SECRET", ""), os.environ.get("WEB_BASE_URL", ""), listen),
         chat_id=int(os.environ["ALLOWED_CHAT_ID"]),
         webhook_secret=os.environ["TELEGRAM_WEBHOOK_SECRET"],
     )
@@ -64,7 +71,7 @@ def secret_matches(given, expected):
     return bool(expected) and hmac.compare_digest(given.encode(), expected.encode())
 
 
-@app.route(route="telegram", methods=["POST"])
+@app.route(route="api/telegram", methods=["POST"])
 def telegram_webhook(req: func.HttpRequest) -> func.HttpResponse:
     """Always an empty 200: an outsider learns nothing, and Telegram doesn't retry after an internal error."""
     try:
@@ -76,9 +83,24 @@ def telegram_webhook(req: func.HttpRequest) -> func.HttpResponse:
     return func.HttpResponse(status_code=200)
 
 
-@app.route(route="health", methods=["GET"])
+@app.route(route="api/health", methods=["GET"])
 def health(req: func.HttpRequest) -> func.HttpResponse:
     return func.HttpResponse("ok")
+
+
+@app.route(route="{*path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+def web(req: func.HttpRequest) -> func.HttpResponse:
+    """The web app and its API. Errors are logged by class only and answer with an empty 500."""
+    try:
+        path = req.route_params.get("path") or ""
+        headers = {name.lower(): value for name, value in req.headers.items()}
+        answer = deps().web.handle(req.method, path, dict(req.params), headers, req.get_body(), datetime.now(UTC))
+    except Exception as error:  # noqa: BLE001
+        log.error("web request failed: %s", type(error).__name__)
+        return func.HttpResponse(status_code=500)
+    return func.HttpResponse(
+        answer.body, status_code=answer.status, headers=answer.headers, mimetype=answer.content_type or None
+    )
 
 
 @app.timer_trigger(schedule="0 0 6 * * 5", arg_name="timer")

@@ -31,8 +31,9 @@ PHRASES = [
 ]
 
 
-def transcribe(http, base_url, api_key, audio):
+def transcribe(http, base_url, api_key, audio, content_type="audio/ogg"):
     """Return the transcript, or an empty string if nothing was heard. HTTP errors raise."""
+    media_type = content_type.split(";")[0].strip() or "audio/ogg"
     definition = {
         "locales": ["ar"],
         "enhancedMode": {"enabled": True, "model": "MAI-Transcribe-2"},
@@ -44,7 +45,7 @@ def transcribe(http, base_url, api_key, audio):
             params={"api-version": API_VERSION},
             headers={"Ocp-Apim-Subscription-Key": api_key},
             files={
-                "audio": ("note.ogg", audio, "audio/ogg"),
+                "audio": (f"note.{media_type.rsplit('/', 1)[-1]}", audio, media_type),
                 "definition": (None, json.dumps(definition), "application/json"),
             },
             timeout=30,
