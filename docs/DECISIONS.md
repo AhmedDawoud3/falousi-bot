@@ -61,6 +61,13 @@ Surprise: audio does not. `/openai/v1/audio/transcriptions` answers `DeploymentN
 - **Reasoning effort:** `low` gave the same accuracy as the default and was slower (median 1.44 s versus about 1.25 s), so the parser uses the default.
 - **Income versus spending:** the prompt needs an explicit receiving verb for `income`; «أربعميت جنيه هدية» was read as income without that rule.
 
+## 2026-10-31: S0 voice findings (provisional, some recordings were bad)
+- **First run:** `gpt-transcribe` 14/20 with the hint, 12/20 without. `gpt-4o-mini-transcribe` 6/20 with the hint, 2/20 without. The gate is 18/20.
+- **`gpt-4o-mini-transcribe` is out:** without the hint it answered in German, Russian, Hebrew and Chinese despite `language="ar"`, and with the hint it sometimes returned the hint text as the transcript. The price difference is irrelevant at this volume.
+- **Keep the hint on `gpt-transcribe`:** it fixed notes 2 and 10. It did not plant the extra word in note 8, since the same words came back without it.
+- **Egyptian qaf:** «قبضت», spoken «أبضت», is heard as «هبط» or «هبطت». Expect `income` to be misread until this is handled.
+- **For S1:** an empty transcript must give the failure message without calling the parser.
+
 ### Prices checked 2026-10-31, Azure retail API, `swedencentral`, USD
 | Item | Price |
 |---|---|

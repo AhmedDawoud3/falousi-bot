@@ -1,9 +1,11 @@
 """Collect the test voice notes through Telegram, checking each as it arrives (TEST_PLAN section A).
 
 The bot tells the owner what to say next and what it heard. Send /redo to record the last one again.
-Run again to resume: existing files are kept. Stops when all are recorded or after 45 idle minutes.
+Run again to resume: existing files are kept. Use --redo 4 16 to delete those notes and record only them.
+Stops when all are recorded or after 45 idle minutes.
 """
 
+import argparse
 import os
 import sys
 import time
@@ -19,6 +21,10 @@ IDLE_LIMIT_SECONDS = 45 * 60
 
 def audio_path(number):
     return AUDIO_DIR / f"{number:02}.ogg"
+
+
+def first_missing(total):
+    return next((n for n in range(1, total + 1) if not audio_path(n).exists()), total + 1)
 
 
 def try_note(client, speech, audio, label):
@@ -40,6 +46,10 @@ def try_note(client, speech, audio, label):
 
 
 def main():
+    arguments = argparse.ArgumentParser()
+    arguments.add_argument("--redo", type=int, nargs="*", default=[], help="note numbers to delete and record again")
+    options = arguments.parse_args()
+
     load_settings(
         "TELEGRAM_BOT_TOKEN", "ALLOWED_CHAT_ID", "FOUNDRY_BASE_URL", "FOUNDRY_API_KEY",
         "TRANSCRIBE_DEPLOYMENT", "PARSE_DEPLOYMENT",
@@ -62,13 +72,13 @@ def main():
     def next_prompt(number):
         return f"{number}/{total} قول: «{labels[number - 1]['say']}»"
 
-    def first_missing():
-        return next((n for n in range(1, total + 1) if not audio_path(n).exists()), total + 1)
-
     old = telegram.call("getUpdates", offset=-1, timeout=0)
     offset = old[-1]["update_id"] + 1 if old else None
 
-    number = first_missing()
+    for redo in options.redo:
+        audio_path(redo).unlink(missing_ok=True)
+    number = first_missing(total)
+    previous = None
     if number > total:
         print("all notes already recorded")
         return
@@ -86,15 +96,17 @@ def main():
             if message.get("chat", {}).get("id") != chat:
                 continue
             last_activity = time.monotonic()
-            if message.get("text") == "/redo" and number > 1:
-                number -= 1
-                audio_path(number).unlink(missing_ok=True)
+            if message.get("text") == "/redo" and previous:
+                audio_path(previous).unlink(missing_ok=True)
+                previous = None
+                number = first_missing(total)
                 say(next_prompt(number))
             elif "voice" in message and number <= total:
                 audio = telegram.download(message["voice"]["file_id"])
                 audio_path(number).write_bytes(audio)
                 verdict = try_note(client, speech, audio, labels[number - 1])
-                number += 1
+                previous = number
+                number = first_missing(total)
                 say(f"{verdict}\n\n{next_prompt(number) if number <= total else 'خلصنا، شكراً.'}")
     print(f"done: {total}/{total} recorded")
 
