@@ -5,12 +5,27 @@ import os
 import statistics
 import time
 
+import httpx
 from common import EVAL_DATA, ROOT, check, foundry_client, load_jsonl, load_settings, run
 
 from falousi.parser import parse_text
 from falousi.transcribe import audio_client, transcribe
 
 GATE_PASS = 18
+AZURE_SPEECH = "ar-EG"
+SPEECH_URL = "https://swedencentral.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1"
+
+
+def azure_speech(audio):
+    response = httpx.post(
+        SPEECH_URL,
+        params={"language": AZURE_SPEECH},
+        headers={"Ocp-Apim-Subscription-Key": os.environ["FOUNDRY_API_KEY"], "Content-Type": "audio/ogg; codecs=opus"},
+        content=audio,
+        timeout=30,
+    )
+    response.raise_for_status()
+    return response.json().get("DisplayText", "")
 
 
 def main():
@@ -26,7 +41,7 @@ def main():
     parsed_cache = {}
 
     for deployment in options.deployments:
-        for hint in (True, False):
+        for hint in (False,) if deployment == AZURE_SPEECH else (True, False):
             print(f"\n=== {deployment}, hint {'on' if hint else 'off'}")
             passed, latencies = 0, []
             for label in labels:
@@ -35,7 +50,11 @@ def main():
                     print(f"{label['id']:>2} missing")
                     continue
                 started = time.perf_counter()
-                heard = transcribe(speech, deployment, path.read_bytes(), path.name, hint=hint)
+                audio = path.read_bytes()
+                if deployment == AZURE_SPEECH:
+                    heard = azure_speech(audio)
+                else:
+                    heard = transcribe(speech, deployment, audio, path.name, hint=hint)
                 latencies.append(time.perf_counter() - started)
                 if heard not in parsed_cache:
                     parsed_cache[heard] = parse_text(client, os.environ["PARSE_DEPLOYMENT"], heard, **EVAL_DATA)

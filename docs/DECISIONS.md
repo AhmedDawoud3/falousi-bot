@@ -68,6 +68,23 @@ Surprise: audio does not. `/openai/v1/audio/transcriptions` answers `DeploymentN
 - **Egyptian qaf:** «قبضت», spoken «أبضت», is heard as «هبط» or «هبطت». Expect `income` to be misread until this is handled.
 - **For S1:** an empty transcript must give the failure message without calling the parser.
 
+## 2026-10-31: Gate G1 result, after re-recording notes 8, 16 and 20
+Audio measurements backed the re-recording: notes 16 and 20 were about 10 dB quieter than the rest, and note 8 was twice as long as similar phrases. Notes 4, 11 and 19 had no measurable flaw and were kept. First takes are in `tests/audio/first-take/`.
+
+| Setup | Voice notes right, of 20 |
+|---|---|
+| `gpt-transcribe` with hint | 17, then 17 |
+| `gpt-transcribe` without hint | 16, then 15 |
+| Azure AI Speech `ar-EG` | 11 |
+
+- **Below the gate of 18.** The same three notes miss on both best runs:
+  - Note 4, «قبضت» heard as «هبط»: no amount is produced.
+  - Note 19, the spoken trade, heard as nonsense: the result varies, and one run produced a trade with a wrong price.
+  - Note 11, «خمسة وسبعين» heard as «خمسة وأربعين»: a wrong amount, on clean audio, which the planned S1 check cannot catch because the wrong number is in the transcript. The reply shows the amount, so it is visible.
+- **`ar-EG` hears numbers better than words:** it returned digits and got note 11 right, but mangled most words and mixed in English. Too weak alone. Possibly useful as a second opinion on amounts.
+- **Latency:** about 2 to 3.5 s for transcription plus parsing when not rate-limited.
+- **Rate limit, probably:** `transcribe` has capacity 10, and repeated eval runs slowed sharply. One user won't reach this, but eval runs need time.
+
 ### Prices checked 2026-10-31, Azure retail API, `swedencentral`, USD
 | Item | Price |
 |---|---|
