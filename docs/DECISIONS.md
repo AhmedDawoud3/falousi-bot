@@ -38,8 +38,20 @@ The original spec was a small Telegram logger with one number and no frontend. T
 - **No transcription deployment existed** on any account, and `eastus`/`westus` cannot host one. The project creates its own AI resource in `rg-falousi`, region `swedencentral`, which also has the chat models and Flex Consumption. This means own key, teardown with the group, and budget coverage.
 - **Credit:** monthly AI spend is bounded by a configurable cap. `AI_MONTHLY_CAP_USD` is one setting, so it can change without code.
 - **Budget alert scope:** resource group, not subscription, because the subscription holds other projects. The consumption API returned empty prices on this subscription (173 usage rows for October, no costs), and the Cost Management query returned 429, so budget support on this offer is unverified. A hard cap in code does not depend on it.
-- **Data zone:** prefer `DataZoneStandard` (EU) where offered, about 10% more, since this is financial data.
+- **Data zone:** prefer `DataZoneStandard` (EU) where offered, about 10% more, since this is financial data. Surprise: this subscription has 0 `DataZoneStandard` quota for `gpt-5.4-mini`, and the transcription models are `GlobalStandard` only here, so everything in S0 runs on `GlobalStandard` and may be processed outside the EU. Accepted for now. Re-check quota for the analysis deployment in S5.
 - **Always-on:** decided after measuring the real cold start.
+
+### Resources created 2026-10-31
+| Resource | Name | Notes |
+|---|---|---|
+| Resource group | `rg-falousi` | `swedencentral` |
+| Budget | `falousi-monthly` | USD 85 a month on the group, emails at 50%, 80%, 100% to the Azure sign-in address. Created through `az rest`, because `az consumption budget create` has no notifications. Accepted by the API; whether alerts fire is unproven until spend appears, since cost data on this subscription has been empty. |
+| AI resource | `ai-falousi-<suffix>` | AIServices S0, no standing fee |
+| Deployment | `transcribe` | `gpt-transcribe` 2026-07-28, GlobalStandard, capacity 10 (the full quota) |
+| Deployment | `transcribe-mini` | `gpt-4o-mini-transcribe` 2025-12-15, GlobalStandard, capacity 50 |
+| Deployment | `parse` | `gpt-5.4-mini` 2026-03-17, GlobalStandard, capacity 100 |
+
+`FOUNDRY_BASE_URL` is `https://<ai-resource>.openai.azure.com/openai/v1/`, per the Microsoft v1 API docs, with no API version parameter. The route answers 401 without a key. Transcription on this route is not yet proven and is the first thing the S0 spike tests.
 
 ### Prices checked 2026-10-31, Azure retail API, `swedencentral`, USD
 | Item | Price |

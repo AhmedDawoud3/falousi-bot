@@ -21,7 +21,7 @@ az group create -n $RG -l $LOC --tags app=falousi
 ```
 
 ### 2. Cost guard
-Create a monthly budget on the resource group for USD 85 (AI cap of 75 plus hosting), with email alerts at 50%, 80% and 100%, either with `az consumption budget create` (verify syntax) or in the portal. The consumption API returned empty prices on this subscription, so confirm budgets work on this offer. If they do not, record that in `docs/DECISIONS.md`; the hard cap in code still applies.
+Create a monthly budget on the resource group for USD 85 (AI cap of 75 plus hosting), with email alerts at 50%, 80% and 100%, using `az rest` against `Microsoft.Consumption/budgets` or the portal; `az consumption budget create` has no notifications option. The consumption API returned empty prices on this subscription, so whether alerts fire is unproven until spend appears. The hard cap in code still applies.
 
 ### 3. AI resource and deployments
 ```bash
@@ -33,9 +33,9 @@ az cognitiveservices account deployment create -g $RG -n $AI --deployment-name t
 az cognitiveservices account deployment create -g $RG -n $AI --deployment-name transcribe-mini \
   --model-name gpt-4o-mini-transcribe --model-version <version> --model-format OpenAI --sku-name GlobalStandard --sku-capacity <n>
 az cognitiveservices account deployment create -g $RG -n $AI --deployment-name parse \
-  --model-name gpt-5.4-mini --model-version <version> --model-format OpenAI --sku-name DataZoneStandard --sku-capacity <n>
+  --model-name gpt-5.4-mini --model-version <version> --model-format OpenAI --sku-name GlobalStandard --sku-capacity <n>
 ```
-The analysis and vision deployments are created in the slices that need them, after a price check. Prefer `DataZoneStandard` (EU) where offered, since this is financial data.
+The analysis and vision deployments are created in the slices that need them, after a price check. Prefer `DataZoneStandard` (EU) where quota exists, since this is financial data; check with `az cognitiveservices usage list -l $LOC`. Part 1 is done: see `docs/DECISIONS.md` for the real names.
 
 The owner copies the endpoint and key from the portal into `local.settings.json`. Do not run `az cognitiveservices account keys list`.
 
