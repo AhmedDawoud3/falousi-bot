@@ -11,7 +11,7 @@ import time
 from common import EVAL_DATA, ROOT, Telegram, check, describe_error, foundry_client, load_jsonl, load_settings, run
 
 from falousi.parser import parse_text
-from falousi.transcribe import transcribe
+from falousi.transcribe import audio_client, transcribe
 
 AUDIO_DIR = ROOT / "tests" / "audio"
 IDLE_LIMIT_SECONDS = 45 * 60
@@ -21,11 +21,11 @@ def audio_path(number):
     return AUDIO_DIR / f"{number:02}.ogg"
 
 
-def try_note(client, audio, label):
+def try_note(client, speech, audio, label):
     """Return the verdict line for the bot's reply, surviving any API failure."""
     try:
         started = time.perf_counter()
-        heard = transcribe(client, os.environ["TRANSCRIBE_DEPLOYMENT"], audio, "note.ogg")
+        heard = transcribe(speech, os.environ["TRANSCRIBE_DEPLOYMENT"], audio, "note.ogg")
         transcribed = time.perf_counter()
         parsed = parse_text(client, os.environ["PARSE_DEPLOYMENT"], heard, **EVAL_DATA)
         finished = time.perf_counter()
@@ -48,6 +48,7 @@ def main():
     labels = load_jsonl(ROOT / "tests" / "fixtures" / "voice_labels.jsonl")
     total = len(labels)
     client = foundry_client()
+    speech = audio_client(os.environ["FOUNDRY_BASE_URL"], os.environ["FOUNDRY_API_KEY"])
     telegram = Telegram()
     chat = int(os.environ["ALLOWED_CHAT_ID"])
 
@@ -92,7 +93,7 @@ def main():
             elif "voice" in message and number <= total:
                 audio = telegram.download(message["voice"]["file_id"])
                 audio_path(number).write_bytes(audio)
-                verdict = try_note(client, audio, labels[number - 1])
+                verdict = try_note(client, speech, audio, labels[number - 1])
                 number += 1
                 say(f"{verdict}\n\n{next_prompt(number) if number <= total else 'خلصنا، شكراً.'}")
     print(f"done: {total}/{total} recorded")

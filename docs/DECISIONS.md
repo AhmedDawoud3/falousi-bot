@@ -51,7 +51,9 @@ The original spec was a small Telegram logger with one number and no frontend. T
 | Deployment | `transcribe-mini` | `gpt-4o-mini-transcribe` 2025-12-15, GlobalStandard, capacity 50 |
 | Deployment | `parse` | `gpt-5.4-mini` 2026-03-17, GlobalStandard, capacity 100 |
 
-`FOUNDRY_BASE_URL` is `https://<ai-resource>.openai.azure.com/openai/v1/`, per the Microsoft v1 API docs, with no API version parameter. Chat with structured output is proven on this route. Transcription is not yet proven and is the first thing the voice collector tests.
+`FOUNDRY_BASE_URL` is `https://<ai-resource>.openai.azure.com/openai/v1/`, per the Microsoft v1 API docs, with no API version parameter. Chat with structured output works on this route.
+
+Surprise: audio does not. `/openai/v1/audio/transcriptions` answers `DeploymentNotFound` for both transcription deployments, using the same key and names that succeed on `/openai/deployments/{name}/audio/transcriptions?api-version=2024-10-21`. So `falousi/transcribe.py` uses `AzureOpenAI` on the deployments route, with the host taken from `FOUNDRY_BASE_URL`, and chat keeps using v1. Re-check this if Microsoft adds audio to v1.
 
 ## 2026-10-31: S0 parser findings
 - **`gpt-5.4-mini` confidently gets one number pair wrong:** «خمسميت وسبعين» returns 575, not 570, and «ألف وخمسميت وسبعين» returns 1,575, with `high` confidence. Other hundreds-plus-tens amounts are usually right, but results vary by run: «تمنميت وتلاتين» returned 930 instead of 830 in one of three runs, and accuracy on the 56 fixtures ranged from 91% to 96%. That meets the 90% target with little margin. Three prompt rewrites, including the exact phrase with its sum, did not fix it, so those lines were removed. Fixtures 6, 49, 50, 51 and 55 keep it visible.

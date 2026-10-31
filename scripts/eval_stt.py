@@ -8,7 +8,7 @@ import time
 from common import EVAL_DATA, ROOT, check, foundry_client, load_jsonl, load_settings, run
 
 from falousi.parser import parse_text
-from falousi.transcribe import transcribe
+from falousi.transcribe import audio_client, transcribe
 
 GATE_PASS = 18
 
@@ -20,6 +20,7 @@ def main():
 
     load_settings("FOUNDRY_BASE_URL", "FOUNDRY_API_KEY", "PARSE_DEPLOYMENT")
     client = foundry_client()
+    speech = audio_client(os.environ["FOUNDRY_BASE_URL"], os.environ["FOUNDRY_API_KEY"])
     labels = load_jsonl(ROOT / "tests" / "fixtures" / "voice_labels.jsonl")
     summary = []
     parsed_cache = {}
@@ -34,7 +35,7 @@ def main():
                     print(f"{label['id']:>2} missing")
                     continue
                 started = time.perf_counter()
-                heard = transcribe(client, deployment, path.read_bytes(), path.name, hint=hint)
+                heard = transcribe(speech, deployment, path.read_bytes(), path.name, hint=hint)
                 latencies.append(time.perf_counter() - started)
                 if heard not in parsed_cache:
                     parsed_cache[heard] = parse_text(client, os.environ["PARSE_DEPLOYMENT"], heard, **EVAL_DATA)
