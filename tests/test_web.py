@@ -108,6 +108,15 @@ def test_a_wrong_try_after_the_lock_ended_starts_counting_again(web):
     assert try_password(web, "wrong", at=later).status == 401
 
 
+def test_the_page_lets_a_browser_state_its_real_origin_on_the_login_form(web):
+    """Browsers send "Origin: null" on form posts under no-referrer, which locked the owner out of the first release."""
+    assert web.call("GET", "/login", cookie=False).headers["Referrer-Policy"] != "no-referrer"
+
+
+def test_a_null_origin_stays_refused(web):
+    assert try_password(web, PASSWORD, origin="null").status == 403
+
+
 def test_login_from_another_site_is_refused_and_not_counted(web):
     for _ in range(auth.MAX_FAILURES + 1):
         assert try_password(web, "wrong", origin="https://evil.example").status == 403
@@ -163,7 +172,7 @@ def test_writes_need_a_matching_origin(web):
 def test_every_response_has_security_headers(web):
     for answer in (web.call("GET", "/api/home"), web.call("GET", "/login"), web.call("GET", "/")):
         assert "default-src 'self'" in answer.headers["Content-Security-Policy"]
-        assert answer.headers["Referrer-Policy"] == "no-referrer"
+        assert answer.headers["Referrer-Policy"] == "same-origin"
 
 
 def test_static_files_cannot_escape_the_build_folder(web, monkeypatch, tmp_path):

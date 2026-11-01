@@ -229,6 +229,7 @@ The owner asked for a password only, with no Telegram involved. This supersedes 
 - **The lock applies to everyone, including the owner,** so an outsider who guesses wrong repeatedly can keep you locked out, though not get in. Logging through Telegram keeps working. This is simple and fits one user; a per-address lock is the upgrade if it ever happens.
 - **With no password set, nobody can sign in.** The setting points at a Key Vault secret that doesn't exist until the script runs, and anything that isn't a real hash matches nothing.
 - **The live test can't check a real sign-in,** because it doesn't know the password, and a wrong guess would count toward the lock. It signs its own session instead. The password logic is covered in `tests/test_web.py`.
+- **Bug that locked the owner out at release:** every sign-in got an empty 403. `Referrer-Policy: no-referrer` makes browsers send `Origin: null` on form posts, and the origin check refuses that. Tests and the smoke script set `Origin` by hand, so none could see it. A real browser was skipped to keep live money data out of the session, which was too broad: a browser can test the login page on a preview, and the live login page shows no data. Fixed with `same-origin`, which sends no referrer to other sites. Any sign-in change now gets a real-browser run.
 
 ### Prices checked 2026-10-31, Azure retail API, `swedencentral`, USD
 | Item | Price |
