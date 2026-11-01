@@ -81,19 +81,44 @@ def money_now(accounts, transactions, valuations):
     investment_keys = {account["RowKey"] for account in accounts if account["type"] == "investment"}
     cash = sum(pt for key, pt in balances.items() if key not in investment_keys)
     invested_cash = sum(pt for key, pt in balances.items() if key in investment_keys)
-    valued = latest_values(valuations)
-    investments = sum(valued.values()) if valued else invested_cash
+    investments = invested_value(valuations) if valuations else invested_cash
     people = sum(person_balances(transactions).values())
     return {"cash_pt": cash, "investments_pt": investments, "people_pt": people, "total_pt": cash + investments + people}
 
 
-def latest_values(valuations):
-    """The newest value per account and ticker. Rows arrive newest first."""
-    values = {}
+def latest_rows(valuations):
+    """The newest row per account and ticker. Rows arrive newest first."""
+    rows = {}
     for row in valuations:
         if not row.get("deleted"):
-            values.setdefault((row["account"], row.get("ticker", "")), row["value_pt"])
-    return values
+            rows.setdefault((row["account"], row.get("ticker", "")), row)
+    return rows
+
+
+def latest_values(valuations):
+    return {key: row["value_pt"] for key, row in latest_rows(valuations).items()}
+
+
+def latest_by_ticker(valuations):
+    return {ticker: row for (_account, ticker), row in latest_rows(valuations).items() if ticker}
+
+
+def invested_value(valuations):
+    """A stated total already contains its holdings, so the two are never added together.
+    The total wins unless a holding was read on a later day; then the holdings add up."""
+    accounts = defaultdict(dict)
+    for (account, ticker), row in latest_rows(valuations).items():
+        accounts[account][ticker] = row
+    value = 0
+    for rows in accounts.values():
+        total = rows.get("")
+        holdings = [row for ticker, row in rows.items() if ticker]
+        newest = max((row.get("as_of", "") for row in holdings), default="")
+        if total and total.get("as_of", "") >= newest:
+            value += total["value_pt"]
+        else:
+            value += sum(row["value_pt"] for row in holdings)
+    return value
 
 
 def _whole_months_until(today, end):

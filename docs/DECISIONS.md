@@ -207,6 +207,20 @@ Decisions and surprises:
 - **Fonts:** system fonts, because the content security policy allows only this site and adding a font package would be a new dependency.
 - **Web dependencies:** react, react-dom, vite, `@vitejs/plugin-react`, tailwindcss, postcss, autoprefixer, all pinned. Only the first two ship to the browser.
 
+## 2026-11-01: Gate G1b, screenshots pass and emails wait
+The owner shared four real Thndr screens: a holdings list, a net worth screen, one stock's position and the gold position. They are kept only in the gitignored samples folder.
+
+- **Result:** every field exact on all four, on three runs, with no silent wrong value, against a target of 90%. `gpt-6.1-sol` reads images, so `VISION_DEPLOYMENT` is `parse`.
+- **Caveats:** four screens is a small sample, from one phone, sent as uploaded PNGs. It also passed when shrunk and recompressed to JPEG the way Telegram sends photos. Other Thndr screens, such as orders or cash, have not been seen.
+- **What the screens changed:**
+  - Gains and losses are often shown only by color and arrow, so the prompt spells out signs.
+  - Summary cards use abbreviations like «4.25k», so they are skipped. A wrong read would be a silent error.
+  - Funds and fractional gold exist, so quantity is a float and each holding has an asset class.
+  - The owner's portfolio predates this app, so holdings must work with no logged trades. The broker's stated quantity and cost win over a partial trade history. Realized profit still comes only from logged trades.
+- **Code checks the reading:** the screens state numbers that must agree. If gain, percent, quantity, price or cost disagree, the entry waits for a yes even when it is close to the last value. Rounded list screens still pass.
+- **Bug found while wiring this:** a net worth total and its holdings would have been added together. Now a total wins unless a holding was read on a later day.
+- **Emails stay off:** `THNDR_READER_ENABLED` needs real samples first.
+
 ### Prices checked 2026-10-31, Azure retail API, `swedencentral`, USD
 | Item | Price |
 |---|---|

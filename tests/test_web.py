@@ -413,6 +413,7 @@ def test_trades_holdings_and_profit(web):
     assert position["value_pt"] == 400000
     assert position["unrealized_pt"] == 400000 - 225375
     assert len(view["trades"]) == 3
+    assert view["total_pt"] == 400000
     web.post(f"trades/{view['trades'][0]['id']}", method="DELETE")
     assert len(web.get("investments")["trades"]) == 2
 

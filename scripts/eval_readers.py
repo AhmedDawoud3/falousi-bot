@@ -2,7 +2,7 @@
 
 tests/samples/raw/labels.jsonl has one object per sample:
   {"file": "a.txt", "subject": "", "balance": 51000.5, "trades": [{"side": "buy", "ticker": "X", "quantity": 1, "price": 2, "fees": 0}]}
-  {"file": "b.png", "holdings": [{"ticker": "X", "value": 100}], "balance": null}
+  {"file": "b.png", "holdings": [{"ticker": "X", "value": 100, "profit_loss": -5, "quantity": 2}], "balance": null}
 Target: every amount exact in at least 90% of samples, and low confidence or unknown rather than a silent wrong value on the rest.
 """
 
@@ -29,11 +29,19 @@ def trades_match(got, want):
     return all(a.side == b["side"] and same(a.quantity, b["quantity"]) and same(a.price, b["price"]) for a, b in pairs)
 
 
-def holdings_match(got, want):
-    if len(got) != len(want):
-        return False
-    pairs = zip(sorted(got, key=lambda h: h.value), sorted(want, key=lambda h: h["value"]))
-    return all(same(a.value, b["value"]) for a, b in pairs)
+HOLDING_FIELDS = ("value", "profit_loss", "profit_loss_percent", "quantity", "average_cost", "purchase_value", "last_price")
+
+
+def holding_fields(got, want):
+    """Pass or fail per field across a sample's holdings. Fields a label leaves out must be null or unchecked."""
+    fields = {"holdings_found": len(got) == len(want)}
+    for label in want:
+        found = next((row for row in got if label["ticker"].lower() in row.ticker.lower()), None)
+        for name in HOLDING_FIELDS:
+            if name in label:
+                passed = found is not None and same(getattr(found, name), label[name])
+                fields[name] = fields.get(name, True) and passed
+    return fields
 
 
 def main():
@@ -48,7 +56,8 @@ def main():
         media = mimetypes.guess_type(path.name)[0] or ""
         if media.startswith("image/"):
             result = readers.read_screenshot(client, image_model, path.read_bytes(), media)
-            fields = {"holdings": holdings_match(result.holdings, label.get("holdings", [])), "balance": same(result.balance, label.get("balance"))}
+            fields = holding_fields(result.holdings, label.get("holdings", [])) | {"balance": same(result.balance, label.get("balance"))}
+            fields["adds_up"] = all(readers.holding_adds_up(row) for row in result.holdings)
         else:
             body = path.read_text(encoding="utf-8", errors="replace")
             result = readers.read_email(client, text_model, label.get("subject", ""), body)
