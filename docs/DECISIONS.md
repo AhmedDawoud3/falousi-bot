@@ -172,7 +172,7 @@ Not scored: `gpt-4o-transcribe-diarize` (nonsense on note 11, and it rejects pro
 - **Permission system:** two `az` commands that combined `export` and `az ad signed-in-user show` were refused. Plain `az role assignment create` commands went through, using `az account show` for the owner's name.
 - **Live smoke test, all 12 checks passed:** health; webhook URL, one connection and no error; wrong secret and other chat get an empty 200 with nothing saved; command 0.27 s; text through the real parser 2.17 s; real voice note 2.04 s with the right amount; replay adds no row; test entries removed. The voice note was uploaded by the bot and delivered as a synthetic update, so a note recorded on the owner's phone is still the last check.
 - **Not exercised in Azure:** the weekly backup timer. It first fires on Friday 2026-11-06 at 06:00 UTC. Its code path has been tested locally only.
-- **Always-ready price:** USD 5.18 a month at 512 MB, from the table below.
+- **Always-on, 2026-11-01:** the owner chose it. One 512 MB instance for the HTTP functions (`http=1`). The baseline is 0.000004 USD per GB-second, about USD 5.26 for an average month, plus under a cent of execution time at this volume. Before this, the first request after 35 idle minutes took 4.46 s, and later ones about 0.1 s. Queue and timer functions still start on demand, so a question answered through the queue can take a little longer the first time. To undo it: `az functionapp scale config always-ready delete -g rg-falousi -n func-falousi-<suffix> --setting-names http`.
 
 ## 2026-11-01: shared money
 The owner asked for lending, shared purchases and money from family, including "someone gives me money, I add mine and we buy something".

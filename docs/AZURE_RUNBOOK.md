@@ -69,7 +69,7 @@ az role assignment create --assignee <owner object id> --role "Key Vault Secrets
 ```
 
 ### 7. Function App
-Flex Consumption, Python 3.12, Linux. No always-ready instance until the cold-start delay is measured and the owner decides.
+Flex Consumption, Python 3.12, Linux. The owner chose one always-ready instance after the cold start was measured: `az functionapp scale config always-ready set -g $RG -n $FN --settings http=1`.
 ```bash
 FN=func-falousi-<suffix>
 az functionapp create -g $RG -n $FN --storage-account $ST \
