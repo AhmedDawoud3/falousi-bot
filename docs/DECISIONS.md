@@ -211,7 +211,7 @@ Decisions and surprises:
 The owner shared four real Thndr screens: a holdings list, a net worth screen, one stock's position and the gold position. They are kept only in the gitignored samples folder.
 
 - **Result:** every field exact on all four, on three runs, with no silent wrong value, against a target of 90%. `gpt-6.1-sol` reads images, so `VISION_DEPLOYMENT` is `parse`.
-- **Caveats:** four screens is a small sample, from one phone, sent as uploaded PNGs. Telegram recompresses photos to JPEG, which was not tested. Other Thndr screens, such as orders or cash, have not been seen.
+- **Caveats:** four screens is a small sample, from one phone, sent as uploaded PNGs. It also passed when shrunk and recompressed to JPEG the way Telegram sends photos. Other Thndr screens, such as orders or cash, have not been seen.
 - **What the screens changed:**
   - Gains and losses are often shown only by color and arrow, so the prompt spells out signs.
   - Summary cards use abbreviations like «4.25k», so they are skipped. A wrong read would be a silent error.
