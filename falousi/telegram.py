@@ -52,8 +52,7 @@ def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, rea
     if reply.document:
         telegram.send_document(chat_id, reply.filename, reply.document)
     if reply.text:
-        options = {"link_preview_options": {"is_disabled": True}} if reply.no_preview else {}
-        telegram.call("sendMessage", chat_id=chat_id, text=reply.text, **options)
+        telegram.call("sendMessage", chat_id=chat_id, text=reply.text)
     log.info("message %s handled", message_id)
 
 

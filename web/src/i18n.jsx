@@ -62,7 +62,6 @@ const words = {
   edit: ["تعديل", "Edit"],
   checkInput: ["راجع البيانات اللي كتبتها.", "Check what you typed."],
   failed: ["حصلت مشكلة. جرّب تاني.", "That didn't work. Try again."],
-  signedOut: ["افتح البوت وابعت /web عشان تدخل.", "Send /web to the bot to sign in."],
   loading: ["بيحمّل...", "Loading..."],
   language: ["اللغة", "Language"],
   owes: ["عنده ليك", "Owes you"],

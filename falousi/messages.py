@@ -2,7 +2,7 @@
 
 from falousi.money import fmt
 
-HELP = "ابعت فويس أو اكتب المصروف، مثلاً: «قهوة بخمسين».\nأو اسأل: «فاضل كام».\n/month /last /undo /budget /people /export /web"
+HELP = "ابعت فويس أو اكتب المصروف، مثلاً: «قهوة بخمسين».\nأو اسأل: «فاضل كام».\n/month /last /undo /budget /people /export"
 ASK_PEOPLE = "سمعت:\n{lines}\nصح؟ قول «أيوه» أو «لأ»."
 SAVED_PEOPLE = "تمام. سجلت:\n{lines}"
 LEFT = "فاضل {remaining} ج من {budget} ج."
@@ -20,7 +20,6 @@ SCREENSHOT_NOTE = "من صورة"
 SCREENSHOT_TOTAL = "الإجمالي"
 EMAIL_REVIEW = "إيميل من ثاندر مش واضح. راجع اللي اتقرا منه."
 EMAIL_TRADE = "من ثاندر: {side} {quantity} {ticker} بـ {price} ج."
-LOGIN_LINK = "لينك الدخول (5 دقايق، مرة واحدة):\n{url}"
 SPLIT_CONFUSED = "مفهمتش التقسيمة. قولها تاني بالمبالغ وأسماء الناس."
 SAVED_ONE = "تمام. {what}.\nفاضل {remaining} ج من {budget} ج."
 SAVED_MANY = "سجلت {n}:\n{lines}\nفاضل {remaining} ج من {budget} ج."

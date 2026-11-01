@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from uuid import uuid4
 
-from falousi import auth, dates, export, messages, planner, policy, readers
+from falousi import dates, export, messages, planner, policy, readers
 from falousi.money import fmt, to_pt
 from falousi.store import time_key
 
@@ -31,7 +31,6 @@ class Settings:
     confirm_threshold_pt: int = 200_000
     max_voice_seconds: int = 60
     daily_voice_limit: int = 60
-    web_base_url: str = ""
 
     @classmethod
     def from_env(cls):
@@ -40,7 +39,6 @@ class Settings:
             confirm_threshold_pt=to_pt(os.environ.get("CONFIRM_AMOUNT_THRESHOLD", "2000")),
             max_voice_seconds=int(os.environ.get("MAX_VOICE_SECONDS", "60")),
             daily_voice_limit=int(os.environ.get("DAILY_VOICE_LIMIT", "60")),
-            web_base_url=os.environ.get("WEB_BASE_URL", ""),
         )
 
 
@@ -49,7 +47,6 @@ class Reply:
     text: str = ""
     filename: str = ""
     document: bytes = b""
-    no_preview: bool = False
 
 
 @dataclass(frozen=True)
@@ -254,9 +251,6 @@ class Core:
                 return Reply(self._set_budget(argument, now))
             case "/export":
                 return self._export(argument, now)
-            case "/web":
-                url = f"{self.settings.web_base_url.rstrip('/')}/login?token={auth.create_login_token(self.store, now)}"
-                return Reply(messages.LOGIN_LINK.format(url=url), no_preview=True)
             case _:
                 return Reply(messages.HELP)
 

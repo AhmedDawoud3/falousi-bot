@@ -50,6 +50,15 @@ func azure functionapp publish func-falousi-<suffix> --python
 
 After changing a secret or setting, run `scripts/configure_app.py <subscription id>`. It reads `local.settings.json` and prints names only.
 
+## Web password
+Run this yourself in a terminal, so the password never enters a chat or a log. Use it to set the password the first time and to change it:
+
+```bash
+.venv\\Scripts\\python.exe scripts\\set_web_password.py
+```
+
+Only a salted hash is stored, in Key Vault. Changing it logs out every device.
+
 ## Turn on the Thndr readers
 They stay off until Gate G1b passes on your real samples:
 

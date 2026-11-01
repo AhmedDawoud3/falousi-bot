@@ -57,15 +57,13 @@ function More() {
 }
 
 export default function App() {
-  const { t } = useLang();
   const [screen, setScreen] = useState(currentScreen);
-  const [signedOut, setSignedOut] = useState(false);
   useEffect(() => {
     const onHash = () => {
       setScreen(currentScreen());
       window.scrollTo(0, 0);
     };
-    const onSignedOut = () => setSignedOut(true);
+    const onSignedOut = () => location.assign("/login");
     window.addEventListener("hashchange", onHash);
     window.addEventListener("signed-out", onSignedOut);
     return () => {
@@ -73,16 +71,6 @@ export default function App() {
       window.removeEventListener("signed-out", onSignedOut);
     };
   }, []);
-  if (signedOut) {
-    return (
-      <main className="min-h-screen grid place-items-center p-6 text-center">
-        <div className="grid gap-2">
-          <h1 className="text-3xl font-bold text-brand">فلوسي</h1>
-          <p>{t("signedOut")}</p>
-        </div>
-      </main>
-    );
-  }
   const Screen = screen === "more" ? More : SCREENS[screen];
   return (
     <>

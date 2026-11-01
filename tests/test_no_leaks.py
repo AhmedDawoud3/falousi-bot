@@ -1,5 +1,6 @@
 """No secrets, transcripts or amounts in logs or git (SPEC acceptance 3)."""
 
+import json
 import logging
 import re
 import subprocess
@@ -10,7 +11,7 @@ import pytest
 from helpers import NOW, Bot, add
 
 import function_app
-from falousi import webapi
+from falousi import auth, webapi
 
 ROOT_FILES_NEVER_TRACKED = re.compile(r"^(local\.settings\.json|\.env.*|private/.*|tests/audio/.*|tests/samples/.*)$")
 TOKEN_SHAPE = re.compile(r"\b\d{8,12}:[A-Za-z0-9_-]{30,}\b")
@@ -61,6 +62,16 @@ def test_timers_log_only_the_error_class(monkeypatch, caplog, name):
     getattr(function_app, name).build().get_user_function()(None)
     assert "RuntimeError" in caplog.text
     assert "secret-token-value" not in caplog.text
+
+
+def test_a_password_never_reaches_the_logs_or_storage(store, caplog):
+    caplog.set_level(logging.DEBUG)
+    api = webapi.WebApi(Bot(store).core, "s", "https://x", None, password_hash=auth.hash_password("right-password-here"))
+    headers = {"origin": "https://x"}
+    api.handle("POST", "/login", {}, headers, b"password=wrong-password-here", NOW)
+    api.handle("POST", "/login", {}, headers, b"password=right-password-here", NOW)
+    assert "password-here" not in caplog.text
+    assert "password-here" not in json.dumps([dict(row) for row in store.rows("state")], default=str)
 
 
 def test_logging_an_entry_writes_no_amount_or_words(store, caplog):

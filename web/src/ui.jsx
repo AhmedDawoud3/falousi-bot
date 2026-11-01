@@ -55,7 +55,7 @@ export function Message({ text, tone = "muted" }) {
 
 export function Loading({ state }) {
   const { t } = useLang();
-  if (state.error && !state.data) return <Message text={t(state.error === "signed-out" ? "signedOut" : "failed")} tone="stop" />;
+  if (state.error && state.error !== "signed-out" && !state.data) return <Message text={t("failed")} tone="stop" />;
   return <Message text={t("loading")} />;
 }
 

@@ -60,7 +60,7 @@ When it passes: set `THNDR_READER_ENABLED=1` and `VISION_DEPLOYMENT` in the app 
 - Alerts: 80% and 100% fire once per month and reset next month; both crossed at once; category limits.
 - Planner: goal readiness, goal purchase does not touch the free number, path calculations, investments down 20%.
 - Thndr: weighted average cost, partial sells, fees, repeated email ignored.
-- Security: wrong secret header, wrong chat id, replayed message id, lower `update_id` after a gap still accepted, voice longer than the limit, daily limit reached, tokens absent from logs, forged email (each check), login token single use, `GET` does not consume the token, expired token, bad `Origin`, missing cookie.
+- Security: wrong secret header, wrong chat id, replayed message id, lower `update_id` after a gap still accepted, voice longer than the limit, daily limit reached, tokens absent from logs, forged email (each check), right password, wrong password, any characters in a password, lockout after five wrong tries and its end, no password set, bad `Origin` not counted toward lockout, missing cookie, forged cookie.
 - Agent: audit written for every write, undo restores, budget and split rejected, step limit, cost cap stops the run but not logging, no raw email or screenshot in its context, read-only tool set for `ask`, message limit.
 - Backup: restore into empty Azurite matches the source.
 
@@ -73,7 +73,7 @@ When it passes: set `THNDR_READER_ENABLED=1` and `VISION_DEPLOYMENT` in the app 
 6. Logs contain no transcripts or amounts.
 7. Budget alert exists on `rg-falousi`, or its absence is documented.
 8. Cold-start delay measured from a real voice note after 30 minutes idle.
-9. `/web` link logs in on the phone, and a second use of the same link fails.
+9. The password signs in on the phone, and a wrong one is refused.
 10. Browser voice note and screenshot upload work on the phone.
 11. A real Thndr email arrives through Apps Script; a replay changes nothing.
 12. Agent run shows in activity, and undo works.

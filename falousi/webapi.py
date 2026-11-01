@@ -6,6 +6,7 @@ import mimetypes
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import parse_qs
 from uuid import uuid4
 
 from falousi import auth, dates, investments, messages, planner, policy, readers
@@ -29,10 +30,11 @@ LOGIN_PAGE = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="ut
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>فلوسي</title>
 <link rel="stylesheet" href="/login.css"></head><body><main>
 <h1>فلوسي</h1><p>{message}</p>{form}</main></body></html>"""
-LOGIN_FORM = """<form method="post" action="/login"><input type="hidden" name="token" value="{token}">
+LOGIN_FORM = """<form method="post" action="/login"><label for="password">كلمة السر</label>
+<input id="password" type="password" name="password" autocomplete="current-password" required autofocus>
 <button type="submit">دخول</button></form>"""
-LOGIN_ASK = "دوس دخول عشان تفتح حسابك."
-LOGIN_BAD = "اللينك انتهى أو اتستخدم قبل كده. ابعت /web للبوت وخد لينك جديد."
+LOGIN_WRONG = "كلمة السر غلط."
+LOGIN_LOCKED = "محاولات كتير غلط. جرّب تاني بعد 15 دقيقة."
 
 
 @dataclass
@@ -105,7 +107,7 @@ def entry_view(row, names=None):
 
 
 class WebApi:
-    def __init__(self, core, secret, base_url, listen, agent=None, inbound_secret="", read_email=None, read_screenshot=None, notify=None):
+    def __init__(self, core, secret, base_url, listen, agent=None, inbound_secret="", read_email=None, read_screenshot=None, notify=None, password_hash=""):
         self.core = core
         self.store = core.store
         self.secret = secret
@@ -116,6 +118,7 @@ class WebApi:
         self.read_email = read_email
         self.read_screenshot = read_screenshot
         self.notify = notify
+        self.password_hash = password_hash
 
     # Entry point
 
@@ -137,20 +140,25 @@ class WebApi:
 
     # Login
 
+    @staticmethod
+    def _login_page(message="", status=200):
+        html = LOGIN_PAGE.format(message=message, form=LOGIN_FORM)
+        return Response(status, html.encode(), content_type="text/html; charset=utf-8")
+
     def _login(self, method, query, headers, body, now):
         if method == "GET":
-            token = query.get("token", "")
-            if auth.token_is_valid(self.store, token, now):
-                html = LOGIN_PAGE.format(message=LOGIN_ASK, form=LOGIN_FORM.format(token=re.sub(r"[^\w-]", "", token)))
-            else:
-                html = LOGIN_PAGE.format(message=LOGIN_BAD, form="")
-            return Response(body=html.encode(), content_type="text/html; charset=utf-8")
+            return self._login_page()
         if method != "POST" or not self._origin_ok(headers):
             return _empty(403)
-        fields = dict(part.split("=", 1) for part in body.decode().split("&") if "=" in part)
-        if not auth.consume_login_token(self.store, fields.get("token", ""), now):
-            html = LOGIN_PAGE.format(message=LOGIN_BAD, form="")
-            return Response(400, html.encode(), content_type="text/html; charset=utf-8")
+        # Checked before hashing, so a flood of guesses costs nothing once locked.
+        if auth.is_locked(self.store, now):
+            return self._login_page(LOGIN_LOCKED, 429)
+        password = (parse_qs(body.decode(errors="replace")).get("password") or [""])[0]
+        if not auth.password_matches(password, self.password_hash):
+            auth.record_failure(self.store, now)
+            locked = auth.is_locked(self.store, now)
+            return self._login_page(LOGIN_LOCKED if locked else LOGIN_WRONG, 429 if locked else 401)
+        auth.clear_failures(self.store)
         return Response(303, headers={"Location": "/", "Set-Cookie": auth.session_cookie(self.secret, now)})
 
     # API
