@@ -275,7 +275,7 @@ Login:
 
 Security:
 - Writes check `Origin`. Unauthenticated API calls get an empty 401.
-- `Content-Security-Policy` with `default-src 'self'`, and `Referrer-Policy: no-referrer`.
+- `Content-Security-Policy` with `default-src 'self'`, and `Referrer-Policy: same-origin` (`no-referrer` makes browsers send `Origin: null` on form posts, which the origin check refuses).
 - Notes and model text are always rendered as text.
 - Uploads are capped in size and share `MAX_VOICE_SECONDS` and `DAILY_VOICE_LIMIT` with Telegram.
 - Web messages carry a client-generated id for dedupe.
