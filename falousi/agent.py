@@ -487,20 +487,26 @@ class Agent:
 
     def _tool_Holdings(self, _args, _run, _now):
         trades = [row for row in self.store.rows("trades") if not row.get("deleted")]
-        values = {ticker: value for (_account, ticker), value in planner.latest_values(self.store.rows("valuations")).items() if ticker}
+        valuations = self.store.rows("valuations")
+
+        def money(pt):
+            return fmt(pt) if pt is not None else None
+
         return {
+            "total_value": money(planner.invested_value(valuations)),
             "holdings": [
                 {
                     "ticker": row["ticker"],
+                    "asset_class": row["asset_class"],
                     "quantity": row["quantity"],
-                    "average_cost": fmt(row["average_cost_pt"]),
-                    "cost": fmt(row["cost_pt"]),
-                    "realized": fmt(row["realized_pt"]),
-                    "value": fmt(row["value_pt"]) if row["value_pt"] is not None else None,
-                    "unrealized": fmt(row["unrealized_pt"]) if row["unrealized_pt"] is not None else None,
+                    "average_cost": money(row["average_cost_pt"]),
+                    "cost": money(row["cost_pt"]),
+                    "realized": money(row["realized_pt"]),
+                    "value": money(row["value_pt"]),
+                    "unrealized": money(row["unrealized_pt"]),
                 }
-                for row in investments.holdings_view(trades, values)
-            ]
+                for row in investments.holdings_view(trades, planner.latest_by_ticker(valuations))
+            ],
         }
 
     def _tool_People(self, _args, _run, _now):

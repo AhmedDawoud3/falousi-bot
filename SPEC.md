@@ -111,7 +111,7 @@ System prompt: `prompts/parse_system.md`. The prompt receives the current catego
 - The prompt must teach Egyptian number words and the difference between a quantity and an amount («تمن كيلو», «ربع كيلو»). `tests/fixtures/phrases.jsonl` is the regression suite.
 
 ### Screenshot reader
-Input: one image, from Telegram or web. Output: `doc_type` (`holdings`, `balance`, `receipt`, `trade`, `unknown`) plus typed fields for that type, and `confidence`. The exact schema is fixed at Gate G1b against masked samples.
+Input: one image, from Telegram or web. Output: `doc_type` (`holdings`, `balance`, `receipt`, `trade`, `unknown`), `confidence`, a stated `balance` total, and per holding: `ticker`, `asset_class`, `value`, signed `profit_loss` and `profit_loss_percent`, `quantity`, `average_cost`, `purchase_value`, `last_price`. Abbreviated figures such as «4.25k» and cut-off rows are skipped. The schema was fixed at Gate G1b against real Thndr screens.
 
 ### Thndr email reader
 Input: one email body and attachments, after the checks in section 10. Output: trades and statement balances as typed fields, and `confidence`. The exact schema, and how attachments are read, is fixed at Gate G1b.
@@ -153,6 +153,8 @@ Balance check (`balance_check`):
 Screenshots:
 - Save directly if every value is within 20% of the last known value for that item.
 - Ask to confirm when a value moves more than 20% or has no earlier value.
+- Ask to confirm when the numbers on the screen disagree: gain against percent, quantity times price against value, value minus gain against purchase value, quantity times average cost against purchase value. This catches a misread digit or sign.
+- A partial screen updates only what it shows. A stated total and its holdings are never added together.
 
 ## 6. Commands
 `/start` and `/help` (short usage), `/month` (summary), `/last` (last 5 entries with date and amount), `/undo`, `/budget <amount>` (set this month's free-to-spend), `/people` (who owes what), `/export [all|YYYY-MM]` (CSV file; no argument means the current month), `/web` (send a login link).

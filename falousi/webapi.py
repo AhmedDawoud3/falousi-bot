@@ -674,12 +674,10 @@ class WebApi:
     def investments_view(self, **_):
         trades = [row for row in self.store.rows("trades") if not row.get("deleted")]
         valuations = self.store.rows("valuations")
-        ticker_values = {
-            ticker: value for (_account, ticker), value in planner.latest_values(valuations).items() if ticker
-        }
         return _json(
             {
-                "holdings": investments.holdings_view(trades, ticker_values),
+                "total_pt": planner.invested_value(valuations),
+                "holdings": investments.holdings_view(trades, planner.latest_by_ticker(valuations)),
                 "trades": [
                     {
                         "id": row["RowKey"],

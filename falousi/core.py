@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from uuid import uuid4
 
-from falousi import auth, dates, export, messages, planner, policy
+from falousi import auth, dates, export, messages, planner, policy, readers
 from falousi.money import fmt, to_pt
 from falousi.store import time_key
 
@@ -87,7 +87,7 @@ def _involves_people(items):
 def _question(entry):
     items = entry.get("items", [])
     if entry["action"] == "screenshot":
-        lines = "\n".join(messages.item_line(value["value_pt"], value["ticker"]) for value in entry["values"])
+        lines = "\n".join(messages.item_line(value["value_pt"], value["ticker"] or messages.SCREENSHOT_TOTAL) for value in entry["values"])
         return messages.SCREENSHOT_ASK.format(lines=lines)
     if entry["action"] == "trade":
         return messages.ASK_TRADE.format(**_trade_fields(entry["trade"]))
@@ -113,6 +113,22 @@ def _trade_fields(trade):
         "ticker": trade["ticker"],
         "price": fmt(trade["price_pt"]),
     }
+
+
+def _holding_fields(row):
+    """What a read holding stores. The cost is the broker's stated figure, or code works it out from value and gain."""
+    fields = {"ticker": row.ticker, "value_pt": to_pt(row.value), "asset_class": row.asset_class}
+    if row.quantity is not None:
+        fields["quantity"] = row.quantity
+    if row.average_cost is not None:
+        fields["average_cost_pt"] = to_pt(row.average_cost)
+    if row.last_price is not None:
+        fields["price_pt"] = to_pt(row.last_price)
+    if row.purchase_value is not None:
+        fields["cost_pt"] = to_pt(row.purchase_value)
+    elif row.profit_loss is not None:
+        fields["cost_pt"] = fields["value_pt"] - to_pt(row.profit_loss)
+    return fields
 
 
 class Core:
@@ -190,15 +206,16 @@ class Core:
                 "fees_pt": to_pt(trade.fees or 0),
             }
             return self._ask(origin | {"action": "trade", "trade": fields}, now)
-        values = [{"ticker": row.ticker, "value_pt": to_pt(row.value)} for row in result.holdings]
+        values = [_holding_fields(row) for row in result.holdings]
         if result.balance is not None and result.balance >= 0:
             values.append({"ticker": "", "value_pt": to_pt(result.balance)})
         if not values or result.doc_type == "unknown":
             return messages.HELP
         known = planner.latest_values(self.store.rows("valuations"))
         close = all(policy.within_a_fifth(value["value_pt"], known.get(("thndr", value["ticker"]))) for value in values)
+        adds_up = all(readers.holding_adds_up(row) for row in result.holdings)
         entry = origin | {"action": "screenshot", "values": values}
-        return self._commit(entry, now) if close and result.confidence != "low" else self._ask(entry, now)
+        return self._commit(entry, now) if close and adds_up and result.confidence != "low" else self._ask(entry, now)
 
     def voice_refusal(self, seconds, now):
         """A reply refusing this voice note, or None after counting it."""
@@ -389,9 +406,9 @@ class Core:
             },
         )
 
-    def save_valuation(self, account, ticker, value_pt, as_of, source, now):
+    def save_valuation(self, account, ticker, value_pt, as_of, source, now, **extras):
         short_id = uuid4().hex[:8]
-        fields = {"account": account, "ticker": ticker, "value_pt": value_pt, "as_of": as_of, "source": source}
+        fields = {"account": account, "ticker": ticker, "value_pt": value_pt, "as_of": as_of, "source": source} | extras
         self.store.merge("valuations", time_key(dates.epoch_ms(now), short_id), fields)
 
     # Pending confirmation
@@ -442,7 +459,8 @@ class Core:
             return self._save_trade(entry, now)
         if entry["action"] == "screenshot":
             for value in entry["values"]:
-                self.save_valuation("thndr", value["ticker"], value["value_pt"], entry["date"], "screenshot", now)
+                extras = {name: amount for name, amount in value.items() if name not in ("ticker", "value_pt")}
+                self.save_valuation("thndr", value["ticker"], value["value_pt"], entry["date"], "screenshot", now, **extras)
             return messages.SCREENSHOT_SAVED
         rows, balances = self._save_items(entry, now)
         if balances is not None:

@@ -30,20 +30,28 @@ def positions(trades):
     }
 
 
-def holdings_view(trades, latest_ticker_values):
-    """Each position with its latest known value and unrealized profit, when a value exists."""
+def holdings_view(trades, latest):
+    """Every holding known from trades or from a read screen. `latest` is the newest value row per ticker.
+
+    The broker's own quantity and cost win when a screen stated them, because logged trades may not go back far enough.
+    Realized profit can only come from logged trades."""
+    book = positions(trades)
     view = []
-    for ticker, position in sorted(positions(trades).items()):
-        value = latest_ticker_values.get(ticker)
+    for ticker in sorted(set(book) | set(latest)):
+        position = book.get(ticker, {})
+        row = latest.get(ticker, {})
+        value = row.get("value_pt")
+        cost = row.get("cost_pt", position.get("cost_pt"))
         view.append(
             {
                 "ticker": ticker,
-                "quantity": position["quantity"],
-                "average_cost_pt": position["average_cost_pt"],
-                "cost_pt": position["cost_pt"],
-                "realized_pt": position["realized_pt"],
+                "asset_class": row.get("asset_class", ""),
+                "quantity": row.get("quantity", position.get("quantity")),
+                "average_cost_pt": row.get("average_cost_pt", position.get("average_cost_pt")),
+                "cost_pt": cost,
+                "realized_pt": position.get("realized_pt", 0),
                 "value_pt": value,
-                "unrealized_pt": value - position["cost_pt"] if value is not None else None,
+                "unrealized_pt": value - cost if value is not None and cost is not None else None,
             }
         )
     return view

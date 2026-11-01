@@ -1,13 +1,14 @@
 """Thndr: forged mail changes nothing, reader output is saved or reviewed, and profit math is right (SPEC section 10)."""
 
 import json
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 from helpers import NOW, Bot
 from pydantic import ValidationError
 
-from falousi import investments, readers, webapi
+from falousi import investments, planner, readers, webapi
 from falousi.readers import EmailResult, ReadHolding, ReadTrade, ScreenshotResult
 
 BASE = "https://app.example"
@@ -135,8 +136,9 @@ def shot(**fields):
     return ScreenshotResult(**(base | fields))
 
 
-def holding(value):
-    return ReadHolding(ticker="COMI", quantity=10, value=value)
+def holding(value, **fields):
+    base = {"ticker": "COMI", "asset_class": "stock", "profit_loss": None, "profit_loss_percent": None, "quantity": None, "average_cost": None, "purchase_value": None, "last_price": None}
+    return ReadHolding(value=value, **(base | fields))
 
 
 def test_screenshot_with_no_earlier_value_asks_first(store):
@@ -222,8 +224,115 @@ def test_deleted_trades_do_not_count():
 def test_holdings_show_unrealized_only_with_a_value():
     view = investments.holdings_view([trade("buy", 10, 10000)], {})[0]
     assert view["unrealized_pt"] is None
-    view = investments.holdings_view([trade("buy", 10, 10000)], {"X": 120000})[0]
+    view = investments.holdings_view([trade("buy", 10, 10000)], {"X": {"value_pt": 120000}})[0]
     assert view["unrealized_pt"] == 20000
+
+
+def test_a_holding_can_come_from_a_screen_with_no_trades_logged():
+    row = {"value_pt": 90000, "cost_pt": 100000, "quantity": 10.0, "average_cost_pt": 10000, "asset_class": "stock"}
+    view = investments.holdings_view([], {"X": row})[0]
+    assert (view["quantity"], view["cost_pt"], view["unrealized_pt"], view["realized_pt"]) == (10.0, 100000, -10000, 0)
+
+
+def test_the_brokers_cost_wins_over_a_partial_trade_history():
+    row = {"value_pt": 90000, "cost_pt": 100000, "quantity": 10.0}
+    view = investments.holdings_view([trade("buy", 2, 5000), trade("sell", 1, 8000, 0, "2026-10-02")], {"X": row})[0]
+    assert (view["quantity"], view["cost_pt"]) == (10.0, 100000)
+    assert view["realized_pt"] == 3000
+
+
+# The numbers a screen states must agree with each other
+
+
+@pytest.mark.parametrize(
+    "fields, value, agrees",
+    [
+        ({"profit_loss": -100, "profit_loss_percent": -10}, 900, True),
+        ({"profit_loss": 100, "profit_loss_percent": 12.5}, 900, True),
+        ({"profit_loss": -100, "profit_loss_percent": 10}, 900, False),
+        ({"profit_loss": 100, "profit_loss_percent": -12.5}, 900, False),
+        ({"profit_loss": -100, "profit_loss_percent": -10}, 9000, False),
+        ({"quantity": 10, "last_price": 90}, 900, True),
+        ({"quantity": 10, "last_price": 90.5}, 900, True),
+        ({"quantity": 10, "last_price": 95}, 900, False),
+        ({"quantity": 100, "last_price": 90}, 900, False),
+        ({"purchase_value": 1000, "profit_loss": -100}, 900, True),
+        ({"purchase_value": 1100, "profit_loss": -100}, 900, False),
+        ({"quantity": 10, "average_cost": 100, "purchase_value": 1000}, 900, True),
+        ({"quantity": 10, "average_cost": 120, "purchase_value": 1000}, 900, False),
+        ({}, 900, True),
+    ],
+)
+def test_a_misread_digit_or_sign_is_caught(fields, value, agrees):
+    assert readers.holding_adds_up(holding(value, **fields)) is agrees
+
+
+def test_rounded_list_screens_still_add_up():
+    assert readers.holding_adds_up(holding(4821, profit_loss=-733, profit_loss_percent=-13.2))
+    assert readers.holding_adds_up(holding(1860, profit_loss=-390, profit_loss_percent=-17.3))
+
+
+def test_numbers_that_disagree_always_ask_even_when_close_to_the_last_value(store):
+    bot = Bot(store)
+    bot.core.save_valuation("thndr", "COMI", 100000, "2026-10-01", "form", NOW)
+    misread = holding(1000, profit_loss=-100, profit_loss_percent=9)
+    assert "صح؟" in bot.core.handle_screenshot(shot(holdings=[misread]), "web", "s1", NOW)
+    assert len(store.rows("valuations")) == 1
+
+
+def test_a_screen_saves_everything_it_states(store):
+    bot = Bot(store)
+    bot.core.save_valuation("thndr", "COMI", 90000, "2026-10-01", "form", NOW)
+    row = holding(900, profit_loss=-100, profit_loss_percent=-10, quantity=10, average_cost=100, purchase_value=1000, last_price=90)
+    later = NOW + timedelta(seconds=1)
+    assert bot.core.handle_screenshot(shot(holdings=[row]), "web", "s1", later) == "تمام. سجلت اللي في الصورة."
+    saved = store.rows("valuations")[0]
+    assert (saved["value_pt"], saved["cost_pt"], saved["quantity"], saved["average_cost_pt"], saved["price_pt"], saved["asset_class"]) == (90000, 100000, 10.0, 10000, 9000, "stock")
+
+
+def test_cost_is_worked_out_from_value_and_gain_when_not_stated(store):
+    bot = Bot(store)
+    bot.core.handle_screenshot(shot(holdings=[holding(900, profit_loss=-100, profit_loss_percent=-10)]), "web", "s1", NOW)
+    bot.say("أيوه")
+    assert store.rows("valuations")[0]["cost_pt"] == 100000
+
+
+def test_total_on_a_screen_is_labelled_and_saved(store):
+    bot = Bot(store)
+    reply = bot.core.handle_screenshot(shot(balance=5000, holdings=[holding(900)]), "web", "s1", NOW)
+    assert "• 5,000 ج: الإجمالي" in reply
+    bot.say("أيوه")
+    assert sorted(row["value_pt"] for row in store.rows("valuations")) == [90000, 500000]
+
+
+# Net worth never counts a holding twice
+
+
+def value_row(ticker, pt, as_of, account="thndr"):
+    return {"account": account, "ticker": ticker, "value_pt": pt, "as_of": as_of}
+
+
+def test_a_total_and_its_holdings_are_not_added_together():
+    rows = [value_row("", 500000, "2026-10-10"), value_row("A", 300000, "2026-10-10"), value_row("B", 200000, "2026-10-10")]
+    assert planner.invested_value(rows) == 500000
+
+
+def test_holdings_read_after_the_total_win():
+    rows = [value_row("A", 350000, "2026-10-12"), value_row("B", 200000, "2026-10-12"), value_row("", 500000, "2026-10-10")]
+    assert planner.invested_value(rows) == 550000
+
+
+def test_only_the_newest_value_counts():
+    rows = [value_row("A", 350000, "2026-10-12"), value_row("A", 100000, "2026-10-01")]
+    assert planner.invested_value(rows) == 350000
+
+
+def test_a_partial_screen_does_not_remove_other_holdings(store):
+    bot = Bot(store)
+    bot.core.save_valuation("thndr", "A", 100000, "2026-10-01", "form", NOW)
+    bot.core.save_valuation("thndr", "B", 200000, "2026-10-01", "form", NOW)
+    bot.core.handle_screenshot(shot(holdings=[holding(1100, ticker="A")]), "web", "s1", NOW)
+    assert sorted(planner.latest_by_ticker(store.rows("valuations"))) == ["A", "B"]
 
 
 def test_thndr_email_senders():

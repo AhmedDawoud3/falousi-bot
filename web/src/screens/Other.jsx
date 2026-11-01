@@ -93,16 +93,30 @@ export function Investments() {
     <div className="grid gap-6">
       <Section title={t("holdings")}>
         {data.holdings.length === 0 && <Message text={t("noHoldings")} />}
+        {data.total_pt > 0 && (
+          <div className="grid">
+            <span className="text-sm text-muted">{t("total")}</span>
+            <Money pt={data.total_pt} className="text-3xl font-bold" />
+          </div>
+        )}
         <div className="grid gap-3">
           {data.holdings.map((row) => (
             <Panel key={row.ticker} className="grid gap-2">
               <div className="flex justify-between gap-3">
                 <span className="font-semibold" dir="auto">
-                  {row.ticker}
+                  {row.ticker} {row.asset_class && <span className="text-xs text-muted font-normal">{t(row.asset_class)}</span>}
                 </span>
-                <span>
-                  {row.quantity} × <Money pt={row.average_cost_pt} />
-                </span>
+                {row.quantity != null && (
+                  <span className="text-sm">
+                    {row.quantity}
+                    {row.average_cost_pt != null && (
+                      <>
+                        {" × "}
+                        <Money pt={row.average_cost_pt} />
+                      </>
+                    )}
+                  </span>
+                )}
               </div>
               <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
                 {[
