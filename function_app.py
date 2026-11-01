@@ -105,6 +105,7 @@ def build(http):
         read_email,
         read_photo,
         send,
+        os.environ.get("WEB_PASSWORD_HASH", ""),
     )
     return Deps(
         core=core,

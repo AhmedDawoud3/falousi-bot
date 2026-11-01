@@ -13,7 +13,7 @@ import httpx
 from common import ROOT, load_settings, run
 from configure_app import STORAGE
 
-from falousi.auth import create_login_token
+from falousi.auth import session_cookie
 from falousi.store import connect
 from falousi.telegram import Telegram
 
@@ -25,7 +25,7 @@ QUESTION_SECONDS = 120
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
-    load_settings("TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "ALLOWED_CHAT_ID")
+    load_settings("TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "ALLOWED_CHAT_ID", "WEB_SESSION_SECRET")
     base = sys.argv[1].rstrip("/")
     webhook = f"{base}/api/telegram"
     chat_id = int(os.environ["ALLOWED_CHAT_ID"])
@@ -97,18 +97,15 @@ def main():
     check("security headers", "default-src 'self'" in answer.headers.get("content-security-policy", ""))
     answer = http.get(f"{base}/api/home")
     check("API without a session: empty 401", answer.status_code == 401 and not answer.content)
-    check("expired link is refused", "<form" not in http.get(f"{base}/login", params={"token": "made-up"}).text)
+    check("login page asks for a password", 'type="password"' in http.get(f"{base}/login").text)
+    answer = http.post(f"{base}/login", data={"password": "x"}, headers={"Origin": "https://evil.example"})
+    check("login from another site is refused", answer.status_code == 403)
     answer = http.post(f"{base}/api/inbound/thndr", json={"id": "x"}, headers={"X-Inbound-Secret": "wrong"})
     check("forged email: empty 200", answer.status_code == 200 and not answer.content)
 
-    token = create_login_token(store, datetime.now(UTC))
-    check("looking at a link keeps it", "<form" in http.get(f"{base}/login", params={"token": token}).text)
-    origin = {"Origin": base}
-    answer = http.post(f"{base}/login", data={"token": token}, headers=origin)
-    cookie = answer.headers.get("set-cookie", "")
-    flags = cookie.lower()  # Azure rewrites these in lower case
-    check("login sets a safe cookie", answer.status_code == 303 and all(flag in flags for flag in ("httponly", "secure", "samesite=strict")))
-    check("a link works once", http.post(f"{base}/login", data={"token": token}, headers=origin).status_code == 400)
+    # A wrong password here would count toward your lockout, and the script doesn't know the right one.
+    # So it signs its own session with the secret from local.settings.json. Password checks are in tests/test_web.py.
+    cookie = session_cookie(os.environ["WEB_SESSION_SECRET"], datetime.now(UTC))
     session = {"Cookie": cookie.split(";")[0]}
     answer = http.get(f"{base}/api/home", headers=session)
     check("signed in, home loads", answer.status_code == 200 and "remaining_pt" in answer.json())

@@ -3,4 +3,8 @@
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--ink); font: 18px/1.6 "Segoe UI", "Noto Sans Arabic", "SF Arabic", system-ui, sans-serif; }
 main { padding: 24px; text-align: center; max-width: 340px; }
 h1 { margin: 0 0 8px; font-size: 2.2rem; color: var(--brand); }
+form { display: grid; gap: 10px; text-align: start; min-width: 260px; }
+label { font-size: .9rem; }
+input { font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid currentColor; background: transparent; color: inherit; }
+p:empty { display: none; }
 button { font: inherit; font-weight: 600; padding: 12px 36px; border: 0; border-radius: 10px; background: var(--brand); color: var(--on-brand); cursor: pointer; }

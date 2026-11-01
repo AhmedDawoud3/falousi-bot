@@ -1,37 +1,60 @@
-"""Web login: a one-time link from the bot, then a signed cookie (SPEC section 12)."""
+"""Web login: one password, then a signed cookie (SPEC section 12). The password itself is never stored or logged."""
 
+import base64
 import hashlib
 import hmac
 import secrets
 from datetime import datetime, timedelta
 
-LINK_MINUTES = 5
 COOKIE_DAYS = 30
 COOKIE_NAME = "falousi_session"
+MAX_FAILURES = 5
+LOCK_MINUTES = 15
+LOCK_ROW = "login-lock"
+SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**15, 8, 1
+SCRYPT_MEMORY = 64 * 1024 * 1024
 
 
-def _row(token):
-    return f"login-{hashlib.sha256(token.encode()).hexdigest()}"
+def _scrypt(password, salt, n, r, p):
+    return hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, maxmem=SCRYPT_MEMORY)
 
 
-def create_login_token(store, now):
-    token = secrets.token_urlsafe(32)
-    expires = (now + timedelta(minutes=LINK_MINUTES)).isoformat()
-    store.merge("state", _row(token), {"expires_at": expires})
-    return token
+def hash_password(password):
+    salt = secrets.token_bytes(16)
+    digest = _scrypt(password, salt, SCRYPT_N, SCRYPT_R, SCRYPT_P)
+    encoded = [base64.b64encode(part).decode() for part in (salt, digest)]
+    return "$".join(["scrypt", str(SCRYPT_N), str(SCRYPT_R), str(SCRYPT_P), *encoded])
 
 
-def token_is_valid(store, token, now):
-    """Looking never consumes it, because Telegram and scanners fetch links for previews."""
-    row = store.get("state", _row(token)) if token else None
-    return bool(row) and datetime.fromisoformat(row["expires_at"]) > now
-
-
-def consume_login_token(store, token, now):
-    if not token_is_valid(store, token, now):
+def password_matches(password, stored):
+    """False for anything malformed, including a setting that has no password yet."""
+    try:
+        name, n, r, p, salt, digest = stored.split("$")
+        if name != "scrypt" or not password:
+            return False
+        expected = base64.b64decode(digest)
+        return hmac.compare_digest(_scrypt(password, base64.b64decode(salt), int(n), int(r), int(p)), expected)
+    except (AttributeError, ValueError):
         return False
-    store.delete("state", _row(token))
-    return True
+
+
+def is_locked(store, now):
+    row = store.get("state", LOCK_ROW)
+    return bool(row and row.get("locked_until")) and datetime.fromisoformat(row["locked_until"]) > now
+
+
+def record_failure(store, now):
+    """Too many wrong passwords lock login for everyone, because the site is public and there is one user."""
+    row = store.get("state", LOCK_ROW) or {}
+    expired = row.get("locked_until") and datetime.fromisoformat(row["locked_until"]) <= now
+    failures = 1 if expired else row.get("failures", 0) + 1
+    locked_until = (now + timedelta(minutes=LOCK_MINUTES)).isoformat() if failures >= MAX_FAILURES else ""
+    store.merge("state", LOCK_ROW, {"failures": failures, "locked_until": locked_until})
+
+
+def clear_failures(store):
+    if store.get("state", LOCK_ROW):
+        store.delete("state", LOCK_ROW)
 
 
 def _signature(secret, expires):

@@ -221,6 +221,15 @@ The owner shared four real Thndr screens: a holdings list, a net worth screen, o
 - **Bug found while wiring this:** a net worth total and its holdings would have been added together. Now a total wins unless a holding was read on a later day.
 - **Emails stay off:** `THNDR_READER_ENABLED` needs real samples first.
 
+## 2026-11-01: password login replaces the Telegram link
+The owner asked for a password only, with no Telegram involved. This supersedes the one-time bot link.
+
+- **Set from the owner's own terminal,** through `scripts/set_web_password.py`, so it never passes through a chat, command line or log. Only a salted scrypt hash is kept, in Key Vault.
+- **Tradeoff:** the site's address is public, so the password is now the only thing guarding your money data. A one-time link had no password to guess or steal. To limit this: at least 10 characters, and five wrong tries lock login for 15 minutes.
+- **The lock applies to everyone, including the owner,** so an outsider who guesses wrong repeatedly can keep you locked out, though not get in. Logging through Telegram keeps working. This is simple and fits one user; a per-address lock is the upgrade if it ever happens.
+- **With no password set, nobody can sign in.** The setting points at a Key Vault secret that doesn't exist until the script runs, and anything that isn't a real hash matches nothing.
+- **The live test can't check a real sign-in,** because it doesn't know the password, and a wrong guess would count toward the lock. It signs its own session instead. The password logic is covered in `tests/test_web.py`.
+
 ### Prices checked 2026-10-31, Azure retail API, `swedencentral`, USD
 | Item | Price |
 |---|---|

@@ -42,6 +42,8 @@ def app_settings():
     settings = {name: os.environ[name] for name in COPIED}
     for secret, name in SECRETS.items():
         settings[name] = f"@Microsoft.KeyVault(SecretUri=https://{VAULT}.vault.azure.net/secrets/{secret}/)"
+    # Set by scripts/set_web_password.py. Until then this reference matches no password, so nobody can sign in.
+    settings["WEB_PASSWORD_HASH"] = f"@Microsoft.KeyVault(SecretUri=https://{VAULT}.vault.azure.net/secrets/web-password-hash/)"
     settings["TABLES_ACCOUNT_URL"] = f"https://{STORAGE}.table.core.windows.net"
     settings["AzureWebJobsStorage__accountName"] = STORAGE
     settings["WEB_BASE_URL"] = f"https://{FUNCTION_APP}.azurewebsites.net"
@@ -50,36 +52,47 @@ def app_settings():
     return settings
 
 
-def main():
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    load_settings(*SECRETS.values(), *COPIED)
-    credential = AzureCliCredential()
-    http = httpx.Client(timeout=60)
+def vault_token(credential):
+    return credential.get_token("https://vault.azure.net/.default").token
 
-    token = credential.get_token("https://vault.azure.net/.default").token
-    for secret, name in SECRETS.items():
-        url = f"https://{VAULT}.vault.azure.net/secrets/{secret}"
-        response = http.put(
-            url,
-            params={"api-version": "7.4"},
-            headers={"Authorization": f"Bearer {token}"},
-            json={"value": os.environ[name]},
-        )
-        response.raise_for_status()
-        print(f"vault: {secret} stored")
 
+def put_secret(http, token, name, value):
+    response = http.put(
+        f"https://{VAULT}.vault.azure.net/secrets/{name}",
+        params={"api-version": "7.4"},
+        headers={"Authorization": f"Bearer {token}"},
+        json={"value": value},
+    )
+    response.raise_for_status()
+
+
+def write_app_settings(http, credential, subscription, settings):
+    """Merge into the app's current settings. The app reaches its own storage through its managed identity."""
     site = (
-        f"https://management.azure.com/subscriptions/{sys.argv[1]}/resourceGroups/{RESOURCE_GROUP}"
+        f"https://management.azure.com/subscriptions/{subscription}/resourceGroups/{RESOURCE_GROUP}"
         f"/providers/Microsoft.Web/sites/{FUNCTION_APP}/config/appsettings"
     )
     headers = {"Authorization": f"Bearer {credential.get_token('https://management.azure.com/.default').token}"}
     params = {"api-version": "2023-12-01"}
     current = http.post(f"{site}/list", params=params, headers=headers)
     current.raise_for_status()
-    merged = current.json()["properties"] | app_settings()
-    merged.pop("AzureWebJobsStorage", None)  # the app reaches its own storage through its managed identity
+    merged = current.json()["properties"] | settings
+    merged.pop("AzureWebJobsStorage", None)
     http.put(site, params=params, headers=headers, json={"properties": merged}).raise_for_status()
+    return merged
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    load_settings(*SECRETS.values(), *COPIED)
+    credential = AzureCliCredential()
+    http = httpx.Client(timeout=60)
+    token = vault_token(credential)
+    for secret, name in SECRETS.items():
+        put_secret(http, token, secret, os.environ[name])
+        print(f"vault: {secret} stored")
+    merged = write_app_settings(http, credential, sys.argv[1], app_settings())
     print(f"app settings written: {', '.join(sorted(merged))}")
 
 

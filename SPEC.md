@@ -157,7 +157,7 @@ Screenshots:
 - A partial screen updates only what it shows. A stated total and its holdings are never added together.
 
 ## 6. Commands
-`/start` and `/help` (short usage), `/month` (summary), `/last` (last 5 entries with date and amount), `/undo`, `/budget <amount>` (set this month's free-to-spend), `/people` (who owes what), `/export [all|YYYY-MM]` (CSV file; no argument means the current month), `/web` (send a login link).
+`/start` and `/help` (short usage), `/month` (summary), `/last` (last 5 entries with date and amount), `/undo`, `/budget <amount>` (set this month's free-to-spend), `/people` (who owes what), `/export [all|YYYY-MM]` (CSV file; no argument means the current month).
 
 CSV: UTF-8 **with BOM** (so Excel shows Arabic correctly), columns `id,date,time_cairo,amount_egp,note,raw_text,source,kind,category,account,estimated,my_share_egp,people`, dot decimals with 2 places, deleted rows excluded. New columns are only ever appended.
 
@@ -191,7 +191,7 @@ Money formatting: `1,234` (drop `.00` when the amount is a whole number).
 - nothing to undo/correct: `مفيش حاجة أمسحها.` / `مفيش حاجة أعدّلها.`
 - /month: `الشهر ده: صرفت {used} ج من {budget} ج. فاضل {remaining} ج. ({count} عملية)`
 - /last: `آخر {n}:\n{date}: {amount} ج: {note}\n...` or, when empty, `مفيش مصاريف لسه.`
-- help and unknown: `ابعت فويس أو اكتب المصروف، مثلاً: «قهوة بخمسين».\nأو اسأل: «فاضل كام».\n/month /last /undo /budget /export /web`
+- help and unknown: `ابعت فويس أو اكتب المصروف، مثلاً: «قهوة بخمسين».\nأو اسأل: «فاضل كام».\n/month /last /undo /budget /people /export`
 - balance gap: `المفروض معاك {expected} ج، وإنت قلت {stated} ج. يعني {gap} ج مش متسجلين. أسجلهم؟ قول «أيوه» أو «لأ».`, plus `ممكن يكون: {guess}.` when present
 - balance surplus: `المفروض معاك {expected} ج، وإنت قلت {stated} ج. يعني {gap} ج زيادة. أسجلهم دخل؟ قول «أيوه» أو «لأ».`
 - balance saved: `تمام. {gap} ج «مش متسجل». فاضل {remaining} ج من {budget} ج.`
@@ -207,7 +207,6 @@ Money formatting: `1,234` (drop `.00` when the amount is a whole number).
 - budget invalid: `اكتبها كده: /budget 8000`
 - export invalid: `اكتبها كده: /export all أو /export 2026-10`
 - export empty: `مفيش مصاريف في الفترة دي.`
-- login link: `لينك الدخول (5 دقايق، مرة واحدة):\n{url}`
 - AI cap reached: `وقفت تحليل الذكاء الاصطناعي الشهر ده عشان وصل للحد. التسجيل شغال عادي.`
 - voice too long: `الرسالة الصوتية طويلة. خليها أقل من {n} ثانية.`
 - daily limit: `وصلت الحد اليومي للرسايل الصوتية. اكتب المصروف.`
@@ -269,9 +268,10 @@ Screens:
 - Settings: budget, accounts, categories and limits, profile, agent notes and settings, AI usage, language.
 
 Login:
-- `/web` in Telegram sends a one-time link valid for 5 minutes, with link previews disabled.
-- `GET` shows a Continue button; only the `POST` consumes the token, so preview bots and scanners cannot use it up.
-- Success sets a signed `HttpOnly; Secure; SameSite=Strict` cookie for 30 days, and redirects to strip the token from the URL. Rotating `WEB_SESSION_SECRET` logs out everywhere.
+- One password, with no link to Telegram. `scripts/set_web_password.py` sets it from the owner's own terminal, so it never enters a chat or a log. Only a salted scrypt hash is stored, in Key Vault.
+- With no password set, nobody can sign in.
+- Five wrong tries lock login for 15 minutes. A right password clears the count.
+- Success sets a signed `HttpOnly; Secure; SameSite=Strict` cookie for 30 days. Changing the password rotates `WEB_SESSION_SECRET`, which logs out everywhere.
 
 Security:
 - Writes check `Origin`. Unauthenticated API calls get an empty 401.
@@ -283,7 +283,7 @@ Security:
 ## 13. Configuration
 Secrets come from Key Vault references in Azure and from `local.settings.json` locally (never committed). See `local.settings.json.example`.
 
-`TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `ALLOWED_CHAT_ID`, `WEB_SESSION_SECRET`, `WEB_BASE_URL`, `INBOUND_EMAIL_SECRET`, `FOUNDRY_BASE_URL`, `FOUNDRY_API_KEY`, `PARSE_DEPLOYMENT`, `ANALYSIS_DEPLOYMENT`, `VISION_DEPLOYMENT`, `TABLES_CONNECTION` (local Azurite) or `TABLES_ACCOUNT_URL` (production, managed identity), `THNDR_READER_ENABLED` (off until Gate G1b), `MONTHLY_FREE_BUDGET_DEFAULT` (8000), `CONFIRM_AMOUNT_THRESHOLD` (2000), `MAX_VOICE_SECONDS` (60), `DAILY_VOICE_LIMIT` (60), `AI_MONTHLY_CAP_USD` (75), `AGENT_MAX_STEPS` (20), `AGENT_EVERY_N_ENTRIES` (20), `AGENT_MAX_MESSAGES_PER_DAY` (3), `TIMEZONE` (Africa/Cairo).
+`TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `ALLOWED_CHAT_ID`, `WEB_SESSION_SECRET`, `WEB_PASSWORD_HASH`, `WEB_BASE_URL`, `INBOUND_EMAIL_SECRET`, `FOUNDRY_BASE_URL`, `FOUNDRY_API_KEY`, `PARSE_DEPLOYMENT`, `ANALYSIS_DEPLOYMENT`, `VISION_DEPLOYMENT`, `TABLES_CONNECTION` (local Azurite) or `TABLES_ACCOUNT_URL` (production, managed identity), `THNDR_READER_ENABLED` (off until Gate G1b), `MONTHLY_FREE_BUDGET_DEFAULT` (8000), `CONFIRM_AMOUNT_THRESHOLD` (2000), `MAX_VOICE_SECONDS` (60), `DAILY_VOICE_LIMIT` (60), `AI_MONTHLY_CAP_USD` (75), `AGENT_MAX_STEPS` (20), `AGENT_EVERY_N_ENTRIES` (20), `AGENT_MAX_MESSAGES_PER_DAY` (3), `TIMEZONE` (Africa/Cairo).
 
 Foundry: check current documentation for the correct OpenAI-compatible base URL and whether an API version parameter is needed. Do not guess the endpoint format.
 
