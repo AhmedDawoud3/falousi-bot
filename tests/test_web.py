@@ -555,6 +555,7 @@ def test_translate_endpoint_validates_target(web):
 
 def test_translate_batch_with_cache_and_mock_client(store):
     from types import SimpleNamespace
+
     from falousi import translate
 
     class MockCompletion:

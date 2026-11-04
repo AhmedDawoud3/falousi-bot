@@ -12,7 +12,8 @@ import azure.functions as func
 import httpx
 import openai
 
-from falousi import export, messages, readers, translate as tr_mod, usage, webapi
+from falousi import export, messages, readers, trace, usage, webapi
+from falousi import translate as tr_mod
 from falousi.agent import Agent, guess_unlogged
 from falousi.core import Core, Settings
 from falousi.dates import local_date
@@ -37,9 +38,11 @@ class Deps:
     web: webapi.WebApi
     agent: Agent | None
     read_photo: object
+    traces: trace.Sink
 
 
 def build(http):
+    trace.watch(http)
     base_url, api_key = os.environ["FOUNDRY_BASE_URL"], os.environ["FOUNDRY_API_KEY"]
     foundry = openai.OpenAI(base_url=base_url, api_key=api_key, max_retries=1, http_client=http)
     deployment = os.environ["PARSE_DEPLOYMENT"]
@@ -47,35 +50,49 @@ def build(http):
     vision = os.environ.get("VISION_DEPLOYMENT", "")
     translator = os.environ.get("TRANSLATE_DEPLOYMENT") or deployment
     store = connect()
+    traces = trace.connect()
     if os.environ.get("TABLES_CONNECTION"):
         store.create_tables()
+        traces.create()
 
     def counted(name):
         return lambda spent: usage.record(store, datetime.now(UTC), name, spent)
 
     def parse(text, **labels):
-        return parse_text(foundry, deployment, text, on_usage=counted(deployment), **labels)
+        trace.searchable(text)
+        with trace.step("parse", "model", input={"text": text, **labels}, deployment=deployment) as step:
+            step.output = parse_text(foundry, deployment, text, on_usage=counted(deployment), **labels)
+            return step.output
 
     def listen(audio, content_type="audio/ogg"):
-        return transcribe(http, base_url, api_key, audio, content_type)
+        with trace.step("speech_to_text", "model", input=trace.Media(audio, content_type)) as step:
+            step.output = transcribe(http, base_url, api_key, audio, content_type)
+            return step.output
 
     def guess(notes, gap):
         if not analysis or usage.over_cap(store, datetime.now(UTC)):
             return ""
-        return guess_unlogged(foundry, analysis, notes, gap, counted(analysis))
+        with trace.step("guess_unlogged", "model", input={"notes": notes, "gap": gap}, deployment=analysis) as step:
+            step.output = guess_unlogged(foundry, analysis, notes, gap, counted(analysis))
+            return step.output
 
     # Both readers stay off until Gate G1b measures them on real samples.
     read_photo = None
     if vision:
 
         def read_photo(image, media_type):
-            return readers.read_screenshot(foundry, vision, image, media_type, counted(vision))
+            with trace.step("read_screenshot", "model", input=trace.Media(image, media_type), deployment=vision) as step:
+                step.output = readers.read_screenshot(foundry, vision, image, media_type, counted(vision))
+                return step.output
 
     read_email = None
     if analysis and os.environ.get("THNDR_READER_ENABLED") == "1":
 
         def read_email(subject, body):
-            return readers.read_email(foundry, analysis, subject, body, counted(analysis))
+            trace.searchable(subject)
+            with trace.step("read_email", "model", input={"subject": subject, "body": body}, deployment=analysis) as step:
+                step.output = readers.read_email(foundry, analysis, subject, body, counted(analysis))
+                return step.output
 
     settings = Settings.from_env()
     chat_id = int(os.environ["ALLOWED_CHAT_ID"])
@@ -96,6 +113,14 @@ def build(http):
             every_n_entries=int(os.environ.get("AGENT_EVERY_N_ENTRIES", "20")),
             max_messages=int(os.environ.get("AGENT_MAX_MESSAGES_PER_DAY", "3")),
         )
+    def translate(texts, target):
+        with trace.step("translate", "model", input={"texts": texts, "target": target}, deployment=translator) as step:
+            if usage.over_cap(store, datetime.now(UTC)):
+                step.output = tr_mod.translate_texts(None, "", texts, target, store=store)
+            else:
+                step.output = tr_mod.translate_texts(foundry, translator, texts, target, store=store, on_usage=counted(translator))
+            return step.output
+
     web_api = webapi.WebApi(
         core,
         os.environ.get("WEB_SESSION_SECRET", ""),
@@ -107,11 +132,7 @@ def build(http):
         read_photo,
         send,
         os.environ.get("WEB_PASSWORD_HASH", ""),
-        translate=lambda texts, target: (
-            tr_mod.translate_texts(None, "", texts, target, store=store)
-            if usage.over_cap(store, datetime.now(UTC))
-            else tr_mod.translate_texts(foundry, translator, texts, target, store=store, on_usage=counted(translator))
-        ),
+        translate=translate,
     )
     return Deps(
         core=core,
@@ -120,6 +141,7 @@ def build(http):
         web=web_api,
         agent=agent,
         read_photo=read_photo,
+        traces=traces,
         chat_id=chat_id,
         webhook_secret=os.environ["TELEGRAM_WEBHOOK_SECRET"],
     )
@@ -140,14 +162,18 @@ def telegram_webhook(req: func.HttpRequest, work: func.Out[str]) -> func.HttpRes
     """Always an empty 200: an outsider learns nothing, and Telegram doesn't retry after an internal error."""
     try:
         d = deps()
-        if secret_matches(req.headers.get("X-Telegram-Bot-Api-Secret-Token", ""), d.webhook_secret):
+        with trace.request(d.traces, "telegram", "message") as traced:
+            if not secret_matches(req.headers.get("X-Telegram-Bot-Api-Secret-Token", ""), d.webhook_secret):
+                trace.outsider("bad_secret")
+                return func.HttpResponse(status_code=200)
 
             def on_ask(question):
-                work.set(json.dumps({"question": question}, ensure_ascii=False))
+                work.set(json.dumps({"question": question, "trace": trace.current_id()}, ensure_ascii=False))
                 return messages.ASK_QUEUED
 
+            traced.root.input = update = json.loads(req.get_body())
             handle_update(
-                json.loads(req.get_body()),
+                update,
                 d.core,
                 d.telegram,
                 d.listen,
@@ -166,8 +192,12 @@ def answer_question(message: func.QueueMessage) -> None:
     """Slow work runs here, so the webhook answers quickly."""
     try:
         d = deps()
-        question = json.loads(message.get_body())["question"]
-        d.telegram.call("sendMessage", chat_id=d.chat_id, text=d.agent.answer(question, datetime.now(UTC)))
+        work = json.loads(message.get_body())
+        question = work["question"]
+        with trace.request(d.traces, "job", "question", input=question, parent=work.get("trace", "")) as traced:
+            trace.searchable(question)
+            traced.root.output = d.agent.answer(question, datetime.now(UTC))
+            d.telegram.call("sendMessage", chat_id=d.chat_id, text=traced.root.output)
     except Exception as error:  # noqa: BLE001
         log.error("question failed: %s", type(error).__name__)
 
@@ -177,7 +207,8 @@ def agent_tick(timer: func.TimerRequest) -> None:
     try:
         d = deps()
         if d.agent:
-            d.agent.tick(datetime.now(UTC))
+            with trace.request(d.traces, "job", "agent tick") as traced:
+                traced.root.output = d.agent.tick(datetime.now(UTC))
     except Exception as error:  # noqa: BLE001
         log.error("agent tick failed: %s", type(error).__name__)
 
@@ -191,9 +222,21 @@ def health(req: func.HttpRequest) -> func.HttpResponse:
 def web(req: func.HttpRequest) -> func.HttpResponse:
     """The web app and its API. Errors are logged by class only and answer with an empty 500."""
     try:
+        d = deps()
         path = req.route_params.get("path") or ""
         headers = {name.lower(): value for name, value in req.headers.items()}
-        answer = deps().web.handle(req.method, path, dict(req.params), headers, req.get_body(), datetime.now(UTC))
+        body = req.get_body()
+        # The login form carries the password, so its body is never kept.
+        kept = None if path.strip("/") == "login" else trace.body(headers.get("content-type"), body)
+        sent = {"query": dict(req.params), "headers": trace.headers(headers), "body": kept}
+        with trace.request(d.traces, "web", f"{req.method} /{path}", input=sent) as traced:
+            answer = d.web.handle(req.method, path, dict(req.params), headers, body, datetime.now(UTC))
+            shown = trace.body(answer.content_type, answer.body)
+            traced.root.output = {"status": answer.status, "body": shown}
+            if isinstance(shown, dict):
+                trace.searchable(shown.get("reply"))
+            if answer.status in (401, 403):
+                trace.outsider(f"http {answer.status}")
     except Exception as error:  # noqa: BLE001
         log.error("web request failed: %s", type(error).__name__)
         return func.HttpResponse(status_code=500)
@@ -207,6 +250,9 @@ def weekly_backup(timer: func.TimerRequest) -> None:
     try:
         d = deps()
         filename = f"falousi-backup-{local_date(datetime.now(UTC))}.json"
-        d.telegram.send_document(d.chat_id, filename, export.dump(d.core.store))
+        with trace.request(d.traces, "job", "backup") as traced:
+            data = export.dump(d.core.store)
+            traced.root.output = {"file": filename, "bytes": len(data)}  # never the backup itself
+            d.telegram.send_document(d.chat_id, filename, data)
     except Exception as error:  # noqa: BLE001
         log.error("backup failed: %s", type(error).__name__)

@@ -1,0 +1,196 @@
+"""Traces: one tree per request, full content kept, secrets and outsiders' content never kept (docs/DECISIONS.md 2026-11-04)."""
+
+import json
+from datetime import UTC, datetime
+
+import azure.functions as func
+import pytest
+import test_agent as agent_tests
+import test_session as session
+from helpers import NOW, Bot
+from test_session import world  # noqa: F401 (fixture)
+
+import function_app
+from falousi import auth, trace
+from falousi.agent import Agent
+
+WEB_SECRET = "web-session-secret-value"
+PASSWORD = "the-owners-password"
+
+
+@pytest.fixture
+def app(world, traces, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("WEB_SESSION_SECRET", WEB_SECRET)
+    monkeypatch.setenv("WEB_BASE_URL", "https://x")
+    built = function_app.build(world.http)
+    monkeypatch.setattr(function_app, "deps", lambda: built)
+    return world
+
+
+def saved(traces):
+    """Index rows newest first, and every stored blob by name."""
+    rows = list(traces.table.list_entities())
+    blobs = {name: traces.container.download_blob(name).readall() for name in traces.container.list_blob_names()}
+    return rows, blobs
+
+
+def tree(blobs, row):
+    return json.loads(blobs[f"{row['RowKey']}/trace.json"])["root"]
+
+
+def flatten(span):
+    yield span
+    for child in span["children"]:
+        yield from flatten(child)
+
+
+def web(method, path, body=b"", cookie=True, content_type="application/json"):
+    headers = {"origin": "https://x", "content-type": content_type}
+    if cookie:
+        headers["cookie"] = auth.session_cookie(WEB_SECRET, datetime.now(UTC)).split(";")[0]
+    request = func.HttpRequest(method, f"/{path}", headers=headers, body=body, route_params={"path": path})
+    return function_app.web.build().get_user_function()(request)
+
+
+def test_a_voice_note_is_one_tree_with_audio_transcript_parse_writes_and_reply(app, traces):
+    assert app.say("قهوة بخمسين").startswith("تمام. 50 ج")
+    rows, blobs = saved(traces)
+    assert len(rows) == 1
+    row = rows[0]
+    assert (row["source"], row["name"], row["status"]) == ("telegram", "voice", "ok")
+    assert "قهوة بخمسين" in row["text"] and "تمام. 50 ج" in row["text"]
+    assert any(write.startswith("transactions/") for write in json.loads(row["writes"]))
+
+    spans = list(flatten(tree(blobs, row)))
+    by_name = {span["name"]: span for span in spans}
+    hearing = by_name["speech_to_text"]
+    assert hearing["output"] == "قهوة بخمسين"
+    assert blobs[f"{row['RowKey']}/{hearing['input']['media']}"] == "قهوة بخمسين".encode()
+    assert by_name["parse"]["output"]["items"][0]["amount"] == 50
+    kinds = {span["kind"] for span in spans}
+    assert {"request", "model", "http", "write"} <= kinds
+    model_call = next(span for span in spans if span["kind"] == "http" and span["name"].endswith("/chat/completions"))
+    assert model_call["input"]["messages"][-1]["content"] == "قهوة بخمسين"  # the full prompt is kept
+    reply = next(span for span in spans if span["name"].endswith("/sendMessage"))
+    assert reply["input"]["text"].startswith("تمام. 50 ج")
+
+
+def test_no_secret_reaches_a_trace(app, traces):
+    app.say("قهوة بخمسين")
+    app.type("/export")
+    web("POST", "api/message", json.dumps({"id": "w1", "text": "قهوة بخمسين"}).encode())
+    web("POST", "login", f"password={PASSWORD}".encode(), cookie=False, content_type="application/x-www-form-urlencoded")
+    rows, blobs = saved(traces)
+    stored = json.dumps(rows, default=str, ensure_ascii=False) + "".join(blob.decode("utf-8", "replace") for blob in blobs.values())
+    cookie = auth.session_cookie(WEB_SECRET, datetime.now(UTC)).split(";")[0].split("=", 1)[1]
+    for secret in (session.TOKEN, session.SECRET, "test-key", WEB_SECRET, PASSWORD, cookie.split(".")[1]):
+        assert secret not in stored
+    assert "bot[secret]/sendMessage" in stored  # Telegram URLs carry the token: kept, but scrubbed
+
+
+def test_outsiders_leave_when_and_why_but_not_what(app, traces):
+    app.deliver({"text": "سر المتطفل"}, secret="wrong")
+    app.deliver({"text": "سر المتطفل"}, chat_id=999)
+    assert web("GET", "api/home", cookie=False).status_code == 401
+    rows, blobs = saved(traces)
+    assert sorted(row["reason"] for row in rows) == ["bad_secret", "http 401", "other_chat"]
+    assert {row["status"] for row in rows} == {"outsider"}
+    assert not blobs
+    assert "سر المتطفل" not in json.dumps(rows, default=str, ensure_ascii=False)
+
+
+def test_a_web_write_is_traced_and_a_page_read_is_not(app, traces):
+    web("GET", "api/home")  # the month's first read writes its plan row, so that one is traced
+    before = saved(traces)
+    assert web("GET", "api/home").status_code == 200
+    assert saved(traces) == before
+    for row in before[0]:
+        traces.table.delete_entity(row)
+    answer = web("POST", "api/message", json.dumps({"id": "w2", "text": "قهوة بخمسين"}).encode())
+    assert answer.status_code == 200
+    rows, blobs = saved(traces)
+    assert [(row["source"], row["name"]) for row in rows] == [("web", "POST /api/message")]
+    root = tree(blobs, rows[0])
+    assert root["input"]["body"]["text"] == "قهوة بخمسين"
+    assert "cookie" not in root["input"]["headers"]
+    assert root["output"]["body"]["reply"].startswith("تمام. 50 ج")
+
+
+def test_the_backup_trace_keeps_the_size_not_the_backup(app, traces):
+    app.say("قهوة بخمسين")
+    function_app.weekly_backup.build().get_user_function()(None)
+    rows, blobs = saved(traces)
+    backup = next(row for row in rows if row["name"] == "backup")
+    root = tree(blobs, backup)
+    assert root["output"]["bytes"] > 0
+    upload = next(span for span in flatten(root) if span["name"].endswith("/sendDocument"))
+    assert upload["input"]["type"].startswith("multipart/form-data")
+    assert "قهوة" not in blobs[f"{backup['RowKey']}/trace.json"].decode()
+
+
+def test_a_failed_save_never_costs_the_reply(app, traces, monkeypatch, caplog):
+    def broken(_):
+        raise RuntimeError("قهوة 50")
+
+    monkeypatch.setattr(function_app.deps().traces, "save", broken)
+    assert app.say("قهوة بخمسين").startswith("تمام. 50 ج")
+    assert "trace save failed: RuntimeError" in caplog.text
+    assert "قهوة" not in caplog.text
+
+
+def test_a_failing_step_marks_the_trace_as_an_error(app, traces):
+    assert app.deliver({"text": "رسالة مش في السكريبت"}) == "حصلت مشكلة وأنا بسمع. جرّب تاني أو اكتب المبلغ."
+    rows, blobs = saved(traces)
+    assert rows[0]["status"] == "error"
+    assert "KeyError" in rows[0]["errors"]
+    assert next(span for span in flatten(tree(blobs, rows[0])) if span["name"] == "parse")["error"] == "KeyError"
+
+
+def test_an_agent_run_shows_each_tool_call_with_its_arguments_result_and_cost(store, traces):
+    model = agent_tests.Model([agent_tests.add_tool(120, "اشتراك")], "خلصت")
+    agent = Agent(Bot(store).core, model, "parse", lambda _: None)
+    with trace.request(traces, "job", "agent tick"):
+        assert agent.run("daily", "job", NOW) == "خلصت"
+    rows, blobs = saved(traces)
+    run = tree(blobs, rows[0])["children"][0]
+    assert (run["name"], run["kind"], run["output"]) == ("agent daily", "agent", "خلصت")
+    tool = next(span for span in run["children"] if span["kind"] == "tool")
+    assert tool["name"] == "AddTransaction"
+    assert json.loads(tool["input"])["amount"] == 120
+    assert "error" not in tool["output"]
+    assert any(span["kind"] == "write" and "transactions/" in span["name"] for span in flatten(tool))
+    assert run["fields"]["tokens_in"] == 2000 and rows[0]["usd"] > 0
+    assert store.rows("agentruns")[0]["trace"] == rows[0]["RowKey"]
+
+
+def test_steps_outside_a_trace_change_nothing():
+    with trace.step("parse", input="x") as step:
+        step.output = 1
+    trace.write("transactions", "r", "create", {"amount_pt": 5000})
+    trace.cost("parse", 10, 5, 0.1)
+    trace.searchable("x")
+    trace.outsider("bad_secret")
+    assert trace.current_id() == ""
+
+
+def test_cost_adds_up_on_the_step_and_the_trace(traces):
+    with trace.request(traces, "job", "agent tick") as root, trace.step("agent daily", "agent"):
+        trace.cost("analysis", 100, 20, 0.25)
+        trace.cost("analysis", 50, 10, 0.5)
+        trace.write("state", "ai-usage-2026-11", "merge")
+    assert root.usd == 0.75
+    assert root.root.children[0].fields == {"tokens_in": 150, "tokens_out": 30, "usd": 0.75, "model": "analysis"}
+    rows, _ = saved(traces)
+    assert (rows[0]["usd"], rows[0]["models"]) == (0.75, "analysis")
+
+
+def test_a_step_with_no_call_and_no_write_is_not_saved(traces):
+    with trace.request(traces, "web", "POST /api/translate"), trace.step("translate", "model") as step:
+        step.output = {"قهوة": "Coffee"}  # answered from the cache
+    assert saved(traces) == ([], {})
+
+
+def test_screenshots_inside_model_requests_are_not_stored_twice():
+    root = trace.Trace("web", "x", "")
+    kept = root.plain({"url": "data:image/png;base64,iVBORw0KGgo="})
+    assert kept == {"url": "data:image/png;base64,[kept as step media]"}

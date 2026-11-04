@@ -9,7 +9,8 @@ from pathlib import Path
 from urllib.parse import parse_qs
 from uuid import uuid4
 
-from falousi import auth, dates, export, investments, messages, planner, policy, readers, translate as tr_mod
+from falousi import auth, dates, export, investments, messages, planner, policy, readers, trace
+from falousi import translate as tr_mod
 from falousi.money import fmt, to_pt
 from falousi.store import time_key
 
@@ -300,6 +301,7 @@ class WebApi:
         """Forged mail changes nothing: every check answers the same empty 200, and only then is the mail read."""
         given = headers.get("x-inbound-secret", "")
         if not self.inbound_secret or not hmac.compare_digest(given.encode(), self.inbound_secret.encode()):
+            trace.outsider("bad_secret")
             return _empty(200)
         data = self._body(body)
         if not readers.sender_is_allowed(data.get("from")) or not readers.dkim_passed(data.get("authentication_results")):

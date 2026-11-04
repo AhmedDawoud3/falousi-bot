@@ -57,6 +57,9 @@ for t in transactions accounts trades valuations goals plans paths categories pe
   az storage table create --account-name $ST --name $t --auth-mode login
 done
 az storage queue create --account-name $ST --name work --auth-mode login
+# traces: an index table and a private blob container (docs/DECISIONS.md, 2026-11-04). container-rm needs no data role.
+az storage table create --account-name $ST --name traces --auth-mode login
+az storage container-rm create --storage-account $ST -g $RG --name traces --public-access off
 ```
 Table names cannot contain underscores, so map `agent_runs` to `agentruns`, and so on, in code.
 
@@ -84,6 +87,7 @@ PRINCIPAL=$(az functionapp identity show -g $RG -n $FN --query principalId -o ts
 az role assignment create --assignee $PRINCIPAL --role "Storage Table Data Contributor" --scope <storage id>
 az role assignment create --assignee $PRINCIPAL --role "Storage Queue Data Contributor" --scope <storage id>
 az role assignment create --assignee $PRINCIPAL --role "Key Vault Secrets User" --scope <vault id>
+# traces write blobs: Flex deployment already gives the identity Blob Data Owner and Contributor (checked 2026-11-04)
 ```
 Role assignments can take a few minutes to propagate. If the app gets 403s right after this step, wait and retry before changing anything.
 

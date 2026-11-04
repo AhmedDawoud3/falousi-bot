@@ -26,7 +26,7 @@ You need Python 3.12, `uv`, Node and Azure Functions Core Tools.
 uv venv --python 3.12 .venv && uv pip install -p .venv -r requirements-dev.txt
 cp local.settings.json.example local.settings.json   # then fill it in; it stays out of git
 cd web && npm ci && npm run build && cd ..
-npx azurite-table --inMemoryPersistence --skipApiVersionCheck &
+npx azurite --inMemoryPersistence --skipApiVersionCheck &   # tables, plus blobs for traces
 func start
 ```
 

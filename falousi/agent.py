@@ -12,7 +12,7 @@ from uuid import uuid4
 import openai
 from pydantic import BaseModel, Field, ValidationError
 
-from falousi import dates, investments, messages, planner, policy, usage
+from falousi import dates, investments, messages, planner, policy, trace, usage
 from falousi.money import fmt, to_pt
 from falousi.store import time_key
 from falousi.webapi import Invalid, _empty, _json
@@ -209,6 +209,12 @@ class Agent:
 
     def run(self, trigger, job, now, read_only=False):
         """One run. Returns its final text, or "" if it was stopped by the cap, the step limit or an error."""
+        with trace.step(f"agent {trigger}", "agent", input=job, read_only=read_only) as step:
+            step.output = self._run(trigger, job, now, read_only)
+            trace.searchable(step.output)
+            return step.output
+
+    def _run(self, trigger, job, now, read_only):
         if usage.over_cap(self.store, now):
             self._tell_cap_once(now)
             return ""
@@ -257,11 +263,16 @@ class Agent:
         self.store.merge(
             "agentruns",
             run_id,
-            {"trigger": trigger, "status": status, "steps": steps, "usd": usage.month_usd(self.store, now), "summary": final[:1000], "created_utc": now.isoformat()},
+            {"trigger": trigger, "status": status, "steps": steps, "usd": usage.month_usd(self.store, now), "summary": final[:1000], "created_utc": now.isoformat(), "trace": trace.current_id()},
         )
         return final
 
     def _call(self, by_name, call, run_id, now):
+        with trace.step(call.name, "tool", input=call.arguments) as step:
+            step.output = self._dispatch(by_name, call, run_id, now)
+            return step.output
+
+    def _dispatch(self, by_name, call, run_id, now):
         model = by_name.get(call.name)
         if model is None:
             return {"error": "That tool is not available here."}
