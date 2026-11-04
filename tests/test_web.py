@@ -618,3 +618,11 @@ def test_message_with_lang_english(web):
     web.bot.scripted = add(50, "قهوة")
     res = web.post("message", {"id": "m-en-1", "text": "50 قهوة", "lang": "en"})
     assert "Saved" in res["reply"] or "left of" in res["reply"]
+
+
+def test_entries_show_when_they_were_logged_in_cairo_time():
+    from falousi.webapi import logged_cairo
+
+    assert logged_cairo("2026-11-04T19:40:00+00:00") == "2026-11-04 21:40"  # Cairo is UTC+2 in winter
+    assert logged_cairo("2026-07-01T22:30:00+00:00") == "2026-07-02 01:30"  # UTC+3 in summer, past midnight
+    assert logged_cairo("") == ""

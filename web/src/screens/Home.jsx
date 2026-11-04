@@ -11,7 +11,7 @@ import {
 import { toast } from "sonner";
 import clsx from "clsx";
 import { useLanguage } from "../i18n.jsx";
-import { api, egp, egpNumber, fromEgp, openTrace } from "../lib.js";
+import { api, egp, egpNumber, entryWhen, fromEgp, openTrace } from "../lib.js";
 import {
   Badge,
   Button,
@@ -427,7 +427,7 @@ export function Home({ onNavigate, onOpenEntry, onMetaLoaded }) {
                         )}
                       </div>
                       <div className="text-[13px] text-faint mt-0.5 flex items-center gap-2 num">
-                        <span>{entry.date}</span>
+                        <span>{entryWhen(entry, t.loggedOn)}</span>
                         <span>·</span>
                         <span>{t.kinds[entry.kind] || entry.kind}</span>
                         {entry.account && (
@@ -528,7 +528,7 @@ export function EditEntrySheet({ entry, categories = [], onClose, onSaved }) {
   }
 
   return (
-    <Sheet open={Boolean(entry)} onClose={onClose} title={t.edit} subtitle={entry.date}>
+    <Sheet open={Boolean(entry)} onClose={onClose} title={t.edit} subtitle={entryWhen(entry, t.loggedOn)}>
       <form onSubmit={save} className="space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Field label={t.amount}>
