@@ -292,3 +292,10 @@ The owner wants LangSmith-style tracing with no data leaving `rg-falousi`. Decid
 - **Removed:** the Planner's 36-month return fan, which charted an invented annual return the backend has no data for.
 - **Service worker:** stale-while-revalidate, so the first open after a deploy can still show the previous version. Reload once more.
 
+## 2026-11-04: traces, slice T3 (search, filters, flags)
+- **Filters:** source, status and flag (`flagged`), the day range and a minimum cost become an OData query on the index table. Text and model filter in Python over index rows. A request scans at most 5,000 rows and returns where it stopped, so paging continues past a long gap. Text search covers the key text (transcript, message, question, reply) and the trace name, as the owner chose.
+- **Flags live on the index row only**; the tree is never rewritten. `bad` is the owner's thumbs-down with a note. `failed` is set when any step errored. `unknown` is set when the parser or the screenshot reader gave up.
+- **`corrected`:** new entries carry the id of the trace that made them. When a later request edits, deletes or undoes that entry, `Store` sees it and flags the maker trace, with the before, the after and the id of the trace that changed it. Undoing an agent run flags the run's trace. One hook in `Store.merge` and `Store.delete` covers the web edit, voice correction, `/undo` and the agent's tools.
+- **Known gaps:** an entry confirmed with «أيوه» is made by the confirming trace, so a later correction flags that trace, not the one that parsed the amount. Agent tools that edit the owner's entry also count as a correction.
+- **Clearing** removes the flags and the note but keeps the correction history.
+
