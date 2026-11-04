@@ -44,11 +44,11 @@ def flatten(span):
         yield from flatten(child)
 
 
-def web(method, path, body=b"", cookie=True, content_type="application/json"):
+def web(method, path, body=b"", cookie=True, content_type="application/json", params=None):
     headers = {"origin": "https://x", "content-type": content_type}
     if cookie:
         headers["cookie"] = auth.session_cookie(WEB_SECRET, datetime.now(UTC)).split(";")[0]
-    request = func.HttpRequest(method, f"/{path}", headers=headers, body=body, route_params={"path": path})
+    request = func.HttpRequest(method, f"/{path}", headers=headers, body=body, route_params={"path": path}, params=params or {})
     return function_app.web.build().get_user_function()(request)
 
 
@@ -194,3 +194,51 @@ def test_screenshots_inside_model_requests_are_not_stored_twice():
     root = trace.Trace("web", "x", "")
     kept = root.plain({"url": "data:image/png;base64,iVBORw0KGgo="})
     assert kept == {"url": "data:image/png;base64,[kept as step media]"}
+
+
+# The viewer's API
+
+
+def api_json(path, method="GET"):
+    answer = web(method, path)
+    return answer.status_code, json.loads(answer.get_body() or b"null")
+
+
+def test_the_viewer_lists_opens_plays_and_deletes_a_trace(app, traces, store):
+    app.say("قهوة بخمسين")
+    status, page = api_json("api/traces")
+    assert status == 200 and page["next"] == ""
+    [listed] = page["traces"]
+    assert (listed["source"], listed["name"], listed["status"]) == ("telegram", "voice", "ok")
+    assert store.rows("transactions")[0]["trace"] == listed["id"]
+    assert api_json("api/entries")[1]["entries"][0]["trace"] == listed["id"]
+
+    status, detail = api_json(f"api/traces/{listed['id']}")
+    assert status == 200
+    hearing = next(span for span in flatten(detail["root"]) if span["name"] == "speech_to_text")
+    audio = web("GET", f"api/traces/{listed['id']}/media/{hearing['input']['media']}")
+    assert audio.get_body() == "قهوة بخمسين".encode() and audio.mimetype == "audio/ogg"
+    assert any(write.startswith("transactions/") for write in detail["trace"]["writes"])
+
+    assert api_json(f"api/traces/{listed['id']}", "DELETE")[0] == 200
+    assert api_json("api/traces")[1]["traces"] == []
+    assert saved(traces) == ([], {})
+    assert api_json(f"api/traces/{listed['id']}")[0] == 404
+
+
+def test_stored_bytes_that_are_not_audio_or_images_only_download(app, traces):
+    with trace.request(traces, "web", "POST /api/voice") as made, trace.step("speech_to_text", input=trace.Media(b"<script>x</script>", "text/html")):
+        trace.write("state", "x", "merge")
+    answer = web("GET", f"api/traces/{made.id}/media/0")
+    assert answer.mimetype == "application/octet-stream"
+    assert answer.headers["Content-Disposition"] == "attachment"
+
+
+def test_an_outsider_trace_opens_with_no_tree_and_bad_ids_are_refused(app, traces):
+    app.deliver({"text": "x"}, secret="wrong")
+    [listed] = api_json("api/traces")[1]["traces"]
+    status, detail = api_json(f"api/traces/{listed['id']}")
+    assert (status, detail["root"], detail["trace"]["reason"]) == (200, None, "bad_secret")
+    assert api_json("api/traces/not-a-trace")[0] == 400
+    assert web("GET", "api/traces", params={"after": "x' or RowKey ne '"}).status_code == 400
+    assert web("GET", "api/traces", cookie=False).status_code == 401

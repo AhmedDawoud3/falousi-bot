@@ -6,6 +6,10 @@ export function notifyDataChanged() {
   }
 }
 
+export function openTrace(id) {
+  window.dispatchEvent(new CustomEvent("falousi:open-trace", { detail: id }));
+}
+
 export async function api(path, options = {}) {
   const mode = getDataMode();
   if (mode) {

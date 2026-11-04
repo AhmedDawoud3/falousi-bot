@@ -11,7 +11,7 @@ import {
 import { toast } from "sonner";
 import clsx from "clsx";
 import { useLanguage } from "../i18n.jsx";
-import { api, egp, egpNumber, fromEgp } from "../lib.js";
+import { api, egp, egpNumber, fromEgp, openTrace } from "../lib.js";
 import {
   Badge,
   Button,
@@ -583,6 +583,12 @@ export function EditEntrySheet({ entry, categories = [], onClose, onSaved }) {
             {t.delete}
           </Button>
           <div className="flex items-center gap-2">
+            {entry.trace && (
+              <Button variant="ghost" onClick={() => openTrace(entry.trace)}>
+                <Icon name="traces" className="w-3.5 h-3.5" />
+                {t.tracesUi.open}
+              </Button>
+            )}
             <Button variant="secondary" onClick={onClose}>
               {t.cancel}
             </Button>
