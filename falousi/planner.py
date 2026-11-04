@@ -176,15 +176,22 @@ def on_track(free_rows, budget_pt, month, today):
 
 def month_history(rows, plans, months, default_budget_pt):
     budgets = {plan["RowKey"]: plan.get("free_pt", default_budget_pt) for plan in plans}
-    used = defaultdict(int)
+    spent = {kind: defaultdict(int) for kind in ("free", "fixed", "goal")}
     income = defaultdict(int)
     for row in rows:
-        if row["kind"] == "free":
-            used[row["date"][:7]] += my_share(row)
+        if row["kind"] in spent:
+            spent[row["kind"]][row["date"][:7]] += my_share(row)
         elif row["kind"] == "income":
             income[row["date"][:7]] += row["amount_pt"]
     return [
-        {"month": month, "used_pt": used[month], "budget_pt": budgets.get(month, default_budget_pt), "income_pt": income[month]}
+        {
+            "month": month,
+            "used_pt": spent["free"][month],
+            "fixed_pt": spent["fixed"][month],
+            "goal_pt": spent["goal"][month],
+            "budget_pt": budgets.get(month, default_budget_pt),
+            "income_pt": income[month],
+        }
         for month in months
     ]
 

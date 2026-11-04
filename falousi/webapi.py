@@ -707,11 +707,20 @@ class WebApi:
         limits = {row["canonical"]: row.get("limit_pt") or None for row in self.store.rows("categories")}
         months = planner.recent_months(key, HISTORY_MONTHS)
         today = now.astimezone(dates.TZ).date()
+        history = planner.month_history(rows, plans, months, budget)
+        this_month = history[-1]
         return _json(
             {
                 "month": key,
+                "months": months[::-1],
+                "budget_pt": this_month["budget_pt"],
+                "used_pt": this_month["used_pt"],
+                "remaining_pt": this_month["budget_pt"] - this_month["used_pt"],
+                "fixed_pt": this_month["fixed_pt"],
+                "goal_pt": this_month["goal_pt"],
+                "income_pt": this_month["income_pt"],
                 "on_track": planner.on_track(free, budget, key, today),
-                "history": planner.month_history(rows, plans, months, budget),
+                "history": history,
                 "top_notes": planner.top_notes(free),
                 "categories": planner.by_category(free, limits),
                 "net_worth": planner.net_worth_history(accounts, rows, valuations, months),
