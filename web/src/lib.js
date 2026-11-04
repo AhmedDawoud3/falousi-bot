@@ -1,3 +1,4 @@
+import { adapt } from "./adapt.js";
 import { getDataMode, mockApiResponse } from "./worstData.js";
 
 export function notifyDataChanged() {
@@ -32,7 +33,7 @@ export async function api(path, options = {}) {
   if (options.method && options.method !== "GET" && path !== "translate") {
     notifyDataChanged();
   }
-  return result;
+  return options.method && options.method !== "GET" ? result : adapt(path, result);
 }
 
 export async function sendAudio(blob, seconds) {

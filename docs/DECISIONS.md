@@ -282,3 +282,13 @@ The owner wants LangSmith-style tracing with no data leaving `rg-falousi`. Decid
 - **Media safety:** only `audio/*` and `image/*` are served inline. Anything else downloads as `application/octet-stream`, so stored bytes can never run as a page. Ids are checked against the trace id format before any storage query.
 - **Surprise:** the PWA service worker served the old bundle during the browser check until it was unregistered. A deployed change may need one reload on the phone.
 
+## 2026-11-04: rebuilt web UI made to work on the real API
+- **What broke:** the T1 push was the first deploy of the UI rebuild (`ff43790`) and translation (`49c9230`). On Azure the app drew once, then went blank. That UI was built and checked only against its sample data: `worstData.js` switches to demo mode on `localhost`, so locally it never called the backend. The real API differed in about 30 fields, and Home crashed on `dashboard.on_track`.
+- **Lesson:** a UI change gets checked against the real backend (`?data=live` locally), not only demo mode.
+- **Owner's choice:** keep the new UI and fix it forward, with the UI following the backend's model (no spec change).
+- **Renames in one place:** `web/src/adapt.js` maps real GET responses to the screens' shape. It renames and regroups only; every money figure comes from the backend. Demo mode is untouched.
+- **Added to the API:** the dashboard now returns the month's totals (`budget_pt`, `used_pt`, `remaining_pt`, `fixed_pt`, `goal_pt`, `income_pt`), a `months` list, and fixed and goal spending per month in `history`.
+- **Forms moved to the backend's fields.** Two of them would have overwritten data silently: the monthly split sent `goals` and `investments`, so saving it set invest and safety to 0 and wiped the goal allocations, and the category form sent `monthly_limit`, so saving cleared the limit. Also fixed: goals (price and priority, no deadline), paths (runway figures, normal and investments down 20%), trades (buy or sell only), valuations, account opening balance and the account id in its URL, profile as free text, and the agent inbox's undo, notes and usage.
+- **Removed:** the Planner's 36-month return fan, which charted an invented annual return the backend has no data for.
+- **Service worker:** stale-while-revalidate, so the first open after a deploy can still show the previous version. Reload once more.
+
