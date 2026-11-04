@@ -16,4 +16,4 @@ This removes everything Falousi created. Only the owner runs it, and it can't be
    az keyvault purge -n kv-falousi-<suffix>
    ```
 
-The budget alert lives on the resource group, so it goes with it. The Telegram bot itself stays until you delete it through BotFather.
+The budget alert and the GitHub deploy identity live in the resource group, so they go with it. Delete the GitHub repository yourself if you want it gone too. The Telegram bot itself stays until you delete it through BotFather.

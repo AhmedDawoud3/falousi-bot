@@ -231,6 +231,14 @@ The owner asked for a password only, with no Telegram involved. This supersedes 
 - **The live test can't check a real sign-in,** because it doesn't know the password, and a wrong guess would count toward the lock. It signs its own session instead. The password logic is covered in `tests/test_web.py`.
 - **Bug that locked the owner out at release:** every sign-in got an empty 403. `Referrer-Policy: no-referrer` makes browsers send `Origin: null` on form posts, and the origin check refuses that. Tests and the smoke script set `Origin` by hand, so none could see it. A real browser was skipped to keep live money data out of the session, which was too broad: a browser can test the login page on a preview, and the live login page shows no data. Fixed with `same-origin`, which sends no referrer to other sites. Any sign-in change now gets a real-browser run.
 
+## 2026-11-04: private GitHub repository and deploy workflow
+- **Repository:** `AhmedDawoud3/falousi-bot`, private. Only `main` is pushed.
+- **History rewritten before the first push:** two values from the owner's real Thndr screenshots had reached tracked files. They were the abbreviated example in the reader prompt, the spec and this log, and one test case copying a real holding row. Both were replaced across every local commit with made-up values, and the old objects were removed locally, so they never reached GitHub. Lesson: the leak test only looked for secrets and the private folders, not for values the owner shows in chat.
+- **Deploy with no stored password:** GitHub's OpenID Connect token signs in as a user-assigned managed identity, `id-falousi-deploy`, in `rg-falousi`. Its federated credential trusts only `repo:AhmedDawoud3/falousi-bot:ref:refs/heads/main`, and its only role is Website Contributor on the Function App. The client, tenant and subscription ids are repository variables, not secrets, because none of them grants access alone. A user-assigned identity was chosen over an Entra app registration because it stays inside the resource group and goes with it on teardown.
+- **The deploy job skips itself** until `AZURE_CLIENT_ID` is set, so pushes still run the tests before the identity exists.
+- **Actions are pinned to commit hashes,** because this workflow can change the live app.
+- **Permission system:** creating the identity, its federated credential and the role assignment was refused for automatic approval. The owner runs those three commands.
+
 ### Prices checked 2026-10-31, Azure retail API, `swedencentral`, USD
 | Item | Price |
 |---|---|

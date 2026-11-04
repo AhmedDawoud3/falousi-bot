@@ -42,6 +42,10 @@ Generate random secrets with `python -c "import secrets; print(secrets.token_hex
 Print the sample conversation with `PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe -m pytest tests/test_session.py::test_gate_g2_conversation -s`.
 
 ## Deploy
+Every push to `main` on GitHub runs the tests and, if they pass, deploys (`.github/workflows/deploy.yml`). It signs in to Azure with a short-lived GitHub token, so no password or key is stored in GitHub. The deploy identity lives in `rg-falousi` and can only change the Function App.
+
+To deploy by hand instead:
+
 ```bash
 cd web && npm ci && npm run build && cd ..
 func azure functionapp publish func-falousi-<suffix> --python

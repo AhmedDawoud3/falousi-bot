@@ -58,7 +58,8 @@ Run from the repo root in Git Bash. Add to this section as the project takes sha
 - Lint: `.venv/Scripts/python.exe -m ruff check .`
 - Restore a backup into empty storage: `.venv/Scripts/python.exe scripts/restore.py <backup.json>`
 - Build the web app: `cd web && npm ci && npm run build`
-- Deploy code, after building the web app: `func azure functionapp publish func-falousi-<suffix> --python`
+- Deploy: push to `main` on GitHub (`AhmedDawoud3/falousi-bot`, private). The workflow tests, builds and deploys.
+- Deploy by hand, after building the web app: `func azure functionapp publish func-falousi-<suffix> --python`
 - Gate G1b tools: `scripts/mask_samples.py`, `scripts/eval_readers.py`
 - Push secrets and settings after changing them: `.venv/Scripts/python.exe scripts/configure_app.py <subscription id>`
 - Check the live app (messages the owner's chat): `.venv/Scripts/python.exe scripts/smoke_test.py https://<app>.azurewebsites.net`
