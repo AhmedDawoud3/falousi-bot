@@ -286,6 +286,20 @@ export function Sheet({ open, onClose, title, subtitle, children, maxWidth = "ma
 
 export function Icon({ name, className = "w-4 h-4" }) {
   const paths = {
+    chat: (
+      <>
+        <path d="M4.5 5.5h15v10h-9l-4 3.5v-3.5h-2z" />
+        <path d="M8.5 9.5h7" />
+        <path d="M8.5 12.5h4" />
+      </>
+    ),
+    send: (
+      <>
+        <path d="M4 12h14" />
+        <path d="m13 6 6 6-6 6" />
+      </>
+    ),
+    check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
     home: (
       <>
         <path d="M3 10.5 12 3l9 7.5" />

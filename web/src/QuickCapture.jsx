@@ -309,6 +309,7 @@ export function CommandMenu({
   if (!open) return null;
 
   const views = [
+    "chat",
     "home",
     "entries",
     "charts",

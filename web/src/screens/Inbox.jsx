@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useLanguage } from "../i18n.jsx";
 import { api, openTrace } from "../lib.js";
+import { ProposalDetails } from "./Chat.jsx";
 import {
   Badge,
   Button,
@@ -93,15 +94,13 @@ export function Inbox({ onProposalsCount }) {
                   className="p-3.5 rounded-md bg-raised border border-rule space-y-2.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <Badge tone="brand">{proposal.type}</Badge>
+                    <Badge tone="brand">{t.chatUi.types[proposal.type] || proposal.type}</Badge>
                   </div>
                   <p className="text-[13px] font-medium text-ink leading-relaxed">
                     {tr(proposal.reason)}
                   </p>
                   {proposal.payload && Object.keys(proposal.payload).length > 0 && (
-                    <div className="p-2 rounded bg-surface border border-line num text-xs text-muted overflow-x-auto" dir="ltr">
-                      {JSON.stringify(proposal.payload)}
-                    </div>
+                    <ProposalDetails type={proposal.type} payload={proposal.payload} />
                   )}
                   <div className="flex items-center gap-2 pt-1">
                     <Button size="sm" variant="brand" onClick={() => decide(proposal.id, "approve")}>
