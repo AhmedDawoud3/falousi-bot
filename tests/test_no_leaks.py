@@ -5,6 +5,7 @@ import logging
 import re
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import azure.functions as func
 import pytest
@@ -47,7 +48,7 @@ def test_web_failures_log_only_the_error_class(monkeypatch, caplog):
 
     monkeypatch.setattr(function_app, "deps", explode)
     request = func.HttpRequest("GET", "/api/home", headers={}, body=b"", route_params={"path": "api/home"})
-    assert function_app.web.build().get_user_function()(request).status_code == 500
+    assert function_app.web.build().get_user_function()(request, SimpleNamespace(set=lambda _: None)).status_code == 500
     assert "RuntimeError" in caplog.text
     assert "secret-token-value" not in caplog.text
     assert "قهوة" not in caplog.text

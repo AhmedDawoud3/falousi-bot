@@ -21,6 +21,7 @@ DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
 MAX_AUDIO_BYTES = 10_000_000
 HISTORY_MONTHS = 12
 RECENT_ENTRIES = 8
+SPLITS_SHOWN = 10
 TRACE_PAGE = 50
 TRACE_SNIPPET = 240
 SPENDING_KINDS = ("free", "fixed", "goal")
@@ -271,6 +272,7 @@ class WebApi:
             (r"goals", {"POST": self.add_goal}),
             (r"goals/([\w-]+)", {"PATCH": self.edit_goal, "DELETE": self.delete_goal}),
             (r"plans/(\d{4}-\d{2})", {"PUT": self.save_plan}),
+            (r"income/([\w-]+)/split", {"POST": self.split_income}),
             (r"paths", {"POST": self.add_path}),
             (r"paths/([\w-]+)", {"PATCH": self.edit_path, "DELETE": self.delete_path}),
             (r"settings", {"GET": self.settings, "PATCH": self.save_settings}),
@@ -308,18 +310,23 @@ class WebApi:
     # Home and logging
 
     def home(self, *, now, **_):
-        month = self.core.month(now)
+        month = self.core.free(now)
         rows = self.store.newest_transactions(RECENT_ENTRIES)
         names = self._names()
         pending = self.core.pending_question(now)
+        unsplit = self.core.unsplit_income(now)
         return _json(
             {
+                "mode": "income" if month.start else "monthly",
+                "pool_start": month.start,
+                "unsplit_pt": sum(row["amount_pt"] for row in unsplit),
+                "unsplit_count": len(unsplit),
                 "month": month.key,
                 "budget_pt": month.budget_pt,
                 "used_pt": month.used_pt,
                 "remaining_pt": month.remaining_pt,
                 "count": len(month.free_rows),
-                "guidance": planner.guidance(month.used_pt, month.budget_pt, now),
+                "guidance": self.core.runway(month, now) if month.start else planner.guidance(month.used_pt, month.budget_pt, now),
                 "pending": pending,
                 "recent": [entry_view(row, names) for row in rows],
                 "accounts": self._account_views(),
@@ -548,7 +555,8 @@ class WebApi:
         self.core.budget(month)
         plans = self.store.rows("plans")
         plan = next((row for row in plans if row["RowKey"] == month), {})
-        goals = [planner.goal_view(goal, plans, month) for goal in self.store.rows("goals")]
+        splits = self.store.rows("allocations")
+        goals = [planner.goal_view(goal, plans, month, splits) for goal in self.store.rows("goals")]
         goals.sort(key=lambda goal: (goal["status"] != "active", goal["priority"]))
         money = self._money()
         income = plan.get("income_pt", 0)
@@ -574,8 +582,42 @@ class WebApi:
                 "paths": paths,
                 "money": money,
                 "monthly_saving_pt": monthly_saving,
+                "budget_mode": self.core.mode(),
+                "unsplit": [self._unsplit_view(row, now) for row in self.core.unsplit_income(now)],
+                "splits": [self._split_view(row) for row in sorted(splits, key=lambda row: row["created_utc"], reverse=True)[:SPLITS_SHOWN]],
             }
         )
+
+    def _unsplit_view(self, row, now):
+        waiting = self.agent._open_splits(row["RowKey"]) if self.agent else []
+        return {
+            "id": row["RowKey"],
+            "date": row["date"],
+            "amount_pt": row["amount_pt"],
+            "note": row.get("note", ""),
+            "prefill": self.core.split_prefill(row["amount_pt"], now),
+            "proposal": waiting[0]["RowKey"] if waiting else None,
+        }
+
+    @staticmethod
+    def _split_view(row):
+        return {"id": row["RowKey"], "date": row["date"], "income_pt": row["income_pt"], "unassigned_pt": row["unassigned_pt"], "source": row.get("source", ""), "goals": json.loads(row["goals"])} | {
+            f"{name}_pt": row[f"{name}_pt"] for name in planner.SPLIT_BUCKETS
+        }
+
+    def split_income(self, income_key, *, body, now, **_):
+        """The owner's own split of one income, typed in the Planner. Amounts in pounds, like the monthly split."""
+        data = self._body(body)
+        goals = {key: _pt(value, "goal", 0) for key, value in (data.get("goals") or {}).items()}
+        split = {name: _pt(data.get(name, 0), name, 0) for name in planner.SPLIT_BUCKETS} | {"goals": {key: pt for key, pt in goals.items() if pt}}
+        try:
+            row = self.core.save_allocation(income_key, split, "manual", now)
+        except ValueError as error:
+            raise Invalid(str(error)) from error
+        if self.agent:
+            for waiting in self.agent._open_splits(income_key):
+                self.store.merge("proposals", waiting["RowKey"], {"status": "rejected"})
+        return _json(self._split_view(row))
 
     def add_goal(self, *, body, **_):
         data = self._body(body)
@@ -694,6 +736,8 @@ class WebApi:
         return _json(
             {
                 "budget_pt": self.core.budget(dates.current_month(now)),
+                "budget_mode": config.get("budget_mode", "monthly"),
+                "pool_start": config.get("pool_start", ""),
                 "profile": config.get("profile", ""),
                 "accounts": self._account_views(),
                 # Sorted by path, so every parent comes right before its children.
@@ -719,6 +763,10 @@ class WebApi:
             self.store.merge("state", "config", {"monthly_budget_pt": amount})
         if "profile" in data:
             self.store.merge("state", "config", {"profile": _text(data["profile"], "profile", 4000)})
+        if "budget_mode" in data:
+            if data["budget_mode"] not in ("monthly", "income"):
+                raise Invalid("budget_mode")
+            self.core.set_mode(data["budget_mode"], now)
         return _json({"ok": True})
 
     def add_account(self, *, body, **_):

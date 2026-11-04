@@ -76,13 +76,16 @@ export function Home({ onNavigate, onOpenEntry, onMetaLoaded }) {
     ? Math.min(100, Math.round((data.used_pt / data.budget_pt) * 100))
     : 0;
   const over = data.remaining_pt < 0;
+  const pool = data.mode === "income";
+  const iu = t.incomeUi;
   const paceOver = data.guidance?.status === "over" || over;
   const totalLiquidPt = (data.accounts || []).reduce(
     (sum, acc) => sum + (acc.balance_pt || 0),
     0
   );
   const recentFive = (data.recent || []).slice(0, 5);
-  const miniTrack = (dash?.on_track || []).map((r) => ({
+  // The burn chart compares against the calendar month's number, which the pool doesn't use.
+  const miniTrack = pool ? [] : (dash?.on_track || []).map((r) => ({
     day: `D${r.day}`,
     actual: egpNumber(r.actual_pt),
     budget: egpNumber(r.budget_pt),
@@ -123,10 +126,10 @@ export function Home({ onNavigate, onOpenEntry, onMetaLoaded }) {
           <Panel className="flex flex-col justify-between gap-4">
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[13px] font-medium text-muted">{t.freeLeft}</span>
+                <span className="text-[13px] font-medium text-muted">{pool ? iu.freeLeft : t.freeLeft}</span>
                 <div className="flex items-center gap-1.5">
                   <Badge tone="neutral" className="num">
-                    {data.month}
+                    {pool ? iu.poolSince(data.pool_start) : data.month}
                   </Badge>
                   <Badge tone={over ? "stop" : paceOver ? "wait" : "brand"}>
                     {paceOver ? t.overPace : t.onPace}
@@ -155,7 +158,7 @@ export function Home({ onNavigate, onOpenEntry, onMetaLoaded }) {
                 </div>
                 <div className="flex items-center justify-between text-[13px] text-muted num">
                   <span>
-                    {t.usedOf(
+                    {(pool ? iu.usedOf : t.usedOf)(
                       `${egp(data.used_pt)} ${t.egp}`,
                       `${egp(data.budget_pt)} ${t.egp}`
                     )}
@@ -219,7 +222,45 @@ export function Home({ onNavigate, onOpenEntry, onMetaLoaded }) {
               )}
             </div>
 
-            {data.guidance && (
+            {pool && data.unsplit_count > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigate?.("planner")}
+                className="pressable w-full text-start px-3 py-2 rounded-md bg-wait-soft border border-rule text-[13px] text-ink"
+              >
+                {iu.unsplitBanner(`${egp(data.unsplit_pt)} ${t.egp}`, data.unsplit_count)}
+              </button>
+            )}
+
+            {pool && data.guidance && (
+              <div className="pt-3 border-t border-line space-y-2.5">
+                <div className="grid grid-cols-3 divide-x rtl:divide-x-reverse divide-line bg-raised border border-rule rounded-md">
+                  <div className="p-2.5">
+                    <div className="text-[13px] text-muted truncate">{iu.lasts}</div>
+                    <div className="text-[13px] font-semibold text-ink mt-0.5 num">
+                      {data.guidance.runway_days == null ? "—" : iu.lastsDays(data.guidance.runway_days)}
+                    </div>
+                  </div>
+                  <div className="p-2.5">
+                    <div className="text-[13px] text-muted truncate" title={iu.pace}>{iu.pace}</div>
+                    <div className="text-[13px] font-semibold text-ink mt-0.5">
+                      <Money pt={data.guidance.pace_per_day_pt} />
+                    </div>
+                  </div>
+                  <div className="p-2.5">
+                    <div className="text-[13px] text-muted truncate">{iu.until}</div>
+                    <div className="text-[13px] font-semibold text-ink mt-0.5 num">{data.guidance.until || "—"}</div>
+                  </div>
+                </div>
+                <p className="text-[13px] text-muted leading-relaxed">
+                  {data.guidance.runway_days == null
+                    ? iu.noPace
+                    : iu.lastsLine(data.guidance.runway_days, `${egp(data.guidance.pace_per_day_pt)} ${t.egp}`)}
+                </p>
+              </div>
+            )}
+
+            {!pool && data.guidance && (
               <div className="pt-3 border-t border-line space-y-2.5">
                 <div className="grid grid-cols-3 divide-x rtl:divide-x-reverse divide-line bg-raised border border-rule rounded-md">
                   <div className="p-2.5">

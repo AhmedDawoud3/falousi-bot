@@ -44,6 +44,14 @@ JOBS = {
     "weekly": "Weekly report. Summarize this week and where the month stands, in a few sentences. Your final text is sent to the owner.",
     "monthly": "Monthly review of last month against its free number. Say what went well, and propose a change to the "
     "free number or split only if the numbers clearly call for it. Your final text is sent to the owner.",
+    "income": "New income was logged: entry id {id}, {amount} ج dated {date}, note «{note}». The budget is in income mode: "
+    "the free number is a pool that grows only when the owner applies a split of each income. Read Profile, AgentNotes, "
+    "GoalsAndPlan (goals with ids and priorities, and the fixed costs in the plan), MonthSummary (the pool, what is left and how long "
+    "it lasts at the current pace) and recent fixed and free spending with QueryTransactions. Then call CreateProposal once with "
+    "type allocation, income_id {id}, amounts for free, fixed, invest and safety, and goals as a list of goal ids with amounts. "
+    "Keep the free pool from running dry before money usually comes in again, cover fixed costs, then fill goals by priority. "
+    "Together the amounts may not exceed the income; anything left stays unassigned. The reason is one or two short sentences "
+    "in Egyptian Arabic. Your final text is one short line.",
 }
 SENT_JOBS = {"weekly", "monthly"}
 
@@ -78,7 +86,8 @@ def guess_unlogged(client, deployment, notes, gap, on_usage=None):
 
 
 class MonthSummary(BaseModel):
-    """This or another month's free number: used, budget, remaining, and daily guidance."""
+    """This or another month's free number: used, budget, remaining, and daily guidance. In income mode, the current
+    free number is a pool: what was split into free since it started, what was spent, what is left and how long it lasts."""
 
     month: str | None = Field(description="YYYY-MM, or null for the current month")
 
@@ -193,10 +202,16 @@ class SendMessage(BaseModel):
     text: str = Field(max_length=1000)
 
 
-class CreateProposal(BaseModel):
-    """Propose a change you may not make yourself. The owner approves or rejects it in the inbox or the chat."""
+class GoalShare(BaseModel):
+    goal_id: str
+    amount: float
 
-    type: Literal["budget", "split", "profile", "account", "goal"]
+
+class CreateProposal(BaseModel):
+    """Propose a change you may not make yourself. The owner approves or rejects it in the inbox or the chat.
+    `allocation` splits one income entry (income mode); `mode` switches the budget between monthly and income."""
+
+    type: Literal["budget", "split", "profile", "account", "goal", "allocation", "mode"]
     name: str | None = Field(default=None, max_length=40, description="Account or goal name, for account and goal")
     account_type: Literal["cash", "bank", "wallet", "investment"] | None = Field(default=None, description="For account")
     amount: float | None = Field(default=None, ge=0, le=100_000_000, description="Account's current balance, or goal's price")
@@ -207,12 +222,16 @@ class CreateProposal(BaseModel):
     invest: float | None
     safety: float | None
     profile_text: str | None = Field(description="New profile text, for profile")
+    income_id: str | None = Field(default=None, description="The income entry's id, for allocation")
+    goals: list[GoalShare] | None = Field(default=None, description="Goal ids with amounts, for allocation")
+    mode: Literal["monthly", "income"] | None = Field(default=None, description="For mode: monthly free number, or a pool filled by splitting each income")
     reason: str = Field(max_length=400)
 
 
 WRITE_TOOLS = (AddTransaction, EditTransaction, DeleteTransaction, MergeCategories, WriteNote, DeleteNote, SendMessage, CreateProposal)
 # The chat reads everything and keeps its own notes; every other change is a proposal the owner taps.
 CHAT_TOOLS = (*READ_TOOLS, WriteNote, DeleteNote, CreateProposal)
+INCOME_TOOLS = (*READ_TOOLS, CreateProposal)
 
 
 class Agent:
@@ -342,6 +361,42 @@ class Agent:
             proposals = [row["RowKey"] for row in self.store.rows("proposals", f"run_id eq '{run_id}'")]
         self._chat_save("assistant", reply, now, 1, proposals)
         return reply
+
+    # Income mode: each income gets a proposed split, run off the request.
+
+    def split_income(self, income_key, now):
+        """Proposes a split of one income and tells the owner. Without a proposal (cap, failure), points to the manual form."""
+        row = self.store.get("transactions", income_key)
+        if self.core.mode() != "income" or not row or row.get("deleted") or row["kind"] != "income":
+            return ""
+        if self.store.get("allocations", income_key) or self._open_splits(income_key):
+            return ""
+        run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
+        job = JOBS["income"].format(id=income_key, amount=fmt(row["amount_pt"]), date=row["date"], note=row.get("note", ""))
+        if not usage.over_cap(self.store, now):
+            self.run("income", job, now, tools=INCOME_TOOLS, run_id=run_id)
+        proposals = [item for item in self.store.rows("proposals", f"run_id eq '{run_id}'") if item["type"] == "allocation"]
+        if proposals:
+            text = self.split_text(proposals[0])
+            self._chat_save("assistant", text, now, 0, [item["RowKey"] for item in proposals])
+        else:
+            text = messages.SPLIT_MANUAL.format(amount=fmt(row["amount_pt"]))
+        self.send(text)
+        return text
+
+    def _open_splits(self, income_key):
+        rows = self.store.rows("proposals", "status eq 'open' and type eq 'allocation'")
+        return [row for row in rows if json.loads(row["payload"]).get("income_id") == income_key]
+
+    @staticmethod
+    def split_text(proposal):
+        """The Telegram and chat summary of a split proposal. Written by code from the checked payload."""
+        payload = json.loads(proposal["payload"])
+        lines = [f"• {label}: {fmt(payload[name])} ج" for name, label in messages.SPLIT_BUCKETS.items() if payload.get(name)]
+        lines += [f"• «{goal['name']}»: {fmt(goal['pt'])} ج" for goal in payload["goals"] if goal["pt"]]
+        if payload["unassigned"]:
+            lines.append(f"• {messages.SPLIT_UNASSIGNED}: {fmt(payload['unassigned'])} ج")
+        return messages.SPLIT_PROPOSED.format(amount=fmt(payload["income"]), lines="\n".join(lines), reason=proposal["reason"])
 
     def _chat_save(self, role, text, now, order, proposals=()):
         key = time_key(dates.epoch_ms(now) + order, uuid4().hex[:8])  # the reply sorts after its question
@@ -503,6 +558,20 @@ class Agent:
         return [row for row in self.core.month_rows(month) if row["kind"] == "free"]
 
     def _tool_MonthSummary(self, args, _run, now):
+        pool = self.core.free(now)
+        if pool.start and args.month in (None, dates.current_month(now)):
+            runway = self.core.runway(pool, now)
+            return {
+                "mode": "income",
+                "pool_start": pool.start,
+                "split_into_free": fmt(pool.budget_pt),
+                "used": fmt(pool.used_pt),
+                "remaining": fmt(pool.remaining_pt),
+                "entries": len(pool.free_rows),
+                "average_free_per_day_last_30_days": fmt(runway["pace_per_day_pt"]),
+                "days_it_lasts_at_that_pace": runway["runway_days"],
+                "unsplit_income": fmt(sum(row["amount_pt"] for row in self.core.unsplit_income(now))),
+            }
         month = args.month or dates.current_month(now)
         free = self._free_rows(month)
         budget = self.core.budget(month)
@@ -551,10 +620,12 @@ class Agent:
         self.core.budget(month)
         plans = self.store.rows("plans")
         plan = next((row for row in plans if row["RowKey"] == month), {})
-        goals = [planner.goal_view(goal, plans, month) for goal in self.store.rows("goals")]
+        splits = self.store.rows("allocations")
+        goals = [planner.goal_view(goal, plans, month, splits) for goal in self.store.rows("goals")]
         return {
+            "budget_mode": self.core.mode(),
             "goals": [
-                {"name": goal["name"], "status": goal["status"], "price": fmt(goal["price_pt"]), "saved": fmt(goal["saved_pt"]), "left": fmt(goal["left_pt"]), "ready": goal["ready"], "ready_month": goal["ready_month"]}
+                {"id": goal["id"], "name": goal["name"], "priority": goal["priority"], "status": goal["status"], "price": fmt(goal["price_pt"]), "saved": fmt(goal["saved_pt"]), "left": fmt(goal["left_pt"]), "ready": goal["ready"], "ready_month": goal["ready_month"]}
                 for goal in goals
             ],
             "plan": {name: fmt(plan.get(f"{name}_pt", 0)) for name in ("income", "free", "fixed", "invest", "safety")},
@@ -569,7 +640,8 @@ class Agent:
         plans = self.store.rows("plans")
         plan = next((row for row in plans if row["RowKey"] == month), {})
         saving = plan.get("income_pt", 0) - plan.get("free_pt", 0) - plan.get("fixed_pt", 0)
-        goals_left = sum(view["left_pt"] for view in (planner.goal_view(goal, plans, month) for goal in self.store.rows("goals", "status eq 'active'")))
+        splits = self.store.rows("allocations")
+        goals_left = sum(view["left_pt"] for view in (planner.goal_view(goal, plans, month, splits) for goal in self.store.rows("goals", "status eq 'active'")))
         today = now.astimezone(dates.TZ).date()
         money = self._money()
         paths = []
@@ -732,8 +804,39 @@ class Agent:
             return {"error": "The daily message limit is reached. Do not try again today."}
         return {"ok": True}
 
+    def _allocation_payload(self, args):
+        income = self.store.get("transactions", args.income_id or "")
+        if not income or income.get("deleted") or income["kind"] != "income" or income["amount_pt"] <= 0:
+            return {"error": "income_id is not an income entry."}
+        if self.store.get("allocations", income["RowKey"]) or self._open_splits(income["RowKey"]):
+            return {"error": "That income is already split or has a split waiting."}
+        names = {row["RowKey"]: row["name"] for row in self.store.rows("goals", "status eq 'active'")}
+        values = [args.free, args.fixed, args.invest, args.safety, *(goal.amount for goal in args.goals or [])]
+        if any(value is not None and value < 0 for value in values):
+            return {"error": "Amounts can't be negative."}
+        goals = {}
+        for goal in args.goals or []:
+            goals[goal.goal_id] = goals.get(goal.goal_id, 0) + to_pt(goal.amount)
+        split = {name: to_pt(getattr(args, name) or 0) for name in planner.SPLIT_BUCKETS} | {"goals": goals}
+        try:
+            left = planner.check_split(split, income["amount_pt"], set(names))
+        except ValueError as error:
+            reasons = {"goal": "Unknown or inactive goal id.", "over income": "The amounts add up to more than the income."}
+            return {"error": reasons.get(str(error), "Invalid amounts.")}
+        return {"income_id": income["RowKey"], "income": income["amount_pt"], "date": income["date"]} | {
+            name: split[name] for name in planner.SPLIT_BUCKETS
+        } | {"goals": [{"id": key, "name": names[key], "pt": pt} for key, pt in goals.items()], "unassigned": left}
+
     def _tool_CreateProposal(self, args, run_id, now):
-        if args.type in ("account", "goal"):
+        if args.type == "allocation":
+            payload = self._allocation_payload(args)
+            if "error" in payload:
+                return payload
+        elif args.type == "mode":
+            if not args.mode or args.mode == self.core.mode():
+                return {"error": "A mode proposal needs the other mode."}
+            payload = {"mode": args.mode}
+        elif args.type in ("account", "goal"):
             name = (args.name or "").strip()
             if not name or args.amount is None:
                 return {"error": f"An {args.type} proposal needs a name and an amount."}
@@ -829,6 +932,14 @@ class Agent:
         elif row["type"] == "goal":
             fields = {"name": payload["name"][:60], "price_pt": max(1, int(payload["price_pt"])), "priority": int(payload.get("priority") or 0), "status": "active"}
             self.store.merge("goals", uuid4().hex[:8], fields)
+        elif row["type"] == "mode":
+            self.core.set_mode(payload["mode"], now)
+        elif row["type"] == "allocation":
+            split = {name: payload[name] for name in planner.SPLIT_BUCKETS} | {"goals": {goal["id"]: goal["pt"] for goal in payload["goals"]}}
+            try:
+                self.core.save_allocation(payload["income_id"], split, "ai", now)
+            except ValueError as error:
+                raise Invalid(str(error)) from error
         else:
             self.core.budget(month)
             allowed = {f"{name}_pt": payload[name] for name in ("free", "income", "fixed", "invest", "safety") if name in payload}

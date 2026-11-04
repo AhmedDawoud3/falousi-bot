@@ -15,6 +15,9 @@ MAX_SPENDING_PT = 10_000_000
 MAX_BUDGET_PT = 1_000_000_000
 PENDING_MINUTES = 10
 LAST_COUNT = 5
+MODES = ("monthly", "income")
+INCOME_LOOKBACK_DAYS = 30  # income this long before the pool started can still be split
+PACE_DAYS = 30
 SPENDING_KINDS = {"free", "fixed", "goal"}
 PERSON_KINDS = {"to_person", "from_person"}
 SMS_KINDS = {"spend": "free", "income": "income", "own_transfer": "transfer"}
@@ -55,6 +58,11 @@ class Month:
     key: str
     free_rows: list
     budget_pt: int
+    start: str = ""  # income mode: the pool's first day, and budget_pt is everything split into free since then
+
+    def counts(self, day):
+        """Whether an entry dated `day` counts against this free number."""
+        return day >= self.start if self.start else dates.month_of(day) == self.key
 
     @property
     def used_pt(self):
@@ -138,6 +146,8 @@ class Core:
         self.parse = parse
         self.settings = settings
         self.guess = guess
+        # ponytail: shared by concurrent requests, so another request may drain a key; it is queued all the same.
+        self._new_income = []
         self._config()
 
     # Messages
@@ -319,12 +329,25 @@ class Core:
                 return Reply(messages.HELP)
 
     def _month_summary(self, now):
-        month = self._month(now)
+        month = self._free(now)
+        if month.start:
+            return self._pool_summary(month, now)
         return messages.MONTH.format(
             used=fmt(month.used_pt),
             budget=fmt(month.budget_pt),
             remaining=fmt(month.remaining_pt),
             count=len(month.free_rows),
+        )
+
+    def _pool_summary(self, pool, now):
+        days = self.runway(pool, now)["runway_days"]
+        unsplit = sum(row["amount_pt"] for row in self.unsplit_income(now))
+        return messages.join(
+            messages.POOL.format(
+                start=pool.start, used=fmt(pool.used_pt), budget=fmt(pool.budget_pt), remaining=fmt(pool.remaining_pt), count=len(pool.free_rows)
+            ),
+            messages.RUNWAY.format(days=days) if days is not None else "",
+            messages.UNSPLIT.format(amount=fmt(unsplit)) if unsplit else "",
         )
 
     def _last(self):
@@ -375,6 +398,86 @@ class Core:
     def month(self, now):
         return self._month(now)
 
+    def free(self, now):
+        return self._free(now)
+
+    # Income mode (SPEC section 8): the free number is a pool that grows only by applied income splits.
+
+    def mode(self):
+        return self._config().get("budget_mode", "monthly")
+
+    def set_mode(self, mode, now):
+        """Switching to income starts a fresh pool today."""
+        if mode not in MODES:
+            raise ValueError("mode")
+        if mode == self.mode():
+            return
+        fields = {"budget_mode": mode}
+        if mode == "income":
+            fields |= {"pool_start": dates.local_date(now), "pool_base_pt": 0, "pool_alert80": False, "pool_alert100": False}
+        self.store.merge("state", "config", fields)
+
+    def take_new_income(self):
+        """Income saved in income mode since the last call, to be split by the agent off the request."""
+        taken, self._new_income = self._new_income, []
+        return taken
+
+    def unsplit_income(self, now):
+        """Income dated from shortly before the pool started that has no applied split yet, newest first."""
+        config = self._config()
+        if config.get("budget_mode") != "income":
+            return []
+        since = (date.fromisoformat(config["pool_start"]) - timedelta(days=INCOME_LOOKBACK_DAYS)).isoformat()
+        split = {row["RowKey"] for row in self.store.rows("allocations")}
+        rows = self.store.transactions_since(dates.day_start_ms(since))
+        return [row for row in rows if row["kind"] == "income" and row["amount_pt"] > 0 and row["date"] >= since and row["RowKey"] not in split]
+
+    def split_prefill(self, income_pt, now):
+        """The last applied split's proportions for this amount, or this month's plan when nothing was split yet."""
+        goal_ids = {row["RowKey"] for row in self.store.rows("goals", "status eq 'active'")}
+        last = max(self.store.rows("allocations"), key=lambda row: row["created_utc"], default=None)
+        if last:
+            split = {name: last[f"{name}_pt"] for name in planner.SPLIT_BUCKETS} | {"goals": json.loads(last["goals"])}
+            return planner.scaled_split(split, last["income_pt"], income_pt, goal_ids)
+        plan = self.store.get("plans", dates.current_month(now)) or {}
+        split = {name: plan.get(f"{name}_pt", 0) for name in planner.SPLIT_BUCKETS} | {"goals": planner.allocations(plan)}
+        return planner.scaled_split(split, plan.get("income_pt", 0), income_pt, goal_ids)
+
+    def save_allocation(self, income_key, split, source, now):
+        """Applies a split of one income. Code checks it, records what is left as unassigned, and starts a new alert round."""
+        income = self.store.get("transactions", income_key)
+        if not income or income.get("deleted") or income["kind"] != "income" or income["amount_pt"] <= 0:
+            raise ValueError("income")
+        if self.store.get("allocations", income_key):
+            raise ValueError("already split")
+        goal_ids = {row["RowKey"] for row in self.store.rows("goals", "status eq 'active'")}
+        left = planner.check_split(split, income["amount_pt"], goal_ids)
+        row = {
+            "income_id": income_key,
+            "income_pt": income["amount_pt"],
+            "income_date": income["date"],
+            "date": dates.local_date(now),
+            "goals": json.dumps(split.get("goals") or {}),
+            "unassigned_pt": left,
+            "source": source,
+            "created_utc": now.isoformat(),
+        } | {f"{name}_pt": split.get(name, 0) for name in planner.SPLIT_BUCKETS}
+        self.store.merge("allocations", income_key, row)
+        pool = self._free(now)
+        if pool.start:
+            self.store.merge("state", "config", {"pool_base_pt": pool.remaining_pt, "pool_alert80": False, "pool_alert100": False})
+        return row | {"RowKey": income_key}
+
+    def runway(self, pool, now):
+        """Days the pool lasts at the average daily free spending of the last PACE_DAYS days."""
+        today = date.fromisoformat(dates.local_date(now))
+        since = (today - timedelta(days=PACE_DAYS - 1)).isoformat()
+        rows = self.store.transactions_since(dates.day_start_ms(since))
+        spent = sum(policy.my_share(row) for row in rows if row["kind"] == "free" and row["date"] >= since)
+        view = planner.runway(pool.remaining_pt, spent, PACE_DAYS)
+        days = view["runway_days"]
+        return view | {"until": (today + timedelta(days=days)).isoformat() if days is not None else None}
+
     def month_rows(self, key):
         return self._month_rows(key)
 
@@ -407,7 +510,7 @@ class Core:
             "date": date,
         }
         rows, _ = self._save_items(entry, now)
-        month = self._month(now)
+        month = self._free(now)
         return {
             "saved": len(rows),
             "remaining_pt": month.remaining_pt,
@@ -660,7 +763,7 @@ class Core:
         if fields is None:
             return messages.SPLIT_CONFUSED
         self.store.merge("transactions", rows[0]["RowKey"], fields | {"note": note})
-        month = self._month(now)
+        month = self._free(now)
         corrected = messages.CORRECTED.format(what=messages.what(amount, note), remaining=fmt(month.remaining_pt))
         return messages.join(corrected, self._alerts(month, [rows[0]["category"]], now))
 
@@ -727,6 +830,8 @@ class Core:
                     shares.append({"person": key, "pt": other["pt"]})
                 add(item, item["kind"], amount, amount - sum(share["pt"] for share in shares), shares)
         self.store.add_transactions([{key: value for key, value in row.items() if key != "goal"} for row in rows])
+        if self.mode() == "income":
+            self._new_income += [row["RowKey"] for row in rows if row["kind"] == "income" and row["amount_pt"] > 0]
         return rows, balances if people else None
 
     def _person(self, name):
@@ -755,24 +860,24 @@ class Core:
         return messages.SAVED_TRADE.format(**_trade_fields(entry["trade"]))
 
     def _saved_people_reply(self, entry, rows, balances, now):
-        month = self._month(now)
+        month = self._free(now)
         lines = "\n".join(messages.people_line(item) for item in entry["items"])
         touched = {share["person"] for row in rows for share in policy.shares_of(row)}
         names = {key: (self.store.get("people", key) or {}).get("name", key) for key in touched}
         owed = [messages.balance_line(names[key], balances.get(key, 0)) for key in sorted(touched)]
-        earlier = dates.month_of(entry["date"]) != month.key
+        earlier = not month.counts(entry["date"])
         counted = [row["category"] for row in rows if row["kind"] == "free" and policy.my_share(row) and not earlier]
         left = messages.LEFT.format(remaining=fmt(month.remaining_pt), budget=fmt(month.budget_pt)) if counted else ""
         return messages.join(
             messages.SAVED_PEOPLE.format(lines=lines),
             left,
             "\n".join(owed),
-            messages.SAVED_PREVIOUS_MONTH if earlier else "",
+            (messages.SAVED_BEFORE_POOL if month.start else messages.SAVED_PREVIOUS_MONTH) if earlier else "",
             self._alerts(month, counted, now) if counted else "",
         )
 
     def _saved_reply(self, rows, action, now):
-        month = self._month(now)
+        month = self._free(now)
         amounts = {"remaining": fmt(month.remaining_pt), "budget": fmt(month.budget_pt)}
         first = rows[0]
         kinds = {row["kind"] for row in rows}
@@ -792,7 +897,7 @@ class Core:
             main = messages.SAVED_ONE.format(what=messages.what(first["amount_pt"], first["note"]), **amounts)
 
         fixed = messages.SAVED_FIXED if "fixed" in kinds else ""
-        earlier = messages.SAVED_PREVIOUS_MONTH if dates.month_of(first["date"]) != month.key else ""
+        earlier = "" if month.counts(first["date"]) else messages.SAVED_BEFORE_POOL if month.start else messages.SAVED_PREVIOUS_MONTH
         counted = [row["category"] for row in rows if row["kind"] == "free" and not earlier]
         alerts = self._alerts(month, counted, now) if counted else ""
         return messages.join(main, fixed, earlier, alerts)
@@ -806,6 +911,17 @@ class Core:
         key = dates.current_month(now)
         free = [row for row in self._month_rows(key) if row["kind"] == "free"]
         return Month(key, free, self._budget(key))
+
+    def _free(self, now):
+        """The free number replies show: this calendar month, or in income mode the pool since it started."""
+        config = self._config()
+        if config.get("budget_mode") != "income":
+            return self._month(now)
+        start = config["pool_start"]
+        # ponytail: reads every entry since the pool started; fine for one person, add a running total if it grows slow.
+        free = [row for row in self.store.transactions_since(dates.day_start_ms(start)) if row["kind"] == "free" and row["date"] >= start]
+        allocated = sum(row["free_pt"] for row in self.store.rows("allocations") if row["date"] >= start)
+        return Month(dates.current_month(now), free, allocated, start)
 
     def _budget(self, key):
         """Each month keeps its own number. A new month copies the latest one."""
@@ -823,8 +939,12 @@ class Core:
             return {}
         latest = max(earlier, key=lambda plan: plan["RowKey"])
         allocations = {}
+        if self.mode() == "income":
+            # Goals fill from income splits in this mode, so a new month's plan sets nothing aside by itself.
+            latest = latest | {"goal_allocations": "{}"}
+        splits = self.store.rows("allocations")
         for goal in self.store.rows("goals", "status eq 'active'"):
-            left = planner.goal_view(goal, earlier, key)["left_pt"]
+            left = planner.goal_view(goal, earlier, key, splits)["left_pt"]
             amount = min(left, planner.allocations(latest).get(goal["RowKey"], 0))
             if amount:
                 allocations[goal["RowKey"]] = amount
@@ -832,8 +952,10 @@ class Core:
         return carried | {"goal_allocations": json.dumps(allocations)}
 
     def _alerts(self, month, categories, now):
-        """Once a month per threshold, and once a month per category limit."""
+        """Once a month per threshold, and once a month per category limit. In income mode, see _pool_alerts."""
         config = self._config()
+        if month.start:
+            return self._pool_alerts(month, config, categories, now)
         same_month = config.get("alerts_sent_month") == month.key
         sent80 = same_month and config.get("alert80_sent", False)
         sent100 = same_month and config.get("alert100_sent", False)
@@ -847,18 +969,8 @@ class Core:
             sent80 = True
             lines.append(messages.ALERT_80.format(days_left=dates.days_left(now)))
 
-        limit_alerts = json.loads(config.get("limit_alerts", "{}"))
-        # A limit on any node counts everything under it, so each saved path checks itself and its parents.
-        nodes = {policy.category_key(policy.CATEGORY_SEP.join(parts[:depth])) for parts in map(policy.category_parts, categories) for depth in range(1, len(parts) + 1)}
-        for key in sorted(nodes):
-            node = self.store.get("categories", key) or {}
-            limit = node.get("limit_pt")
-            if not limit or limit_alerts.get(key) == month.key:
-                continue
-            used = sum(policy.my_share(row) for row in month.free_rows if policy.in_category(row["category"], key))
-            if used > limit:
-                limit_alerts[key] = month.key
-                lines.append(messages.CATEGORY_LIMIT.format(category=node["canonical"], used=fmt(used), limit=fmt(limit)))
+        limit_alerts, limit_lines = self._limit_alerts(month, config, categories)
+        lines += limit_lines
 
         if lines:
             self.store.merge(
@@ -872,6 +984,42 @@ class Core:
                 },
             )
         return "\n".join(lines)
+
+    def _pool_alerts(self, pool, config, categories, now):
+        """Once per split round: the base is what the pool held right after the latest split was applied.
+        Category limits stay monthly."""
+        base = config.get("pool_base_pt", 0)
+        sent80, sent100 = config.get("pool_alert80", False), config.get("pool_alert100", False)
+        fired = policy.budget_alert(base - pool.remaining_pt, base, sent80, sent100)
+        lines = []
+        if fired == 100:
+            over = -pool.remaining_pt
+            lines.append(messages.POOL_NEGATIVE.format(abs_remaining=fmt(over)) if over else messages.POOL_100)
+        elif fired == 80:
+            lines.append(messages.POOL_80.format(remaining=fmt(pool.remaining_pt)))
+        limit_alerts, limit_lines = self._limit_alerts(self._month(now), config, categories)
+        fields = {"pool_alert80": sent80 or fired == 80, "pool_alert100": sent100 or fired == 100} if fired else {}
+        if limit_lines:
+            fields["limit_alerts"] = json.dumps(limit_alerts, ensure_ascii=False)
+        if fields:
+            self.store.merge("state", "config", fields)
+        return "\n".join(lines + limit_lines)
+
+    def _limit_alerts(self, month, config, categories):
+        lines = []
+        limit_alerts = json.loads(config.get("limit_alerts", "{}"))
+        # A limit on any node counts everything under it, so each saved path checks itself and its parents.
+        nodes = {policy.category_key(policy.CATEGORY_SEP.join(parts[:depth])) for parts in map(policy.category_parts, categories) for depth in range(1, len(parts) + 1)}
+        for key in sorted(nodes):
+            node = self.store.get("categories", key) or {}
+            limit = node.get("limit_pt")
+            if not limit or limit_alerts.get(key) == month.key:
+                continue
+            used = sum(policy.my_share(row) for row in month.free_rows if policy.in_category(row["category"], key))
+            if used > limit:
+                limit_alerts[key] = month.key
+                lines.append(messages.CATEGORY_LIMIT.format(category=node["canonical"], used=fmt(used), limit=fmt(limit)))
+        return limit_alerts, lines
 
     # Reference data
 

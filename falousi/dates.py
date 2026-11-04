@@ -29,6 +29,12 @@ def month_start_ms(month):
     return epoch_ms(datetime(year, number, 1, tzinfo=TZ))
 
 
+def day_start_ms(day):
+    """The first moment of a Cairo date, `YYYY-MM-DD`."""
+    year, number, dom = map(int, day.split("-"))
+    return epoch_ms(datetime(year, number, dom, tzinfo=TZ))
+
+
 def days_left(now):
     """Days left in the month, counting today."""
     today = now.astimezone(TZ).date()

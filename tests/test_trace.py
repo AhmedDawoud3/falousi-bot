@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import azure.functions as func
 import httpx
@@ -50,7 +51,7 @@ def web(method, path, body=b"", cookie=True, content_type="application/json", pa
     if cookie:
         headers["cookie"] = auth.session_cookie(WEB_SECRET, datetime.now(UTC)).split(";")[0]
     request = func.HttpRequest(method, f"/{path}", headers=headers, body=body, route_params={"path": path}, params=params or {})
-    return function_app.web.build().get_user_function()(request)
+    return function_app.web.build().get_user_function()(request, SimpleNamespace(set=lambda _: None))
 
 
 def test_a_voice_note_is_one_tree_with_audio_transcript_parse_writes_and_reply(app, traces):

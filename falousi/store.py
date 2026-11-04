@@ -24,6 +24,7 @@ PARTITIONS = {
     "agentnotes": "n",
     "state": "s",
     "chat": "ch",
+    "allocations": "al",
 }
 
 

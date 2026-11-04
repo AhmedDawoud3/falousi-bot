@@ -909,6 +909,18 @@ export function Settings() {
     }
   }
 
+  async function saveMode(budget_mode) {
+    if (budget_mode === data.budget_mode) return;
+    try {
+      await api("settings", { method: "PATCH", body: { budget_mode } });
+      toast.success(t.saved);
+      load();
+      window.dispatchEvent(new Event("falousi:data-changed"));
+    } catch (err) {
+      toast.error(err?.message || "Failed");
+    }
+  }
+
   async function addAccount(e) {
     e.preventDefault();
     try {
@@ -987,6 +999,31 @@ export function Settings() {
               ))}
             </div>
           </div>
+        </Panel>
+      </SettingRow>
+
+      {/* Budget mode: a monthly number, or a pool filled by splitting each income */}
+      <SettingRow title={t.incomeUi.modeTitle} description={t.incomeUi.modeDesc}>
+        <Panel className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex rounded-md bg-raised border border-line p-0.5" role="group" aria-label={t.incomeUi.modeTitle}>
+            {["monthly", "income"].map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={data.budget_mode === mode}
+                onClick={() => saveMode(mode)}
+                className={clsx(
+                  "px-3 py-1.5 rounded text-xs font-medium transition-colors",
+                  data.budget_mode === mode ? "bg-surface text-ink border border-line" : "text-muted hover:text-ink"
+                )}
+              >
+                {t.incomeUi[mode]}
+              </button>
+            ))}
+          </div>
+          {data.budget_mode === "income" && data.pool_start && (
+            <span className="text-xs text-muted num">{t.incomeUi.poolSince(data.pool_start)}</span>
+          )}
         </Panel>
       </SettingRow>
 
