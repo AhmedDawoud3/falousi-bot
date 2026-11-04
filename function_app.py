@@ -39,6 +39,7 @@ class Deps:
     agent: Agent | None
     read_photo: object
     traces: trace.Sink
+    read_sms: object
 
 
 def build(http):
@@ -88,6 +89,15 @@ def build(http):
                 if step.output.doc_type == "unknown":
                     trace.flag("unknown")
                 return step.output
+
+    def read_sms(text):
+        accounts = [f"{row['name']}: {row['type']}" for row in store.rows("accounts") if not row.get("archived")]
+        categories = [row["canonical"] for row in store.rows("categories")]
+        with trace.step("read_sms", "model", input={"text": text, "accounts": accounts}, deployment=deployment) as step:
+            step.output = readers.read_sms(foundry, deployment, text, accounts, counted(deployment), categories)
+            if step.output.kind == "unknown":
+                trace.flag("unknown")
+            return step.output
 
     read_email = None
     if analysis and os.environ.get("THNDR_READER_ENABLED") == "1":
@@ -147,6 +157,7 @@ def build(http):
         agent=agent,
         read_photo=read_photo,
         traces=traces,
+        read_sms=read_sms,
         chat_id=chat_id,
         webhook_secret=os.environ["TELEGRAM_WEBHOOK_SECRET"],
     )
@@ -186,6 +197,7 @@ def telegram_webhook(req: func.HttpRequest, work: func.Out[str]) -> func.HttpRes
                 datetime.now(UTC),
                 on_ask if d.agent else None,
                 d.read_photo,
+                d.read_sms,
             )
     except Exception as error:  # noqa: BLE001
         log.error("webhook failed: %s", type(error).__name__)

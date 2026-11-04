@@ -6,7 +6,7 @@ import os
 
 import httpx
 
-from falousi import messages, trace
+from falousi import messages, policy, trace
 from falousi.core import Reply
 from falousi.net import with_retry
 
@@ -36,7 +36,7 @@ class Telegram:
         )
 
 
-def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, read_photo=None):
+def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, read_photo=None, read_sms=None):
     """`listen` turns audio into a transcript. Other chats and repeats are ignored without a word."""
     message = update.get("message")
     if not message or message.get("chat", {}).get("id") != chat_id:
@@ -47,7 +47,7 @@ def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, rea
     if not core.store.claim("telegram", message_id):
         return
     try:
-        reply = _route(message, core, telegram, listen, now, on_ask, read_photo)
+        reply = _route(message, core, telegram, listen, now, on_ask, read_photo, read_sms)
     except Exception as error:  # noqa: BLE001
         log.error("message %s failed: %s", message_id, type(error).__name__)
         reply = Reply(messages.FAILURE)
@@ -59,7 +59,7 @@ def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, rea
     log.info("message %s handled", message_id)
 
 
-def _route(message, core, telegram, listen, now, on_ask, read_photo):
+def _route(message, core, telegram, listen, now, on_ask, read_photo, read_sms=None):
     message_id = message["message_id"]
     text = message.get("text")
     if text:
@@ -67,6 +67,13 @@ def _route(message, core, telegram, listen, now, on_ask, read_photo):
         if text.startswith("/"):
             trace.label("command")
             return core.command(text, now)
+        # Bot API 7 sends forward_origin; forward_date is the field older updates used.
+        forwarded = "forward_origin" in message or "forward_date" in message
+        if read_sms and (forwarded or policy.looks_like_sms(text)):
+            trace.label("sms")
+            result = read_sms(text)
+            if forwarded or result.kind != "not_bank":
+                return Reply(core.handle_sms(result, text, "telegram", message_id, now))
         trace.label("text")
         return Reply(core.handle_text(text, "text", "telegram", message_id, now, on_ask))
     photos = message.get("photo")

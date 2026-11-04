@@ -238,8 +238,9 @@ export function Entries({ onOpenEntry }) {
                     >
                       <td className="py-3 px-4 text-muted num whitespace-nowrap">{entryWhen(entry, t.loggedOn)}</td>
                       <td className="py-3 px-4">
-                        <div className="font-medium text-ink text-[13px]">
+                        <div className="font-medium text-ink text-[13px] flex flex-wrap items-center gap-1.5">
                           {entry.note ? tr(entry.note) : t.kinds[entry.kind] || entry.kind}
+                          {entry.source === "sms" && <Badge tone="neutral">{t.fromSms}</Badge>}
                         </div>
                         {entry.shares?.length > 0 && (
                           <div className="mt-1 flex flex-wrap gap-1.5">
@@ -306,6 +307,7 @@ export function Entries({ onOpenEntry }) {
                         {entry.note ? tr(entry.note) : t.kinds[entry.kind] || entry.kind}
                       </span>
                       {entry.category && <Badge tone="neutral">{tr(entry.category)}</Badge>}
+                      {entry.source === "sms" && <Badge tone="neutral">{t.fromSms}</Badge>}
                     </div>
                     <div className="text-xs text-faint num flex flex-wrap items-center gap-1.5">
                       <span>{entryWhen(entry, t.loggedOn)}</span>

@@ -3,6 +3,7 @@
 import json
 import re
 from collections import defaultdict
+from datetime import date
 
 from falousi.money import to_pt
 
@@ -15,6 +16,14 @@ CONFIRM_WORDS = {"ايوه", "اه", "صح", "تمام", "ok", "yes", "y", "sure
 CANCEL_WORDS = {"لا", "no", "n", "cancel", "nope"}
 AMOUNT = re.compile(r"\d[\d,]*(?:\.\d{1,2})?")
 MAX_STORED_PT = 2_000_000_000  # table integers are 32-bit
+# Words only a bank, card or wallet notification uses. The owner types short notes like «قهوة 50 جنيه».
+SMS_MARKERS = re.compile(
+    r"egp|instapay|انستا ?باي|إنستا ?باي|تم (?:خصم|إضافة|اضافة|تحويل|سحب|شراء)|رصيدك|الرصيد المتاح|حسابك|بطاقتك|بطاقة رقم|debited|credited"
+    r"|purchase|withdrawal|card ending|account ending|\botp\b|رمز التحقق|verification code|[x*#]{2,}\d{3,4}",
+    re.IGNORECASE,
+)
+SMS_MIN_CHARS = 40
+SMS_MAX_AGE_DAYS = 60
 
 
 def normalize(text):
@@ -116,3 +125,24 @@ def corrected_fields(row, amount_pt):
     if others > amount_pt:
         return None
     return {"amount_pt": amount_pt, "my_share_pt": amount_pt - others}
+
+
+def looks_like_sms(text):
+    """A pasted bank or wallet notification: long, with a word only those use. A false match costs one model call."""
+    return len(text) >= SMS_MIN_CHARS and bool(SMS_MARKERS.search(text))
+
+
+def sms_date(day, month, year, today):
+    """The date an SMS states, or today when it states none or one that can't be right.
+    Without a year it is the latest such date not after today."""
+    if not day or not month:
+        return today.isoformat()
+    if year is not None and year < 100:
+        year += 2000
+    try:
+        stated = date(year or today.year, month, day)
+        if year is None and stated > today:
+            stated = date(today.year - 1, month, day)
+    except ValueError:
+        return today.isoformat()
+    return stated.isoformat() if 0 <= (today - stated).days <= SMS_MAX_AGE_DAYS else today.isoformat()

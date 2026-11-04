@@ -68,6 +68,7 @@ When it passes: set `THNDR_READER_ENABLED=1` and `VISION_DEPLOYMENT` in the app 
 - Trace search and flags: filters by text, source, status, flag and day, with bad values refused; `unknown` on a parse that gave up; `failed` on an error; `corrected` with before and after when an entry is edited or undone, or an agent run is undone; the owner's flag and note, and clearing them.
 - Trace dashboards: nearest-rank percentiles; per-day counts by Cairo day; cost split by step with older traces as `other`; the stats endpoint and its refused ranges.
 - Eval cases: saved from a voice trace with its audio, kept after the trace is deleted, bad answers refused, pulled into a private folder, and private results naming fields, never values.
+- Bank SMS (`tests/test_sms.py`): pasted and forwarded debit saved with the merchant as note and source `sms`; Arabic with Eastern digits; OTP, promo and declined ignored; same amount within a day asks first; the same SMS twice saved once; owner-typed text never reaches the reader, and text the reader calls `not_bank` goes to the parser; invalid reader output ignored; no SMS text in logs; `looks_like_sms` and `sms_date` rules.
 
 ## E. End-to-end checklist (after deploy)
 1. `getWebhookInfo` shows the URL, `max_connections` 1 and no error.
