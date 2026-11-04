@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useLanguage } from "../i18n.jsx";
-import { api } from "../lib.js";
+import { api, openTrace } from "../lib.js";
 import {
   Badge,
   Button,
@@ -156,6 +156,11 @@ export function Inbox({ onProposalsCount }) {
                     </div>
                     <p className="text-xs text-ink leading-relaxed">{tr(run.summary)}</p>
                   </div>
+                  {run.trace && (
+                    <Button variant="ghost" size="xs" onClick={() => openTrace(run.trace)}>
+                      {t.tracesUi.open}
+                    </Button>
+                  )}
                   {run.can_undo && !run.undone && (
                     <Button variant="secondary" size="xs" onClick={() => undo(run.id)}>
                       {t.undo}

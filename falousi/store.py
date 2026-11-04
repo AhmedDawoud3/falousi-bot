@@ -86,7 +86,8 @@ class Store:
     def add_transactions(self, rows):
         for row in rows:
             trace.write("transactions", row["RowKey"], "create", row)
-        batch = [("create", {"PartitionKey": "t"} | row) for row in rows]
+        made_by = {"trace": trace.current_id()} if trace.current_id() else {}
+        batch = [("create", {"PartitionKey": "t"} | row | made_by) for row in rows]
         self.tables["transactions"].submit_transaction(batch)
 
     def newest_transactions(self, count):

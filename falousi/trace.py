@@ -13,6 +13,7 @@ import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
+from itertools import islice
 from uuid import uuid4
 
 from falousi import dates
@@ -36,6 +37,7 @@ TEXT_TYPES = ("application/json", "text/", "application/x-www-form-urlencoded")
 DATA_URL = re.compile(r"(data:[\w/+.-]+;base64,)[A-Za-z0-9+/=]+")
 MAX_TEXT = 4000
 MAX_WRITES = 200
+TRACE_ID = re.compile(r"\d{13}-[0-9a-f]{8}")
 
 _trace = ContextVar("trace", default=None)
 _span = ContextVar("span", default=None)
@@ -176,6 +178,28 @@ class Sink:
                 f"{trace.id}/trace.json", document, overwrite=True, content_settings=ContentSettings(content_type="application/json")
             )
         self.table.upsert_entity(trace.index())  # last, so every listed trace has its tree
+
+    # Reading, for the viewer. Ids are checked against TRACE_ID by the caller.
+
+    def page(self, after="", limit=50):
+        """Newest first, `limit` rows older than `after`."""
+        where = f"PartitionKey eq '{PARTITION}'" + (f" and RowKey gt '{after}'" if after else "")
+        return list(islice(self.table.query_entities(where, results_per_page=limit), limit))
+
+    def row(self, trace_id):
+        return self.table.get_entity(PARTITION, trace_id)
+
+    def tree(self, trace_id):
+        return json.loads(self.container.download_blob(f"{trace_id}/trace.json").readall())
+
+    def media(self, trace_id, number):
+        blob = self.container.download_blob(f"{trace_id}/{number}")
+        return blob.readall(), blob.properties.content_settings.content_type or ""
+
+    def delete(self, trace_id):
+        for name in self.container.list_blob_names(name_starts_with=f"{trace_id}/"):
+            self.container.delete_blob(name)
+        self.table.delete_entity(PARTITION, trace_id)
 
 
 def connect():

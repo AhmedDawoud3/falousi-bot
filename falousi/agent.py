@@ -682,6 +682,7 @@ class Agent:
                         "status": row["status"],
                         "summary": row.get("summary", ""),
                         "created_utc": row.get("created_utc", ""),
+                        "trace": row.get("trace", ""),
                         "changes": changes[row["RowKey"]],
                         "undone": bool(changes[row["RowKey"]]) and undone[row["RowKey"]] == changes[row["RowKey"]],
                     }

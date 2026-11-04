@@ -336,6 +336,15 @@ export function Icon({ name, className = "w-4 h-4" }) {
         <path d="M9 15.5h6" />
       </>
     ),
+    traces: (
+      <>
+        <path d="M5 5h6" />
+        <path d="M8 5v14" />
+        <path d="M8 12h5" />
+        <path d="M8 19h8" />
+        <circle cx="17" cy="12" r="2" />
+      </>
+    ),
     settings: (
       <>
         <path d="M4 7h10" />

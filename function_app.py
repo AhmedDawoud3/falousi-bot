@@ -133,6 +133,7 @@ def build(http):
         send,
         os.environ.get("WEB_PASSWORD_HASH", ""),
         translate=translate,
+        traces=traces,
     )
     return Deps(
         core=core,

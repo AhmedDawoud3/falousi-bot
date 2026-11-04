@@ -274,6 +274,14 @@ The owner wants LangSmith-style tracing with no data leaving `rg-falousi`. Decid
 - **Azure, done:** `traces` table and private `traces` container created in `stfalousi<suffix>`. The app identity already had Storage Blob Data Contributor and Owner, so no role was added. The owner has no blob data role, so the container was made through ARM (`container-rm`). Surprise: Git Bash rewrites a `/subscriptions/...` scope into a Windows path (`MissingSubscription`); set `MSYS_NO_PATHCONV=1`.
 - **Lint:** `ruff --fix` sorted three imports that were already failing on `main`, two of them on lines this slice changes anyway.
 
+## 2026-11-04: traces, slice T2 (viewer)
+- **Screen:** Traces under Agent & System (desktop) and More (phone). A list, newest first, 50 per page. A trace opens as an indented step tree with a waterfall bar per step, and the selected step's details, input and output beside it. On a phone the step opens in a sheet. Audio plays and screenshots show inline. A trace can be deleted with its media.
+- **Links:** new entries store the id of the trace that made them, and the entry sheet and each agent run get a Trace button. Entries logged before this slice have no link.
+- **Email shown as plain text, not in a sandboxed frame:** the Apps Script forwards `getPlainBody()`, so there is no HTML to contain. The email card shows sender, subject, DKIM result and body as text. Revisit if HTML bodies are ever forwarded.
+- **Trace text is never sent through the translator,** which would pass it to a model, and is always rendered as text.
+- **Media safety:** only `audio/*` and `image/*` are served inline. Anything else downloads as `application/octet-stream`, so stored bytes can never run as a page. Ids are checked against the trace id format before any storage query.
+- **Surprise:** the PWA service worker served the old bundle during the browser check until it was unregistered. A deployed change may need one reload on the phone.
+
 ## 2026-11-04: rebuilt web UI made to work on the real API
 - **What broke:** the T1 push was the first deploy of the UI rebuild (`ff43790`) and translation (`49c9230`). On Azure the app drew once, then went blank. That UI was built and checked only against its sample data: `worstData.js` switches to demo mode on `localhost`, so locally it never called the backend. The real API differed in about 30 fields, and Home crashed on `dashboard.on_track`.
 - **Lesson:** a UI change gets checked against the real backend (`?data=live` locally), not only demo mode.

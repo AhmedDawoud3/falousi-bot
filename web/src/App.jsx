@@ -10,16 +10,17 @@ import { Home } from "./screens/Home.jsx";
 import { Inbox } from "./screens/Inbox.jsx";
 import { Investments, People, Settings } from "./screens/Other.jsx";
 import { Planner } from "./screens/Planner.jsx";
+import { Traces } from "./screens/Traces.jsx";
 import { Badge, Button, Icon, Sheet } from "./ui.jsx";
 import { getDataMode, setDataMode } from "./worstData.js";
 
 const PRIMARY_MOBILE_TABS = ["home", "entries", "charts", "planner"];
-const SECONDARY_MOBILE_VIEWS = ["investments", "people", "inbox", "settings"];
+const SECONDARY_MOBILE_VIEWS = ["investments", "people", "inbox", "traces", "settings"];
 
 const DESKTOP_GROUPS = [
   { labelKey: "navDaily", items: ["home", "entries", "charts"] },
   { labelKey: "navWealth", items: ["planner", "investments", "people"] },
-  { labelKey: "navSystem", items: ["inbox", "settings"] },
+  { labelKey: "navSystem", items: ["inbox", "traces", "settings"] },
 ];
 
 export default function App() {
@@ -42,6 +43,17 @@ export default function App() {
   const [meta, setMeta] = useState(null);
   const [proposalsCount, setProposalsCount] = useState(0);
   const [dataMode, setDataModeState] = useState(() => getDataMode());
+  const [openedTrace, setOpenedTrace] = useState({ id: null, count: 0 });
+
+  useEffect(() => {
+    const onOpen = (event) => {
+      setOpenedTrace((old) => ({ id: event.detail, count: old.count + 1 }));
+      setScreen("traces");
+      setMoreOpen(false);
+    };
+    window.addEventListener("falousi:open-trace", onOpen);
+    return () => window.removeEventListener("falousi:open-trace", onOpen);
+  }, []);
 
   const loadMeta = useCallback(() => {
     api("home")
@@ -63,6 +75,7 @@ export default function App() {
   }, [loadMeta]);
 
   function chooseScreen(next) {
+    setOpenedTrace((old) => ({ id: null, count: old.count + 1 }));
     setScreen(next);
     setMoreOpen(false);
   }
@@ -252,6 +265,7 @@ export default function App() {
             {screen === "investments" && <Investments />}
             {screen === "people" && <People />}
             {screen === "inbox" && <Inbox onProposalsCount={setProposalsCount} />}
+            {screen === "traces" && <Traces key={openedTrace.count} openId={openedTrace.id} />}
             {screen === "settings" && <Settings />}
           </main>
         </div>

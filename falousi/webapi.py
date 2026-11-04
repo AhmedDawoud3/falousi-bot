@@ -9,6 +9,8 @@ from pathlib import Path
 from urllib.parse import parse_qs
 from uuid import uuid4
 
+from azure.core.exceptions import ResourceNotFoundError
+
 from falousi import auth, dates, export, investments, messages, planner, policy, readers, trace
 from falousi import translate as tr_mod
 from falousi.money import fmt, to_pt
@@ -18,6 +20,8 @@ DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
 MAX_AUDIO_BYTES = 10_000_000
 HISTORY_MONTHS = 12
 RECENT_ENTRIES = 8
+TRACE_PAGE = 50
+TRACE_SNIPPET = 240
 SPENDING_KINDS = ("free", "fixed", "goal")
 FORM_KINDS = (*SPENDING_KINDS, "income", "transfer", "to_person", "from_person")
 SECURITY_HEADERS = {
@@ -87,6 +91,17 @@ def _text(value, name, limit=80, required=False):
     return value.strip()[:limit]
 
 
+def trace_view(row, snippet=None):
+    keys = ("source", "name", "status", "reason", "parent", "errors", "models", "created_utc")
+    return {"id": row["RowKey"], **{key: row.get(key, "") for key in keys}} | {
+        "ms": row.get("ms", 0),
+        "usd": row.get("usd", 0.0),
+        "steps": row.get("steps", 0),
+        "media": row.get("media", 0),
+        "text": row.get("text", "")[:snippet],
+    }
+
+
 def entry_view(row, names=None):
     names = names or {}
     return {
@@ -101,6 +116,7 @@ def entry_view(row, names=None):
         "to_account": row.get("to_account", ""),
         "source": row.get("source", ""),
         "estimated": row.get("estimated", False),
+        "trace": row.get("trace", ""),
         "shares": [
             {"person": share["person"], "name": names.get(share["person"], share["person"]), "pt": share["pt"]}
             for share in policy.shares_of(row)
@@ -109,7 +125,7 @@ def entry_view(row, names=None):
 
 
 class WebApi:
-    def __init__(self, core, secret, base_url, listen, agent=None, inbound_secret="", read_email=None, read_screenshot=None, notify=None, password_hash="", translate=None):
+    def __init__(self, core, secret, base_url, listen, agent=None, inbound_secret="", read_email=None, read_screenshot=None, notify=None, password_hash="", translate=None, traces=None):
         self.core = core
         self.store = core.store
         self.secret = secret
@@ -122,6 +138,7 @@ class WebApi:
         self.notify = notify
         self.password_hash = password_hash
         self.translate = translate
+        self.traces = traces
 
     # Entry point
 
@@ -209,6 +226,9 @@ class WebApi:
             (r"trades", {"POST": self.add_trade}),
             (r"trades/([\w-]+)", {"DELETE": self.delete_trade}),
             (r"valuations", {"POST": self.add_valuation}),
+            (r"traces", {"GET": self.traces_page}),
+            (r"traces/([\w-]+)", {"GET": self.trace_detail, "DELETE": self.delete_trace}),
+            (r"traces/([\w-]+)/media/(\d+)", {"GET": self.trace_media}),
         ]
         return routes + (self.agent.web_routes() if self.agent else [])
 
@@ -799,6 +819,46 @@ class WebApi:
         return _json({"ok": True})
 
     # Static files
+
+    # Traces: read and deleted by the owner only, behind the session like every route above
+
+    def _trace_id(self, value):
+        if not self.traces or not trace.TRACE_ID.fullmatch(value or ""):
+            raise Invalid("trace")
+        return value
+
+    def traces_page(self, *, query, **_):
+        after = query.get("after", "")
+        if after:
+            self._trace_id(after)
+        rows = self.traces.page(after, TRACE_PAGE) if self.traces else []
+        return _json({"traces": [trace_view(row, TRACE_SNIPPET) for row in rows], "next": rows[-1]["RowKey"] if len(rows) == TRACE_PAGE else ""})
+
+    def trace_detail(self, trace_id, **_):
+        trace_id = self._trace_id(trace_id)
+        try:
+            row = self.traces.row(trace_id)
+            root = None if row.get("status") == "outsider" else self.traces.tree(trace_id)["root"]
+        except ResourceNotFoundError:
+            return _empty(404)
+        return _json({"trace": trace_view(row) | {"writes": json.loads(row.get("writes") or "[]")}, "root": root})
+
+    def trace_media(self, trace_id, number, **_):
+        try:
+            data, content_type = self.traces.media(self._trace_id(trace_id), number)
+        except ResourceNotFoundError:
+            return _empty(404)
+        # Only audio and images play in the page; anything else downloads, so stored bytes can never run as a page.
+        if content_type.startswith(("audio/", "image/")):
+            return Response(200, data, headers={"Cache-Control": "private, max-age=86400"}, content_type=content_type)
+        return Response(200, data, headers={"Content-Disposition": "attachment"}, content_type="application/octet-stream")
+
+    def delete_trace(self, trace_id, **_):
+        try:
+            self.traces.delete(self._trace_id(trace_id))
+        except ResourceNotFoundError:
+            return _empty(404)
+        return _json({"deleted": trace_id})
 
     def _static(self, path):
         relative = path.lstrip("/") or "index.html"
