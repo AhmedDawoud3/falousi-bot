@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { useLanguage } from "../i18n.jsx";
-import { api, egp } from "../lib.js";
+import { api, egp, entryWhen } from "../lib.js";
 import {
   Badge,
   Button,
@@ -220,7 +220,7 @@ export function Entries({ onOpenEntry }) {
               <table className="w-full text-xs border-collapse">
                 <thead>
                   <tr className="bg-raised border-b border-line text-muted font-medium">
-                    <th className="py-2.5 px-4 text-start font-medium w-28">{t.date}</th>
+                    <th className="py-2.5 px-4 text-start font-medium w-44">{t.date}</th>
                     <th className="py-2.5 px-4 text-start font-medium">{t.note}</th>
                     <th className="py-2.5 px-3 text-start font-medium">{t.category}</th>
                     <th className="py-2.5 px-3 text-start font-medium">{t.kind}</th>
@@ -236,7 +236,7 @@ export function Entries({ onOpenEntry }) {
                       onClick={() => setEditing(entry)}
                       className="hover-surface cursor-pointer transition-colors"
                     >
-                      <td className="py-3 px-4 text-muted num whitespace-nowrap">{entry.date}</td>
+                      <td className="py-3 px-4 text-muted num whitespace-nowrap">{entryWhen(entry, t.loggedOn)}</td>
                       <td className="py-3 px-4">
                         <div className="font-medium text-ink text-[13px]">
                           {entry.note ? tr(entry.note) : t.kinds[entry.kind] || entry.kind}
@@ -308,7 +308,7 @@ export function Entries({ onOpenEntry }) {
                       {entry.category && <Badge tone="neutral">{tr(entry.category)}</Badge>}
                     </div>
                     <div className="text-xs text-faint num flex flex-wrap items-center gap-1.5">
-                      <span>{entry.date}</span>
+                      <span>{entryWhen(entry, t.loggedOn)}</span>
                       <span>·</span>
                       <span>{t.kinds[entry.kind] || entry.kind}</span>
                       {entry.account && (

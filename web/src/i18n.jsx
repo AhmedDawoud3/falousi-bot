@@ -64,6 +64,7 @@ const TEXT = {
     saved: "اتحفظت بنجاح",
     cancel: "إلغاء",
     delete: "مسح",
+    loggedOn: "اتسجل",
     tracesUi: {
       none: "مفيش تتبع لسه.",
       more: "أقدم",
@@ -422,6 +423,7 @@ const TEXT = {
     saved: "Saved",
     cancel: "Cancel",
     delete: "Delete",
+    loggedOn: "logged",
     tracesUi: {
       none: "No traces yet.",
       more: "Older",

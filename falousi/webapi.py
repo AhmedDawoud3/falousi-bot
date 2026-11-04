@@ -5,7 +5,7 @@ import json
 import mimetypes
 import re
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs
 from uuid import uuid4
@@ -152,11 +152,19 @@ def trace_filters(query):
     return where, keep
 
 
+def logged_cairo(created_utc):
+    """When an entry was logged, in Cairo time, as "YYYY-MM-DD HH:MM". Its `date` is when the money moved."""
+    if not created_utc:
+        return ""
+    return f"{dates.local_date(datetime.fromisoformat(created_utc))} {dates.local_time(created_utc)}"
+
+
 def entry_view(row, names=None):
     names = names or {}
     return {
         "id": row["RowKey"],
         "date": row["date"],
+        "logged": logged_cairo(row.get("created_utc", "")),
         "amount_pt": row["amount_pt"],
         "my_share_pt": policy.my_share(row),
         "kind": row["kind"],

@@ -118,6 +118,15 @@ export function formatNumber(val = 0) {
     : n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 }
 
+/** "2026-11-04 · 21:40" (Cairo time it was logged). When it was logged on another day than its date, that day shows too. */
+export function entryWhen(entry, loggedLabel) {
+  // LRI…PDI keeps each stamp left-to-right inside Arabic text, so 2026-11-04 never shows as 04-11-2026.
+  const ltr = (text) => `⁦${text}⁩`;
+  if (!entry.logged) return ltr(entry.date);
+  const [day, time] = entry.logged.split(" ");
+  return day === entry.date ? ltr(`${entry.date} · ${time}`) : `${ltr(entry.date)} · ${loggedLabel} ${ltr(`${day} ${time}`)}`;
+}
+
 export function shortId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
