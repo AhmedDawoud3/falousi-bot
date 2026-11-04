@@ -172,6 +172,15 @@ def secret_matches(given, expected):
     return bool(expected) and hmac.compare_digest(given.encode(), expected.encode())
 
 
+def queue_work(d, work, job):
+    """One queue message per request: a question and any income saved in income mode, so logging stays fast."""
+    income = d.core.take_new_income() if d.agent else []
+    if income:
+        job["income"] = income
+    if job:
+        work.set(json.dumps(job | {"trace": trace.current_id()}, ensure_ascii=False))
+
+
 @app.route(route="api/telegram", methods=["POST"])
 @app.queue_output(arg_name="work", queue_name="work", connection="AzureWebJobsStorage")
 def telegram_webhook(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
@@ -183,8 +192,10 @@ def telegram_webhook(req: func.HttpRequest, work: func.Out[str]) -> func.HttpRes
                 trace.outsider("bad_secret")
                 return func.HttpResponse(status_code=200)
 
+            job = {}
+
             def on_ask(question):
-                work.set(json.dumps({"question": question, "trace": trace.current_id()}, ensure_ascii=False))
+                job["question"] = question
                 return messages.ASK_QUEUED
 
             traced.root.input = update = json.loads(req.get_body())
@@ -199,6 +210,7 @@ def telegram_webhook(req: func.HttpRequest, work: func.Out[str]) -> func.HttpRes
                 d.read_photo,
                 d.read_sms,
             )
+            queue_work(d, work, job)
     except Exception as error:  # noqa: BLE001
         log.error("webhook failed: %s", type(error).__name__)
     return func.HttpResponse(status_code=200)
@@ -210,13 +222,17 @@ def answer_question(message: func.QueueMessage) -> None:
     try:
         d = deps()
         work = json.loads(message.get_body())
-        question = work["question"]
-        with trace.request(d.traces, "job", "question", input=question, parent=work.get("trace", "")) as traced:
-            trace.searchable(question)
-            traced.root.output = d.agent.answer(question, datetime.now(UTC))
-            d.telegram.call("sendMessage", chat_id=d.chat_id, text=traced.root.output)
+        question = work.get("question")
+        if question:
+            with trace.request(d.traces, "job", "question", input=question, parent=work.get("trace", "")) as traced:
+                trace.searchable(question)
+                traced.root.output = d.agent.answer(question, datetime.now(UTC))
+                d.telegram.call("sendMessage", chat_id=d.chat_id, text=traced.root.output)
+        for income in work.get("income", []):
+            with trace.request(d.traces, "job", "income", input=income, parent=work.get("trace", "")) as traced:
+                traced.root.output = d.agent.split_income(income, datetime.now(UTC))
     except Exception as error:  # noqa: BLE001
-        log.error("question failed: %s", type(error).__name__)
+        log.error("queued work failed: %s", type(error).__name__)
 
 
 @app.timer_trigger(schedule="0 0 * * * *", arg_name="timer")
@@ -236,7 +252,8 @@ def health(req: func.HttpRequest) -> func.HttpResponse:
 
 
 @app.route(route="{*path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
-def web(req: func.HttpRequest) -> func.HttpResponse:
+@app.queue_output(arg_name="work", queue_name="work", connection="AzureWebJobsStorage")
+def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
     """The web app and its API. Errors are logged by class only and answer with an empty 500."""
     try:
         d = deps()
@@ -254,6 +271,7 @@ def web(req: func.HttpRequest) -> func.HttpResponse:
                 trace.searchable(shown.get("reply"))
             if answer.status in (401, 403):
                 trace.outsider(f"http {answer.status}")
+            queue_work(d, work, {})
     except Exception as error:  # noqa: BLE001
         log.error("web request failed: %s", type(error).__name__)
         return func.HttpResponse(status_code=500)

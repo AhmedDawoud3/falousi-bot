@@ -6,10 +6,11 @@ import { api } from "../lib.js";
 import { Badge, Button, Icon, Money, Skeleton } from "../ui.jsx";
 
 const PLAN_FIELDS = ["free", "income", "fixed", "invest", "safety"];
+const SPLIT_FIELDS = ["free", "fixed", "invest", "safety"];
 
 /** What a proposal will change, in words and app-formatted amounts. Shared with the Inbox. */
 export function ProposalDetails({ type, payload = {} }) {
-  const { t } = useLanguage();
+  const { t, tr } = useLanguage();
   const c = t.chatUi;
   const row = (label, value) => (
     <div key={label} className="flex items-baseline justify-between gap-3">
@@ -28,6 +29,15 @@ export function ProposalDetails({ type, payload = {} }) {
     if (payload.priority) rows.push(row(c.fields.priority, <span className="num">{payload.priority}</span>));
   } else if (type === "budget" || type === "split") {
     rows = PLAN_FIELDS.filter((name) => payload[name] != null).map((name) => row(c.fields[name], <Money pt={payload[name]} />));
+  } else if (type === "allocation") {
+    rows = [
+      row(c.fields.income, <Money pt={payload.income} />),
+      ...SPLIT_FIELDS.filter((name) => payload[name]).map((name) => row(c.fields[name], <Money pt={payload[name]} />)),
+      ...(payload.goals || []).filter((goal) => goal.pt).map((goal) => row(tr(goal.name), <Money pt={goal.pt} />)),
+    ];
+    if (payload.unassigned) rows.push(row(t.incomeUi.unassigned, <Money pt={payload.unassigned} />));
+  } else if (type === "mode") {
+    rows = [row(t.incomeUi.modeTitle, t.incomeUi[payload.mode] || payload.mode)];
   } else if (type === "profile") {
     return (
       <p dir="auto" className="p-2 rounded bg-surface border border-line text-xs text-ink whitespace-pre-wrap break-words">

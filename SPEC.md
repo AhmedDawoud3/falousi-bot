@@ -63,10 +63,11 @@ Single user and low volume. Small tables, one partition each, aggregation in Pyt
 | `audit` (PK `au`) | time-ordered | `run_id`, `table`, `row`, `action`, `before`, `after`, `undone` |
 | `proposals` (PK `pr`) | time-ordered | `run_id`, `type`, `payload`, `reason`, `status` (`open`, `approved`, `rejected`) |
 | `agent_notes` (PK `n`) | id | `text`, `updated_utc` |
+| `allocations` (PK `al`) | income entry's `RowKey` | applied split of one income (income mode): `income_id`, `income_pt`, `income_date`, `date` (applied, Cairo), `free_pt`, `fixed_pt`, `invest_pt`, `safety_pt`, `goals` (JSON of goal id to piasters), `unassigned_pt`, `source` (`ai`, `manual`), `created_utc` |
 | `state` (PK `s`) | see below | |
 
 `state` rows:
-- `config`: `monthly_budget_pt`, `monthly_income_pt`, `alerts_sent_month` (`YYYY-MM`), `alert80_sent`, `alert100_sent`, `limit_alerts` (JSON), `profile` (owner-written text), `agent_settings` (JSON).
+- `config`: `budget_mode` (`monthly` default, or `income`), `pool_start` (Cairo date income mode began), `pool_base_pt`, `pool_alert80`, `pool_alert100` (income-mode alert round), `monthly_budget_pt`, `monthly_income_pt`, `alerts_sent_month` (`YYYY-MM`), `alert80_sent`, `alert100_sent`, `limit_alerts` (JSON), `profile` (owner-written text), `agent_settings` (JSON).
 - `pending`: awaiting-confirmation entry (items, raw_text, source, computed `date`, kind) plus `expires_at` (10 minutes).
 - `msg-{channel}-{id}`: claim row for dedupe (section 14).
 - `login-{token_hash}`: one-time login token with expiry.
@@ -200,6 +201,11 @@ Money formatting: `1,234` (drop `.00` when the amount is a whole number).
 - screenshot saved: `تمام. سجلت اللي في الصورة.`
 - email trade: `من ثاندر: {side} {quantity} {ticker} بـ {price} ج.`
 - alert at 80%: `صرفت 80% من الرقم الحر وفاضل {days_left} يوم في الشهر.`
+- income mode, alerts (section 8): `صرفت 80% من الرقم الحر من آخر تقسيمة. فاضل {remaining} ج.`, `الرقم الحر خلص. وقّف المصاريف الحرة لحد ما دخل جديد يتقسم.`, `الرقم الحر خلص وبقى بالسالب {abs_remaining} ج. وقّف المصاريف الحرة لحد ما دخل جديد يتقسم.`
+- income mode, /month and «فاضل كام»: `من {start}: صرفت {used} ج من {budget} ج. فاضل {remaining} ج. ({count} عملية)`, then `بالمعدل ده يكفّوا حوالي {days} يوم.` when there is a pace, then `فيه دخل لسه متقسمش: {amount} ج. قسّمه من الموقع.` when any.
+- income mode, saved before the pool started (appended instead of the previous-month line): `(قبل ما الرقم الحر يبدأ، فمش محسوب منه.)`
+- income split proposed: `دخل {amount} ج. اقترحت تقسيمه كده:\n• حر: {x} ج\n• ثابت: ...\n• استثمار: ...\n• أمان: ...\n• «{goal}»: ...\n• مش متقسم: ...\n{reason}\nتقدر تطبقه من الموقع: المساعد أو الوارد.` (zero lines left out)
+- income split not proposed: `سجلت دخل {amount} ج، بس معرفتش أقترح تقسيمه دلوقتي. قسّمه من الموقع في المخطط.`
 - alert at exactly 100%: `الرقم الحر خلص. وقّف المصاريف الحرة لحد آخر الشهر.`
 - alert when negative: `الرقم الحر خلص وبقى بالسالب {abs_remaining} ج. وقّف المصاريف الحرة لحد آخر الشهر.`
 - category limit: `عدّيت حد «{category}»: صرفت {used} ج من {limit} ج.`
@@ -221,6 +227,20 @@ Telegram messages are sent as plain text, with no `parse_mode`. Alerts fire once
 - Each month keeps its own budget in `plans`, so history compares against that month's number. A new month copies the previous value.
 - Current-month queries use a `RowKey` bound at the start of the month, because `date` can never be later than `created_utc`. No full scans on every reply.
 - Guidance (web): safe per day = `remaining / days_left` including today; projected month-end from pace, shown from day 5; run-out date when the pace exceeds the budget.
+
+### Budget modes
+`state/config.budget_mode` is `monthly` (default; everything above) or `income`, for irregular income that arrives on no fixed day. It is switched in Settings or by applying a `mode` proposal from the agent. Switching to `income` sets `pool_start` to today's Cairo date; switching to the mode already set does nothing; switching back to `monthly` restores the calendar-month number unchanged.
+
+In `income` mode the free number is a **pool**:
+- `budget` (shown as «من Y ج», "of Y") = sum of `free_pt` of `allocations` rows whose `date` (the day the split was applied) is on or after `pool_start`.
+- `used` = sum of `my_share_pt` of non-deleted `free` rows dated on or after `pool_start`. `available = budget - used`, and it can go negative. It does not reset at a month's start.
+- An entry dated before `pool_start` does not count; its saved reply ends with the before-the-pool line instead of the previous-month line.
+- Telegram saved replies, `/month`, «فاضل كام», the Home headline, the agent's `MonthSummary` (for the current month) and the web form's reply all show the pool. Calendar-month charts, history, category roll-ups and category limits stay monthly.
+- **Runway** (replaces safe per day): `pace = free spending (my share) dated in the last 30 Cairo days, including today, / 30`; `days = max(0, available) * 30 // spent` (integer days), and the date `today + days`. With no free spending in those 30 days there is no runway.
+- **Alerts, once per split round:** applying a split starts a round and stores `pool_base_pt` = available right after it. The 80% alert fires when `pool_base_pt - available >= 80%` of the base, the 100% alert when available reaches 0 or below (only 100 fires if both are crossed). Each fires once per round; the next applied split resets both. A base of 0 or less fires the 100% alert on the next free save. Switching to income mode starts with a base of 0.
+- **Each income is split.** Every saved `income` row with an amount (voice, text, SMS, web form, confirmations; not the agent's own entries) is queued to the `work` queue after the reply, so logging is not slowed. The queue job runs the agent with the read tools and `CreateProposal`, and the agent proposes an `allocation`: amounts for free, fixed, invest, safety and per goal id, and a reason in Egyptian Arabic. Code checks it: every amount >= 0, goal ids are active goals, the total is at most the income, the income entry exists, is not already split and has no open split proposal; the rest is `unassigned`. A valid proposal is linked to an assistant message in the chat and summarized on Telegram; the owner applies it with a tap (chat or inbox). Over the AI cap, or when the run makes no valid proposal, the owner is told the income was saved and to split it in the Planner.
+- **Unsplit income:** income rows dated from 30 days before `pool_start` onwards with no `allocations` row. The Planner lists them with a manual split form, prefilled by code from the last applied split's proportions (each amount scaled by `new income / old income`, rounded down to whole pounds; inactive goals dropped), or from the current month's plan when nothing was split yet. A manual split with nothing assigned simply marks the income as split (all `unassigned`). Saving a manual split rejects any open split proposal for that income.
+- **Goals:** a goal's saved amount is its monthly plan allocations plus its amounts in applied splits dated up to that month. In income mode a new month's plan copies the split but not the goal allocations, so goals fill only from income splits.
 
 ## 9. Planner
 - **Goals:** items with price and priority. The monthly plan allocates money to them, separate from the free number. A goal's saved amount is the sum of its allocations. A purchase matched to a goal has `kind` `goal` and never touches the free number. A goal shows "ready" when saved >= price.
@@ -245,7 +265,7 @@ Telegram messages are sent as plain text, with no `parse_mode`. Alerts fire once
 - Limits: at most `AGENT_MAX_STEPS` tool calls per run, no network tool, no raw emails or screenshots.
 - Read tools: query and summarize transactions, goals, plans, paths, holdings, profit and loss, profile, agent notes.
 - Write tools: create, edit and soft-delete transactions; set and merge categories; write and delete agent notes; send a message; create a proposal.
-- Proposal only: the free-to-spend number, the monthly split, and profile edits.
+- Proposal only: the free-to-spend number, the monthly split, the budget mode, an income's split (income mode, section 8), and profile edits.
 - Every write goes to `audit`. The web app offers undo per run. A daily message lists what changed.
 - It logs repeating items it notices, as `source` `agent`.
 

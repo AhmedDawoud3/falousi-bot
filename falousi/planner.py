@@ -33,11 +33,13 @@ def allocations(plan):
     return json.loads(plan.get("goal_allocations") or "{}")
 
 
-def goal_view(goal, plans, month):
-    """How much is set aside, and the month it will be ready at this month's allocation."""
+def goal_view(goal, plans, month, splits=()):
+    """How much is set aside, and the month it will be ready at this month's allocation.
+    `splits` are applied income splits (income mode); their goal money counts too."""
     goal_id = goal["RowKey"]
     so_far = [plan for plan in plans if plan["RowKey"] <= month]
     saved = sum(allocations(plan).get(goal_id, 0) for plan in so_far)
+    saved += sum(json.loads(row.get("goals") or "{}").get(goal_id, 0) for row in splits if row["date"][:7] <= month)
     latest = max(so_far, key=lambda plan: plan["RowKey"], default=None)
     monthly = allocations(latest).get(goal_id, 0) if latest else 0
     left = max(0, goal["price_pt"] - saved)
@@ -73,6 +75,42 @@ def guidance(used_pt, budget_pt, now):
         "projected_pt": projected,
         "run_out_date": run_out,
     }
+
+
+SPLIT_BUCKETS = ("free", "fixed", "invest", "safety")
+
+
+def check_split(split, income_pt, goal_ids):
+    """What an income split leaves unassigned. Raises ValueError naming the first wrong field."""
+    amounts = [split.get(name, 0) for name in SPLIT_BUCKETS]
+    goals = split.get("goals") or {}
+    if any(not isinstance(pt, int) or pt < 0 for pt in [*amounts, *goals.values()]):
+        raise ValueError("amount")
+    if any(goal not in goal_ids for goal in goals):
+        raise ValueError("goal")
+    left = income_pt - sum(amounts) - sum(goals.values())
+    if left < 0:
+        raise ValueError("over income")
+    return left
+
+
+def scaled_split(split, base_pt, income_pt, goal_ids):
+    """An earlier split's proportions applied to a new income, rounded down to whole pounds."""
+    if base_pt <= 0:
+        return {name: 0 for name in SPLIT_BUCKETS} | {"goals": {}}
+
+    def scale(pt):
+        return pt * income_pt // base_pt // 100 * 100
+
+    goals = {goal: scale(pt) for goal, pt in (split.get("goals") or {}).items() if goal in goal_ids and scale(pt)}
+    return {name: scale(split.get(name, 0)) for name in SPLIT_BUCKETS} | {"goals": goals}
+
+
+def runway(available_pt, spent_pt, days):
+    """How long the pool lasts at the average daily pace of the last `days` days. None when nothing was spent."""
+    if spent_pt <= 0:
+        return {"pace_per_day_pt": 0, "runway_days": None}
+    return {"pace_per_day_pt": spent_pt // days, "runway_days": max(0, available_pt) * days // spent_pt}
 
 
 def money_now(accounts, transactions, valuations):

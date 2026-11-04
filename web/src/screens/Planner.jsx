@@ -46,6 +46,9 @@ export function Planner() {
 
   return (
     <div className="space-y-4">
+      {data.budget_mode === "income" && (
+        <UnsplitIncome unsplit={data.unsplit || []} splits={data.splits || []} goals={data.goals || []} onChanged={load} />
+      )}
       <Goals goals={data.goals || []} onChanged={load} />
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         <div className="lg:col-span-6 flex">
@@ -475,5 +478,144 @@ function Paths({ paths, onChanged }) {
         </form>
       </Sheet>
     </Section>
+  );
+}
+
+const SPLIT_BUCKETS = ["free", "fixed", "invest", "safety"];
+
+// Income mode: each income waits here until a split is applied, by the assistant's card or by this form.
+function UnsplitIncome({ unsplit, splits, goals, onChanged }) {
+  const { t, tr } = useLanguage();
+  const iu = t.incomeUi;
+  const names = Object.fromEntries(goals.map((goal) => [goal.id, goal.name]));
+  const [open, setOpen] = useState(null);
+
+  return (
+    <Section title={iu.unsplitTitle} description={iu.unsplitDesc}>
+      {unsplit.length === 0 ? (
+        <EmptyState message={iu.noUnsplit} />
+      ) : (
+        <div className="divide-y divide-rule">
+          {unsplit.map((income) => (
+            <div key={income.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-ink"><Money pt={income.amount_pt} /></div>
+                <div className="text-xs text-muted truncate">
+                  <span className="num">{income.date}</span>
+                  {income.note && <> · <bdi>{tr(income.note)}</bdi></>}
+                </div>
+                {income.proposal && <Badge tone="brand" className="mt-1">{iu.proposalWaiting}</Badge>}
+              </div>
+              <Button size="sm" onClick={() => setOpen(income)}>{iu.split}</Button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {splits.length > 0 && (
+        <div className="pt-3 mt-3 border-t border-line space-y-1.5">
+          <div className="text-xs font-semibold text-muted">{iu.recentSplits}</div>
+          {splits.map((split) => (
+            <div key={split.id} className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
+              <span className="text-muted num">{split.date} · {iu.sources[split.source] || split.source}</span>
+              <span className="text-ink">
+                <Money pt={split.income_pt} />
+                {": "}
+                {SPLIT_BUCKETS.filter((name) => split[`${name}_pt`]).map((name) => (
+                  <span key={name} className="ms-2">{t.chatUi.fields[name]} <Money pt={split[`${name}_pt`]} /></span>
+                ))}
+                {Object.entries(split.goals).map(([id, pt]) => (
+                  <span key={id} className="ms-2"><bdi>{tr(names[id] || id)}</bdi> <Money pt={pt} /></span>
+                ))}
+                {split.unassigned_pt > 0 && <span className="ms-2 text-muted">{iu.unassigned} <Money pt={split.unassigned_pt} /></span>}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {open && (
+        <SplitForm
+          income={open}
+          goals={goals.filter((goal) => goal.status === "active")}
+          onClose={() => setOpen(null)}
+          onSaved={() => {
+            setOpen(null);
+            onChanged();
+          }}
+        />
+      )}
+    </Section>
+  );
+}
+
+function SplitForm({ income, goals, onClose, onSaved }) {
+  const { t, tr } = useLanguage();
+  const iu = t.incomeUi;
+  const [values, setValues] = useState(() =>
+    Object.fromEntries(SPLIT_BUCKETS.map((name) => [name, fromEgp(income.prefill?.[name] || 0)]))
+  );
+  const [goalValues, setGoalValues] = useState(() =>
+    Object.fromEntries(goals.map((goal) => [goal.id, fromEgp(income.prefill?.goals?.[goal.id] || 0)]))
+  );
+  const [busy, setBusy] = useState(false);
+
+  // Display only: the backend checks the split and records the remainder.
+  const toPt = (val) => Math.round((Number(val) || 0) * 100);
+  const assigned =
+    SPLIT_BUCKETS.reduce((sum, name) => sum + toPt(values[name]), 0) +
+    Object.values(goalValues).reduce((sum, val) => sum + toPt(val), 0);
+  const left = income.amount_pt - assigned;
+
+  async function submit(e) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const body = Object.fromEntries(SPLIT_BUCKETS.map((name) => [name, values[name] || 0]));
+      body.goals = Object.fromEntries(Object.entries(goalValues).map(([id, val]) => [id, val || 0]));
+      await api(`income/${income.id}/split`, { method: "POST", body });
+      toast.success(t.saved);
+      window.dispatchEvent(new Event("falousi:data-changed"));
+      onSaved();
+    } catch (err) {
+      toast.error(err?.message || "Failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const amountInput = (value, onChange) => (
+    <Input type="number" step="0.01" min="0" numeric value={value} onChange={(e) => onChange(e.target.value)} />
+  );
+
+  return (
+    <Sheet open onClose={onClose} title={iu.splitTitle}>
+      <form onSubmit={submit} className="space-y-4">
+        <div className="p-3 rounded-md bg-raised border border-rule flex items-center justify-between text-[13px]">
+          <span className="text-muted num">{income.date}</span>
+          <span className="font-semibold text-ink"><Money pt={income.amount_pt} /></span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {SPLIT_BUCKETS.map((name) => (
+            <Field key={name} label={t.chatUi.fields[name]}>
+              {amountInput(values[name], (val) => setValues((old) => ({ ...old, [name]: val })))}
+            </Field>
+          ))}
+          {goals.map((goal) => (
+            <Field key={goal.id} label={tr(goal.name)}>
+              {amountInput(goalValues[goal.id], (val) => setGoalValues((old) => ({ ...old, [goal.id]: val })))}
+            </Field>
+          ))}
+        </div>
+        <div className="flex items-center justify-between text-xs">
+          <span className="text-muted">{left < 0 ? iu.overIncome : iu.unassigned}</span>
+          <span className={clsx("font-semibold", left < 0 ? "text-stop" : "text-ink")}><Money pt={Math.abs(left)} /></span>
+        </div>
+        <div className="flex justify-end gap-2 pt-2 border-t border-rule">
+          <Button variant="secondary" onClick={onClose}>{t.cancel}</Button>
+          <Button type="submit" disabled={busy || left < 0}>{busy ? t.saving : iu.saveSplit}</Button>
+        </div>
+      </form>
+    </Sheet>
   );
 }
