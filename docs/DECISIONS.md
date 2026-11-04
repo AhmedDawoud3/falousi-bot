@@ -271,5 +271,6 @@ The owner wants LangSmith-style tracing with no data leaving `rg-falousi`. Decid
 - **Saving:** once, when the request ends, after the Telegram reply. A failed save is logged by error class and never fails the request. A web response waits for the save (a few table and blob calls). A function killed by a timeout or out of memory loses that trace.
 - **Backup trace:** keeps the file name and size, never the backup itself.
 - **Later slices:** T2 viewer, T3 search and flags (manual, plus automatic on edit, delete, undo, failure or `unknown`), T4 dashboards, T5 eval cases pulled into the gitignored `private/evals/`. Left out by the owner: replay, reasoning summaries, delete-all.
+- **Azure, done:** `traces` table and private `traces` container created in `stfalousi<suffix>`. The app identity already had Storage Blob Data Contributor and Owner, so no role was added. The owner has no blob data role, so the container was made through ARM (`container-rm`). Surprise: Git Bash rewrites a `/subscriptions/...` scope into a Windows path (`MissingSubscription`); set `MSYS_NO_PATHCONV=1`.
 - **Lint:** `ruff --fix` sorted three imports that were already failing on `main`, two of them on lines this slice changes anyway.
 
