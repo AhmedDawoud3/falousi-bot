@@ -1,64 +1,111 @@
-import { useCallback, useEffect, useState } from "react";
+import { getDataMode, mockApiResponse } from "./worstData.js";
 
-export const fmt = (pt) => (pt / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
-export const egp = (pt) => (pt == null ? "" : pt / 100);
-export const newId = () => crypto.randomUUID().replaceAll("-", "").slice(0, 24);
+export function notifyDataChanged() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("falousi:data-changed"));
+  }
+}
 
-export class ApiError extends Error {}
-
-export async function api(path, { method = "GET", body, headers } = {}) {
-  const isFile = body instanceof Blob;
+export async function api(path, options = {}) {
+  const mode = getDataMode();
+  if (mode) {
+    return mockApiResponse(mode, path, options);
+  }
   const response = await fetch(`/api/${path}`, {
-    method,
-    credentials: "same-origin",
-    headers: { ...(body && !isFile ? { "Content-Type": "application/json" } : {}), ...headers },
-    body: body == null || isFile ? body : JSON.stringify(body),
+    method: options.method || "GET",
+    headers: options.body ? { "Content-Type": "application/json" } : {},
+    body: options.body ? JSON.stringify(options.body) : undefined,
   });
   if (response.status === 401) {
-    window.dispatchEvent(new Event("signed-out"));
-    throw new ApiError("signed-out");
+    window.location.href = "/login";
+    throw new Error("unauthorized");
   }
   if (!response.ok) {
-    const detail = await response.json().catch(() => ({}));
-    throw new ApiError(detail.error || "failed");
+    const error = await response.json().catch(() => ({ error: "failed" }));
+    throw new Error(error.error || "failed");
   }
-  return response.status === 204 ? {} : response.json();
+  const result = await response.json();
+  if (options.method && options.method !== "GET") {
+    notifyDataChanged();
+  }
+  return result;
 }
 
-export function useData(path) {
-  const [state, setState] = useState({ data: null, error: "" });
-  const reload = useCallback(async () => {
-    try {
-      const data = await api(path);
-      setState({ data, error: "" });
-    } catch (error) {
-      setState((current) => ({ ...current, error: error.message }));
-    }
-  }, [path]);
-  useEffect(() => {
-    reload();
-  }, [reload]);
-  return { ...state, reload };
+export async function sendAudio(blob, seconds) {
+  const mode = getDataMode();
+  if (mode) {
+    return { reply: "تم تسجيل الصوت في وضع المعاينة.", heard: "50 قهوة" };
+  }
+  const response = await fetch("/api/voice", {
+    method: "POST",
+    headers: {
+      "Content-Type": blob.type || "audio/wav",
+      "X-Message-Id": shortId(),
+      "X-Seconds": String(seconds),
+    },
+    body: blob,
+  });
+  if (response.status === 401) {
+    window.location.href = "/login";
+    throw new Error("unauthorized");
+  }
+  if (!response.ok) {
+    throw new Error("audio");
+  }
+  const result = await response.json();
+  notifyDataChanged();
+  return result;
 }
 
-export function currentMonth() {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit" }).format(new Date());
+export async function sendImage(file) {
+  const mode = getDataMode();
+  if (mode) {
+    return { reply: "تم قراءة الصورة في وضع المعاينة." };
+  }
+  const response = await fetch("/api/screenshot", {
+    method: "POST",
+    headers: {
+      "Content-Type": file.type || "image/jpeg",
+      "X-Message-Id": shortId(),
+    },
+    body: file,
+  });
+  if (response.status === 401) {
+    window.location.href = "/login";
+    throw new Error("unauthorized");
+  }
+  if (!response.ok) {
+    throw new Error("image");
+  }
+  const result = await response.json();
+  notifyDataChanged();
+  return result;
 }
 
-export function shiftMonth(month, offset) {
-  const [year, number] = month.split("-").map(Number);
-  const index = year * 12 + number - 1 + offset;
-  return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`;
+export function egp(pt = 0) {
+  const negative = pt < 0;
+  const whole = Math.abs(pt) / 100;
+  const text = Number.isInteger(whole)
+    ? whole.toLocaleString("en-US")
+    : whole.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return negative ? `-${text}` : text;
 }
 
-export function monthName(month, lang) {
-  const [year, number] = month.split("-").map(Number);
-  const locale = lang === "ar" ? "ar-EG-u-nu-latn" : "en-GB";
-  return new Intl.DateTimeFormat(locale, { month: "long", year: "numeric", timeZone: "UTC" }).format(Date.UTC(year, number - 1, 1));
+export function egpNumber(pt = 0) {
+  return (pt || 0) / 100;
 }
 
-export function shortMonth(month, lang) {
-  const [year, number] = month.split("-").map(Number);
-  const locale = lang === "ar" ? "ar-EG-u-nu-latn" : "en-GB";
-  return new Intl.DateTimeFormat(locale, { month: "short", timeZone: "UTC" }).format(Date.UTC(year, number - 1, 1));
+export function fromEgp(pt = 0) {
+  return pt ? String(pt / 100) : "";
+}
+
+export function formatNumber(val = 0) {
+  const n = Number(val) || 0;
+  return Number.isInteger(n)
+    ? n.toLocaleString("en-US")
+    : n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+}
+
+export function shortId() {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }

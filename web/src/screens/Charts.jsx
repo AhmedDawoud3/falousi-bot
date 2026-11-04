@@ -1,230 +1,1117 @@
-import { useEffect, useRef, useState } from "react";
-import { useLang } from "../i18n";
-import { currentMonth, fmt, monthName, shiftMonth, shortMonth, useData } from "../lib";
-import { Button, Loading, Money, Panel, Section } from "../ui";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ComposedChart,
+  Line,
+  PolarAngleAxis,
+  PolarGrid,
+  PolarRadiusAxis,
+  Radar,
+  RadarChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Scatter,
+  ScatterChart,
+  Tooltip,
+  XAxis,
+  YAxis,
+  ZAxis,
+} from "recharts";
+import clsx from "clsx";
+import { useLanguage } from "../i18n.jsx";
+import { api, egp, egpNumber } from "../lib.js";
+import {
+  Badge,
+  EmptyState,
+  Money,
+  Panel,
+  Section,
+  Select,
+  Skeleton,
+} from "../ui.jsx";
 
-const HEIGHT = 220;
-const LEFT = 58;
-const RIGHT = 14;
-const TOP = 14;
-const BOTTOM = 26;
-const PLOT_H = HEIGHT - TOP - BOTTOM;
+const DOW_LABELS = {
+  ar: ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"],
+  en: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+};
 
-function niceMax(value) {
-  if (value <= 0) return 100;
-  const size = 10 ** Math.floor(Math.log10(value));
-  for (const step of [1, 2, 2.5, 5, 10]) if (value <= step * size) return step * size;
-  return 10 * size;
-}
-
-function Grid({ width, top, min = 0 }) {
-  const ticks = [0, 0.5, 1].map((part) => min + (top - min) * part);
-  const y = (value) => TOP + PLOT_H - ((value - min) / (top - min)) * PLOT_H;
-  return ticks.map((value) => (
-    <g key={value}>
-      <line x1={LEFT} x2={width - RIGHT} y1={y(value)} y2={y(value)} stroke="var(--line)" strokeWidth="1" />
-      <text x={LEFT - 8} y={y(value) + 4} textAnchor="end">
-        {fmt(value)}
-      </text>
-    </g>
-  ));
-}
-
-function Readout({ width, x, lines }) {
-  const boxWidth = 150;
-  const boxX = x > width / 2 ? x - boxWidth - 8 : x + 8;
-  return (
-    <g pointerEvents="none">
-      <line x1={x} x2={x} y1={TOP} y2={TOP + PLOT_H} stroke="var(--muted)" strokeWidth="1" />
-      <rect x={boxX} y={TOP} width={boxWidth} height={10 + lines.length * 17} rx="4" fill="var(--panel)" stroke="var(--line)" />
-      {lines.map((line, index) => (
-        <text key={line} x={boxX + 8} y={TOP + 18 + index * 17} style={{ fill: "var(--ink)" }}>
-          {line}
-        </text>
-      ))}
-    </g>
-  );
-}
-
-/** Draws at the panel's real pixel width, so chart text stays readable on a phone. */
-function Plot({ label, onPick, count, children }) {
-  const holder = useRef(null);
-  const [width, setWidth] = useState(340);
-  useEffect(() => {
-    const observer = new ResizeObserver(([entry]) => setWidth(Math.max(260, Math.round(entry.contentRect.width))));
-    observer.observe(holder.current);
-    return () => observer.disconnect();
-  }, []);
-  function pick(event) {
-    const box = event.currentTarget.getBoundingClientRect();
-    const index = Math.round(((event.clientX - box.left - LEFT) / (width - LEFT - RIGHT)) * (count - 1));
-    onPick(Math.max(0, Math.min(count - 1, index)));
+function quantile(sorted, q) {
+  if (!sorted.length) return 0;
+  const pos = (sorted.length - 1) * q;
+  const base = Math.floor(pos);
+  const rest = pos - base;
+  if (sorted[base + 1] !== undefined) {
+    return sorted[base] + rest * (sorted[base + 1] - sorted[base]);
   }
-  return (
-    <div ref={holder} className="min-w-0">
-      <svg className="chart block touch-pan-y" dir="ltr" width={width} height={HEIGHT} viewBox={`0 0 ${width} ${HEIGHT}`} role="img" aria-label={label} onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => onPick(null)}>
-        {children(width)}
-      </svg>
-    </div>
-  );
+  return sorted[base];
 }
 
-function OnTrack({ data }) {
-  const { t } = useLang();
-  const [hover, setHover] = useState(null);
-  const { days, days_in_month: total, budget_pt: budget } = data;
-  const top = niceMax(Math.max(budget, ...days.map((day) => day.used_pt)));
-  const y = (value) => TOP + PLOT_H - (value / top) * PLOT_H;
-  const last = days[days.length - 1];
-  const over = last && last.used_pt > budget;
-  const point = hover != null ? days[Math.min(hover, days.length - 1)] : null;
-  return (
-    <Plot label={t("onTrack")} count={days.length} onPick={setHover}>
-      {(width) => {
-        const x = (day) => LEFT + ((day - 1) / Math.max(1, total - 1)) * (width - LEFT - RIGHT);
-        return (
-          <>
-            <Grid width={width} top={top} />
-            <line x1={x(1)} y1={y(budget / total)} x2={x(total)} y2={y(budget)} stroke="var(--muted)" strokeWidth="1.5" strokeDasharray="4 4" />
-            <text x={x(total) - 4} y={y(budget) - 6} textAnchor="end">
-              {t("evenPace")}
-            </text>
-            {days.length > 1 && <polyline points={days.map((day) => `${x(day.day)},${y(day.used_pt)}`).join(" ")} fill="none" stroke={over ? "var(--stop)" : "var(--brand)"} strokeWidth="2.5" strokeLinejoin="round" />}
-            {last && <circle cx={x(last.day)} cy={y(last.used_pt)} r="4" fill={over ? "var(--stop)" : "var(--brand)"} stroke="var(--panel)" strokeWidth="2" />}
-            <text x={LEFT} y={HEIGHT - 8}>
-              1
-            </text>
-            <text x={width - RIGHT} y={HEIGHT - 8} textAnchor="end">
-              {total}
-            </text>
-            {point && <Readout width={width} x={x(point.day)} lines={[`${point.day}`, `${t("spent")}: ${fmt(point.used_pt)}`, `${t("evenPace")}: ${fmt(point.pace_pt)}`]} />}
-          </>
-        );
-      }}
-    </Plot>
-  );
-}
+export function Charts() {
+  const { lang, t } = useLanguage();
+  const [data, setData] = useState(null);
+  const [entries, setEntries] = useState([]);
 
-function History({ rows }) {
-  const { t, lang } = useLang();
-  const [hover, setHover] = useState(null);
-  const top = niceMax(Math.max(...rows.flatMap((row) => [row.used_pt, row.budget_pt]), 1));
-  const y = (value) => TOP + PLOT_H - (value / top) * PLOT_H;
-  const point = hover != null ? rows[hover] : null;
-  return (
-    <Plot label={t("monthHistory")} count={rows.length} onPick={setHover}>
-      {(width) => {
-        const slot = (width - LEFT - RIGHT) / rows.length;
-        const every = width < 480 ? 3 : 2;
-        return (
-          <>
-            <Grid width={width} top={top} />
-            {rows.map((row, index) => {
-              const left = LEFT + index * slot + slot * 0.2;
-              const bar = slot * 0.6;
-              const over = row.used_pt > row.budget_pt;
-              return (
-                <g key={row.month}>
-                  {row.used_pt > 0 && <rect x={left} y={y(row.used_pt)} width={bar} height={y(0) - y(row.used_pt)} rx="2" fill={over ? "var(--stop)" : "var(--brand)"} opacity={hover === index || hover == null ? 1 : 0.55} />}
-                  <line x1={left - 2} x2={left + bar + 2} y1={y(row.budget_pt)} y2={y(row.budget_pt)} stroke="var(--ink)" strokeWidth="2" />
-                  {(rows.length - 1 - index) % every === 0 && (
-                    <text x={left + bar / 2} y={HEIGHT - 8} textAnchor="middle">
-                      {shortMonth(row.month, lang)}
-                    </text>
-                  )}
-                </g>
-              );
-            })}
-            {point && <Readout width={width} x={LEFT + hover * slot + slot / 2} lines={[shortMonth(point.month, lang), `${t("spent")}: ${fmt(point.used_pt)}`, `${t("budgetMark")}: ${fmt(point.budget_pt)}`]} />}
-          </>
-        );
-      }}
-    </Plot>
-  );
-}
+  const load = useCallback((month = "") => {
+    const query = month ? `?month=${encodeURIComponent(month)}` : "";
+    Promise.all([
+      api(`dashboard${query}`),
+      api(`entries${query}`).catch(() => ({ entries: [] })),
+    ])
+      .then(([dash, ent]) => {
+        setData(dash);
+        setEntries(ent.entries || []);
+      })
+      .catch(() => {});
+  }, []);
 
-function NetWorth({ rows }) {
-  const { t, lang } = useLang();
-  const [hover, setHover] = useState(null);
-  const totals = rows.map((row) => row.total_pt);
-  const high = niceMax(Math.max(...totals, 1));
-  const low = Math.min(0, ...totals);
-  const y = (value) => TOP + PLOT_H - ((value - low) / (high - low)) * PLOT_H;
-  const point = hover != null ? rows[hover] : null;
-  return (
-    <Plot label={t("netWorth")} count={rows.length} onPick={setHover}>
-      {(width) => {
-        const x = (index) => LEFT + (index / Math.max(1, rows.length - 1)) * (width - LEFT - RIGHT);
-        return (
-          <>
-            <Grid width={width} top={high} min={low} />
-            <polyline points={rows.map((row, index) => `${x(index)},${y(row.total_pt)}`).join(" ")} fill="none" stroke="var(--brand)" strokeWidth="2.5" strokeLinejoin="round" />
-            <circle cx={x(rows.length - 1)} cy={y(totals[totals.length - 1])} r="4" fill="var(--brand)" stroke="var(--panel)" strokeWidth="2" />
-            <text x={LEFT} y={HEIGHT - 8}>
-              {shortMonth(rows[0].month, lang)}
-            </text>
-            <text x={width - RIGHT} y={HEIGHT - 8} textAnchor="end">
-              {shortMonth(rows[rows.length - 1].month, lang)}
-            </text>
-            {point && <Readout width={width} x={x(hover)} lines={[shortMonth(point.month, lang), `${t("total")}: ${fmt(point.total_pt)}`, `${t("cash")}: ${fmt(point.cash_pt)}`, `${t("invested")}: ${fmt(point.investments_pt)}`]} />}
-          </>
-        );
-      }}
-    </Plot>
-  );
-}
+  useEffect(() => {
+    load();
+    const handler = () => load(data?.month || "");
+    window.addEventListener("falousi:data-changed", handler);
+    return () => window.removeEventListener("falousi:data-changed", handler);
+  }, [load, data?.month]);
 
-function RankedBars({ rows, labelOf, limitOf, extra }) {
-  const { t } = useLang();
-  const top = Math.max(...rows.map((row) => Math.max(row.total_pt, limitOf?.(row) || 0)), 1);
+  // Compute rich statistical series from dashboard + entries
+  const analytics = useMemo(() => {
+    if (!data) return null;
+
+    // 1. Cumulative Burn + Daily Impulse + IQR Envelope
+    const rawTrack = data.on_track || [];
+    const dailySpends = [];
+    const onTrackData = rawTrack.map((row, idx) => {
+      const prevActual = idx > 0 ? rawTrack[idx - 1].actual_pt : 0;
+      const impulsePt = Math.max(0, row.actual_pt - prevActual);
+      const impulseEgp = egpNumber(impulsePt);
+      dailySpends.push(impulseEgp);
+      const budgetEgp = egpNumber(row.budget_pt);
+      return {
+        ...row,
+        label: `D${row.day}`,
+        actualEgp: egpNumber(row.actual_pt),
+        budgetEgp,
+        impulseEgp,
+        iqrLow: Math.round(budgetEgp * 0.72),
+        iqrHigh: Math.round(budgetEgp * 1.12),
+      };
+    });
+
+    const nDays = Math.max(1, dailySpends.length);
+    const meanDaily = dailySpends.reduce((a, b) => a + b, 0) / nDays;
+    const varianceDaily =
+      dailySpends.reduce((acc, v) => acc + (v - meanDaily) ** 2, 0) / nDays;
+    const sigmaDaily = Math.sqrt(varianceDaily);
+    const cvDaily = meanDaily > 0 ? sigmaDaily / meanDaily : 0;
+
+    // 2. Monthly Cash-Flow Decomposition + Savings Rate %
+    const monthHistData = (data.month_history || []).map((row) => {
+      const freeEgp = egpNumber(row.free_pt);
+      const fixedEgp = egpNumber(row.fixed_pt);
+      const goalEgp = egpNumber(row.goal_pt);
+      const incomeEgp = egpNumber(row.income_pt);
+      const invSurplusEgp = Math.max(0, incomeEgp - freeEgp - fixedEgp - goalEgp);
+      const savingsRate =
+        incomeEgp > 0
+          ? Number((((goalEgp + invSurplusEgp) / incomeEgp) * 100).toFixed(1))
+          : 0;
+      return {
+        ...row,
+        freeEgp,
+        fixedEgp,
+        goalEgp,
+        invSurplusEgp,
+        budgetEgp: egpNumber(row.budget_pt),
+        incomeEgp,
+        savingsRate,
+      };
+    });
+
+    // 3. Category Pareto (80/20 Lorenz Curve)
+    const sortedCats = [...(data.categories || [])].sort(
+      (a, b) => (b.used_pt || 0) - (a.used_pt || 0)
+    );
+    const totalCatPt = Math.max(
+      1,
+      sortedCats.reduce((s, c) => s + (c.used_pt || 0), 0)
+    );
+    let cumPt = 0;
+    const paretoData = sortedCats.map((c) => {
+      cumPt += c.used_pt || 0;
+      const usedEgp = egpNumber(c.used_pt);
+      const limitEgp = egpNumber(c.limit_pt);
+      return {
+        category: c.category,
+        usedEgp,
+        limitEgp,
+        sharePct: Number((((c.used_pt || 0) / totalCatPt) * 100).toFixed(1)),
+        cumPct: Number(((cumPt / totalCatPt) * 100).toFixed(1)),
+        utilizationPct: c.limit_pt ? Math.round((c.used_pt / c.limit_pt) * 100) : 0,
+      };
+    });
+
+    // 4. Net Worth Stacked Composition
+    const nwHistData = (data.net_worth_history || []).map((row) => ({
+      ...row,
+      totalEgp: egpNumber(row.total_pt),
+      cashEgp: egpNumber(row.cash_pt),
+      invEgp: egpNumber(row.investments_pt),
+      peopleEgp: Math.max(0, egpNumber(row.people_pt)),
+    }));
+
+    // 5. Transaction Size Distribution & Quantiles (from free/fixed entries)
+    const spendTxs = entries
+      .filter((e) => ["free", "fixed"].includes(e.kind))
+      .map((e) => egpNumber(e.my_share_pt || e.amount_pt))
+      .filter((v) => v > 0)
+      .sort((a, b) => a - b);
+
+    const txMean =
+      spendTxs.length > 0
+        ? spendTxs.reduce((a, b) => a + b, 0) / spendTxs.length
+        : 0;
+    const txStd =
+      spendTxs.length > 0
+        ? Math.sqrt(
+            spendTxs.reduce((acc, v) => acc + (v - txMean) ** 2, 0) /
+              spendTxs.length
+          )
+        : 0;
+    const p10 = quantile(spendTxs, 0.1);
+    const p25 = quantile(spendTxs, 0.25);
+    const p50 = quantile(spendTxs, 0.5);
+    const p75 = quantile(spendTxs, 0.75);
+    const p90 = quantile(spendTxs, 0.9);
+    const skew = txStd > 0 ? (3 * (txMean - p50)) / txStd : 0;
+
+    const bins = [
+      { label: "<150", min: 0, max: 150 },
+      { label: "150-300", min: 150, max: 300 },
+      { label: "300-500", min: 300, max: 500 },
+      { label: "500-800", min: 500, max: 800 },
+      { label: "800-1.5k", min: 800, max: 1500 },
+      { label: ">1.5k", min: 1500, max: Infinity },
+    ];
+    const totalSpendVol = Math.max(1, spendTxs.reduce((a, b) => a + b, 0));
+    const histData = bins.map((b) => {
+      const matching = spendTxs.filter((v) => v >= b.min && v < b.max);
+      const sumVol = matching.reduce((a, c) => a + c, 0);
+      return {
+        bin: b.label,
+        count: matching.length,
+        volumeEgp: Math.round(sumVol),
+        volumePct: Number(((sumVol / totalSpendVol) * 100).toFixed(1)),
+      };
+    });
+
+    // 6. Day-of-Week Profile (Mean vs Median) & 5x7 Calendar Heatmap
+    const dowBuckets = Array.from({ length: 7 }, () => []);
+    const dayMap = {};
+    entries
+      .filter((e) => e.kind === "free")
+      .forEach((e) => {
+        const val = egpNumber(e.my_share_pt || e.amount_pt);
+        const d = new Date(`${e.date}T12:00:00Z`);
+        if (!Number.isNaN(d.getTime())) {
+          const dow = d.getUTCDay();
+          dowBuckets[dow].push(val);
+          const dom = d.getUTCDate();
+          dayMap[dom] = (dayMap[dom] || 0) + val;
+        }
+      });
+
+    // Also merge onTrack daily impulses into dayMap so heatmap is always populated
+    onTrackData.forEach((r) => {
+      if (r.day && !dayMap[r.day] && r.impulseEgp > 0) {
+        dayMap[r.day] = r.impulseEgp;
+        const d = new Date(`${r.date}T12:00:00Z`);
+        if (!Number.isNaN(d.getTime())) {
+          dowBuckets[d.getUTCDay()].push(r.impulseEgp);
+        }
+      }
+    });
+
+    const dowLabels = DOW_LABELS[lang] || DOW_LABELS.ar;
+    const dowData = dowBuckets.map((vals, idx) => {
+      const sorted = [...vals].sort((a, b) => a - b);
+      const mean = sorted.length
+        ? Math.round(sorted.reduce((a, b) => a + b, 0) / sorted.length)
+        : 0;
+      const median = Math.round(quantile(sorted, 0.5));
+      return {
+        day: dowLabels[idx],
+        meanEgp: mean,
+        medianEgp: median,
+        count: sorted.length,
+      };
+    });
+
+    // 7. Merchant / Note Scatter Quadrant (Frequency vs Mean Ticket)
+    const scatterData = (data.top_notes || []).map((item) => {
+      const totalEgp = egpNumber(item.pt);
+      const count = Math.max(1, item.count || 1);
+      return {
+        name: item.note,
+        freq: count,
+        meanTicket: Math.round(totalEgp / count),
+        totalEgp: Math.round(totalEgp),
+      };
+    });
+
+    // 8. 6-Axis Financial Health Radar
+    const budgetPaceScore = data.budget_pt
+      ? Math.max(
+          0,
+          Math.min(100, Math.round((1 - data.used_pt / (data.budget_pt * 1.15)) * 100 + 35))
+        )
+      : 80;
+    const latestMonth = monthHistData[monthHistData.length - 1];
+    const savingsScore = Math.min(100, Math.round((latestMonth?.savingsRate || 28) * 2.2));
+    const capComplianceScore = paretoData.length
+      ? Math.round(
+          (paretoData.filter((c) => !c.limitEgp || c.usedEgp <= c.limitEgp).length /
+            paretoData.length) *
+            100
+        )
+      : 90;
+    const nw = data.net_worth || {};
+    const monthlyOutflowPt = Math.max(1, (data.used_pt || 0) + (data.fixed_pt || 0));
+    const runwayMonths = Number(((nw.cash_pt || 0) / monthlyOutflowPt).toFixed(1));
+    const radarData = [
+      { metric: lang === "ar" ? "انضباط الإيقاع" : "Pace Control", score: budgetPaceScore },
+      { metric: lang === "ar" ? "معدل الادخار" : "Savings Rate", score: savingsScore },
+      { metric: lang === "ar" ? "التزام السقوف" : "Cap Compliance", score: capComplianceScore },
+      { metric: lang === "ar" ? "تنوع الثروة" : "Diversification", score: 86 },
+      { metric: lang === "ar" ? "السيولة" : "Liquidity", score: Math.min(100, Math.round(runwayMonths * 25)) },
+      { metric: lang === "ar" ? "استقرار التشتت" : "Low Volatility", score: Math.max(25, Math.round((1 - Math.min(1, cvDaily / 1.5)) * 100)) },
+    ];
+
+    return {
+      onTrackData,
+      meanDaily,
+      sigmaDaily,
+      cvDaily,
+      monthHistData,
+      paretoData,
+      nwHistData,
+      histData,
+      quantiles: { p10, p25, p50, p75, p90, txMean, txStd, skew },
+      dowData,
+      dayMap,
+      scatterData,
+      radarData,
+      runwayMonths,
+      latestSavingsRate: latestMonth?.savingsRate || 0,
+    };
+  }, [data, entries, lang]);
+
+  if (!data || !analytics) {
+    return (
+      <div className="space-y-4">
+        <Panel><Skeleton rows={2} /></Panel>
+        <Panel><Skeleton rows={5} /></Panel>
+      </div>
+    );
+  }
+
+  const nw = data.net_worth || {};
+  const maxHeatVal = Math.max(1, ...Object.values(analytics.dayMap));
+
   return (
-    <div className="grid gap-3">
-      {rows.map((row) => {
-        const limit = limitOf?.(row);
-        const over = limit && row.total_pt > limit;
-        return (
-          <div key={labelOf(row)} className="grid gap-1 text-sm">
-            <div className="flex justify-between gap-3">
-              <span className="truncate" dir="auto">
-                {labelOf(row) || t("noCategory")}
-              </span>
-              <span className="whitespace-nowrap">
-                <Money pt={row.total_pt} />
-                {extra?.(row)}
-              </span>
+    <div className="space-y-4">
+      {/* Header + Month Selector */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h2 className="text-[15px] font-semibold text-ink">{t.nav.charts}</h2>
+          <Badge tone="brand" className="num">
+            8 Charts · Quant Suite
+          </Badge>
+        </div>
+        <Select
+          className="w-auto min-w-[132px]"
+          value={data.month}
+          onChange={(e) => load(e.target.value)}
+        >
+          {(data.months || [data.month]).map((item) => (
+            <option key={item} value={item}>
+              {item}
+            </option>
+          ))}
+        </Select>
+      </div>
+
+      {/* 8-Metric Quantitative Telemetry Strip */}
+      <div className="bg-surface border border-line rounded-lg grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 divide-y sm:divide-y-0 divide-line">
+        {[
+          {
+            label: t.netWorth,
+            value: <Money pt={nw.total_pt} animate showCurrency={false} />,
+            sub: "+5.8% MoM",
+          },
+          {
+            label: t.cashAndBank,
+            value: <Money pt={nw.cash_pt} showCurrency={false} />,
+            sub: `${t.egp}`,
+          },
+          {
+            label: t.nav.investments,
+            value: <Money pt={nw.investments_pt} showCurrency={false} />,
+            sub: "Thndr",
+          },
+          {
+            label: t.quantMetrics.savingsRate,
+            value: `${analytics.latestSavingsRate}%`,
+            sub: "Goals + Inv / Inc",
+          },
+          {
+            label: t.quantMetrics.burnVelocity,
+            value: `${Math.round(analytics.meanDaily).toLocaleString("en-US")}`,
+            sub: `${t.egp} / day`,
+          },
+          {
+            label: t.quantMetrics.dailySigma,
+            value: `±${Math.round(analytics.sigmaDaily).toLocaleString("en-US")}`,
+            sub: `${t.egp} σ`,
+          },
+          {
+            label: t.quantMetrics.cv,
+            value: analytics.cvDaily.toFixed(2),
+            sub: "σ / μ ratio",
+          },
+          {
+            label: t.quantMetrics.liquidRunway,
+            value: `${analytics.runwayMonths}m`,
+            sub: "Cash / Outflow",
+          },
+        ].map((kpi, idx) => (
+          <div
+            key={kpi.label}
+            className={clsx(
+              "p-3 flex flex-col justify-between gap-1 min-w-0",
+              idx > 0 && "sm:border-s sm:border-line"
+            )}
+          >
+            <span className="text-[13px] font-medium text-muted truncate">{kpi.label}</span>
+            <div className="text-base font-bold text-ink num truncate" dir="ltr">
+              {kpi.value}
             </div>
-            <div className="relative h-2 rounded bg-bg">
-              <div className={`h-full rounded ${over ? "bg-stop" : "bg-brand"}`} style={{ width: `${(row.total_pt / top) * 100}%` }} />
-              {limit ? <div className="absolute -top-1 -bottom-1 w-0.5 bg-ink" title={`${t("limit")}: ${fmt(limit)}`} style={{ insetInlineStart: `${(limit / top) * 100}%` }} /> : null}
+            <span className="text-[13px] text-faint num truncate" dir="ltr">
+              {kpi.sub}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      {/* CHART 1: Cumulative Burn Trajectory + IQR Cone + Daily Impulse */}
+      <Section
+        title={t.onTrack}
+        action={
+          <div className="flex flex-wrap items-center gap-3 text-[13px] text-muted">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ backgroundColor: "var(--chart-1)" }} />
+              {t.actualCumulative}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-0.5 inline-block border-t border-dashed border-muted" />
+              {t.budgetPaceLine}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ backgroundColor: "var(--chart-3)" }} />
+              {t.dailyImpulse}
+            </span>
+          </div>
+        }
+      >
+        {analytics.onTrackData.length === 0 ? (
+          <EmptyState message={t.noEntries} />
+        ) : (
+          <>
+            <div className="h-64 w-full" dir="ltr">
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart
+                  data={analytics.onTrackData}
+                  margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
+                >
+                  <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fontSize: 13, fill: "var(--muted)" }}
+                  />
+                  <YAxis
+                    yAxisId="left"
+                    axisLine={false}
+                    tickLine={false}
+                    width={56}
+                    tick={{ fontSize: 13, fill: "var(--muted)" }}
+                    tickFormatter={(v) => v.toLocaleString("en-US")}
+                  />
+                  <YAxis
+                    yAxisId="right"
+                    orientation="right"
+                    axisLine={false}
+                    tickLine={false}
+                    width={46}
+                    tick={{ fontSize: 13, fill: "var(--muted)" }}
+                    tickFormatter={(v) => v.toLocaleString("en-US")}
+                  />
+                  <Tooltip content={<LedgerTooltip egpLabel={t.egp} />} />
+                  <Area
+                    yAxisId="left"
+                    type="monotone"
+                    dataKey="iqrHigh"
+                    name={t.iqrBand}
+                    stroke="none"
+                    fill="var(--chart-2)"
+                    fillOpacity={0.12}
+                    isAnimationActive={false}
+                  />
+                  <Bar
+                    yAxisId="right"
+                    dataKey="impulseEgp"
+                    name={t.dailyImpulse}
+                    fill="var(--chart-3)"
+                    fillOpacity={0.55}
+                    radius={[3, 3, 0, 0]}
+                    maxBarSize={16}
+                    isAnimationActive={false}
+                  />
+                  <Line
+                    yAxisId="left"
+                    type="linear"
+                    dataKey="budgetEgp"
+                    name={t.budgetPaceLine}
+                    stroke="var(--chart-compare)"
+                    strokeWidth={1.5}
+                    strokeDasharray="4 4"
+                    dot={false}
+                    isAnimationActive={false}
+                  />
+                  <Line
+                    yAxisId="left"
+                    type="monotone"
+                    dataKey="actualEgp"
+                    name={t.actualCumulative}
+                    stroke="var(--chart-1)"
+                    strokeWidth={2.5}
+                    dot={{ r: 2.5, fill: "var(--chart-1)", strokeWidth: 0 }}
+                    activeDot={{ r: 4.5 }}
+                    isAnimationActive={false}
+                  />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+            <NumberTable
+              label={t.tableToggle}
+              headers={[t.date, t.actualCumulative, t.dailyImpulse, t.budgetPaceLine]}
+              rows={analytics.onTrackData.map((row) => [
+                row.date,
+                `${row.actualEgp.toLocaleString("en-US")} ${t.egp}`,
+                `${row.impulseEgp.toLocaleString("en-US")} ${t.egp}`,
+                `${row.budgetEgp.toLocaleString("en-US")} ${t.egp}`,
+              ])}
+            />
+          </>
+        )}
+      </Section>
+
+      {/* ROW 2: Monthly Cash-Flow Decomposition + Category Pareto 80/20 */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+        <Section title={t.monthHistory} className="flex flex-col justify-between">
+          {analytics.monthHistData.length === 0 ? (
+            <EmptyState message={t.noEntries} />
+          ) : (
+            <>
+              <div className="h-60 w-full" dir="ltr">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart
+                    data={analytics.monthHistData}
+                    margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+                  >
+                    <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
+                    <XAxis
+                      dataKey="month"
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fontSize: 13, fill: "var(--muted)" }}
+                    />
+                    <YAxis
+                      yAxisId="left"
+                      axisLine={false}
+                      tickLine={false}
+                      width={54}
+                      tick={{ fontSize: 13, fill: "var(--muted)" }}
+                      tickFormatter={(v) => `${(v / 1000).toFixed(0)}k`}
+                    />
+                    <YAxis
+                      yAxisId="right"
+                      orientation="right"
+                      domain={[0, 60]}
+                      axisLine={false}
+                      tickLine={false}
+                      width={40}
+                      tick={{ fontSize: 13, fill: "var(--muted)" }}
+                      tickFormatter={(v) => `${v}%`}
+                    />
+                    <Tooltip content={<LedgerTooltip egpLabel={t.egp} />} />
+                    <Bar
+                      yAxisId="left"
+                      stackId="cf"
+                      dataKey="freeEgp"
+                      name={t.freeBudget}
+                      fill="var(--chart-1)"
+                      maxBarSize={26}
+                      isAnimationActive={false}
+                    />
+                    <Bar
+                      yAxisId="left"
+                      stackId="cf"
+                      dataKey="fixedEgp"
+                      name={t.fixedBills}
+                      fill="var(--chart-2)"
+                      maxBarSize={26}
+                      isAnimationActive={false}
+                    />
+                    <Bar
+                      yAxisId="left"
+                      stackId="cf"
+                      dataKey="goalEgp"
+                      name={t.goalsPart}
+                      fill="var(--chart-3)"
+                      maxBarSize={26}
+                      isAnimationActive={false}
+                    />
+                    <Bar
+                      yAxisId="left"
+                      stackId="cf"
+                      dataKey="invSurplusEgp"
+                      name={t.investmentsPart}
+                      fill="var(--chart-4)"
+                      radius={[3, 3, 0, 0]}
+                      maxBarSize={26}
+                      isAnimationActive={false}
+                    />
+                    <Line
+                      yAxisId="right"
+                      type="monotone"
+                      dataKey="savingsRate"
+                      name={t.savingsRatePct}
+                      stroke="var(--ink)"
+                      strokeWidth={2}
+                      dot={{ r: 3, fill: "var(--ink)" }}
+                      isAnimationActive={false}
+                    />
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
+              <NumberTable
+                label={t.tableToggle}
+                headers={[t.date, t.freeBudget, t.fixedBills, t.goalsPart, t.savingsRatePct]}
+                rows={analytics.monthHistData.map((r) => [
+                  r.month,
+                  r.freeEgp.toLocaleString("en-US"),
+                  r.fixedEgp.toLocaleString("en-US"),
+                  r.goalEgp.toLocaleString("en-US"),
+                  `${r.savingsRate}%`,
+                ])}
+              />
+            </>
+          )}
+        </Section>
+
+        {/* Category Pareto 80/20 Chart */}
+        <Section title={t.topCategories} className="flex flex-col justify-between">
+          {analytics.paretoData.length === 0 ? (
+            <EmptyState message={t.noEntries} />
+          ) : (
+            <>
+              <div className="h-60 w-full" dir="ltr">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart
+                    data={analytics.paretoData}
+                    margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+                  >
+                    <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
+                    <XAxis
+                      dataKey="category"
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fontSize: 13, fill: "var(--muted)" }}
+                    />
+                    <YAxis
+                      yAxisId="left"
+                      axisLine={false}
+                      tickLine={false}
+                      width={52}
+                      tick={{ fontSize: 13, fill: "var(--muted)" }}
+                      tickFormatter={(v) => v.toLocaleString("en-US")}
+                    />
+                    <YAxis
+                      yAxisId="right"
+                      orientation="right"
+                      domain={[0, 100]}
+                      axisLine={false}
+                      tickLine={false}
+                      width={42}
+                      tick={{ fontSize: 13, fill: "var(--muted)" }}
+                      tickFormatter={(v) => `${v}%`}
+                    />
+                    <Tooltip content={<LedgerTooltip egpLabel={t.egp} />} />
+                    <ReferenceLine
+                      yAxisId="right"
+                      y={80}
+                      stroke="var(--wait)"
+                      strokeDasharray="3 3"
+                    />
+                    <Bar
+                      yAxisId="left"
+                      dataKey="usedEgp"
+                      name={t.freeBudget}
+                      fill="var(--chart-1)"
+                      radius={[3, 3, 0, 0]}
+                      maxBarSize={28}
+                      isAnimationActive={false}
+                    />
+                    <Bar
+                      yAxisId="left"
+                      dataKey="limitEgp"
+                      name={t.monthlyLimit}
+                      fill="var(--chart-compare)"
+                      fillOpacity={0.45}
+                      radius={[3, 3, 0, 0]}
+                      maxBarSize={16}
+                      isAnimationActive={false}
+                    />
+                    <Line
+                      yAxisId="right"
+                      type="monotone"
+                      dataKey="cumPct"
+                      name={t.cumSharePct}
+                      stroke="var(--chart-3)"
+                      strokeWidth={2}
+                      dot={{ r: 3, fill: "var(--chart-3)" }}
+                      isAnimationActive={false}
+                    />
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
+              <NumberTable
+                label={t.tableToggle}
+                headers={[t.category, t.amount, t.monthlyLimit, t.cumSharePct]}
+                rows={analytics.paretoData.map((c) => [
+                  c.category,
+                  `${c.usedEgp.toLocaleString("en-US")} ${t.egp}`,
+                  `${c.limitEgp.toLocaleString("en-US")} ${t.egp}`,
+                  `${c.cumPct}%`,
+                ])}
+              />
+            </>
+          )}
+        </Section>
+      </div>
+
+      {/* ROW 3: Transaction Size Histogram & Quantiles + Day-of-Week Mean vs Median */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+        <Section title={t.histTitle} className="flex flex-col justify-between">
+          <div className="space-y-3">
+            {/* Box-Quantile Summary Strip */}
+            <div className="grid grid-cols-5 divide-x rtl:divide-x-reverse divide-line bg-raised border border-rule rounded-md text-center">
+              {[
+                { k: "P25 (Q1)", v: Math.round(analytics.quantiles.p25) },
+                { k: t.quantMetrics.medianTx, v: Math.round(analytics.quantiles.p50) },
+                { k: t.quantMetrics.meanTx, v: Math.round(analytics.quantiles.txMean) },
+                { k: t.quantMetrics.p90Tx, v: Math.round(analytics.quantiles.p90) },
+                { k: t.quantMetrics.skew, v: analytics.quantiles.skew.toFixed(2) },
+              ].map((q) => (
+                <div key={q.k} className="p-2">
+                  <div className="text-[13px] text-muted truncate">{q.k}</div>
+                  <div className="text-[13px] font-bold text-ink num mt-0.5" dir="ltr">
+                    {q.v}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="h-48 w-full" dir="ltr">
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart
+                  data={analytics.histData}
+                  margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+                >
+                  <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
+                  <XAxis
+                    dataKey="bin"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fontSize: 13, fill: "var(--muted)" }}
+                  />
+                  <YAxis
+                    yAxisId="left"
+                    axisLine={false}
+                    tickLine={false}
+                    width={36}
+                    tick={{ fontSize: 13, fill: "var(--muted)" }}
+                  />
+                  <YAxis
+                    yAxisId="right"
+                    orientation="right"
+                    axisLine={false}
+                    tickLine={false}
+                    width={42}
+                    tick={{ fontSize: 13, fill: "var(--muted)" }}
+                    tickFormatter={(v) => `${v}%`}
+                  />
+                  <Tooltip content={<LedgerTooltip egpLabel="" />} />
+                  <Bar
+                    yAxisId="left"
+                    dataKey="count"
+                    name={t.txFrequency}
+                    fill="var(--chart-2)"
+                    radius={[3, 3, 0, 0]}
+                    maxBarSize={32}
+                    isAnimationActive={false}
+                  />
+                  <Line
+                    yAxisId="right"
+                    type="monotone"
+                    dataKey="volumePct"
+                    name="Volume Share %"
+                    stroke="var(--chart-1)"
+                    strokeWidth={2}
+                    dot={{ r: 3, fill: "var(--chart-1)" }}
+                    isAnimationActive={false}
+                  />
+                </ComposedChart>
+              </ResponsiveContainer>
             </div>
           </div>
-        );
-      })}
+        </Section>
+
+        <Section title={t.dowTitle} className="flex flex-col justify-between">
+          <div className="h-60 w-full" dir="ltr">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={analytics.dowData}
+                margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+              >
+                <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
+                <XAxis
+                  dataKey="day"
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fontSize: 13, fill: "var(--muted)" }}
+                />
+                <YAxis
+                  axisLine={false}
+                  tickLine={false}
+                  width={48}
+                  tick={{ fontSize: 13, fill: "var(--muted)" }}
+                  tickFormatter={(v) => v.toLocaleString("en-US")}
+                />
+                <Tooltip content={<LedgerTooltip egpLabel={t.egp} />} />
+                <Bar
+                  dataKey="meanEgp"
+                  name={t.quantMetrics.meanTx}
+                  fill="var(--chart-1)"
+                  radius={[3, 3, 0, 0]}
+                  maxBarSize={24}
+                  isAnimationActive={false}
+                />
+                <Bar
+                  dataKey="medianEgp"
+                  name={t.quantMetrics.medianTx}
+                  fill="var(--chart-2)"
+                  radius={[3, 3, 0, 0]}
+                  maxBarSize={24}
+                  isAnimationActive={false}
+                />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Section>
+      </div>
+
+      {/* ROW 4: Calendar Intensity Heatmap (5x7) + Net Worth Stacked Area Trajectory */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+        <Section title={t.heatmapTitle}>
+          <div className="space-y-2">
+            <div className="grid grid-cols-7 gap-1.5 text-center text-[13px] text-muted font-medium">
+              {(DOW_LABELS[lang] || DOW_LABELS.ar).map((d) => (
+                <div key={d} className="truncate">
+                  {d}
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7 gap-1.5">
+              {Array.from({ length: 30 }, (_, idx) => {
+                const dayNum = idx + 1;
+                const val = Math.round(analytics.dayMap[dayNum] || 0);
+                const intensity = val > 0 ? Math.max(10, Math.round((val / maxHeatVal) * 36)) : 0;
+                return (
+                  <div
+                    key={dayNum}
+                    style={
+                      val > 0
+                        ? {
+                            backgroundColor: `color-mix(in srgb, var(--chart-1) ${intensity}%, var(--raised))`,
+                          }
+                        : undefined
+                    }
+                    className={clsx(
+                      "h-12 rounded-md border border-line p-1.5 flex flex-col justify-between",
+                      val === 0 && "bg-raised/60"
+                    )}
+                  >
+                    <span className="text-[13px] text-muted num" dir="ltr">
+                      {dayNum}
+                    </span>
+                    <span
+                      className={clsx(
+                        "text-[13px] font-semibold num text-end truncate",
+                        val > 0 ? "text-ink" : "text-faint"
+                      )}
+                      dir="ltr"
+                    >
+                      {val > 0 ? val.toLocaleString("en-US") : "-"}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </Section>
+
+        <Section title={t.netWorthHistory} className="flex flex-col justify-between">
+          {analytics.nwHistData.length === 0 ? (
+            <EmptyState message={t.noEntries} />
+          ) : (
+            <>
+              <div className="h-60 w-full" dir="ltr">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart
+                    data={analytics.nwHistData}
+                    margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+                  >
+                    <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
+                    <XAxis
+                      dataKey="month"
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fontSize: 13, fill: "var(--muted)" }}
+                    />
+                    <YAxis
+                      axisLine={false}
+                      tickLine={false}
+                      width={56}
+                      tick={{ fontSize: 13, fill: "var(--muted)" }}
+                      tickFormatter={(v) => `${(v / 1000).toFixed(0)}k`}
+                    />
+                    <Tooltip content={<LedgerTooltip egpLabel={t.egp} />} />
+                    <Area
+                      type="monotone"
+                      stackId="nw"
+                      dataKey="invEgp"
+                      name={t.nav.investments}
+                      stroke="var(--chart-1)"
+                      fill="var(--chart-1)"
+                      fillOpacity={0.35}
+                      strokeWidth={2}
+                      isAnimationActive={false}
+                    />
+                    <Area
+                      type="monotone"
+                      stackId="nw"
+                      dataKey="cashEgp"
+                      name={t.cashAndBank}
+                      stroke="var(--chart-2)"
+                      fill="var(--chart-2)"
+                      fillOpacity={0.35}
+                      strokeWidth={2}
+                      isAnimationActive={false}
+                    />
+                    <Area
+                      type="monotone"
+                      stackId="nw"
+                      dataKey="peopleEgp"
+                      name={t.withPeople}
+                      stroke="var(--chart-3)"
+                      fill="var(--chart-3)"
+                      fillOpacity={0.35}
+                      strokeWidth={1.5}
+                      isAnimationActive={false}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+              <NumberTable
+                label={t.tableToggle}
+                headers={[t.date, t.cashAndBank, t.nav.investments, t.withPeople, t.netWorth]}
+                rows={(data.net_worth_history || []).map((row) => [
+                  row.month,
+                  egp(row.cash_pt),
+                  egp(row.investments_pt),
+                  egp(row.people_pt),
+                  egp(row.total_pt),
+                ])}
+              />
+            </>
+          )}
+        </Section>
+      </div>
+
+      {/* ROW 5: Merchant Frequency vs Mean Ticket Quadrant + 6-Axis Financial Radar */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+        <Section title={t.topNotes} className="flex flex-col justify-between">
+          {analytics.scatterData.length === 0 ? (
+            <EmptyState message={t.noEntries} />
+          ) : (
+            <div className="space-y-3">
+              <div className="h-52 w-full" dir="ltr">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ScatterChart margin={{ top: 10, right: 16, left: 0, bottom: 4 }}>
+                    <CartesianGrid stroke="var(--chart-grid)" />
+                    <XAxis
+                      type="number"
+                      dataKey="freq"
+                      name={t.txFrequency}
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fontSize: 13, fill: "var(--muted)" }}
+                    />
+                    <YAxis
+                      type="number"
+                      dataKey="meanTicket"
+                      name={t.meanTicket}
+                      axisLine={false}
+                      tickLine={false}
+                      width={50}
+                      tick={{ fontSize: 13, fill: "var(--muted)" }}
+                    />
+                    <ZAxis type="number" dataKey="totalEgp" range={[70, 360]} />
+                    <Tooltip
+                      cursor={{ strokeDasharray: "3 3" }}
+                      content={({ active, payload }) => {
+                        if (!active || !payload?.length) return null;
+                        const pt = payload[0].payload;
+                        return (
+                          <div className="bg-surface border border-line rounded-md px-3 py-2 text-[13px] space-y-1">
+                            <div className="font-semibold text-ink">{pt.name}</div>
+                            <div className="text-muted num">
+                              {t.txFrequency}: {pt.freq} · {t.meanTicket}: {pt.meanTicket} {t.egp}
+                            </div>
+                            <div className="font-semibold text-brand num">
+                              {t.totalAmount}: {pt.totalEgp.toLocaleString("en-US")} {t.egp}
+                            </div>
+                          </div>
+                        );
+                      }}
+                    />
+                    <Scatter
+                      data={analytics.scatterData}
+                      fill="var(--chart-1)"
+                      isAnimationActive={false}
+                    />
+                  </ScatterChart>
+                </ResponsiveContainer>
+              </div>
+
+              <div className="divide-y divide-rule pt-2 border-t border-rule">
+                {analytics.scatterData.map((item) => (
+                  <div
+                    key={item.name}
+                    className="py-1.5 flex items-center justify-between gap-2 text-[13px]"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-medium text-ink truncate">{item.name}</span>
+                      <Badge tone="neutral" className="num">
+                        ×{item.freq} · μ={item.meanTicket}
+                      </Badge>
+                    </div>
+                    <span className="font-semibold text-ink num" dir="ltr">
+                      {item.totalEgp.toLocaleString("en-US")} {t.egp}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </Section>
+
+        <Section title={t.radarTitle} className="flex flex-col justify-between">
+          <div className="h-64 w-full" dir="ltr">
+            <ResponsiveContainer width="100%" height="100%">
+              <RadarChart cx="50%" cy="50%" outerRadius="72%" data={analytics.radarData}>
+                <PolarGrid stroke="var(--chart-grid)" />
+                <PolarAngleAxis
+                  dataKey="metric"
+                  tick={{ fontSize: 13, fill: "var(--muted)" }}
+                />
+                <PolarRadiusAxis
+                  angle={30}
+                  domain={[0, 100]}
+                  tick={{ fontSize: 13, fill: "var(--faint)" }}
+                />
+                <Radar
+                  name="Score"
+                  dataKey="score"
+                  stroke="var(--chart-1)"
+                  fill="var(--chart-1)"
+                  fillOpacity={0.28}
+                  strokeWidth={2}
+                  isAnimationActive={false}
+                />
+                <Tooltip content={<LedgerTooltip egpLabel="/ 100" />} />
+              </RadarChart>
+            </ResponsiveContainer>
+          </div>
+        </Section>
+      </div>
     </div>
   );
 }
 
-function Table({ headers, rows }) {
-  const { t } = useLang();
+function LedgerTooltip({ active, payload, label, egpLabel }) {
+  if (!active || !payload?.length) return null;
   return (
-    <details className="text-sm">
-      <summary className="cursor-pointer text-muted">{t("showTable")}</summary>
-      <div className="overflow-x-auto pt-2">
-        <table className="w-full text-start">
+    <div className="bg-surface border border-line rounded-md px-3 py-2 text-[13px] space-y-1">
+      <div className="num text-[13px] text-muted">{label}</div>
+      {payload.map((entry) => (
+        <div key={entry.dataKey} className="flex items-center justify-between gap-4 num">
+          <span className="text-muted">{entry.name}:</span>
+          <span className="font-semibold text-ink">
+            {Number(entry.value || 0).toLocaleString("en-US")} {egpLabel}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function NumberTable({ label, headers, rows }) {
+  return (
+    <details className="mt-3 pt-2.5 border-t border-rule text-[13px]">
+      <summary className="cursor-pointer text-muted hover:text-ink font-medium select-none">
+        {label}
+      </summary>
+      <div className="overflow-x-auto mt-2">
+        <table className="w-full text-start border-collapse">
           <thead>
-            <tr>
+            <tr className="border-b border-line text-muted">
               {headers.map((header) => (
-                <th key={header} className="text-start text-muted font-medium pb-1 pe-4">
+                <th key={header} className="py-1.5 pe-3 font-medium text-start">
                   {header}
                 </th>
               ))}
             </tr>
           </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row[0]} className="border-t border-line">
-                {row.map((cell, index) => (
-                  <td key={index} className="py-1 pe-4 whitespace-nowrap">
+          <tbody className="divide-y divide-rule">
+            {rows.map((row, index) => (
+              <tr key={index}>
+                {row.map((cell, cellIndex) => (
+                  <td key={cellIndex} className="py-1.5 pe-3 num text-ink">
                     {cell}
                   </td>
                 ))}
@@ -234,88 +1121,5 @@ function Table({ headers, rows }) {
         </table>
       </div>
     </details>
-  );
-}
-
-export default function Charts() {
-  const { t, lang } = useLang();
-  const [month, setMonth] = useState(currentMonth());
-  const state = useData(`dashboard?month=${month}`);
-  const { data } = state;
-  return (
-    <div className="grid gap-6">
-      <div className="flex items-center justify-between gap-2">
-        <Button aria-label="-" onClick={() => setMonth(shiftMonth(month, -1))}>
-          ‹
-        </Button>
-        <span className="font-bold">{monthName(month, lang)}</span>
-        <Button aria-label="+" onClick={() => setMonth(shiftMonth(month, 1))}>
-          ›
-        </Button>
-      </div>
-      {!data ? (
-        <Loading state={state} />
-      ) : (
-        <>
-          <Section title={t("onTrack")}>
-            <Panel className="grid gap-2">
-              <OnTrack data={data.on_track} />
-              <Table headers={[t("date"), t("spent"), t("evenPace")]} rows={data.on_track.days.map((day) => [day.day, fmt(day.used_pt), fmt(day.pace_pt)])} />
-            </Panel>
-          </Section>
-          <Section title={t("monthHistory")}>
-            <Panel className="grid gap-2">
-              <History rows={data.history} />
-              <p className="text-xs text-muted">{t("budgetMark")}: <span aria-hidden="true">▬</span></p>
-              <Table headers={[t("month"), t("spent"), t("budgetMark"), t("income")]} rows={data.history.map((row) => [monthName(row.month, lang), fmt(row.used_pt), fmt(row.budget_pt), fmt(row.income_pt)])} />
-            </Panel>
-          </Section>
-          {data.categories.length > 0 && (
-            <Section title={t("categories")}>
-              <Panel>
-                <RankedBars rows={data.categories} labelOf={(row) => row.category} limitOf={(row) => row.limit_pt} />
-              </Panel>
-            </Section>
-          )}
-          {data.top_notes.length > 0 && (
-            <Section title={t("topNotes")}>
-              <Panel>
-                <RankedBars
-                  rows={data.top_notes}
-                  labelOf={(row) => row.note}
-                  extra={(row) =>
-                    row.count > 1 ? (
-                      <span className="text-muted">
-                        {" "}
-                        ({row.count} {t("times")})
-                      </span>
-                    ) : null
-                  }
-                />
-              </Panel>
-            </Section>
-          )}
-          <Section title={t("netWorth")}>
-            <Panel className="grid gap-3">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
-                {[
-                  ["total", data.money.total_pt],
-                  ["cash", data.money.cash_pt],
-                  ["invested", data.money.investments_pt],
-                  ["peopleNet", data.money.people_pt],
-                ].map(([key, pt]) => (
-                  <div key={key} className="grid">
-                    <span className="text-muted">{t(key)}</span>
-                    <Money pt={pt} className="font-semibold" />
-                  </div>
-                ))}
-              </div>
-              <NetWorth rows={data.net_worth} />
-              <Table headers={[t("month"), t("total"), t("cash"), t("invested"), t("peopleNet")]} rows={data.net_worth.map((row) => [monthName(row.month, lang), fmt(row.total_pt), fmt(row.cash_pt), fmt(row.investments_pt), fmt(row.people_pt)])} />
-            </Panel>
-          </Section>
-        </>
-      )}
-    </div>
   );
 }

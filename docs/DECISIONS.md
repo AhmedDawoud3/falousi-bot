@@ -252,3 +252,10 @@ The owner asked for a password only, with no Telegram involved. This supersedes 
 | Flex always-ready baseline | 0.000004 per GB-second: about 5.18 a month at 512 MB, 20.74 at 2 GB |
 
 Rough monthly estimate at expected volume: voice and parsing under 1, agent and analysis on `gpt-6.1-sol` 20 to 25, hosting under 1.
+
+## 2026-11-04: web ledger rebuild (mobile + desktop)
+- **Direction:** Achromatic Ledger (`achromatic-ledger`) framed inside a Precision Sheet Workspace (`framed-sheet`), with EGP Emerald (`#0d6b62` light / `#5fcabc` dark) reserved for the free-to-spend pace gauge, primary data series, and semantic deltas. Both light and dark themes are supported with a manual toggle (`light` / `dark` / `system`).
+- **Adaptive shell:** 232px grouped sidebar (`Daily`, `Wealth`, `Agent & System`) + 1240px framed sheet on desktop (`>= 768px`) showing all 8 views directly; compact 48px header + persistent thumb-zone Quick-Capture dock + 4 primary tabs (`Home`, `Entries`, `Charts`, `Planner`) and a `More` sheet (`Investments`, `People`, `Inbox`, `Settings`) on mobile (`< 768px`).
+- **Quick-Capture & Command Palette:** Persistent capture bar on every screen with natural-language expense/question input (`/` shortcut), 1-tap 16 kHz mono WAV voice recording with live timer, receipt screenshot upload, and a `+` Detailed Entry sheet, plus a `⌘K` command menu (`cmdk`).
+- **Curated UI libraries:** `recharts`, `sonner`, `motion`, `@number-flow/react`, `cmdk`, and `clsx`. `SECURITY_HEADERS["Content-Security-Policy"]` gained `style-src 'self' 'unsafe-inline'` and `img-src 'self' data: blob:` while keeping `default-src 'self'` so runtime component styles work in real browsers.
+- **Web CSV export:** added `GET /api/export?month=YYYY-MM|all` in `falousi/webapi.py` backed by `falousi/export.py` (`transactions_csv`).

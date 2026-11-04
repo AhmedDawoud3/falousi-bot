@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 from uuid import uuid4
 
-from falousi import auth, dates, investments, messages, planner, policy, readers
+from falousi import auth, dates, export, investments, messages, planner, policy, readers
 from falousi.money import fmt, to_pt
 from falousi.store import time_key
 
@@ -21,7 +21,7 @@ SPENDING_KINDS = ("free", "fixed", "goal")
 FORM_KINDS = (*SPENDING_KINDS, "income", "transfer", "to_person", "from_person")
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
-        "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     ),
     # Not no-referrer: that makes browsers send "Origin: null" on form posts, which the login's origin check refuses.
     "Referrer-Policy": "same-origin",
@@ -30,7 +30,7 @@ SECURITY_HEADERS = {
 LOGIN_PAGE = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>فلوسي</title>
 <link rel="stylesheet" href="/login.css"></head><body><main>
-<h1>فلوسي</h1><p>{message}</p>{form}</main></body></html>"""
+<div class="brand"><span class="dot"></span><span>FALOUSI LEDGER</span></div><h1>فلوسي</h1><p class="sub">دفتر المصاريف والثروة الشخصي</p><p class="msg">{message}</p>{form}</main></body></html>"""
 LOGIN_FORM = """<form method="post" action="/login"><label for="password">كلمة السر</label>
 <input id="password" type="password" name="password" autocomplete="current-password" required autofocus>
 <button type="submit">دخول</button></form>"""
@@ -187,6 +187,7 @@ class WebApi:
             (r"voice", {"POST": self.voice}),
             (r"screenshot", {"POST": self.screenshot}),
             (r"entries", {"GET": self.entries, "POST": self.add_entry}),
+            (r"export", {"GET": self.export_csv}),
             (r"entries/([\w-]+)", {"PATCH": self.edit_entry, "DELETE": self.delete_entry}),
             (r"planner", {"GET": self.planner_view}),
             (r"goals", {"POST": self.add_goal}),
@@ -338,6 +339,16 @@ class WebApi:
         rows = self.store.rows("transactions", "deleted eq false") if month == "all" else self.core.month_rows(_month(month))
         names = self._names()
         return _json({"month": month, "entries": [entry_view(row, names) for row in rows]})
+
+    def export_csv(self, *, query, now, **_):
+        month = query.get("month") or dates.current_month(now)
+        rows = self.store.rows("transactions", "deleted eq false") if month == "all" else self.core.month_rows(_month(month))
+        return Response(
+            200,
+            export.transactions_csv(rows),
+            headers={"Content-Disposition": f'attachment; filename="falousi-{month}.csv"'},
+            content_type="text/csv; charset=utf-8",
+        )
 
     def add_entry(self, *, body, now, **_):
         data = self._body(body)

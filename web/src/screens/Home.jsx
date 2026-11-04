@@ -1,268 +1,602 @@
-import { useRef, useState } from "react";
-import EntryForm from "../EntryForm";
-import { useLang } from "../i18n";
-import { api, fmt, monthName, newId, useData } from "../lib";
-import { Button, Loading, Message, Money, Panel, Section } from "../ui";
-import { encodeWav } from "../wav";
-import { EntryRow } from "./Entries";
+import { useCallback, useEffect, useState } from "react";
+import {
+  Area,
+  ComposedChart,
+  Line,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { toast } from "sonner";
+import clsx from "clsx";
+import { useLanguage } from "../i18n.jsx";
+import { api, egp, egpNumber, fromEgp } from "../lib.js";
+import {
+  Badge,
+  Button,
+  EmptyState,
+  Field,
+  Icon,
+  Input,
+  Money,
+  Panel,
+  Section,
+  Select,
+  Sheet,
+  Skeleton,
+} from "../ui.jsx";
 
-function Rosette() {
-  return (
-    <svg className="absolute -end-16 -top-16 w-64 h-64 opacity-25 pointer-events-none" viewBox="-100 -100 200 200" aria-hidden="true">
-      <g fill="none" stroke="var(--note-line)" strokeWidth=".7">
-        {[0, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165].map((angle) => (
-          <ellipse key={angle} rx="96" ry="30" transform={`rotate(${angle})`} />
-        ))}
-        <circle r="96" />
-        <circle r="30" />
-      </g>
-    </svg>
+export function Home({ onNavigate, onOpenEntry, onMetaLoaded }) {
+  const { t } = useLanguage();
+  const [data, setData] = useState(null);
+  const [dash, setDash] = useState(null);
+  const [goals, setGoals] = useState([]);
+  const [editing, setEditing] = useState(null);
+
+  const load = useCallback(() => {
+    Promise.all([
+      api("home"),
+      api("planner").catch(() => ({ goals: [] })),
+      api("dashboard").catch(() => null),
+    ])
+      .then(([homeData, plannerData, dashData]) => {
+        setData(homeData);
+        setGoals(plannerData.goals || []);
+        setDash(dashData);
+        onMetaLoaded?.(homeData);
+      })
+      .catch(() => {});
+  }, [onMetaLoaded]);
+
+  useEffect(() => {
+    load();
+    const handler = () => load();
+    window.addEventListener("falousi:data-changed", handler);
+    return () => window.removeEventListener("falousi:data-changed", handler);
+  }, [load]);
+
+  if (!data) {
+    return (
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-5 space-y-4">
+          <Panel><Skeleton rows={4} /></Panel>
+          <Panel><Skeleton rows={3} /></Panel>
+        </div>
+        <div className="lg:col-span-7 space-y-4">
+          <Panel><Skeleton rows={2} /></Panel>
+          <Panel><Skeleton rows={5} /></Panel>
+        </div>
+      </div>
+    );
+  }
+
+  const percent = data.budget_pt
+    ? Math.min(100, Math.round((data.used_pt / data.budget_pt) * 100))
+    : 0;
+  const over = data.remaining_pt < 0;
+  const paceOver = data.guidance?.status === "over" || over;
+  const totalLiquidPt = (data.accounts || []).reduce(
+    (sum, acc) => sum + (acc.balance_pt || 0),
+    0
   );
-}
+  const recentFive = (data.recent || []).slice(0, 5);
+  const miniTrack = (dash?.on_track || []).map((r) => ({
+    day: `D${r.day}`,
+    actual: egpNumber(r.actual_pt),
+    budget: egpNumber(r.budget_pt),
+  }));
+  const topCats = (dash?.categories || []).slice(0, 4);
+  const totalCatPt = Math.max(
+    1,
+    topCats.reduce((s, c) => s + (c.used_pt || 0), 0)
+  );
+  const catColors = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)"];
 
-function FreeNumber({ data }) {
-  const { t, lang } = useLang();
-  const { budget_pt: budget, used_pt: used, remaining_pt: remaining, guidance } = data;
-  const share = budget ? Math.min(100, (used / budget) * 100) : 0;
   return (
-    <div className="note-card relative overflow-hidden rounded-xl p-5 grid gap-3">
-      <Rosette />
-      <div className="note-muted text-sm relative">{monthName(data.month, lang)}</div>
-      <div className="relative">
-        <div className="note-muted text-sm">{t("left")}</div>
-        <div className="text-5xl sm:text-6xl font-bold leading-none tracking-tight">
-          <bdi dir="ltr">{fmt(remaining)}</bdi> <span className="text-2xl font-medium opacity-80">{t("egp")}</span>
-        </div>
-        <div className="note-muted text-sm mt-1">
-          {t("of")} <span dir="ltr">{fmt(budget)}</span> {t("egp")}
-        </div>
-      </div>
-      <div className="relative note-track h-2 rounded-full overflow-hidden" role="img" aria-label={`${fmt(used)} / ${fmt(budget)}`}>
-        <div className="note-fill meter-fill h-full rounded-full" style={{ width: `${share}%` }} />
-      </div>
-      <div className="relative text-sm grid gap-1">
-        {remaining < 0 ? (
-          <div className="font-semibold">{t("overBudget")}</div>
-        ) : (
-          <div>
-            {t("safePerDay")}: <b dir="ltr">{fmt(guidance.safe_per_day_pt)}</b> {t("egp")}. <span className="note-muted">{guidance.days_left} {t("daysLeft")}</span>
+    <div className="space-y-4">
+      {data.insight && (
+        <div className="bg-surface border border-line rounded-lg px-4 py-3 flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <span className="mt-0.5 w-6 h-6 rounded bg-brand-soft text-brand-ink inline-flex items-center justify-center shrink-0">
+              <Icon name="sparkles" className="w-3.5 h-3.5" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-[13px] font-semibold text-ink">{t.insight}</div>
+              <p className="text-[13px] text-muted mt-0.5 leading-relaxed">{data.insight}</p>
+            </div>
           </div>
-        )}
-        {guidance.projected_pt != null && guidance.projected_pt > budget && (
-          <div className="note-muted">
-            {t("projected")} <span dir="ltr">{fmt(guidance.projected_pt)}</span> {t("egp")}
-            {guidance.run_out_date && (
-              <>
-                {" "}
-                {t("runOut")} <span dir="ltr">{guidance.run_out_date}</span>
-              </>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onNavigate && (
+              <Button variant="secondary" size="xs" onClick={() => onNavigate("studio")}>
+                {t.nav.studio}
+              </Button>
+            )}
+            {onNavigate && (
+              <Button variant="ghost" size="xs" onClick={() => onNavigate("charts")}>
+                {t.nav.charts}
+              </Button>
             )}
           </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function Chat({ onChanged, pending, canRead }) {
-  const { t } = useLang();
-  const [text, setText] = useState("");
-  const [reply, setReply] = useState("");
-  const [status, setStatus] = useState("");
-  const [recording, setRecording] = useState(false);
-  const recorder = useRef(null);
-
-  async function send(words) {
-    setStatus(t("thinking"));
-    setReply("");
-    try {
-      const answer = await api("message", { method: "POST", body: { id: newId(), text: words } });
-      setReply(answer.reply);
-      setStatus("");
-      onChanged();
-    } catch {
-      setStatus(t("failed"));
-    }
-  }
-
-  async function startRecording() {
-    let stream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
-      setStatus(t("micBlocked"));
-      return;
-    }
-    const context = new AudioContext();
-    const source = context.createMediaStreamSource(stream);
-    const processor = context.createScriptProcessor(4096, 1, 1);
-    const chunks = [];
-    const started = Date.now();
-    processor.onaudioprocess = (event) => chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
-    source.connect(processor);
-    processor.connect(context.destination);
-    recorder.current = async () => {
-      processor.disconnect();
-      source.disconnect();
-      stream.getTracks().forEach((track) => track.stop());
-      const audio = new Blob([encodeWav(chunks, context.sampleRate)], { type: "audio/wav" });
-      await context.close();
-      setRecording(false);
-      setStatus(t("thinking"));
-      setReply("");
-      try {
-        const answer = await api("voice", {
-          method: "POST",
-          body: audio,
-          headers: { "Content-Type": "audio/wav", "X-Message-Id": newId(), "X-Seconds": String(Math.ceil((Date.now() - started) / 1000)) },
-        });
-        setReply(answer.reply);
-        setStatus("");
-        onChanged();
-      } catch {
-        setStatus(t("failed"));
-      }
-    };
-    setRecording(true);
-    setStatus(t("listening"));
-  }
-
-  async function sendImage(event) {
-    const image = event.target.files[0];
-    event.target.value = "";
-    if (!image) return;
-    setStatus(t("thinking"));
-    setReply("");
-    try {
-      const answer = await api("screenshot", { method: "POST", body: image, headers: { "Content-Type": image.type, "X-Message-Id": newId() } });
-      setReply(answer.reply);
-      setStatus("");
-      onChanged();
-    } catch {
-      setStatus(t("failed"));
-    }
-  }
-
-  function submit(event) {
-    event.preventDefault();
-    if (text.trim()) {
-      send(text.trim());
-      setText("");
-    }
-  }
-
-  return (
-    <div className="grid gap-3">
-      {pending && (
-        <div className="bg-wait-soft border border-wait rounded-lg p-3 grid gap-2">
-          <div className="text-sm font-semibold text-wait">{t("waiting")}</div>
-          <p className="text-sm whitespace-pre-line">{pending}</p>
-          <div className="flex gap-2">
-            <Button kind="main" onClick={() => send("أيوه")}>
-              {t("yes")}
-            </Button>
-            <Button onClick={() => send("لأ")}>{t("no")}</Button>
-          </div>
         </div>
       )}
-      <form onSubmit={submit} className="flex gap-2 items-stretch">
-        <input id="chat-text" aria-label={t("placeholder")} placeholder={t("placeholder")} value={text} onChange={(event) => setText(event.target.value)} dir="auto" />
-        <Button kind="main" type="submit" disabled={!text.trim()}>
-          {t("send")}
-        </Button>
-        <Button kind={recording ? "danger" : "plain"} onClick={recording ? () => recorder.current() : startRecording} aria-label={recording ? t("stop") : t("record")}>
-          {recording ? t("stop") : (
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <rect x="9" y="3" width="6" height="11" rx="3" />
-              <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
-            </svg>
-          )}
-        </Button>
-      </form>
-      {canRead && (
-        <label className="text-sm text-muted underline cursor-pointer justify-self-start">
-          {t("upload")}
-          <input id="chat-image" type="file" accept="image/*" className="hidden" onChange={sendImage} />
-        </label>
-      )}
-      <Message text={status} />
-      {reply && (
-        <div className="bg-brand-soft rounded-lg p-3 text-sm whitespace-pre-line" dir="rtl" lang="ar">
-          {reply}
-        </div>
-      )}
-    </div>
-  );
-}
 
-export default function Home() {
-  const { t } = useLang();
-  const state = useData("home");
-  const planner = useData("planner");
-  const [adding, setAdding] = useState(false);
-  const { data, reload } = state;
-  if (!data) return <Loading state={state} />;
-  const goals = (planner.data?.goals || []).filter((goal) => goal.status === "active");
-  return (
-    <div className="grid gap-6">
-      <FreeNumber data={data} />
-      {data.insight && (
-        <p className="text-sm border-s-2 border-brand ps-3 whitespace-pre-line" dir="auto">
-          {data.insight}
-        </p>
-      )}
-      <Chat onChanged={reload} pending={data.pending} canRead={data.reads_screenshots} />
-      {adding ? (
-        <Panel>
-          <EntryForm
-            accounts={data.accounts}
-            categories={data.categories}
-            goals={goals}
-            onCancel={() => setAdding(false)}
-            onSaved={() => {
-              setAdding(false);
-              reload();
-            }}
-          />
-        </Panel>
-      ) : (
-        <Button onClick={() => setAdding(true)}>{t("addEntry")}</Button>
-      )}
-      {goals.length > 0 && (
-        <Section title={t("goals")}>
-          <div className="grid gap-2">
-            {goals.slice(0, 3).map((goal) => (
-              <div key={goal.id} className="flex justify-between gap-3 text-sm">
-                <span>{goal.name}</span>
-                <span className="text-muted">{goal.ready ? t("ready") : goal.ready_month ? `${t("readyIn")} ${goal.ready_month}` : <Money pt={goal.left_pt} />}</span>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        {/* Left column: Free-to-Spend Position + Live Burn Curve + Active Goals */}
+        <div className="lg:col-span-5 flex flex-col gap-4">
+          <Panel className="flex flex-col justify-between gap-4">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[13px] font-medium text-muted">{t.freeLeft}</span>
+                <div className="flex items-center gap-1.5">
+                  <Badge tone="neutral" className="num">
+                    {data.month}
+                  </Badge>
+                  <Badge tone={over ? "stop" : paceOver ? "wait" : "brand"}>
+                    {paceOver ? t.overPace : t.onPace}
+                  </Badge>
+                </div>
               </div>
-            ))}
-          </div>
-        </Section>
-      )}
-      <Section title={t("recent")}>
-        {data.recent.length === 0 ? (
-          <Message text={t("noEntries")} />
-        ) : (
-          <div className="divide-y divide-line">
-            {data.recent.map((entry) => (
-              <EntryRow key={entry.id} entry={entry} />
-            ))}
-          </div>
-        )}
-      </Section>
-      <Section title={t("accounts")}>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          {data.accounts
-            .filter((account) => !account.archived)
-            .map((account) => (
-              <Panel key={account.id} className="grid gap-1">
-                <span className="text-sm text-muted">{account.name}</span>
-                <Money pt={account.balance_pt} className="font-semibold" />
-              </Panel>
-            ))}
+
+              <div
+                className={clsx(
+                  "text-3xl md:text-[34px] font-bold tracking-tight leading-none",
+                  over ? "text-stop" : "text-ink"
+                )}
+              >
+                <Money pt={data.remaining_pt} animate />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="h-2.5 rounded-full bg-raised border border-rule overflow-hidden">
+                  <div
+                    className={clsx(
+                      "h-full transition-[width] duration-300",
+                      over ? "bg-stop" : paceOver ? "bg-wait" : "bg-brand"
+                    )}
+                    style={{ width: `${percent}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[13px] text-muted num">
+                  <span>
+                    {t.usedOf(
+                      `${egp(data.used_pt)} ${t.egp}`,
+                      `${egp(data.budget_pt)} ${t.egp}`
+                    )}
+                  </span>
+                  <span>{percent}%</span>
+                </div>
+              </div>
+
+              {/* Embedded Mini Burn Trajectory Chart */}
+              {miniTrack.length > 1 && (
+                <div className="pt-2 border-t border-rule">
+                  <div className="flex items-center justify-between text-xs text-muted mb-1">
+                    <span>{t.actualCumulative} vs. {t.budgetPaceLine}</span>
+                    {onNavigate && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate("charts")}
+                        className="text-brand font-medium hover:underline"
+                      >
+                        {t.nav.charts} →
+                      </button>
+                    )}
+                  </div>
+                  <div className="h-28 w-full" dir="ltr">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <ComposedChart data={miniTrack} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
+                        <XAxis dataKey="day" hide />
+                        <YAxis hide domain={["dataMin", "dataMax"]} />
+                        <Tooltip
+                          content={({ active, payload, label }) => {
+                            if (!active || !payload?.length) return null;
+                            return (
+                              <div className="bg-surface border border-line rounded px-2 py-1 text-xs num">
+                                {label}: {Number(payload[0]?.value || 0).toLocaleString("en-US")} {t.egp}
+                              </div>
+                            );
+                          }}
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="actual"
+                          fill="var(--chart-1)"
+                          fillOpacity={0.16}
+                          stroke="var(--chart-1)"
+                          strokeWidth={2}
+                          isAnimationActive={false}
+                        />
+                        <Line
+                          type="linear"
+                          dataKey="budget"
+                          stroke="var(--chart-compare)"
+                          strokeWidth={1.5}
+                          strokeDasharray="3 3"
+                          dot={false}
+                          isAnimationActive={false}
+                        />
+                      </ComposedChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {data.guidance && (
+              <div className="pt-3 border-t border-line space-y-2.5">
+                <div className="grid grid-cols-3 divide-x rtl:divide-x-reverse divide-line bg-raised border border-rule rounded-md">
+                  <div className="p-2.5">
+                    <div className="text-[13px] text-muted truncate">{t.safePerDayShort}</div>
+                    <div className="text-[13px] font-semibold text-ink mt-0.5">
+                      <Money pt={data.guidance.safe_per_day_pt} />
+                    </div>
+                  </div>
+                  <div className="p-2.5">
+                    <div className="text-[13px] text-muted truncate">{t.daysLeft}</div>
+                    <div className="text-[13px] font-semibold text-ink mt-0.5 num">
+                      {data.guidance.days_left}
+                    </div>
+                  </div>
+                  <div className="p-2.5">
+                    <div className="text-[13px] text-muted truncate">{t.projectedEnd}</div>
+                    <div
+                      className={clsx(
+                        "text-[13px] font-semibold mt-0.5",
+                        data.guidance.projected_pt > data.budget_pt ? "text-wait" : "text-ink"
+                      )}
+                    >
+                      <Money pt={data.guidance.projected_pt} />
+                    </div>
+                  </div>
+                </div>
+                <p className="text-[13px] text-muted leading-relaxed">
+                  {t.safePerDay(
+                    `${egp(data.guidance.safe_per_day_pt)} ${t.egp}`,
+                    data.guidance.days_left
+                  )}
+                </p>
+              </div>
+            )}
+          </Panel>
+
+          <Section
+            title={t.goals}
+            className="flex-1 flex flex-col justify-between"
+            action={
+              onNavigate && (
+                <Button variant="ghost" size="xs" onClick={() => onNavigate("planner")}>
+                  {t.nav.planner}
+                </Button>
+              )
+            }
+          >
+            {goals.length === 0 ? (
+              <EmptyState
+                message={t.noGoals}
+                action={
+                  onNavigate && (
+                    <Button variant="secondary" size="xs" onClick={() => onNavigate("planner")}>
+                      <Icon name="plus" className="w-3.5 h-3.5" />
+                      {t.addGoal}
+                    </Button>
+                  )
+                }
+              />
+            ) : (
+              <div className="space-y-3">
+                {goals.slice(0, 3).map((goal) => {
+                  const pct = goal.target_pt
+                    ? Math.min(100, Math.round((goal.saved_pt / goal.target_pt) * 100))
+                    : 0;
+                  return (
+                    <div
+                      key={goal.id}
+                      className="p-3 rounded-md bg-raised border border-rule space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[13px]">
+                        <span className="font-semibold text-ink truncate">{goal.name}</span>
+                        <span className="text-muted num shrink-0">
+                          <Money pt={goal.saved_pt} showCurrency={false} /> /{" "}
+                          <Money pt={goal.target_pt} />
+                        </span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-surface border border-line overflow-hidden">
+                        <div className="h-full bg-brand" style={{ width: `${pct}%` }} />
+                      </div>
+                      <div className="flex items-center justify-between text-[13px] text-faint num">
+                        <span>
+                          {t.monthlyNeed}: <Money pt={goal.monthly_needed_pt} />
+                        </span>
+                        <span>{pct}%</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Section>
         </div>
-      </Section>
+
+        {/* Right column: Accounts Strip + Category Mix + Recent Ledger Table */}
+        <div className="lg:col-span-7 flex flex-col gap-4">
+          <Section
+            title={t.accounts}
+            noPad
+            action={
+              <div className="flex items-center gap-2 text-[13px]">
+                <span className="text-muted">{t.totalLiquid}:</span>
+                <Money pt={totalLiquidPt} className="font-semibold text-ink" />
+              </div>
+            }
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 divide-line">
+              {(data.accounts || []).map((account, idx) => (
+                <div
+                  key={account.key}
+                  className={clsx(
+                    "p-3.5 flex flex-col justify-between gap-1 min-w-0",
+                    idx > 0 && "sm:border-s sm:border-line"
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13px] font-medium text-muted truncate">
+                      {account.name}
+                    </span>
+                    {account.is_default && (
+                      <Badge tone="neutral">{t.defaultAccount}</Badge>
+                    )}
+                  </div>
+                  <div className="text-base font-semibold text-ink">
+                    <Money pt={account.balance_pt} />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {topCats.length > 0 && (
+              <div className="px-4 py-3 border-t border-line bg-raised/50 space-y-2">
+                <div className="h-2 rounded-full bg-surface border border-line overflow-hidden flex">
+                  {topCats.map((c, idx) => (
+                    <div
+                      key={c.category}
+                      style={{
+                        width: `${Math.round(((c.used_pt || 0) / totalCatPt) * 100)}%`,
+                        backgroundColor: catColors[idx % catColors.length],
+                      }}
+                      className="h-full"
+                    />
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                  {topCats.map((c, idx) => (
+                    <span key={c.category} className="inline-flex items-center gap-1.5 num">
+                      <span
+                        className="w-2 h-2 rounded-full"
+                        style={{ backgroundColor: catColors[idx % catColors.length] }}
+                      />
+                      <span className="text-ink font-medium">{c.category}</span>
+                      <span>({Math.round(((c.used_pt || 0) / totalCatPt) * 100)}%)</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </Section>
+
+          <Section
+            title={t.recentEntries}
+            noPad
+            className="flex-1 flex flex-col justify-between"
+            action={
+              <div className="flex items-center gap-1.5">
+                {onOpenEntry && (
+                  <Button variant="secondary" size="xs" onClick={onOpenEntry}>
+                    <Icon name="plus" className="w-3.5 h-3.5" />
+                    {t.newEntryTrigger}
+                  </Button>
+                )}
+                {onNavigate && (
+                  <Button variant="ghost" size="xs" onClick={() => onNavigate("entries")}>
+                    {t.viewAllEntries}
+                  </Button>
+                )}
+              </div>
+            }
+          >
+            {recentFive.length === 0 ? (
+              <div className="p-4">
+                <EmptyState message={t.noEntries} />
+              </div>
+            ) : (
+              <div className="divide-y divide-rule">
+                {recentFive.map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => setEditing(entry)}
+                    className="w-full px-4 py-2.5 text-start flex items-center justify-between gap-3 hover-surface transition-colors"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[13px] font-medium text-ink truncate">
+                          {entry.note || t.kinds[entry.kind] || entry.kind}
+                        </span>
+                        {entry.category && (
+                          <Badge tone="neutral">{entry.category}</Badge>
+                        )}
+                        {entry.shares?.length > 0 && (
+                          <Badge tone="brand">
+                            +{entry.shares.length} {t.person}
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="text-[13px] text-faint mt-0.5 flex items-center gap-2 num">
+                        <span>{entry.date}</span>
+                        <span>·</span>
+                        <span>{t.kinds[entry.kind] || entry.kind}</span>
+                        {entry.account && (
+                          <>
+                            <span>·</span>
+                            <span>{entry.account}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-end shrink-0">
+                      <div
+                        className={clsx(
+                          "text-[13px] font-semibold",
+                          entry.kind === "income" ? "text-brand" : "text-ink"
+                        )}
+                      >
+                        <Money
+                          pt={entry.my_share_pt}
+                          signed={entry.kind === "income"}
+                        />
+                      </div>
+                      {entry.my_share_pt !== entry.amount_pt && (
+                        <div className="text-xs text-faint">
+                          {t.totalAmount}: <Money pt={entry.amount_pt} />
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </Section>
+        </div>
+      </div>
+
+      <EditEntrySheet
+        entry={editing}
+        categories={data.categories || []}
+        onClose={() => setEditing(null)}
+        onSaved={() => {
+          setEditing(null);
+          load();
+        }}
+      />
     </div>
+  );
+}
+
+export function EditEntrySheet({ entry, categories = [], onClose, onSaved }) {
+  const { t } = useLanguage();
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+  const [category, setCategory] = useState("");
+  const [kind, setKind] = useState("free");
+  const [date, setDate] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!entry) return;
+    setAmount(fromEgp(entry.amount_pt));
+    setNote(entry.note || "");
+    setCategory(entry.category || "");
+    setKind(entry.kind || "free");
+    setDate(entry.date || "");
+  }, [entry]);
+
+  if (!entry) return null;
+
+  async function save(e) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api(`entries/${entry.id}`, {
+        method: "PATCH",
+        body: { amount, note, category, kind, date },
+      });
+      toast.success(t.saved);
+      onSaved?.();
+    } catch (err) {
+      toast.error(err?.message || "Failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    setBusy(true);
+    try {
+      await api(`entries/${entry.id}`, { method: "DELETE" });
+      toast.success(t.delete);
+      onSaved?.();
+    } catch (err) {
+      toast.error(err?.message || "Failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Sheet open={Boolean(entry)} onClose={onClose} title={t.edit} subtitle={entry.date}>
+      <form onSubmit={save} className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <Field label={t.amount}>
+            <Input
+              type="number"
+              step="0.01"
+              min="0.01"
+              numeric
+              required
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
+          </Field>
+          <Field label={t.kind}>
+            <Select value={kind} onChange={(e) => setKind(e.target.value)}>
+              {Object.keys(t.kinds).map((item) => (
+                <option key={item} value={item}>
+                  {t.kinds[item]}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={t.note} className="sm:col-span-2">
+            <Input value={note} onChange={(e) => setNote(e.target.value)} />
+          </Field>
+          <Field label={t.category}>
+            <Input
+              list="edit-categories"
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+            />
+            <datalist id="edit-categories">
+              {categories.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+          </Field>
+          <Field label={t.date}>
+            <Input
+              type="date"
+              numeric
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              required
+            />
+          </Field>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 pt-3 border-t border-line">
+          <Button variant="danger" onClick={remove} disabled={busy}>
+            <Icon name="trash" className="w-3.5 h-3.5" />
+            {t.delete}
+          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={onClose}>
+              {t.cancel}
+            </Button>
+            <Button type="submit" disabled={busy}>
+              {busy ? t.saving : t.save}
+            </Button>
+          </div>
+        </div>
+      </form>
+    </Sheet>
   );
 }

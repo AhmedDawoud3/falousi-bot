@@ -1,186 +1,361 @@
-import { useState } from "react";
-import EntryForm from "../EntryForm";
-import { useLang } from "../i18n";
-import { api, currentMonth, monthName, shiftMonth, useData } from "../lib";
-import { Button, Field, Loading, Message, Money, Panel, Section, useErrorText } from "../ui";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import clsx from "clsx";
+import { useLanguage } from "../i18n.jsx";
+import { api, egp } from "../lib.js";
+import {
+  Badge,
+  Button,
+  EmptyState,
+  Icon,
+  Input,
+  Money,
+  Panel,
+  Select,
+  Skeleton,
+} from "../ui.jsx";
+import { EditEntrySheet } from "./Home.jsx";
 
-export function EntryRow({ entry, onClick }) {
-  const { t } = useLang();
-  const counts = entry.kind === "free" && entry.my_share_pt !== entry.amount_pt;
-  const shown = entry.amount_pt || entry.my_share_pt;
-  const body = (
-    <>
-      <span className="min-w-0 grid">
-        <span className="truncate" dir="auto">
-          {entry.note || t(entry.kind)}
-        </span>
-        <span className="text-xs text-muted truncate">
-          <span dir="ltr">{entry.date}</span>
-          {entry.category && ` · ${entry.category}`}
-          {entry.kind !== "free" && ` · ${t(entry.kind)}`}
-        </span>
-        {entry.shares.length > 0 && (
-          <span className="text-xs text-muted truncate">
-            {entry.shares.map((share) => share.name).join("، ")}
-            {counts && (
-              <>
-                {" · "}
-                {t("myShare")} <Money pt={entry.my_share_pt} />
-              </>
-            )}
-          </span>
-        )}
-      </span>
-      <Money pt={shown} className={entry.kind === "income" || entry.kind === "from_person" ? "text-brand font-medium" : "font-medium"} />
-    </>
+export function Entries({ onOpenEntry }) {
+  const { t } = useLanguage();
+  const [month, setMonth] = useState("");
+  const [months, setMonths] = useState([]);
+  const [entries, setEntries] = useState(null);
+  const [categories, setCategories] = useState([]);
+  const [accounts, setAccounts] = useState([]);
+  const [search, setSearch] = useState("");
+  const [kindFilter, setKindFilter] = useState("all");
+  const [catFilter, setCatFilter] = useState("all");
+  const [accFilter, setAccFilter] = useState("all");
+  const [editing, setEditing] = useState(null);
+
+  const load = useCallback((target) => {
+    const query = target ? `?month=${encodeURIComponent(target)}` : "";
+    Promise.all([
+      api(`entries${query}`),
+      api("dashboard").catch(() => ({ months: [] })),
+      api("home").catch(() => ({ categories: [], accounts: [] })),
+    ])
+      .then(([entryData, dashData, homeData]) => {
+        setMonth(entryData.month);
+        setEntries(entryData.entries || []);
+        setMonths(dashData.months || [entryData.month]);
+        setCategories(homeData.categories || []);
+        setAccounts(homeData.accounts || []);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    load("");
+    const handler = () => load(month);
+    window.addEventListener("falousi:data-changed", handler);
+    return () => window.removeEventListener("falousi:data-changed", handler);
+  }, [load, month]);
+
+  const filtered = useMemo(() => {
+    if (!entries) return [];
+    const q = search.trim().toLowerCase();
+    return entries.filter((item) => {
+      if (kindFilter !== "all" && item.kind !== kindFilter) return false;
+      if (catFilter !== "all" && item.category !== catFilter) return false;
+      if (accFilter !== "all" && item.account !== accFilter) return false;
+      if (!q) return true;
+      const hay = [
+        item.note,
+        item.category,
+        item.account,
+        item.date,
+        ...(item.shares || []).map((s) => s.name),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [entries, search, kindFilter, catFilter, accFilter]);
+
+  const filteredFreeSumPt = useMemo(
+    () =>
+      filtered
+        .filter((item) => item.kind === "free")
+        .reduce((sum, item) => sum + (item.my_share_pt || 0), 0),
+    [filtered]
   );
-  const shape = "flex justify-between items-center gap-3 py-2.5 w-full text-start";
-  return onClick ? (
-    <button type="button" className={shape} onClick={onClick}>
-      {body}
-    </button>
-  ) : (
-    <div className={shape}>{body}</div>
-  );
-}
 
-function EditEntry({ entry, accounts, onDone }) {
-  const { t } = useLang();
-  const errorText = useErrorText();
-  const canChangeKind = ["free", "fixed", "goal", "income"].includes(entry.kind);
-  const [form, setForm] = useState({
-    amount: String((entry.amount_pt || entry.my_share_pt) / 100),
-    note: entry.note,
-    date: entry.date,
-    category: entry.category,
-    account: entry.account,
-    kind: entry.kind,
-  });
-  const [error, setError] = useState("");
-  const set = (name) => (event) => setForm({ ...form, [name]: event.target.value });
-
-  async function run(action) {
-    try {
-      await action();
-      onDone();
-    } catch (failure) {
-      setError(errorText(failure));
-    }
-  }
-
-  function save(event) {
-    event.preventDefault();
-    const { kind, ...rest } = form;
-    run(() => api(`entries/${entry.id}`, { method: "PATCH", body: canChangeKind ? form : rest }));
-  }
+  const hasActiveFilters =
+    Boolean(search.trim()) ||
+    kindFilter !== "all" ||
+    catFilter !== "all" ||
+    accFilter !== "all";
 
   return (
-    <form onSubmit={save} className="grid gap-3 py-3">
-      <div className="grid grid-cols-2 gap-3">
-        <Field label={t("amount")}>
-          <input id={`edit-amount-${entry.id}`} inputMode="decimal" required value={form.amount} onChange={set("amount")} />
-        </Field>
-        <Field label={t("date")}>
-          <input id={`edit-date-${entry.id}`} type="date" required value={form.date} onChange={set("date")} />
-        </Field>
-      </div>
-      <Field label={t("note")}>
-        <input id={`edit-note-${entry.id}`} value={form.note} onChange={set("note")} />
-      </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label={t("category")}>
-          <input id={`edit-category-${entry.id}`} value={form.category} onChange={set("category")} />
-        </Field>
-        <Field label={t("account")}>
-          <select id={`edit-account-${entry.id}`} value={form.account} onChange={set("account")}>
-            {accounts.map((account) => (
-              <option key={account.id} value={account.id}>
-                {account.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-      </div>
-      {canChangeKind && (
-        <Field label={t("kind")}>
-          <select id={`edit-kind-${entry.id}`} value={form.kind} onChange={set("kind")}>
-            {["free", "fixed", "goal", "income"].map((kind) => (
-              <option key={kind} value={kind}>
-                {t(kind)}
-              </option>
-            ))}
-          </select>
-        </Field>
-      )}
-      <Message text={error} tone="stop" />
-      <div className="flex gap-2">
-        <Button kind="main" type="submit">
-          {t("save")}
-        </Button>
-        <Button onClick={onDone}>{t("cancel")}</Button>
-        <Button kind="danger" className="ms-auto" onClick={() => run(() => api(`entries/${entry.id}`, { method: "DELETE" }))}>
-          {t("remove")}
-        </Button>
-      </div>
-    </form>
-  );
-}
-
-export default function Entries() {
-  const { t, lang } = useLang();
-  const [month, setMonth] = useState(currentMonth());
-  const state = useData(`entries?month=${month}`);
-  const home = useData("home");
-  const planner = useData("planner");
-  const [editing, setEditing] = useState("");
-  const [adding, setAdding] = useState(false);
-  const { data, reload } = state;
-  const accounts = home.data?.accounts || [];
-  const done = () => {
-    setEditing("");
-    setAdding(false);
-    reload();
-  };
-  return (
-    <div className="grid gap-5">
-      <div className="flex items-center justify-between gap-2">
-        <Button aria-label="-" disabled={month === "all"} onClick={() => setMonth(shiftMonth(month, -1))}>
-          ‹
-        </Button>
-        <span className="font-bold">{month === "all" ? t("all") : monthName(month, lang)}</span>
-        <div className="flex gap-2">
-          <Button aria-label="+" disabled={month === "all"} onClick={() => setMonth(shiftMonth(month, 1))}>
-            ›
-          </Button>
-          <Button onClick={() => setMonth(month === "all" ? currentMonth() : "all")}>{month === "all" ? t("month") : t("all")}</Button>
-        </div>
-      </div>
-      {adding ? (
-        <Panel>
-          <EntryForm accounts={accounts} categories={home.data?.categories || []} goals={(planner.data?.goals || []).filter((goal) => goal.status === "active")} onCancel={() => setAdding(false)} onSaved={done} />
-        </Panel>
-      ) : (
-        <Button kind="main" onClick={() => setAdding(true)}>
-          {t("addEntry")}
-        </Button>
-      )}
-      <Section>
-        {!data ? (
-          <Loading state={state} />
-        ) : data.entries.length === 0 ? (
-          <Message text={t("noEntries")} />
-        ) : (
-          <div className="divide-y divide-line">
-            {data.entries.map((entry) =>
-              editing === entry.id ? (
-                <EditEntry key={entry.id} entry={entry} accounts={accounts} onDone={done} />
-              ) : (
-                <EntryRow key={entry.id} entry={entry} onClick={() => setEditing(entry.id)} />
-              ),
+    <div className="space-y-4">
+      <Panel className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-rule">
+          <div className="flex items-center gap-2">
+            <h2 className="text-[15px] font-semibold text-ink">{t.nav.entries}</h2>
+            {entries && (
+              <Badge tone="neutral" className="num">
+                {t.filteredCount(filtered.length)}
+              </Badge>
             )}
           </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              className="w-auto min-w-[128px]"
+              value={month}
+              onChange={(e) => load(e.target.value)}
+            >
+              {months.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+              <option value="all">{t.allMonths}</option>
+            </Select>
+
+            <a
+              href={`/api/export?month=${encodeURIComponent(month || "all")}`}
+              download
+              className="pressable h-9 px-3 rounded-md bg-surface border border-control text-ink text-xs font-medium inline-flex items-center gap-1.5 hover-surface"
+            >
+              <Icon name="download" className="w-3.5 h-3.5" />
+              <span>{t.exportCsv}</span>
+            </a>
+
+            {onOpenEntry && (
+              <Button size="md" onClick={onOpenEntry}>
+                <Icon name="plus" className="w-4 h-4" />
+                <span>{t.newEntryTrigger}</span>
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Search & Filter Row */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
+          <div className="sm:col-span-2 lg:col-span-5 relative">
+            <Icon
+              name="search"
+              className="w-4 h-4 text-faint absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t.searchEntries}
+              className="ps-9"
+            />
+          </div>
+          <div className="lg:col-span-2">
+            <Select value={kindFilter} onChange={(e) => setKindFilter(e.target.value)}>
+              <option value="all">{t.allKinds}</option>
+              {Object.keys(t.kinds).map((k) => (
+                <option key={k} value={k}>
+                  {t.kinds[k]}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="lg:col-span-3">
+            <Select value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
+              <option value="all">{t.allCategories}</option>
+              {categories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="lg:col-span-2">
+            <Select value={accFilter} onChange={(e) => setAccFilter(e.target.value)}>
+              <option value="all">{t.allAccounts}</option>
+              {accounts.map((a) => (
+                <option key={a.key} value={a.key}>
+                  {a.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-muted">
+          <div className="flex items-center gap-2">
+            <span>{t.filteredFreeSum}:</span>
+            <Money pt={filteredFreeSumPt} className="font-semibold text-ink" />
+          </div>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch("");
+                setKindFilter("all");
+                setCatFilter("all");
+                setAccFilter("all");
+              }}
+              className="text-brand font-medium hover:underline"
+            >
+              {t.clearFilters}
+            </button>
+          )}
+        </div>
+      </Panel>
+
+      <Panel noPad className="overflow-hidden">
+        {!entries ? (
+          <div className="p-4">
+            <Skeleton rows={6} />
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="p-6">
+            <EmptyState message={hasActiveFilters ? t.noMatches : t.noEntries} />
+          </div>
+        ) : (
+          <>
+            {/* Desktop multi-column ledger table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-raised border-b border-line text-muted font-medium">
+                    <th className="py-2.5 px-4 text-start font-medium w-28">{t.date}</th>
+                    <th className="py-2.5 px-4 text-start font-medium">{t.note}</th>
+                    <th className="py-2.5 px-3 text-start font-medium">{t.category}</th>
+                    <th className="py-2.5 px-3 text-start font-medium">{t.kind}</th>
+                    <th className="py-2.5 px-3 text-start font-medium">{t.account}</th>
+                    <th className="py-2.5 px-4 text-end font-medium">{t.myPart}</th>
+                    <th className="py-2.5 px-3 text-end font-medium w-16">{t.edit}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-rule">
+                  {filtered.map((entry) => (
+                    <tr
+                      key={entry.id}
+                      onClick={() => setEditing(entry)}
+                      className="hover-surface cursor-pointer transition-colors"
+                    >
+                      <td className="py-3 px-4 text-muted num whitespace-nowrap">{entry.date}</td>
+                      <td className="py-3 px-4">
+                        <div className="font-medium text-ink text-[13px]">
+                          {entry.note || t.kinds[entry.kind] || entry.kind}
+                        </div>
+                        {entry.shares?.length > 0 && (
+                          <div className="mt-1 flex flex-wrap gap-1.5">
+                            {entry.shares.map((share) => (
+                              <Badge key={share.person} tone="brand">
+                                {share.name}: {egp(share.pt)} {t.egp}
+                              </Badge>
+                            ))}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-3">
+                        {entry.category ? (
+                          <Badge tone="neutral">{entry.category}</Badge>
+                        ) : (
+                          <span className="text-faint">-</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-muted whitespace-nowrap">
+                        {t.kinds[entry.kind] || entry.kind}
+                      </td>
+                      <td className="py-3 px-3 text-muted whitespace-nowrap">
+                        {entry.account}
+                        {entry.to_account ? ` → ${entry.to_account}` : ""}
+                      </td>
+                      <td className="py-3 px-4 text-end whitespace-nowrap">
+                        <div
+                          className={clsx(
+                            "text-[13px] font-semibold",
+                            entry.kind === "income" ? "text-brand" : "text-ink"
+                          )}
+                        >
+                          <Money pt={entry.my_share_pt} signed={entry.kind === "income"} />
+                        </div>
+                        {entry.my_share_pt !== entry.amount_pt && (
+                          <div className="text-xs text-faint">
+                            {t.totalAmount}: <Money pt={entry.amount_pt} />
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-end">
+                        <span className="inline-flex items-center justify-center w-7 h-7 rounded text-muted hover:text-ink">
+                          <Icon name="edit" className="w-3.5 h-3.5" />
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile 2-line ledger rows */}
+            <div className="md:hidden divide-y divide-rule">
+              {filtered.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  onClick={() => setEditing(entry)}
+                  className="w-full p-3.5 text-start flex items-start justify-between gap-3 hover-surface"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[13px] font-medium text-ink">
+                        {entry.note || t.kinds[entry.kind] || entry.kind}
+                      </span>
+                      {entry.category && <Badge tone="neutral">{entry.category}</Badge>}
+                    </div>
+                    <div className="text-xs text-faint num flex flex-wrap items-center gap-1.5">
+                      <span>{entry.date}</span>
+                      <span>·</span>
+                      <span>{t.kinds[entry.kind] || entry.kind}</span>
+                      {entry.account && (
+                        <>
+                          <span>·</span>
+                          <span>{entry.account}</span>
+                        </>
+                      )}
+                    </div>
+                    {entry.shares?.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {entry.shares.map((share) => (
+                          <Badge key={share.person} tone="brand">
+                            {share.name}: {egp(share.pt)} {t.egp}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div className="text-end shrink-0">
+                    <div
+                      className={clsx(
+                        "text-[13px] font-semibold",
+                        entry.kind === "income" ? "text-brand" : "text-ink"
+                      )}
+                    >
+                      <Money pt={entry.my_share_pt} signed={entry.kind === "income"} />
+                    </div>
+                    {entry.my_share_pt !== entry.amount_pt && (
+                      <div className="text-[11px] text-faint">
+                        {t.totalAmount}: <Money pt={entry.amount_pt} />
+                      </div>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </>
         )}
-      </Section>
+      </Panel>
+
+      <EditEntrySheet
+        entry={editing}
+        categories={categories}
+        onClose={() => setEditing(null)}
+        onSaved={() => {
+          setEditing(null);
+          load(month);
+        }}
+      />
     </div>
   );
 }

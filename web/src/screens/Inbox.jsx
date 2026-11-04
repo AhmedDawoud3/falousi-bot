@@ -1,121 +1,191 @@
-import { useLang } from "../i18n";
-import { api, fmt, useData } from "../lib";
-import { Button, Loading, Message, Panel, Section } from "../ui";
+import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
+import { useLanguage } from "../i18n.jsx";
+import { api } from "../lib.js";
+import {
+  Badge,
+  Button,
+  EmptyState,
+  Panel,
+  Section,
+  Skeleton,
+} from "../ui.jsx";
 
-const TITLES = { budget: "budgetProposal", split: "splitProposal", profile: "profileProposal", email_review: "reviewEmail" };
+export function Inbox({ onProposalsCount }) {
+  const { t } = useLanguage();
+  const [data, setData] = useState(null);
 
-function Payload({ item }) {
-  const { t } = useLang();
-  const { payload, type } = item;
-  if (type === "profile") return <p className="text-sm whitespace-pre-line" dir="auto">{payload.profile}</p>;
-  if (type === "email_review") {
+  const load = useCallback(() => {
+    api("inbox")
+      .then((res) => {
+        setData(res);
+        onProposalsCount?.((res.proposals || []).length);
+      })
+      .catch(() => {});
+  }, [onProposalsCount]);
+
+  useEffect(() => {
+    load();
+    const handler = () => load();
+    window.addEventListener("falousi:data-changed", handler);
+    return () => window.removeEventListener("falousi:data-changed", handler);
+  }, [load]);
+
+  if (!data) {
     return (
-      <ul className="text-sm grid gap-1">
-        {payload.trades.map((trade, index) => (
-          <li key={index}>
-            {t(trade.side)} {trade.quantity} <bdi>{trade.ticker}</bdi>, <bdi dir="ltr">{fmt(trade.price_pt)}</bdi> {t("egp")}
-          </li>
-        ))}
-        {payload.balance_pt != null && (
-          <li>
-            {t("balance")}: <bdi dir="ltr">{fmt(payload.balance_pt)}</bdi> {t("egp")}
-          </li>
-        )}
-      </ul>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-6"><Panel><Skeleton rows={4} /></Panel></div>
+        <div className="lg:col-span-6"><Panel><Skeleton rows={4} /></Panel></div>
+      </div>
     );
   }
-  const labels = { free: "freeNumber", income: "incomeMonth", fixed: "fixedCosts", invest: "investDeposit", safety: "safety" };
-  return (
-    <ul className="text-sm grid gap-1">
-      {Object.entries(payload).map(([name, pt]) => (
-        <li key={name}>
-          {t(labels[name])}: <bdi dir="ltr">{fmt(pt)}</bdi> {t("egp")}
-        </li>
-      ))}
-    </ul>
-  );
-}
 
-export default function Inbox() {
-  const { t } = useLang();
-  const state = useData("inbox");
-  const { data, reload } = state;
-  if (!data) return <Loading state={state} />;
-  const act = async (path) => {
-    await api(path, { method: path.includes("notes/") ? "DELETE" : "POST" });
-    reload();
-  };
+  async function decide(id, action) {
+    try {
+      await api(`proposals/${id}/${action}`, { method: "POST" });
+      toast.success(t.saved);
+      load();
+    } catch (err) {
+      toast.error(err?.message || "Failed");
+    }
+  }
+
+  async function undo(id) {
+    try {
+      await api(`runs/${id}/undo`, { method: "POST" });
+      toast.success(t.undone);
+      load();
+    } catch (err) {
+      toast.error(err?.message || "Failed");
+    }
+  }
+
+  const proposals = data.proposals || [];
+  const runs = data.runs || [];
+  const notes = data.notes || [];
+  const usage = data.usage;
+  const usagePct = usage?.cap_usd
+    ? Math.min(100, Math.round(((usage.spent_usd || 0) / usage.cap_usd) * 100))
+    : 0;
+
   return (
-    <div className="grid gap-8">
-      {data.insight && (
-        <Section title={t("insights")}>
-          <Panel>
-            <p className="text-sm whitespace-pre-line" dir="auto">
-              {data.insight}
-            </p>
-          </Panel>
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      {/* Left column: Open Proposals + Agent Memory Notes */}
+      <div className="lg:col-span-6 space-y-4">
+        <Section
+          title={t.proposals}
+          description={t.proposalsDesc}
+          action={
+            proposals.length > 0 && (
+              <Badge tone="brand" className="num">
+                {proposals.length}
+              </Badge>
+            )
+          }
+        >
+          {proposals.length === 0 ? (
+            <EmptyState message={t.noProposals} />
+          ) : (
+            <div className="space-y-3">
+              {proposals.map((proposal) => (
+                <div
+                  key={proposal.id}
+                  className="p-3.5 rounded-md bg-raised border border-rule space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <Badge tone="brand">{proposal.type}</Badge>
+                  </div>
+                  <p className="text-[13px] font-medium text-ink leading-relaxed">
+                    {proposal.reason}
+                  </p>
+                  {proposal.payload && Object.keys(proposal.payload).length > 0 && (
+                    <div className="p-2 rounded bg-surface border border-line num text-xs text-muted overflow-x-auto" dir="ltr">
+                      {JSON.stringify(proposal.payload)}
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2 pt-1">
+                    <Button size="sm" variant="brand" onClick={() => decide(proposal.id, "approve")}>
+                      {t.approve}
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={() => decide(proposal.id, "reject")}>
+                      {t.reject}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </Section>
-      )}
-      <Section title={t("proposals")}>
-        {data.proposals.length === 0 && <Message text={t("noProposals")} />}
-        {data.proposals.map((item) => (
-          <Panel key={item.id} className="grid gap-2">
-            <div className="font-semibold">{t(TITLES[item.type])}</div>
-            <Payload item={item} />
-            <p className="text-sm text-muted" dir="auto">
-              {item.reason}
-            </p>
-            <div className="flex gap-2">
-              <Button kind="main" onClick={() => act(`proposals/${item.id}/approve`)}>
-                {t("approve")}
-              </Button>
-              <Button onClick={() => act(`proposals/${item.id}/reject`)}>{t("reject")}</Button>
+
+        <Section title={t.agentNotes}>
+          {notes.length === 0 ? (
+            <EmptyState message={t.noNotes} />
+          ) : (
+            <div className="divide-y divide-rule">
+              {notes.map((note) => (
+                <div key={note.key} className="py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-3 text-xs">
+                  <Badge tone="neutral" className="num">
+                    {note.key}
+                  </Badge>
+                  <span className="text-ink flex-1 text-end">{note.text}</span>
+                </div>
+              ))}
             </div>
-          </Panel>
-        ))}
-      </Section>
-      <Section title={t("activity")}>
-        {data.runs.length === 0 && <Message text={t("noActivity")} />}
-        <div className="divide-y divide-line">
-          {data.runs.map((run) => (
-            <div key={run.id} className="py-3 grid gap-1">
-              <div className="flex justify-between gap-3 text-sm">
-                <span className="text-muted" dir="ltr">
-                  {run.created_utc.slice(0, 16).replace("T", " ")}
+          )}
+        </Section>
+      </div>
+
+      {/* Right column: Reversible Activity Log + Monthly AI Spend Meter */}
+      <div className="lg:col-span-6 space-y-4">
+        <Section title={t.agentRuns} description={t.agentRunsDesc}>
+          {runs.length === 0 ? (
+            <EmptyState message={t.noRuns} />
+          ) : (
+            <div className="divide-y divide-rule">
+              {runs.map((run) => (
+                <div
+                  key={run.id}
+                  className="py-3 first:pt-0 last:pb-0 flex items-start justify-between gap-3"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <Badge tone="neutral" className="num">
+                        {run.trigger}
+                      </Badge>
+                      {run.undone && <Badge tone="wait">{t.undone}</Badge>}
+                    </div>
+                    <p className="text-xs text-ink leading-relaxed">{run.summary}</p>
+                  </div>
+                  {run.can_undo && !run.undone && (
+                    <Button variant="secondary" size="xs" onClick={() => undo(run.id)}>
+                      {t.undo}
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </Section>
+
+        {usage && (
+          <Section title={t.aiUsage}>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs num">
+                <span className="text-muted">{usage.month}</span>
+                <span className="font-semibold text-ink" dir="ltr">
+                  ${Number(usage.spent_usd || 0).toFixed(2)} / ${Number(usage.cap_usd || 75).toFixed(2)}
                 </span>
-                {run.changes > 0 && (
-                  <span>
-                    {run.changes} {t("changes")}
-                  </span>
-                )}
               </div>
-              {run.summary && (
-                <p className="text-sm whitespace-pre-line" dir="auto">
-                  {run.summary}
-                </p>
-              )}
-              {run.changes > 0 && (run.undone ? <span className="text-xs text-muted">{t("undone")}</span> : <Button className="justify-self-start" onClick={() => act(`runs/${run.id}/undo`)}>{t("undoRun")}</Button>)}
+              <div className="h-2 rounded-full bg-raised border border-rule overflow-hidden">
+                <div
+                  className="h-full bg-brand transition-[width]"
+                  style={{ width: `${usagePct}%` }}
+                />
+              </div>
             </div>
-          ))}
-        </div>
-      </Section>
-      <Section title={t("agentNotes")}>
-        {data.notes.length === 0 && <Message text={t("noNotes")} />}
-        {data.notes.map((note) => (
-          <div key={note.id} className="flex justify-between items-start gap-3 text-sm">
-            <span dir="auto">{note.text}</span>
-            <button type="button" className="text-xs text-muted underline" onClick={() => act(`notes/${note.id}`)}>
-              {t("remove")}
-            </button>
-          </div>
-        ))}
-      </Section>
-      <Section title={t("aiUsage")}>
-        <p className="text-sm" dir="ltr" style={{ textAlign: "start" }}>
-          ${data.usage.usd} / ${data.usage.cap}
-        </p>
-        {data.usage.over && <Message text={t("capReached")} tone="stop" />}
-      </Section>
+          </Section>
+        )}
+      </div>
     </div>
   );
 }

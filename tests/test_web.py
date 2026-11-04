@@ -289,6 +289,15 @@ def test_entries_by_month_and_all(web):
     assert web.call("GET", "/api/entries", query={"month": "nope"}).status == 400
 
 
+def test_export_csv_by_month_and_all(web):
+    web.post("entries", {"amount": 20, "note": "قهوة"})
+    answer = web.call("GET", "/api/export")
+    assert answer.status == 200
+    assert "text/csv" in answer.content_type
+    assert "قهوة" in answer.body.decode("utf-8-sig")
+    assert web.call("GET", "/api/export", query={"month": "nope"}).status == 400
+
+
 def test_home_shows_a_waiting_question(web):
     web.bot.say("شحن", add(2200, "شحن"))
     assert "2,200" in web.get("home")["pending"]

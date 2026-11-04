@@ -1,83 +1,398 @@
-import { useEffect, useState } from "react";
-import { useLang } from "./i18n";
-import Charts from "./screens/Charts";
-import Entries from "./screens/Entries";
-import Home from "./screens/Home";
-import Planner from "./screens/Planner";
-import Inbox from "./screens/Inbox";
-import { Investments, People, Settings } from "./screens/Other";
+import { useCallback, useEffect, useState } from "react";
+import { Toaster } from "sonner";
+import clsx from "clsx";
+import { CommandMenu, QuickCapture } from "./QuickCapture.jsx";
+import { useLanguage } from "./i18n.jsx";
+import { api } from "./lib.js";
+import { Charts } from "./screens/Charts.jsx";
+import { Entries } from "./screens/Entries.jsx";
+import { Home } from "./screens/Home.jsx";
+import { Inbox } from "./screens/Inbox.jsx";
+import { Investments, People, Settings } from "./screens/Other.jsx";
+import { Planner } from "./screens/Planner.jsx";
+import { Badge, Button, Icon, Sheet } from "./ui.jsx";
+import { getDataMode, setDataMode } from "./worstData.js";
 
-const SCREENS = { home: Home, entries: Entries, charts: Charts, planner: Planner, investments: Investments, people: People, inbox: Inbox, settings: Settings };
-const MAIN_TABS = ["home", "entries", "charts", "planner", "more"];
-const MORE_TABS = ["investments", "people", "inbox", "settings"];
+const PRIMARY_MOBILE_TABS = ["home", "entries", "charts", "planner"];
+const SECONDARY_MOBILE_VIEWS = ["investments", "people", "inbox", "settings"];
 
-function currentScreen() {
-  const name = location.hash.slice(1);
-  return SCREENS[name] || name === "more" ? name : "home";
-}
-
-const ICONS = {
-  home: "M4 11l8-7 8 7v9h-5v-6H9v6H4z",
-  entries: "M5 5h14M5 10h14M5 15h14M5 20h9",
-  charts: "M5 20V10M12 20V4M19 20v-7",
-  planner: "M12 3l3 6 6 1-4.5 4.5L18 21l-6-3-6 3 1.5-6.5L3 10l6-1z",
-  more: "M5 12h.01M12 12h.01M19 12h.01",
-};
-
-function Tabs({ screen }) {
-  const { t } = useLang();
-  const active = MORE_TABS.includes(screen) ? "more" : screen;
-  return (
-    <nav aria-label={t("more")} className="fixed bottom-0 inset-x-0 bg-panel border-t border-line z-10" style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}>
-      <div className="max-w-2xl mx-auto grid grid-cols-5">
-        {MAIN_TABS.map((name) => (
-          <a key={name} href={`#${name}`} aria-current={active === name ? "page" : undefined} className={`grid justify-items-center gap-0.5 py-2 text-xs ${active === name ? "text-brand font-semibold" : "text-muted"}`}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={name === "more" ? 3 : 1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d={ICONS[name]} />
-            </svg>
-            {t(name)}
-          </a>
-        ))}
-      </div>
-    </nav>
-  );
-}
-
-function More() {
-  const { t } = useLang();
-  return (
-    <div className="grid gap-2">
-      {MORE_TABS.map((name) => (
-        <a key={name} href={`#${name}`} className="bg-panel border border-line rounded-lg p-4 font-medium">
-          {t(name)}
-        </a>
-      ))}
-    </div>
-  );
-}
+const DESKTOP_GROUPS = [
+  { labelKey: "navDaily", items: ["home", "entries", "charts"] },
+  { labelKey: "navWealth", items: ["planner", "investments", "people"] },
+  { labelKey: "navSystem", items: ["inbox", "settings"] },
+];
 
 export default function App() {
-  const [screen, setScreen] = useState(currentScreen);
-  useEffect(() => {
-    const onHash = () => {
-      setScreen(currentScreen());
-      window.scrollTo(0, 0);
-    };
-    const onSignedOut = () => location.assign("/login");
-    window.addEventListener("hashchange", onHash);
-    window.addEventListener("signed-out", onSignedOut);
-    return () => {
-      window.removeEventListener("hashchange", onHash);
-      window.removeEventListener("signed-out", onSignedOut);
-    };
+  const { lang, setLang, resolvedTheme, setTheme, t } = useLanguage();
+  const [screen, setScreen] = useState(() => {
+    if (typeof window !== "undefined") {
+      const qView = new URLSearchParams(window.location.search).get("view");
+      if (
+        qView &&
+        [...PRIMARY_MOBILE_TABS, ...SECONDARY_MOBILE_VIEWS].includes(qView)
+      ) {
+        return qView;
+      }
+    }
+    return "home";
+  });
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [openEntrySheet, setOpenEntrySheet] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [meta, setMeta] = useState(null);
+  const [proposalsCount, setProposalsCount] = useState(0);
+  const [dataMode, setDataModeState] = useState(() => getDataMode());
+
+  const loadMeta = useCallback(() => {
+    api("home")
+      .then((res) => setMeta(res))
+      .catch(() => {});
+    api("inbox")
+      .then((res) => setProposalsCount((res.proposals || []).length))
+      .catch(() => {});
   }, []);
-  const Screen = screen === "more" ? More : SCREENS[screen];
+
+  useEffect(() => {
+    loadMeta();
+    const onChanged = () => {
+      setDataModeState(getDataMode());
+      loadMeta();
+    };
+    window.addEventListener("falousi:data-changed", onChanged);
+    return () => window.removeEventListener("falousi:data-changed", onChanged);
+  }, [loadMeta]);
+
+  function chooseScreen(next) {
+    setScreen(next);
+    setMoreOpen(false);
+  }
+
+  const isSecondaryActive = SECONDARY_MOBILE_VIEWS.includes(screen);
+
   return (
-    <>
-      <main className="max-w-2xl mx-auto pt-4 pb-24" style={{ paddingLeft: "max(16px, env(safe-area-inset-left, 0px))", paddingRight: "max(16px, env(safe-area-inset-right, 0px))" }}>
-        <Screen />
-      </main>
-      <Tabs screen={screen} />
-    </>
+    <div className="min-h-dvh bg-ground text-ink md:grid md:grid-cols-[232px_minmax(0,1fr)]">
+      {/* Desktop Sidebar */}
+      <aside className="hidden md:flex md:flex-col md:justify-between p-3.5 border-e border-line bg-ground sticky top-0 h-dvh select-none">
+        <div className="space-y-4 overflow-y-auto">
+          <div className="px-2 pt-1 flex items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-brand shrink-0" />
+              <span className="text-lg font-bold text-ink leading-tight">
+                {t.brand}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCmdOpen(true)}
+              title={t.commandPlaceholder}
+              className="pressable h-7 px-2 rounded bg-surface border border-line text-xs num text-muted hover:text-ink inline-flex items-center gap-1"
+            >
+              <span>⌘K</span>
+            </button>
+          </div>
+
+          <nav className="space-y-4">
+            {DESKTOP_GROUPS.map((group) => (
+              <div key={group.labelKey} className="space-y-1">
+                <div className="px-2.5 text-xs font-semibold text-faint">
+                  {t[group.labelKey]}
+                </div>
+                <div className="space-y-0.5">
+                  {group.items.map((item) => {
+                    const active = screen === item;
+                    return (
+                      <button
+                        key={item}
+                        type="button"
+                        onClick={() => chooseScreen(item)}
+                        className={clsx(
+                          "pressable w-full px-2.5 py-2 rounded-md text-[13px] flex items-center justify-between gap-2 transition-colors",
+                          active
+                            ? "bg-surface text-ink font-semibold border border-line"
+                            : "text-muted hover:text-ink hover-active border border-transparent"
+                        )}
+                      >
+                        <span className="inline-flex items-center gap-2.5 truncate">
+                          <Icon
+                            name={item}
+                            className={clsx(
+                              "w-4 h-4 shrink-0",
+                              active ? "text-brand" : "text-muted"
+                            )}
+                          />
+                          <span className="truncate">{t.nav[item]}</span>
+                        </span>
+                        {item === "inbox" && proposalsCount > 0 && (
+                          <Badge tone="brand" className="num">
+                            {proposalsCount}
+                          </Badge>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </nav>
+        </div>
+
+        <div className="pt-3 border-t border-line flex items-center justify-between gap-1.5">
+          <button
+            type="button"
+            onClick={() => setLang(lang === "ar" ? "en" : "ar")}
+            className="pressable flex-1 h-8 px-2.5 rounded-md bg-surface border border-line text-xs font-medium text-muted hover:text-ink inline-flex items-center justify-center gap-1.5"
+          >
+            <Icon name="globe" className="w-3.5 h-3.5" />
+            <span>{lang === "ar" ? t.english : t.arabic}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+            aria-label={t.themeLabel}
+            className="pressable w-8 h-8 rounded-md bg-surface border border-line text-muted hover:text-ink inline-flex items-center justify-center"
+          >
+            <Icon
+              name={resolvedTheme === "dark" ? "sun" : "moon"}
+              className="w-4 h-4"
+            />
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Framed Sheet Area */}
+      <div className="min-w-0 flex flex-col md:p-3">
+        {/* Mobile Compact Header */}
+        <header className="md:hidden sticky top-0 z-30 h-12 px-4 bg-surface border-b border-line flex items-center justify-between gap-2 pt-safe">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-2 h-2 rounded-full bg-brand shrink-0" />
+            <span className="font-semibold text-[13px] text-muted">{t.brand}</span>
+            <span className="text-faint">/</span>
+            <span className="text-[13px] font-medium text-ink truncate">
+              {t.nav[screen]}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setLang(lang === "ar" ? "en" : "ar")}
+              className="pressable h-7 px-2 rounded bg-raised border border-line text-[13px] font-medium text-muted hover:text-ink"
+            >
+              {lang === "ar" ? "EN" : "ع"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+              aria-label={t.themeLabel}
+              className="pressable w-7 h-7 rounded bg-raised border border-line text-muted hover:text-ink inline-flex items-center justify-center"
+            >
+              <Icon
+                name={resolvedTheme === "dark" ? "sun" : "moon"}
+                className="w-3.5 h-3.5"
+              />
+            </button>
+          </div>
+        </header>
+
+        {/* Framed Sheet Container */}
+        <div className="flex-1 bg-surface md:border md:border-line md:rounded-xl flex flex-col min-w-0">
+          {/* Sheet Header (Visible on both mobile & desktop so every viewport has a clear h1) */}
+          <header className="flex items-center justify-between gap-4 px-4 py-3 md:px-5 md:py-3.5 border-b border-line">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="text-lg md:text-xl font-bold text-ink">{t.nav[screen]}</h1>
+                {meta?.month && (
+                  <Badge tone="neutral" className="num">
+                    {meta.month}
+                  </Badge>
+                )}
+              </div>
+              <p className="text-[13px] text-muted mt-0.5">{t.navDesc[screen]}</p>
+            </div>
+            <div className="hidden md:flex items-center gap-2 shrink-0">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setCmdOpen(true)}
+              >
+                <Icon name="search" className="w-3.5 h-3.5" />
+                <span>⌘K</span>
+              </Button>
+              <Button size="sm" onClick={() => setOpenEntrySheet(true)}>
+                <Icon name="plus" className="w-3.5 h-3.5" />
+                <span>{t.addEntry}</span>
+              </Button>
+            </div>
+          </header>
+
+          {/* Desktop Persistent Quick Capture Bar */}
+          <div className="hidden md:block px-5 pt-4 max-w-[1240px] w-full mx-auto">
+            <QuickCapture
+              variant="desktop"
+              meta={meta}
+              onRefresh={loadMeta}
+              openEntrySheet={openEntrySheet}
+              setOpenEntrySheet={setOpenEntrySheet}
+            />
+          </div>
+
+          {/* Active Screen Canvas */}
+          <main className="flex-1 px-4 py-3.5 md:px-5 md:py-4 pb-36 md:pb-6 max-w-[1240px] w-full mx-auto">
+            {screen === "home" && (
+              <Home
+                onNavigate={chooseScreen}
+                onOpenEntry={() => setOpenEntrySheet(true)}
+                onMetaLoaded={setMeta}
+              />
+            )}
+            {screen === "entries" && (
+              <Entries onOpenEntry={() => setOpenEntrySheet(true)} />
+            )}
+            {screen === "charts" && <Charts />}
+            {screen === "planner" && <Planner />}
+            {screen === "investments" && <Investments />}
+            {screen === "people" && <People />}
+            {screen === "inbox" && <Inbox onProposalsCount={setProposalsCount} />}
+            {screen === "settings" && <Settings />}
+          </main>
+        </div>
+      </div>
+
+      {/* Mobile Thumb-Zone Quick Capture Dock + 4-Tab Bar */}
+      <div className="md:hidden fixed inset-x-0 bottom-0 z-40 flex flex-col">
+        <QuickCapture
+          variant="mobile"
+          meta={meta}
+          onRefresh={loadMeta}
+          openEntrySheet={openEntrySheet}
+          setOpenEntrySheet={setOpenEntrySheet}
+        />
+
+        <nav className="bg-surface border-t border-line grid grid-cols-5 px-3 pb-safe">
+          {PRIMARY_MOBILE_TABS.map((item) => {
+            const active = screen === item && !moreOpen;
+            return (
+              <button
+                key={item}
+                type="button"
+                onClick={() => chooseScreen(item)}
+                className={clsx(
+                  "pressable py-2 px-1 flex flex-col items-center justify-center gap-1 text-xs font-medium transition-colors",
+                  active ? "text-brand font-semibold" : "text-muted"
+                )}
+              >
+                <Icon name={item} className="w-4 h-4" />
+                <span className="truncate max-w-full">{t.nav[item]}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMoreOpen((v) => !v)}
+            className={clsx(
+              "pressable py-2 px-1 flex flex-col items-center justify-center gap-1 text-xs font-medium relative transition-colors",
+              isSecondaryActive || moreOpen ? "text-brand font-semibold" : "text-muted"
+            )}
+          >
+            <Icon name="more" className="w-4 h-4" />
+            <span className="truncate max-w-full">{t.nav.more}</span>
+            {proposalsCount > 0 && (
+              <span className="w-2 h-2 rounded-full bg-brand absolute top-1.5 end-4" />
+            )}
+          </button>
+        </nav>
+      </div>
+
+      {/* Mobile Secondary Views Sheet */}
+      <Sheet
+        open={moreOpen}
+        onClose={() => setMoreOpen(false)}
+        title={t.nav.more}
+        subtitle={t.subtitle}
+      >
+        <div className="grid grid-cols-1 gap-2">
+          {SECONDARY_MOBILE_VIEWS.map((item) => {
+            const active = screen === item;
+            return (
+              <button
+                key={item}
+                type="button"
+                onClick={() => chooseScreen(item)}
+                className={clsx(
+                  "pressable w-full p-3 rounded-md border text-start flex items-center justify-between gap-3",
+                  active
+                    ? "bg-active border-ink text-ink"
+                    : "bg-raised border-rule text-ink hover-surface"
+                )}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-8 h-8 rounded-md bg-surface border border-line inline-flex items-center justify-center text-brand shrink-0">
+                    <Icon name={item} className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-ink">{t.nav[item]}</div>
+                    <div className="text-xs text-muted truncate">{t.navDesc[item]}</div>
+                  </div>
+                </div>
+                {item === "inbox" && proposalsCount > 0 && (
+                  <Badge tone="brand" className="num">
+                    {proposalsCount}
+                  </Badge>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </Sheet>
+
+      {/* Command Palette (⌘K) */}
+      <CommandMenu
+        open={cmdOpen}
+        setOpen={setCmdOpen}
+        onNavigate={chooseScreen}
+        onOpenEntry={() => setOpenEntrySheet(true)}
+        currentMonth={meta?.month}
+      />
+
+      {/* Dev-only break-ui data boundary pill */}
+      {dataMode && (
+        <div
+          data-ui="data-mode"
+          className="hidden lg:flex fixed bottom-4 start-6 z-50 bg-surface border border-line rounded-full px-2.5 py-1 items-center gap-1 text-[13px]"
+        >
+          <span className="text-muted font-medium px-1">{t.dataModeLabel}:</span>
+          {["demo", "worst", "empty"].map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => {
+                setDataMode(m);
+                setDataModeState(m);
+              }}
+              className={clsx(
+                "px-2 py-0.5 rounded-full num transition-colors",
+                dataMode === m ? "bg-primary text-on-primary font-semibold" : "text-muted hover:text-ink"
+              )}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <Toaster
+        position={lang === "ar" ? "top-left" : "top-right"}
+        dir={lang === "ar" ? "rtl" : "ltr"}
+        theme={resolvedTheme}
+        toastOptions={{
+          style: {
+            background: "var(--surface)",
+            color: "var(--ink)",
+            border: "1px solid var(--border)",
+            borderRadius: "8px",
+            fontSize: "13px",
+          },
+        }}
+      />
+    </div>
   );
 }
