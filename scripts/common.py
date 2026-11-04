@@ -74,6 +74,22 @@ def served_model(client, deployment):
     return reply.model
 
 
+PRIVATE_EVALS = ROOT / "private" / "evals"
+
+
+def private_cases():
+    """Cases saved from real traces by scripts/pull_evals.py. Real data: callers print pass or fail per field only."""
+    path = PRIVATE_EVALS / "cases.jsonl"
+    if not path.exists():
+        sys.exit("No private cases. Run scripts/pull_evals.py first.")
+    return load_jsonl(path)
+
+
+def private_line(case_id, failures):
+    """One result line for a real case: its id and the failing field names, never a value."""
+    return f"{case_id} {'pass' if not failures else 'FAIL ' + ','.join(failures)}"
+
+
 def load_jsonl(path):
     return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
 

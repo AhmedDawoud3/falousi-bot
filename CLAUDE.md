@@ -66,6 +66,8 @@ Run from the repo root in Git Bash. Add to this section as the project takes sha
 - Parser eval (live, costs cents): `.venv/Scripts/python.exe scripts/eval_parser.py`
 - Collect test voice notes (live): `.venv/Scripts/python.exe scripts/collect_audio.py`
 - Gate G1 voice eval (live, costs cents): `.venv/Scripts/python.exe scripts/eval_stt.py`
+- Pull eval cases saved from traces (asks for the web password): `.venv/Scripts/python.exe scripts/pull_evals.py https://<app>.azurewebsites.net`
+- Run them (live, pass/fail per field only): `.venv/Scripts/python.exe scripts/eval_parser.py --private` and `scripts/eval_stt.py --private`
 
 ## Definition of done
 See "Acceptance criteria" at the end of `SPEC.md`.

@@ -6,7 +6,19 @@ import statistics
 import time
 from collections import defaultdict
 
-from common import EVAL_DATA, ROOT, check, foundry_client, load_jsonl, load_settings, note_misses, run, served_model
+from common import (
+    EVAL_DATA,
+    ROOT,
+    check,
+    foundry_client,
+    load_jsonl,
+    load_settings,
+    note_misses,
+    private_cases,
+    private_line,
+    run,
+    served_model,
+)
 
 from falousi.parser import parse_text
 
@@ -19,12 +31,13 @@ def main():
     arguments.add_argument("--deployment", help="parser deployment, instead of PARSE_DEPLOYMENT")
     arguments.add_argument("--effort", default="low", help="reasoning_effort for the parser call")
     arguments.add_argument("--ids", type=int, nargs="*", help="only these fixture ids")
+    arguments.add_argument("--private", action="store_true", help="run the real cases in private/evals instead (pass/fail only)")
     options = arguments.parse_args()
 
     load_settings("FOUNDRY_BASE_URL", "FOUNDRY_API_KEY", "PARSE_DEPLOYMENT")
     client = foundry_client()
     print(f"served model: {served_model(client, options.deployment or os.environ['PARSE_DEPLOYMENT'])}")
-    rows = load_jsonl(ROOT / "tests" / "fixtures" / "phrases.jsonl")
+    rows = private_cases() if options.private else load_jsonl(ROOT / "tests" / "fixtures" / "phrases.jsonl")
     if options.ids:
         rows = [row for row in rows if row["id"] in options.ids]
 
@@ -44,6 +57,11 @@ def main():
         if note_misses(parsed, row):
             weak_notes.append(row["id"])
         by_intent[row["intent"]][1] += 1
+        if options.private:
+            print(private_line(row["id"], failures))
+            passed += not failures
+            by_intent[row["intent"]][0] += not failures
+            continue
         if failures:
             amounts = [item.amount for item in parsed.items]
             print(f"FAIL {row['id']:>2} {row['text']} | wrong: {failures} | got {parsed.intent} {amounts} "

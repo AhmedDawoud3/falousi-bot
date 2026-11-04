@@ -59,6 +59,7 @@ done
 az storage queue create --account-name $ST --name work --auth-mode login
 # traces: an index table and a private blob container (docs/DECISIONS.md, 2026-11-04). container-rm needs no data role.
 az storage table create --account-name $ST --name traces --auth-mode login
+az storage table create --account-name $ST --name evalcases --auth-mode login
 az storage container-rm create --storage-account $ST -g $RG --name traces --public-access off
 ```
 Table names cannot contain underscores, so map `agent_runs` to `agentruns`, and so on, in code.

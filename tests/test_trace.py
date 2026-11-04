@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime
 
 import azure.functions as func
+import httpx
 import pytest
 import test_agent as agent_tests
 import test_session as session
@@ -364,3 +365,60 @@ def test_the_dashboard_endpoint_reports_todays_traffic(app, traces):
     assert {"parse", "speech_to_text", "request · telegram"} <= {item["step"] for item in figures["speed"]}
     assert figures["cap_usd"] > 0
     assert web("GET", "api/traces/stats", params={"days": "1000"}).status_code == 400
+
+
+# Eval cases (T5)
+
+
+CASE = {"text": "قهوة بخمسين", "intent": "add", "amounts": [75], "date_offset_days": 0, "kind": "free"}
+
+
+def save_case(trace_id, case=CASE):
+    return web("POST", f"api/traces/{trace_id}/eval", json.dumps(case, ensure_ascii=False).encode())
+
+
+def test_a_voice_trace_becomes_an_eval_case_that_outlives_the_trace(app, traces):
+    app.say("قهوة بخمسين")
+    made = listed()[0]["id"]
+    assert save_case(made).status_code == 200
+    [case] = api_json("api/evalcases")[1]["cases"]
+    assert case == CASE | {"id": made, "audio": True}
+    assert "eval" in api_json(f"api/traces/{made}")[1]["trace"]["flags"]
+    assert api_json(f"api/traces/{made}", "DELETE")[0] == 200
+    audio = web("GET", f"api/evalcases/{made}/audio")
+    assert audio.get_body() == "قهوة بخمسين".encode() and audio.headers["Content-Disposition"] == "attachment"
+    assert api_json(f"api/evalcases/{made}", "DELETE")[0] == 200
+    assert api_json("api/evalcases")[1]["cases"] == []
+    assert web("GET", f"api/evalcases/{made}/audio").status_code == 404
+
+
+def test_an_eval_case_with_a_bad_answer_is_refused(app, traces):
+    app.say("قهوة بخمسين")
+    made = listed()[0]["id"]
+    for bad in ({"intent": "spend"}, {"amounts": [-5]}, {"amounts": "50"}, {"date_offset_days": 3}, {"kind": "gift"}, {"text": ""}):
+        assert save_case(made, CASE | bad).status_code == 400
+    assert save_case("9999999999999-0000abcd").status_code == 404
+
+
+def test_pull_writes_cases_and_audio_into_the_private_folder(app, traces, tmp_path):
+    import pull_evals
+
+    app.say("قهوة بخمسين")
+    save_case(listed()[0]["id"])
+
+    def through_the_app(request):
+        answer = web(request.method, request.url.path.lstrip("/"))
+        return httpx.Response(answer.status_code, content=answer.get_body(), headers={"content-type": answer.mimetype or ""})
+
+    http = httpx.Client(base_url="https://x", transport=httpx.MockTransport(through_the_app))
+    assert pull_evals.pull(http, tmp_path) == (1, 1)
+    [case] = [json.loads(line) for line in (tmp_path / "cases.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert case["amounts"] == [75]
+    assert (tmp_path / "audio" / f"{case['id']}.ogg").read_bytes() == "قهوة بخمسين".encode()
+
+
+def test_private_results_name_fields_never_values():
+    from common import private_line
+
+    assert private_line("abc", []) == "abc pass"
+    assert private_line("abc", ["amounts", "intent"]) == "abc FAIL amounts,intent"

@@ -105,6 +105,7 @@ def trace_view(row, snippet=None):
     }
 
 
+EVAL_INTENTS = ("add", "income", "transfer", "person", "balance_check", "trade", "correct_last", "undo", "remaining", "ask", "unknown")
 TRACE_SOURCES = ("telegram", "web", "email", "job")
 TRACE_STATUSES = ("ok", "error", "outsider")
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -280,6 +281,10 @@ class WebApi:
             (r"traces/([\w-]+)", {"GET": self.trace_detail, "DELETE": self.delete_trace}),
             (r"traces/([\w-]+)/media/(\d+)", {"GET": self.trace_media}),
             (r"traces/([\w-]+)/flag", {"POST": self.flag_trace, "DELETE": self.clear_trace_flag}),
+            (r"traces/([\w-]+)/eval", {"POST": self.save_eval_case}),
+            (r"evalcases", {"GET": self.eval_cases}),
+            (r"evalcases/([\w-]+)", {"DELETE": self.delete_eval_case}),
+            (r"evalcases/([\w-]+)/audio", {"GET": self.eval_case_audio}),
         ]
         return routes + (self.agent.web_routes() if self.agent else [])
 
@@ -914,6 +919,48 @@ class WebApi:
         except ResourceNotFoundError:
             return _empty(404)
         return _json({"ok": True})
+
+    def save_eval_case(self, trace_id, *, body, **_):
+        """The owner's expected answer for one input, in the same shape as tests/fixtures/phrases.jsonl."""
+        data = self._body(body)
+        intent = data.get("intent")
+        if intent not in EVAL_INTENTS:
+            raise Invalid("intent")
+        amounts = data.get("amounts") or []
+        if not isinstance(amounts, list) or not all(isinstance(value, int | float) and value > 0 for value in amounts):
+            raise Invalid("amounts")
+        offset = int(data.get("date_offset_days") or 0)
+        if not -7 <= offset <= 0:
+            raise Invalid("date_offset_days")
+        case = {"text": _text(data.get("text"), "text", 500, True), "intent": intent, "amounts": amounts, "date_offset_days": offset}
+        if data.get("kind"):
+            if data["kind"] not in FORM_KINDS:
+                raise Invalid("kind")
+            case["kind"] = data["kind"]
+        try:
+            case_id = self.traces.save_case(self._trace_id(trace_id), case)
+        except ResourceNotFoundError:
+            return _empty(404)
+        return _json({"id": case_id})
+
+    def eval_cases(self, **_):
+        return _json({"cases": self.traces.list_cases() if self.traces else []})
+
+    def eval_case_audio(self, case_id, **_):
+        try:
+            data, content_type = self.traces.case_audio(self._trace_id(case_id))
+        except ResourceNotFoundError:
+            return _empty(404)
+        if not content_type.startswith("audio/"):
+            content_type = "application/octet-stream"
+        return Response(200, data, headers={"Content-Disposition": "attachment"}, content_type=content_type)
+
+    def delete_eval_case(self, case_id, **_):
+        try:
+            self.traces.delete_case(self._trace_id(case_id))
+        except ResourceNotFoundError:
+            return _empty(404)
+        return _json({"deleted": case_id})
 
     def clear_trace_flag(self, trace_id, **_):
         try:
