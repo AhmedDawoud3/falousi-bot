@@ -15,6 +15,7 @@ import { useLanguage } from "../i18n.jsx";
 import { api, formatNumber, fromEgp, sendImage } from "../lib.js";
 import {
   Badge,
+  inCategory,
   Button,
   EmptyState,
   Field,
@@ -1050,11 +1051,7 @@ export function Settings() {
 
       {/* Row 4: Category Monthly Limits */}
       <SettingRow title={t.categoryLimits} description={t.categoryLimitsDesc}>
-        <Panel className="divide-y divide-rule">
-          {(data.categories || []).map((category) => (
-            <CategoryRow key={category.key} category={category} onChanged={load} />
-          ))}
-        </Panel>
+        <CategoryTree categories={data.categories || []} onChanged={load} />
       </SettingRow>
 
       {/* Row 5: Owner Profile */}
@@ -1128,7 +1125,35 @@ function AccountRow({ account, onChanged }) {
   );
 }
 
-function CategoryRow({ category, onChanged }) {
+// The backend sends nodes sorted by path, so each parent comes right before its children.
+function CategoryTree({ categories, onChanged }) {
+  const [closed, setClosed] = useState(() => new Set());
+  const parents = new Set(categories.map((c) => c.parent).filter(Boolean));
+  const hidden = (c) => [...closed].some((p) => inCategory(c.canonical, p) && c.canonical !== p);
+  const toggle = (path) =>
+    setClosed((prev) => {
+      const next = new Set(prev);
+      next.has(path) ? next.delete(path) : next.add(path);
+      return next;
+    });
+  return (
+    <Panel className="divide-y divide-rule">
+      {categories
+        .filter((c) => !hidden(c))
+        .map((category) => (
+          <CategoryRow
+            key={category.key}
+            category={category}
+            onChanged={onChanged}
+            open={parents.has(category.canonical) ? !closed.has(category.canonical) : null}
+            onToggle={() => toggle(category.canonical)}
+          />
+        ))}
+    </Panel>
+  );
+}
+
+function CategoryRow({ category, onChanged, open, onToggle }) {
   const { t, tr } = useLanguage();
   const [limit, setLimit] = useState(() => fromEgp(category.monthly_limit_pt));
 
@@ -1147,8 +1172,23 @@ function CategoryRow({ category, onChanged }) {
 
   return (
     <div className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
-      <span className="text-[13px] font-medium text-ink">{tr(category.name)}</span>
-      <div className="flex items-center gap-2">
+      <div className="min-w-0 flex-1 flex items-center gap-1.5" style={{ paddingInlineStart: `${(category.depth || 0) * 20}px` }}>
+        {open === null ? (
+          <span className="w-5 shrink-0" aria-hidden="true" />
+        ) : (
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={open}
+            aria-label={open ? t.collapse : t.expand}
+            className="w-5 h-5 shrink-0 grid place-items-center rounded text-muted hover:text-ink"
+          >
+            <span aria-hidden="true" className={clsx("text-[10px] transition-transform", open ? "rotate-90" : "rtl:rotate-180")}>▶</span>
+          </button>
+        )}
+        <bdi className={clsx("text-[13px] text-ink truncate", category.depth ? "font-normal" : "font-semibold")}>{tr(category.name)}</bdi>
+      </div>
+      <div className="flex items-center gap-2 shrink-0 w-40 sm:w-52">
         <Input
           type="number"
           step="0.01"

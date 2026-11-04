@@ -4,6 +4,9 @@ import { useLanguage } from "../i18n.jsx";
 import { api, egp, entryWhen } from "../lib.js";
 import {
   Badge,
+  CATEGORY_SEP,
+  CategoryPath,
+  inCategory,
   Button,
   EmptyState,
   Icon,
@@ -57,7 +60,7 @@ export function Entries({ onOpenEntry }) {
     const q = search.trim().toLowerCase();
     return entries.filter((item) => {
       if (kindFilter !== "all" && item.kind !== kindFilter) return false;
-      if (catFilter !== "all" && item.category !== catFilter) return false;
+      if (catFilter !== "all" && !inCategory(item.category, catFilter)) return false;
       if (accFilter !== "all" && item.account !== accFilter) return false;
       if (!q) return true;
       const hay = [
@@ -163,11 +166,15 @@ export function Entries({ onOpenEntry }) {
           <div className="lg:col-span-3">
             <Select value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
               <option value="all">{t.allCategories}</option>
-              {categories.map((c) => (
-                <option key={c} value={c}>
-                  {tr(c)}
-                </option>
-              ))}
+              {categories.map((c) => {
+                const parts = c.split(CATEGORY_SEP);
+                return (
+                  <option key={c} value={c}>
+                    {"  ".repeat(parts.length - 1)}
+                    {tr(parts[parts.length - 1])}
+                  </option>
+                );
+              })}
             </Select>
           </div>
           <div className="lg:col-span-2">
@@ -254,7 +261,7 @@ export function Entries({ onOpenEntry }) {
                       </td>
                       <td className="py-3 px-3">
                         {entry.category ? (
-                          <Badge tone="neutral">{tr(entry.category)}</Badge>
+                          <Badge tone="neutral"><CategoryPath path={entry.category} /></Badge>
                         ) : (
                           <span className="text-faint">-</span>
                         )}
@@ -306,7 +313,7 @@ export function Entries({ onOpenEntry }) {
                       <span className="text-[13px] font-medium text-ink">
                         {entry.note ? tr(entry.note) : t.kinds[entry.kind] || entry.kind}
                       </span>
-                      {entry.category && <Badge tone="neutral">{tr(entry.category)}</Badge>}
+                      {entry.category && <Badge tone="neutral"><CategoryPath path={entry.category} /></Badge>}
                       {entry.source === "sms" && <Badge tone="neutral">{t.fromSms}</Badge>}
                     </div>
                     <div className="text-xs text-faint num flex flex-wrap items-center gap-1.5">

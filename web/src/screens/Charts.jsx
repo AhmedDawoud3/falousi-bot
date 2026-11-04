@@ -54,6 +54,7 @@ export function Charts() {
   const { lang, t, tr } = useLanguage();
   const [data, setData] = useState(null);
   const [entries, setEntries] = useState([]);
+  const [catKeys, setCatKeys] = useState([]);
 
   const load = useCallback((month = "") => {
     const query = month ? `?month=${encodeURIComponent(month)}` : "";
@@ -129,28 +130,37 @@ export function Charts() {
       };
     });
 
-    // 3. Category Pareto (80/20 Lorenz Curve)
-    const sortedCats = [...(data.categories || [])].sort(
-      (a, b) => (b.used_pt || 0) - (a.used_pt || 0)
-    );
-    const totalCatPt = Math.max(
-      1,
-      sortedCats.reduce((s, c) => s + (c.used_pt || 0), 0)
-    );
-    let cumPt = 0;
-    const paretoData = sortedCats.map((c) => {
-      cumPt += c.used_pt || 0;
-      const usedEgp = egpNumber(c.used_pt);
-      const limitEgp = egpNumber(c.limit_pt);
-      return {
-        category: tr(c.category),
-        usedEgp,
-        limitEgp,
-        sharePct: Number((((c.used_pt || 0) / totalCatPt) * 100).toFixed(1)),
-        cumPct: Number(((cumPt / totalCatPt) * 100).toFixed(1)),
-        utilizationPct: c.limit_pt ? Math.round((c.used_pt / c.limit_pt) * 100) : 0,
-      };
-    });
+    // 3. Category Pareto (80/20 Lorenz Curve), one level of the category tree at a time
+    const pareto = (cats) => {
+      const sortedCats = [...cats].sort((a, b) => (b.used_pt || 0) - (a.used_pt || 0));
+      const totalCatPt = Math.max(1, sortedCats.reduce((s, c) => s + (c.used_pt || 0), 0));
+      let cumPt = 0;
+      return sortedCats.map((c) => {
+        cumPt += c.used_pt || 0;
+        const usedEgp = egpNumber(c.used_pt);
+        const limitEgp = egpNumber(c.limit_pt);
+        return {
+          key: c.key,
+          hasChildren: (c.children || []).length > 0,
+          category: c.name ? tr(c.name) : t.uncategorized,
+          usedEgp,
+          limitEgp,
+          sharePct: Number((((c.used_pt || 0) / totalCatPt) * 100).toFixed(1)),
+          cumPct: Number(((cumPt / totalCatPt) * 100).toFixed(1)),
+          utilizationPct: c.limit_pt ? Math.round((c.used_pt / c.limit_pt) * 100) : 0,
+        };
+      });
+    };
+    const catTrail = [];
+    let catLevel = data.categories || [];
+    for (const key of catKeys) {
+      const node = catLevel.find((c) => c.key === key);
+      if (!node || !(node.children || []).length) break;
+      catTrail.push(node);
+      catLevel = node.children;
+    }
+    const paretoData = pareto(catLevel);
+    const topPareto = pareto(data.categories || []);
 
     // 4. Net Worth Stacked Composition
     const nwHistData = (data.net_worth_history || []).map((row) => ({
@@ -269,10 +279,10 @@ export function Charts() {
       : 80;
     const latestMonth = monthHistData[monthHistData.length - 1];
     const savingsScore = Math.min(100, Math.round((latestMonth?.savingsRate || 28) * 2.2));
-    const capComplianceScore = paretoData.length
+    const capComplianceScore = topPareto.length
       ? Math.round(
-          (paretoData.filter((c) => !c.limitEgp || c.usedEgp <= c.limitEgp).length /
-            paretoData.length) *
+          (topPareto.filter((c) => !c.limitEgp || c.usedEgp <= c.limitEgp).length /
+            topPareto.length) *
             100
         )
       : 90;
@@ -295,6 +305,7 @@ export function Charts() {
       cvDaily,
       monthHistData,
       paretoData,
+      catTrail,
       nwHistData,
       histData,
       quantiles: { p10, p25, p50, p75, p90, txMean, txStd, skew },
@@ -305,7 +316,7 @@ export function Charts() {
       runwayMonths,
       latestSavingsRate: latestMonth?.savingsRate || 0,
     };
-  }, [data, entries, lang, tr]);
+  }, [data, entries, lang, t, tr, catKeys]);
 
   if (!data || !analytics) {
     return (
@@ -628,6 +639,38 @@ export function Charts() {
             <EmptyState message={t.noEntries} />
           ) : (
             <>
+              <div className="flex flex-wrap items-center gap-1.5 mb-2 text-[13px]">
+                {analytics.catTrail.length > 0 && (
+                  <>
+                    <button type="button" className="text-brand-ink hover:underline" onClick={() => setCatKeys([])}>
+                      {t.allCategories}
+                    </button>
+                    {analytics.catTrail.map((node, i) => (
+                      <span key={node.key} className="inline-flex items-center gap-1.5">
+                        <span className="text-faint" aria-hidden="true">›</span>
+                        <button
+                          type="button"
+                          className={i === analytics.catTrail.length - 1 ? "text-ink font-medium" : "text-brand-ink hover:underline"}
+                          onClick={() => setCatKeys(analytics.catTrail.slice(0, i + 1).map((n) => n.key))}
+                        >
+                          <bdi>{tr(node.name)}</bdi>
+                        </button>
+                      </span>
+                    ))}
+                  </>
+                )}
+                {analytics.paretoData.filter((c) => c.hasChildren).map((c) => (
+                  <button
+                    key={c.key}
+                    type="button"
+                    className="rounded-full border border-rule px-2.5 py-0.5 text-muted hover:text-ink hover:border-ink"
+                    onClick={() => setCatKeys([...analytics.catTrail.map((n) => n.key), c.key])}
+                    aria-label={`${t.openCategory} ${c.category}`}
+                  >
+                    <bdi>{c.category}</bdi> <span aria-hidden="true" className="inline-block rtl:-scale-x-100">▸</span>
+                  </button>
+                ))}
+              </div>
               <div className="h-60 w-full" dir="ltr">
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart
@@ -674,6 +717,11 @@ export function Charts() {
                       radius={[3, 3, 0, 0]}
                       maxBarSize={28}
                       isAnimationActive={false}
+                      cursor="pointer"
+                      onClick={(bar) => {
+                        const row = bar?.payload || bar;
+                        if (row?.hasChildren) setCatKeys([...analytics.catTrail.map((n) => n.key), row.key]);
+                      }}
                     />
                     <Bar
                       yAxisId="left"

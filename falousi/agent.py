@@ -36,7 +36,8 @@ RECENT_RUNS = 15
 DAILY_HOUR = 8
 WEEKLY_DAY = 4  # Friday
 JOBS = {
-    "daily": "Daily check. Look at this month. Merge duplicate categories if any. Note anything worth remembering. "
+    "daily": "Daily check. Look at this month. Tidy the categories with Categories and MergeCategories: merge near-duplicates, "
+    "and move a top-level category under an existing parent when it clearly belongs there. Note anything worth remembering. "
     "Your final text is one short insight shown on the owner's home screen, based on tool results. Do not send it with SendMessage.",
     "entries": "Several new entries came in. Check for duplicate categories and clear mistakes. "
     "Your final text is one short insight shown on the owner's home screen. Do not send it with SendMessage.",
@@ -86,7 +87,7 @@ class QueryTransactions(BaseModel):
     """List entries, newest first, optionally filtered."""
 
     month: str | None = Field(description="YYYY-MM, or null for all time")
-    category: str | None
+    category: str | None = Field(description="A category path; entries anywhere under it match")
     note_contains: str | None
     kind: str | None
 
@@ -96,6 +97,10 @@ class SpendingBy(BaseModel):
 
     group: Literal["category", "note"]
     month: str | None = Field(description="YYYY-MM, or null for the current month")
+
+
+class Categories(BaseModel):
+    """The category tree: every path, like «أكل › قهوة › بن», with this month's total (it includes everything under it) and limit."""
 
 
 class GoalsAndPlan(BaseModel):
@@ -126,7 +131,7 @@ class AgentNotes(BaseModel):
     """Your own saved notes."""
 
 
-READ_TOOLS = (MonthSummary, QueryTransactions, SpendingBy, GoalsAndPlan, IncomePaths, Holdings, People, Accounts, Profile, AgentNotes)
+READ_TOOLS = (MonthSummary, QueryTransactions, SpendingBy, Categories, GoalsAndPlan, IncomePaths, Holdings, People, Accounts, Profile, AgentNotes)
 
 
 # Write tools
@@ -138,7 +143,7 @@ class AddTransaction(BaseModel):
     amount: float = Field(gt=0, le=100000)
     note: str = Field(max_length=80)
     kind: Literal["free", "fixed", "income"]
-    category: str = Field(max_length=40)
+    category: str = Field(max_length=policy.CATEGORY_MAX, description="A path such as «أكل › قهوة»; reuse an existing one")
     date: str | None = Field(description="YYYY-MM-DD, or null for today")
     reason: str
 
@@ -149,7 +154,7 @@ class EditTransaction(BaseModel):
     id: str
     amount: float | None = Field(gt=0, le=100000)
     note: str | None = Field(max_length=80)
-    category: str | None = Field(max_length=40)
+    category: str | None = Field(max_length=policy.CATEGORY_MAX)
     reason: str
 
 
@@ -161,7 +166,8 @@ class DeleteTransaction(BaseModel):
 
 
 class MergeCategories(BaseModel):
-    """Move every entry from one category label to another, and keep only the second."""
+    """Merge one category path into another, with everything under it: «قهوة» into «أكل › قهوة» moves «قهوة › بن» to
+    «أكل › قهوة › بن». Entries move with it and the first path disappears."""
 
     from_label: str
     to_label: str
@@ -515,7 +521,7 @@ class Agent:
     def _tool_QueryTransactions(self, args, _run, _now):
         rows = self.store.rows("transactions", "deleted eq false") if not args.month else self.core.month_rows(args.month)
         if args.category:
-            rows = [row for row in rows if policy.normalize(row.get("category", "")) == policy.normalize(args.category)]
+            rows = [row for row in rows if policy.in_category(row.get("category", ""), policy.category_key(args.category))]
         if args.note_contains:
             rows = [row for row in rows if policy.normalize(args.note_contains) in policy.normalize(row.get("note", ""))]
         if args.kind:
@@ -527,8 +533,18 @@ class Agent:
         free = self._free_rows(args.month or dates.current_month(now))
         if args.group == "note":
             return {"groups": [{"note": row["note"], "total": fmt(row["total_pt"]), "count": row["count"]} for row in planner.top_notes(free)]}
-        limits = {row["canonical"]: row.get("limit_pt") or None for row in self.store.rows("categories")}
-        return {"groups": [{"category": row["category"], "total": fmt(row["total_pt"]), "limit": fmt(row["limit_pt"]) if row["limit_pt"] else None} for row in planner.by_category(free, limits)]}
+        return {"groups": [self._category_view(row) for row in planner.by_category(free, self.store.rows("categories"))]}
+
+    @staticmethod
+    def _category_view(node):
+        return {"category": node["category"], "total": fmt(node["total_pt"]), "limit": fmt(node["limit_pt"]) if node["limit_pt"] else None}
+
+    def _tool_Categories(self, _args, _run, now):
+        tree = planner.by_category(self._free_rows(dates.current_month(now)), self.store.rows("categories"))
+        totals = {node["key"]: node for node in planner.flat_categories(tree)}
+        rows = sorted(self.store.rows("categories"), key=lambda row: policy.category_parts(row["canonical"]))
+        empty = {"total_pt": 0}
+        return {"categories": [self._category_view({**row, **totals.get(row["RowKey"], empty), "category": row["canonical"], "limit_pt": row.get("limit_pt")}) for row in rows]}
 
     def _tool_GoalsAndPlan(self, _args, _run, now):
         month = dates.current_month(now)
@@ -627,7 +643,7 @@ class Agent:
             "my_share_pt": to_pt(args.amount),
             "shares": "",
             "kind": args.kind,
-            "category": args.category,
+            "category": self.core.category(args.category, self._writer(run_id, now)),
             "note": args.note,
             "raw_text": "",
             "source": "agent",
@@ -658,7 +674,7 @@ class Agent:
         if args.note is not None:
             fields["note"] = args.note
         if args.category is not None:
-            fields["category"] = args.category
+            fields["category"] = self.core.category(args.category, self._writer(run_id, now))
         self._write(run_id, "transactions", args.id, "edit", fields, now)
         return {"ok": True}
 
@@ -670,21 +686,33 @@ class Agent:
         return {"ok": True}
 
     def _tool_MergeCategories(self, args, run_id, now):
-        source = policy.normalize(args.from_label)
-        target = policy.normalize(args.to_label)
-        if not source or not target or source == target:
-            return {"error": "Those labels can't be merged."}
+        source = policy.category_key(args.from_label)
+        target = policy.category_key(args.to_label)
+        if not source or not target or policy.in_category(args.to_label, source):
+            return {"error": "Those categories can't be merged."}
+        write = self._writer(run_id, now)
+        to_path = self.core.category(args.to_label, write)
         moved = 0
         for row in self.store.rows("transactions", "deleted eq false"):
-            if policy.normalize(row.get("category", "")) == source:
-                self._write(run_id, "transactions", row["RowKey"], "merge", {"category": args.to_label}, now)
+            if policy.in_category(row.get("category", ""), source):
+                rest = policy.category_parts(row["category"])[len(policy.category_parts(args.from_label)):]
+                path = self.core.category(policy.CATEGORY_SEP.join([to_path, *rest]), write)
+                self._write(run_id, "transactions", row["RowKey"], "merge", {"category": path}, now)
                 moved += 1
-        self._write(run_id, "categories", target, "merge", {"canonical": args.to_label}, now)
-        before = self.store.get("categories", source)
-        if before:
-            self.store.delete("categories", source)
-            self._audit(run_id, "categories", source, "merge", dict(before), None, now)
-        return {"ok": True, "moved": moved}
+        for node in self.store.rows("categories"):
+            if policy.in_category(node["canonical"], source):
+                rest = policy.category_parts(node["canonical"])[len(policy.category_parts(args.from_label)):]
+                path = self.core.category(policy.CATEGORY_SEP.join([to_path, *rest]), write)
+                kept = self.store.get("categories", policy.category_key(path))
+                if node.get("limit_pt") and not kept.get("limit_pt"):
+                    self._write(run_id, "categories", kept["RowKey"], "merge", {"limit_pt": node["limit_pt"]}, now)
+                self.store.delete("categories", node["RowKey"])
+                self._audit(run_id, "categories", node["RowKey"], "merge", dict(node), None, now)
+        return {"ok": True, "moved": moved, "into": to_path}
+
+    def _writer(self, run_id, now):
+        """Saves through the audit log, so new category nodes are undone with the run."""
+        return lambda table, row, fields: self._write(run_id, table, row, "category", fields, now)
 
     def _tool_WriteNote(self, args, run_id, now):
         note_id = args.id or uuid4().hex[:8]

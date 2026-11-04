@@ -92,7 +92,7 @@ def build(http):
 
     def read_sms(text):
         accounts = [f"{row['name']}: {row['type']}" for row in store.rows("accounts") if not row.get("archived")]
-        categories = [row["canonical"] for row in store.rows("categories")]
+        categories = core.category_tree()
         with trace.step("read_sms", "model", input={"text": text, "accounts": accounts}, deployment=deployment) as step:
             step.output = readers.read_sms(foundry, deployment, text, accounts, counted(deployment), categories)
             if step.output.kind == "unknown":

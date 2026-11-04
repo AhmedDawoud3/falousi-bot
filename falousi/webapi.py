@@ -323,7 +323,7 @@ class WebApi:
                 "pending": pending,
                 "recent": [entry_view(row, names) for row in rows],
                 "accounts": self._account_views(),
-                "categories": [row["canonical"] for row in self.store.rows("categories")],
+                "categories": sorted(row["canonical"] for row in self.store.rows("categories")),
                 "people": [{"key": key, "name": name} for key, name in names.items()],
                 "reads_screenshots": bool(self.read_screenshot),
                 "insight": (self.store.get("state", "insight") or {}).get("text", "") if self.agent else "",
@@ -483,7 +483,7 @@ class WebApi:
             "amount_pt": amount,
             "note": _text(data.get("note", ""), "note"),
             "kind": kind,
-            "category": _text(data.get("category", ""), "category", 40),
+            "category": _text(data.get("category", ""), "category", policy.CATEGORY_MAX),
             "goal_id": _text(data.get("goal_id", ""), "goal", 40),
             "goal": "",
             "person": person,
@@ -513,7 +513,7 @@ class WebApi:
         if "note" in data:
             fields["note"] = _text(data["note"], "note")
         if "category" in data:
-            fields["category"] = _text(data["category"], "category", 40)
+            fields["category"] = self.core.category(_text(data["category"], "category", policy.CATEGORY_MAX))
         if "date" in data:
             fields["date"] = _date(data["date"])
         if "kind" in data:
@@ -696,9 +696,17 @@ class WebApi:
                 "budget_pt": self.core.budget(dates.current_month(now)),
                 "profile": config.get("profile", ""),
                 "accounts": self._account_views(),
+                # Sorted by path, so every parent comes right before its children.
                 "categories": [
-                    {"key": row["RowKey"], "canonical": row["canonical"], "limit_pt": row.get("limit_pt")}
-                    for row in self.store.rows("categories")
+                    {
+                        "key": row["RowKey"],
+                        "canonical": row["canonical"],
+                        "name": row.get("name") or row["canonical"],
+                        "parent": row.get("parent", ""),
+                        "depth": len(policy.category_parts(row["canonical"])) - 1,
+                        "limit_pt": row.get("limit_pt"),
+                    }
+                    for row in sorted(self.store.rows("categories"), key=lambda row: policy.category_parts(row["canonical"]))
                 ],
             }
         )
@@ -788,7 +796,6 @@ class WebApi:
         plans = self.store.rows("plans")
         budget = self.core.budget(key)
         free = [row for row in rows if row["kind"] == "free" and row["date"].startswith(key)]
-        limits = {row["canonical"]: row.get("limit_pt") or None for row in self.store.rows("categories")}
         months = planner.recent_months(key, HISTORY_MONTHS)
         today = now.astimezone(dates.TZ).date()
         history = planner.month_history(rows, plans, months, budget)
@@ -806,7 +813,7 @@ class WebApi:
                 "on_track": planner.on_track(free, budget, key, today),
                 "history": history,
                 "top_notes": planner.top_notes(free),
-                "categories": planner.by_category(free, limits),
+                "categories": planner.by_category(free, self.store.rows("categories")),
                 "net_worth": planner.net_worth_history(accounts, rows, valuations, months),
                 "money": planner.money_now(accounts, rows, valuations),
             }
