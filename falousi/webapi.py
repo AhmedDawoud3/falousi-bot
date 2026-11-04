@@ -5,13 +5,14 @@ import json
 import mimetypes
 import re
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import parse_qs
 from uuid import uuid4
 
 from azure.core.exceptions import ResourceNotFoundError
 
-from falousi import auth, dates, export, investments, messages, planner, policy, readers, trace
+from falousi import auth, dates, export, investments, messages, planner, policy, readers, trace, usage
 from falousi import translate as tr_mod
 from falousi.money import fmt, to_pt
 from falousi.store import time_key
@@ -275,6 +276,7 @@ class WebApi:
             (r"trades/([\w-]+)", {"DELETE": self.delete_trade}),
             (r"valuations", {"POST": self.add_valuation}),
             (r"traces", {"GET": self.traces_page}),
+            (r"traces/stats", {"GET": self.trace_stats}),
             (r"traces/([\w-]+)", {"GET": self.trace_detail, "DELETE": self.delete_trace}),
             (r"traces/([\w-]+)/media/(\d+)", {"GET": self.trace_media}),
             (r"traces/([\w-]+)/flag", {"POST": self.flag_trace, "DELETE": self.clear_trace_flag}),
@@ -884,6 +886,16 @@ class WebApi:
             return _json({"traces": [], "next": ""})
         rows, after = self.traces.page(after, TRACE_PAGE, *trace_filters(query))
         return _json({"traces": [trace_view(row, TRACE_SNIPPET) for row in rows], "next": after})
+
+    def trace_stats(self, *, query, now, **_):
+        days = query.get("days", "30")
+        if days not in ("7", "30", "90"):
+            raise Invalid("days")
+        days = int(days)
+        today = now.astimezone(dates.TZ).date()
+        rows = self.traces.since((today - timedelta(days=days)).isoformat()) if self.traces else []
+        figures = trace.stats(rows, today, days)
+        return _json(figures | {"month_usd": round(usage.month_usd(self.store, now), 4), "cap_usd": usage.cap_usd()})
 
     def trace_detail(self, trace_id, **_):
         trace_id = self._trace_id(trace_id)

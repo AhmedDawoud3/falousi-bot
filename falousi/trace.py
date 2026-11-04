@@ -7,12 +7,14 @@ trace running every call here is a no-op, and a failed save is logged by error c
 
 import json
 import logging
+import math
 import os
 import re
 import time
+from collections import defaultdict
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from falousi import dates
@@ -39,6 +41,7 @@ MAX_WRITES = 200
 MAX_CORRECTIONS_CHARS = 30_000
 SCAN_LIMIT = 5000
 FLAGS = ("bad", "corrected", "failed", "unknown")
+SOURCES = ("telegram", "web", "email", "job")
 TRACE_ID = re.compile(r"\d{13}-[0-9a-f]{8}")
 
 _trace = ContextVar("trace", default=None)
@@ -123,6 +126,16 @@ class Trace:
         """Page loads, cached translations and idle ticks leave nothing: no outbound call, no write, no error."""
         return bool(self.outsider or self.marks) or any(span.kind in ("http", "write") or span.error for span in self.spans())
 
+    def step_stats(self):
+        """Time and cost of the steps the dashboards follow, summed per trace. Agent runs count as one step."""
+        stats = {}
+        for span in self.spans():
+            if span.kind in ("model", "agent", "tool"):
+                name = "tools" if span.kind == "tool" else span.name.split(" ")[0]
+                ms, usd = stats.get(name, (0, 0.0))
+                stats[name] = (ms + (span.ms or 0), usd + span.fields.get("usd", 0))
+        return {name: [ms, round(usd, 6)] for name, (ms, usd) in stats.items()}
+
     def document(self):
         return {"id": self.id, "source": self.source, "parent": self.parent, "created_utc": self.created.isoformat(), "root": self._span_doc(self.root)}
 
@@ -152,6 +165,7 @@ class Trace:
             "media": len(self.media),
             "text": self.scrub("\n".join(self.text))[:MAX_TEXT],
             "writes": json.dumps(self.writes[:MAX_WRITES], ensure_ascii=False),
+            "stepstats": json.dumps(self.step_stats()),
         }
 
 
@@ -226,6 +240,10 @@ class Sink:
             if len(found) == limit or scanned == SCAN_LIMIT:
                 return found, last
         return found, ""
+
+    def since(self, day):
+        """Index rows created on or after a UTC day, for the dashboards."""
+        return list(self.table.query_entities(f"PartitionKey eq '{PARTITION}' and created_utc ge '{day}'"))
 
     def row(self, trace_id):
         return self.table.get_entity(PARTITION, trace_id)
@@ -322,6 +340,55 @@ def cost(deployment, tokens_in, tokens_out, usd):
     for key, value in (("tokens_in", tokens_in), ("tokens_out", tokens_out), ("usd", usd)):
         span.fields[key] = span.fields.get(key, 0) + value
     span.fields["model"] = deployment
+
+
+def percentile(values, share):
+    """Nearest rank: the smallest value with at least `share` of the values at or below it."""
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(share * len(ordered)) - 1)]
+
+
+def stats(rows, today, days):
+    """Dashboard numbers per Cairo day for the last `days` days ending `today`: volume, cost and quality, and p50/p95
+    time per step. All the math happens here, so the screen only draws."""
+    from falousi.dates import local_date
+
+    names = [(today - timedelta(days=back)).isoformat() for back in range(days - 1, -1, -1)]
+    volume = {day: dict.fromkeys((*SOURCES, "outsider"), 0) for day in names}
+    cost = {day: defaultdict(float) for day in names}
+    quality = {day: dict.fromkeys(("traces", "errors", "unknown", "corrected", "bad"), 0) for day in names}
+    times = defaultdict(list)
+    for row in rows:
+        day = local_date(datetime.fromisoformat(row["created_utc"]))
+        if day not in volume:
+            continue
+        if row.get("status") == "outsider":
+            volume[day]["outsider"] += 1
+            continue
+        volume[day][row["source"]] = volume[day].get(row["source"], 0) + 1
+        counts = quality[day]
+        counts["traces"] += 1
+        counts["errors"] += row.get("status") == "error"
+        for name in ("unknown", "corrected", "bad"):
+            counts[name] += name in row.get("flags", "").split(",")
+        steps = json.loads(row.get("stepstats") or "{}")
+        for name, (ms, usd) in steps.items():
+            times[name].append(ms)
+            cost[day][name] += usd
+        other = row.get("usd", 0) - sum(usd for _, usd in steps.values())
+        if other > 1e-9:  # traces saved before step stats existed
+            cost[day]["other"] += other
+        times[f"request · {row['source']}"].append(row.get("ms", 0))
+    return {
+        "days": names,
+        "volume": [{"day": day} | volume[day] for day in names],
+        "cost": [{"day": day, "total": round(sum(cost[day].values()), 6)} | {k: round(v, 6) for k, v in cost[day].items()} for day in names],
+        "quality": [{"day": day} | quality[day] for day in names],
+        "speed": sorted(
+            ({"step": name, "count": len(ms), "p50": percentile(ms, 0.5), "p95": percentile(ms, 0.95)} for name, ms in times.items()),
+            key=lambda item: -item["p95"],
+        ),
+    }
 
 
 def flag(name):
