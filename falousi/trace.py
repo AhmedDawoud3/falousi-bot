@@ -21,6 +21,7 @@ from falousi import dates
 
 log = logging.getLogger(__name__)
 TABLE = CONTAINER = "traces"
+CASES = "evalcases"
 PARTITION = "x"
 SECRET_SETTINGS = (
     "TELEGRAM_BOT_TOKEN",
@@ -40,7 +41,7 @@ MAX_TEXT = 4000
 MAX_WRITES = 200
 MAX_CORRECTIONS_CHARS = 30_000
 SCAN_LIMIT = 5000
-FLAGS = ("bad", "corrected", "failed", "unknown")
+FLAGS = ("bad", "corrected", "failed", "unknown", "eval")
 SOURCES = ("telegram", "web", "email", "job")
 TRACE_ID = re.compile(r"\d{13}-[0-9a-f]{8}")
 
@@ -172,14 +173,14 @@ class Trace:
 class Sink:
     """Where traces go: an index row in the `traces` table, the tree and media in the `traces` blob container."""
 
-    def __init__(self, table, container):
-        self.table, self.container = table, container
+    def __init__(self, table, container, cases):
+        self.table, self.container, self.cases = table, container, cases
 
     def create(self):
         """For local storage. In Azure the runbook creates them."""
         from azure.core.exceptions import ResourceExistsError
 
-        for create in (self.table.create_table, self.container.create_container):
+        for create in (self.table.create_table, self.container.create_container, self.cases.create_table):
             try:
                 create()
             except ResourceExistsError:
@@ -218,6 +219,39 @@ class Sink:
                 corrections.pop(0)  # keep the newest
             fields["corrections"] = json.dumps(corrections, ensure_ascii=False)[:MAX_CORRECTIONS_CHARS]
         self.table.upsert_entity(fields)
+
+    # Eval cases: copied out of the trace, so deleting the trace keeps them.
+
+    def save_case(self, trace_id, case):
+        """Store one expected answer. The trace's voice note, if any, is copied next to it."""
+        from azure.storage.blob import ContentSettings
+
+        case_id = trace_id
+        audio = None
+        tree = self.tree(trace_id)["root"]
+        hearing = next((span for span in _walk(tree) if span["name"] == "speech_to_text"), None)
+        media = (hearing or {}).get("input") or {}
+        if isinstance(media, dict) and "media" in media:
+            data, content_type = self.media(trace_id, media["media"])
+            audio = f"evals/{case_id}"
+            self.container.upload_blob(audio, data, overwrite=True, content_settings=ContentSettings(content_type=content_type))
+        row = {"PartitionKey": "e", "RowKey": case_id, "case": json.dumps(case, ensure_ascii=False), "audio": audio or "", "trace": trace_id}
+        self.cases.upsert_entity(row)
+        self.mark(trace_id, "eval")
+        return case_id
+
+    def list_cases(self):
+        return [json.loads(row["case"]) | {"id": row["RowKey"], "audio": bool(row.get("audio"))} for row in self.cases.list_entities()]
+
+    def case_audio(self, case_id):
+        blob = self.container.download_blob(f"evals/{case_id}")
+        return blob.readall(), blob.properties.content_settings.content_type or "audio/ogg"
+
+    def delete_case(self, case_id):
+        row = self.cases.get_entity("e", case_id)
+        if row.get("audio"):
+            self.container.delete_blob(row["audio"])
+        self.cases.delete_entity("e", case_id)
 
     def clear(self, trace_id):
         """Reviewed: flags and note go, the correction history stays."""
@@ -267,12 +301,20 @@ def connect():
 
     connection = os.environ.get("TABLES_CONNECTION")
     if connection:
-        return Sink(TableClient.from_connection_string(connection, TABLE), ContainerClient.from_connection_string(connection, CONTAINER))
+        return Sink(
+            TableClient.from_connection_string(connection, TABLE),
+            ContainerClient.from_connection_string(connection, CONTAINER),
+            TableClient.from_connection_string(connection, CASES),
+        )
     from azure.identity import DefaultAzureCredential
 
     url, credential = os.environ["TABLES_ACCOUNT_URL"], DefaultAzureCredential()
     blobs = url.replace(".table.", ".blob.")
-    return Sink(TableClient(url, TABLE, credential=credential), ContainerClient(blobs, CONTAINER, credential=credential))
+    return Sink(
+        TableClient(url, TABLE, credential=credential),
+        ContainerClient(blobs, CONTAINER, credential=credential),
+        TableClient(url, CASES, credential=credential),
+    )
 
 
 @contextmanager
@@ -340,6 +382,12 @@ def cost(deployment, tokens_in, tokens_out, usd):
     for key, value in (("tokens_in", tokens_in), ("tokens_out", tokens_out), ("usd", usd)):
         span.fields[key] = span.fields.get(key, 0) + value
     span.fields["model"] = deployment
+
+
+def _walk(span):
+    yield span
+    for child in span.get("children", []):
+        yield from _walk(child)
 
 
 def percentile(values, share):

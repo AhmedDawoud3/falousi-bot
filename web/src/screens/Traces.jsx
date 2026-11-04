@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { useLanguage } from "../i18n.jsx";
 import { api } from "../lib.js";
 import { TraceDashboards } from "./TraceDashboards.jsx";
-import { Badge, Button, EmptyState, Icon, Input, Panel, Section, Select, Sheet, Skeleton } from "../ui.jsx";
+import { Badge, Button, EmptyState, Field, Icon, Input, Panel, Section, Select, Sheet, Skeleton } from "../ui.jsx";
 
 // Trace content is the owner's own data and model text: it is always shown as plain text, never as HTML,
 // and never passed through the translator (that would send it to a model).
@@ -84,7 +84,7 @@ export function Traces({ openId }) {
 }
 
 const EMPTY_FILTERS = { q: "", source: "", status: "", flag: "", from: "", to: "" };
-const FLAG_TONE = { bad: "stop", corrected: "wait", failed: "stop", unknown: "wait" };
+const FLAG_TONE = { bad: "stop", corrected: "wait", failed: "stop", unknown: "wait", eval: "brand" };
 
 function FlagBadges({ flags = [] }) {
   const { t } = useLanguage();
@@ -157,7 +157,7 @@ function TraceList({ onOpen, filters, setFilters }) {
         <Select value={filters.flag} onChange={set("flag")} aria-label={u.flagLabel}>
           <option value="">{u.flagLabel}</option>
           <option value="any">{u.anyFlag}</option>
-          {["bad", "corrected", "failed", "unknown"].map((name) => (
+          {["bad", "corrected", "failed", "unknown", "eval"].map((name) => (
             <option key={name} value={name}>{u.flags[name]}</option>
           ))}
         </Select>
@@ -256,6 +256,77 @@ function FlagSheet({ open, onClose, onSave }) {
   );
 }
 
+const INTENTS = ["add", "income", "transfer", "person", "balance_check", "trade", "correct_last", "undo", "remaining", "ask", "unknown"];
+const KINDS = ["", "free", "fixed", "goal", "income", "transfer", "to_person", "from_person"];
+
+// The expected answer starts as what the parser said, or as your correction when the entry was changed later.
+function draftCase(root, corrections) {
+  const parse = flatten(root).find(({ span }) => span.name === "parse")?.span;
+  if (!parse) return null;
+  const out = parse.output || {};
+  const items = out.items || [];
+  let amounts = items.map((item) => item.amount);
+  const fixed = (corrections || []).filter((change) => change.after && change.after.amount_pt !== undefined);
+  if (fixed.length && items.length === 1) amounts = [fixed[fixed.length - 1].after.amount_pt / 100];
+  return {
+    text: parse.input?.text || "",
+    intent: out.intent || "add",
+    amounts: amounts.join(", "),
+    date_offset_days: String(out.date_offset_days ?? 0),
+    kind: items[0]?.kind || "",
+  };
+}
+
+function EvalSheet({ open, draft, hasAudio, onClose, onSave }) {
+  const { t } = useLanguage();
+  const u = t.tracesUi;
+  const [form, setForm] = useState(draft);
+  const set = (key) => (e) => setForm((old) => ({ ...old, [key]: e.target.value }));
+  return (
+    <Sheet open={open} onClose={onClose} title={u.saveCase} subtitle={hasAudio ? u.withAudio : undefined}>
+      <form
+        className="space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const amounts = form.amounts.split(/[,،\s]+/).filter(Boolean).map(Number);
+          onSave({ ...form, amounts, date_offset_days: Number(form.date_offset_days || 0), kind: form.kind || undefined });
+        }}
+      >
+        <Field label={u.caseText}>
+          <Input value={form.text} onChange={set("text")} required dir="auto" />
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label={u.caseIntent}>
+            <Select value={form.intent} onChange={set("intent")}>
+              {INTENTS.map((name) => (
+                <option key={name} value={name}>{name}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={u.caseKind}>
+            <Select value={form.kind} onChange={set("kind")}>
+              {KINDS.map((name) => (
+                <option key={name} value={name}>{name || "—"}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={u.caseAmounts}>
+            <Input value={form.amounts} onChange={set("amounts")} numeric placeholder="50, 15" />
+          </Field>
+          <Field label={u.caseOffset}>
+            <Input type="number" min="-7" max="0" step="1" numeric value={form.date_offset_days} onChange={set("date_offset_days")} />
+          </Field>
+        </div>
+        <p className="text-xs text-muted">{u.caseHint}</p>
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose}>{t.cancel}</Button>
+          <Button type="submit">{t.save}</Button>
+        </div>
+      </form>
+    </Sheet>
+  );
+}
+
 function Corrections({ list, onOpen }) {
   const { t } = useLanguage();
   if (!list?.length) return null;
@@ -306,6 +377,7 @@ function TraceDetail({ id, onBack, onOpen }) {
   const [picked, setPicked] = useState("0");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [flagging, setFlagging] = useState(false);
+  const [casing, setCasing] = useState(false);
 
   const reload = useCallback(() => {
     api(`traces/${id}`)
@@ -325,6 +397,17 @@ function TraceDetail({ id, onBack, onOpen }) {
     }
   }
 
+  async function saveCase(form) {
+    try {
+      await api(`traces/${id}/eval`, { method: "POST", body: form });
+      toast.success(t.tracesUi.caseSaved);
+      setCasing(false);
+      reload();
+    } catch (err) {
+      toast.error(err?.message || "Failed");
+    }
+  }
+
   async function clearFlags() {
     try {
       await api(`traces/${id}/flag`, { method: "DELETE" });
@@ -337,6 +420,7 @@ function TraceDetail({ id, onBack, onOpen }) {
   const rows = useMemo(() => flatten(data?.root), [data]);
   const total = Math.max(1, data?.root?.ms || 1);
   const current = rows.find((row) => row.key === picked)?.span;
+  const draft = useMemo(() => (data?.root ? draftCase(data.root, data.trace?.corrections) : null), [data]);
 
   async function remove() {
     if (!window.confirm(t.tracesUi.deleteAsk)) return;
@@ -372,6 +456,21 @@ function TraceDetail({ id, onBack, onOpen }) {
         <Button variant="ghost" size="sm" onClick={clearFlags}>
           {t.tracesUi.clearFlag}
         </Button>
+      )}
+      {draft && (
+        <Button variant="secondary" size="sm" onClick={() => setCasing(true)}>
+          {t.tracesUi.saveCase}
+        </Button>
+      )}
+      {draft && (
+        <EvalSheet
+          key={String(casing)}
+          open={casing}
+          draft={draft}
+          hasAudio={rows.some(({ span }) => span.name === "speech_to_text")}
+          onClose={() => setCasing(false)}
+          onSave={saveCase}
+        />
       )}
       {data?.trace && (
         <Button variant="secondary" size="sm" onClick={() => setFlagging(true)}>

@@ -92,6 +92,8 @@ def traces(tables_connection, monkeypatch):
         sink.table.delete_entity(row)
     for blob in sink.container.list_blob_names():
         sink.container.delete_blob(blob)
+    for row in sink.cases.list_entities():
+        sink.cases.delete_entity(row)
 
 
 @pytest.fixture

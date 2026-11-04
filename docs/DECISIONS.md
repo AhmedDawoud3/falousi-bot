@@ -305,3 +305,10 @@ The owner wants LangSmith-style tracing with no data leaving `rg-falousi`. Decid
 - **Colors:** the app's existing chart palette fails the dataviz validator (light: a near-gray slot and two pairs too close; dark: one slot outside the lightness band). The dashboards use the reference palette's first five slots as `--viz-1..5`, which pass in both modes. Three light colors are under 3:1 against the surface, so every chart has a table view. Repainting the rest of the app's charts is left for a separate change.
 - **Speed chart:** a p50 bar over a p95 bar on one millisecond axis, with the 5-second logging limit marked on whole-request rows.
 
+## 2026-11-04: traces, slice T5 (eval cases)
+- **Saving:** "Save as eval case" on a trace that has a parse step. The form starts from the parser's answer, or from the owner's correction when the entry was changed later. The owner fixes it and saves. The case has the same shape as `tests/fixtures/phrases.jsonl` (text, intent, amounts, date offset, optional kind).
+- **Kept apart from traces:** cases live in the `evalcases` table, and the trace's voice note is copied to `evals/<id>` in the traces container, so deleting a trace keeps its case. The case id is the trace id, so saving again replaces the case. The trace gets an `eval` flag.
+- **Pulling:** `scripts/pull_evals.py` signs in with the web password typed at a prompt, never stored or printed. It writes `private/evals/cases.jsonl` and `private/evals/audio/`, all gitignored. Signing in instead of reading storage directly means the owner needs no new Azure data role.
+- **Running:** `eval_parser.py --private` and `eval_stt.py --private` print each case's id and the names of failing fields only (rule 16). Reader cases (screenshots, emails) are not covered yet; their evals still use `tests/samples/raw`.
+- **Azure:** `evalcases` table created in `stfalousi<suffix>`.
+

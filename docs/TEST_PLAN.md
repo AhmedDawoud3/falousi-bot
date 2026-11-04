@@ -66,6 +66,7 @@ When it passes: set `THNDR_READER_ENABLED=1` and `VISION_DEPLOYMENT` in the app 
 - Traces: one tree per request with its audio, prompts, writes and reply; no secret anywhere in a trace; outsiders leave only when and why; page loads and cached translations are not saved; a failed save never costs the reply; agent tool calls show arguments, results and cost; the backup trace holds the size, not the backup.
 - Trace search and flags: filters by text, source, status, flag and day, with bad values refused; `unknown` on a parse that gave up; `failed` on an error; `corrected` with before and after when an entry is edited or undone, or an agent run is undone; the owner's flag and note, and clearing them.
 - Trace dashboards: nearest-rank percentiles; per-day counts by Cairo day; cost split by step with older traces as `other`; the stats endpoint and its refused ranges.
+- Eval cases: saved from a voice trace with its audio, kept after the trace is deleted, bad answers refused, pulled into a private folder, and private results naming fields, never values.
 
 ## E. End-to-end checklist (after deploy)
 1. `getWebhookInfo` shows the URL, `max_connections` 1 and no error.
