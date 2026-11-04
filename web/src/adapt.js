@@ -5,6 +5,9 @@
 const accounts = (list = []) =>
   list.map((a) => ({ ...a, key: a.id, opening_pt: a.opening_balance_pt }));
 
+// Dashboard categories are a tree: top level first, each node with its children.
+const categoryNode = (c) => ({ ...c, used_pt: c.total_pt, children: (c.children || []).map(categoryNode) });
+
 const ADAPT = {
   home: (d) => ({
     ...d,
@@ -23,7 +26,7 @@ const ADAPT = {
     month_history: (d.history || []).map((m) => ({ ...m, free_pt: m.used_pt })),
     net_worth: d.money || {},
     net_worth_history: d.net_worth || [],
-    categories: (d.categories || []).map((c) => ({ ...c, used_pt: c.total_pt })),
+    categories: (d.categories || []).map(categoryNode),
     top_notes: (d.top_notes || []).map((n) => ({ ...n, pt: n.total_pt })),
   }),
 
@@ -42,7 +45,7 @@ const ADAPT = {
   settings: (d) => ({
     ...d,
     accounts: accounts(d.accounts),
-    categories: (d.categories || []).map((c) => ({ ...c, name: c.canonical, monthly_limit_pt: c.limit_pt })),
+    categories: (d.categories || []).map((c) => ({ ...c, name: c.name || c.canonical, monthly_limit_pt: c.limit_pt })),
   }),
 
   investments: (d) => ({

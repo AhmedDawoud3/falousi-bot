@@ -14,6 +14,7 @@ import { useLanguage } from "../i18n.jsx";
 import { api, egp, egpNumber, entryWhen, fromEgp, openTrace } from "../lib.js";
 import {
   Badge,
+  CategoryPath,
   Button,
   EmptyState,
   Field,
@@ -418,7 +419,7 @@ export function Home({ onNavigate, onOpenEntry, onMetaLoaded }) {
                           {entry.note ? tr(entry.note) : t.kinds[entry.kind] || entry.kind}
                         </span>
                         {entry.category && (
-                          <Badge tone="neutral">{tr(entry.category)}</Badge>
+                          <Badge tone="neutral"><CategoryPath path={entry.category} /></Badge>
                         )}
                         {entry.shares?.length > 0 && (
                           <Badge tone="brand">

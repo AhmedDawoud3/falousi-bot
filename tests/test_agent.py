@@ -71,10 +71,12 @@ def test_every_write_is_audited_and_undo_restores_it(setup):
     agent, _ = setup.make([edit(entry["RowKey"], amount=75, note="شاي"), add_tool(), ("DeleteTransaction", {"id": entry["RowKey"], "reason": "x"})], "خلصت")
     assert agent.run("daily", "job", NOW) == "خلصت"
     audit = setup.store.rows("audit")
-    assert sorted(row["action"] for row in audit) == ["add", "delete", "edit"]
+    # The added entry's new category node is audited too, so undo removes it.
+    assert sorted(row["action"] for row in audit) == ["add", "category", "delete", "edit"]
     assert len(setup.bot.saved()) == 1
     run_id = audit[0]["run_id"]
-    assert agent.undo_run(run_id) == 3
+    assert agent.undo_run(run_id) == 4
+    assert [row["canonical"] for row in setup.store.rows("categories")] == ["قهوة"]
     rows = setup.bot.saved()
     assert len(rows) == 1
     assert (rows[0]["amount_pt"], rows[0]["note"], rows[0]["deleted"]) == (5000, "قهوة", False)
@@ -294,7 +296,7 @@ def test_inbox_and_undo_over_the_web(setup):
 
     inbox = call("GET", "inbox")
     assert len(inbox["proposals"]) == 1
-    assert inbox["runs"][0]["changes"] == 1
+    assert inbox["runs"][0]["changes"] == 2  # the entry and its new category
     assert not inbox["runs"][0]["undone"]
     assert inbox["usage"]["cap"] == 75
     call("POST", f"runs/{inbox['runs'][0]['id']}/undo")

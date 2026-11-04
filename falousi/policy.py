@@ -146,3 +146,38 @@ def sms_date(day, month, year, today):
     except ValueError:
         return today.isoformat()
     return stated.isoformat() if 0 <= (today - stated).days <= SMS_MAX_AGE_DAYS else today.isoformat()
+
+
+# Categories are paths of any depth, «أكل › قهوة › بن». A flat label is a one-part path.
+CATEGORY_SEP = " › "
+CATEGORY_DEPTH = 4
+CATEGORY_PART = 30
+CATEGORY_MAX = CATEGORY_DEPTH * CATEGORY_PART + (CATEGORY_DEPTH - 1) * len(CATEGORY_SEP)
+CATEGORY_SPLIT = re.compile(r"[›>/\\]")
+
+
+def category_parts(label):
+    """The cleaned parts of a path: at most 4, each at most 30 characters, empty parts dropped."""
+    parts = (part.strip()[:CATEGORY_PART].strip() for part in CATEGORY_SPLIT.split(label or ""))
+    return [part for part in parts if part][:CATEGORY_DEPTH]
+
+
+def category_path(label):
+    return CATEGORY_SEP.join(category_parts(label))
+
+
+def category_key(label):
+    """The table key: each part normalized. A flat label keeps the key it always had."""
+    return "›".join(normalize(part) for part in category_parts(label))
+
+
+def in_category(label, key):
+    """True when the label is the node `key` or anywhere under it."""
+    own = category_key(label)
+    return bool(key) and (own == key or own.startswith(key + "›"))
+
+
+def category_leaves(paths):
+    """Only the deepest paths; their parents are implied."""
+    keys = {category_key(path) for path in paths}
+    return [path for path in paths if not any(other.startswith(category_key(path) + "›") for other in keys)]

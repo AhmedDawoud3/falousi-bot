@@ -6,7 +6,7 @@ from collections import defaultdict
 from datetime import date
 
 from falousi.dates import TZ
-from falousi.policy import account_balances, my_share, person_balances
+from falousi.policy import CATEGORY_SEP, account_balances, category_key, category_parts, my_share, person_balances
 
 INVESTMENT_DROP_PERCENT = 20
 TOP_NOTES = 8
@@ -206,12 +206,36 @@ def top_notes(free_rows):
     return [{"note": note, "total_pt": total, "count": count} for note, (total, count) in ranked]
 
 
-def by_category(free_rows, limits):
-    totals = defaultdict(int)
+def by_category(free_rows, categories=()):
+    """Top-level categories, largest first, each with its `children`. A node's total includes everything under it."""
+    known = {row["RowKey"]: row for row in categories}
+    nodes = {}
+    roots = []
     for row in free_rows:
-        totals[row.get("category") or ""] += my_share(row)
-    ranked = sorted(totals.items(), key=lambda pair: -pair[1])
-    return [{"category": label, "total_pt": total, "limit_pt": limits.get(label)} for label, total in ranked]
+        parts = category_parts(row.get("category")) or [""]
+        parent = roots
+        for depth in range(1, len(parts) + 1):
+            key = category_key(CATEGORY_SEP.join(parts[:depth]))
+            if key not in nodes:
+                stored = known.get(key, {})
+                path = stored.get("canonical") or CATEGORY_SEP.join(parts[:depth])
+                nodes[key] = {"category": path, "name": category_parts(path)[-1] if path else "", "key": key, "total_pt": 0, "limit_pt": stored.get("limit_pt") or None, "children": []}
+                parent.append(nodes[key])
+            nodes[key]["total_pt"] += my_share(row)
+            parent = nodes[key]["children"]
+
+    def ranked(level):
+        level.sort(key=lambda node: -node["total_pt"])
+        for node in level:
+            ranked(node["children"])
+        return level
+
+    return ranked(roots)
+
+
+def flat_categories(tree):
+    """Every node of a `by_category` tree, parents before children."""
+    return [item for node in tree for item in [node, *flat_categories(node["children"])]]
 
 
 def net_worth_history(accounts, rows, valuations, months):

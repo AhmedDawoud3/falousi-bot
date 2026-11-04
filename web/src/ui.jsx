@@ -124,6 +124,31 @@ export function Badge({ children, tone = "neutral", className = "" }) {
   );
 }
 
+export const CATEGORY_SEP = " › ";
+
+// A category path «أكل › قهوة › بن»: the last part, with its parents muted before it. <bdi> keeps
+// an English translation inside Arabic text (and the other way round) in its own direction.
+export function CategoryPath({ path, className = "" }) {
+  const { tr } = useLanguage();
+  const parts = String(path || "").split(CATEGORY_SEP);
+  const leaf = parts.pop();
+  return (
+    <bdi className={className} title={parts.length ? tr(path) : undefined}>
+      {parts.map((part, i) => (
+        <span key={i} className="text-faint">
+          <bdi>{tr(part)}</bdi>
+          {CATEGORY_SEP}
+        </span>
+      ))}
+      <bdi>{tr(leaf)}</bdi>
+    </bdi>
+  );
+}
+
+export function inCategory(path, node) {
+  return path === node || String(path || "").startsWith(node + CATEGORY_SEP);
+}
+
 export function Button({
   children,
   variant = "primary",

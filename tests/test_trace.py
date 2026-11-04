@@ -316,7 +316,7 @@ def test_undoing_an_agent_run_flags_its_trace(store, traces):
         agent.run("daily", "job", NOW)
     run_id = store.rows("agentruns")[0]["RowKey"]
     with trace.request(traces, "web", f"POST /api/runs/{run_id}/undo"):
-        assert agent.undo_run(run_id) == 1
+        assert agent.undo_run(run_id) == 2  # the entry and its new category
     row = traces.row(tick.id)
     assert row["flags"] == "corrected"
     assert {change.get("undone_run") for change in json.loads(row["corrections"])} >= {run_id}

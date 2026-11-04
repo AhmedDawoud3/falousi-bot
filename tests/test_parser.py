@@ -107,7 +107,7 @@ def test_prompt_receives_data_and_transcript_stays_in_user_message():
     client, calls = fake_client(UNKNOWN)
     parse_text(client, "parse", "نص المستخدم", categories=["قهوة"], goals=[], accounts=["كاش"])
     system, user = calls[0]["messages"]
-    assert "Category labels: قهوة" in system["content"]
+    assert "Category tree (each path implies its parents): قهوة" in system["content"]
     assert "Active goals: (none)" in system["content"]
     assert "Accounts: كاش" in system["content"]
     assert "{categories}" not in system["content"]

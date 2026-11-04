@@ -187,6 +187,10 @@ const TEXT = {
     allMonths: "كل الشهور",
     allKinds: "كل الأنواع",
     allCategories: "كل الفئات",
+    uncategorized: "من غير فئة",
+    openCategory: "افتح",
+    collapse: "اقفل",
+    expand: "افتح",
     allAccounts: "كل الحسابات",
     searchEntries: "ابحث بالملاحظة، الشخص، الفئة، أو الحساب...",
     exportCsv: "تصدير CSV",
@@ -567,6 +571,10 @@ const TEXT = {
     allMonths: "All months",
     allKinds: "All kinds",
     allCategories: "All categories",
+    uncategorized: "Uncategorized",
+    openCategory: "Open",
+    collapse: "Collapse",
+    expand: "Expand",
     allAccounts: "All accounts",
     searchEntries: "Search note, person, category, or account...",
     exportCsv: "Export CSV",
@@ -994,6 +1002,10 @@ export function translateDynamicText(rawText, targetLang) {
   const text = String(rawText);
   const trimmed = text.trim();
   if (!trimmed) return text;
+  // A category path «أكل › قهوة» is translated part by part, so the separator survives.
+  if (trimmed.includes(" › ")) {
+    return trimmed.split(" › ").map((part) => translateDynamicText(part, targetLang)).join(" › ");
+  }
 
   if (targetLang === "en") {
     if (!ARABIC_CHAR_RE.test(trimmed)) return text;

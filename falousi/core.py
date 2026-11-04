@@ -697,7 +697,7 @@ class Core:
                     "my_share_pt": my_share_pt,
                     "shares": json.dumps(shares, ensure_ascii=False) if shares else "",
                     "kind": kind,
-                    "category": self._category(item["category"]),
+                    "category": self.category(item["category"]),
                     "note": item["note"] if note is None else note,
                     "to_account": entry["to_account"],
                     "goal_id": item["goal_id"],
@@ -736,15 +736,19 @@ class Core:
             self.store.merge("people", key, {"name": name})
         return key
 
-    def _category(self, label):
-        key = policy.normalize(label)
-        if not key:
-            return ""
-        row = self.store.get("categories", key)
-        if row:
-            return row["canonical"]
-        self.store.merge("categories", key, {"canonical": label})
-        return label
+    def category(self, label, write=None):
+        """The cleaned path in its stored spelling. Every missing node on the way is saved, parents first."""
+        write = write or self.store.merge
+        path = []
+        for part in policy.category_parts(label):
+            key = policy.category_key(policy.CATEGORY_SEP.join([*path, part]))
+            row = self.store.get("categories", key)
+            if row:
+                path = policy.category_parts(row["canonical"])
+                continue
+            path.append(part)
+            write("categories", key, {"canonical": policy.CATEGORY_SEP.join(path), "parent": policy.CATEGORY_SEP.join(path[:-1]), "name": part})
+        return policy.CATEGORY_SEP.join(path)
 
     def _save_trade(self, entry, now):
         self.save_trade(entry["trade"], entry["date"], entry["source"], entry["message_id"], now)
@@ -844,13 +848,17 @@ class Core:
             lines.append(messages.ALERT_80.format(days_left=dates.days_left(now)))
 
         limit_alerts = json.loads(config.get("limit_alerts", "{}"))
-        for label in set(filter(None, categories)):
-            key = policy.normalize(label)
-            limit = (self.store.get("categories", key) or {}).get("limit_pt")
-            used = sum(policy.my_share(row) for row in month.free_rows if policy.normalize(row["category"]) == key)
-            if limit and used > limit and limit_alerts.get(key) != month.key:
+        # A limit on any node counts everything under it, so each saved path checks itself and its parents.
+        nodes = {policy.category_key(policy.CATEGORY_SEP.join(parts[:depth])) for parts in map(policy.category_parts, categories) for depth in range(1, len(parts) + 1)}
+        for key in sorted(nodes):
+            node = self.store.get("categories", key) or {}
+            limit = node.get("limit_pt")
+            if not limit or limit_alerts.get(key) == month.key:
+                continue
+            used = sum(policy.my_share(row) for row in month.free_rows if policy.in_category(row["category"], key))
+            if used > limit:
                 limit_alerts[key] = month.key
-                lines.append(messages.CATEGORY_LIMIT.format(category=label, used=fmt(used), limit=fmt(limit)))
+                lines.append(messages.CATEGORY_LIMIT.format(category=node["canonical"], used=fmt(used), limit=fmt(limit)))
 
         if lines:
             self.store.merge(
@@ -881,9 +889,13 @@ class Core:
         self.store.merge("state", "config", config)
         return config
 
+    def category_tree(self):
+        """Every category path, deepest only, as the readers see the tree."""
+        return policy.category_leaves(sorted(row["canonical"] for row in self.store.rows("categories")))
+
     def _labels(self):
         return {
-            "categories": [row["canonical"] for row in self.store.rows("categories")],
+            "categories": self.category_tree(),
             "goals": [row["name"] for row in self.store.rows("goals", "status eq 'active'")],
             "accounts": [row["name"] for row in self.store.rows("accounts")],
             "people": [row["name"] for row in self.store.rows("people")],

@@ -69,6 +69,7 @@ When it passes: set `THNDR_READER_ENABLED=1` and `VISION_DEPLOYMENT` in the app 
 - Trace dashboards: nearest-rank percentiles; per-day counts by Cairo day; cost split by step with older traces as `other`; the stats endpoint and its refused ranges.
 - Eval cases: saved from a voice trace with its audio, kept after the trace is deleted, bad answers refused, pulled into a private folder, and private results naming fields, never values.
 - Bank SMS (`tests/test_sms.py`): pasted and forwarded debit saved with the merchant as note and source `sms`; Arabic with Eastern digits; OTP, promo and declined ignored; same amount within a day asks first; the same SMS twice saved once; owner-typed text never reaches the reader, and text the reader calls `not_bank` goes to the parser; invalid reader output ignored; no SMS text in logs; `looks_like_sms` and `sms_date` rules.
+- Category tree (`tests/test_categories.py`): path cleaning (depth 4, 30 characters a part, separators), flat labels keep their key, every parent node saved with the stored spelling reused, roll-up totals with old flat entries counted, a parent limit alerting from a grandchild, the parser getting the deepest paths, merging a subtree with undo, refusing a merge into its own subtree, the Categories tool, and the web tree, limits, edits and CSV.
 
 ## E. End-to-end checklist (after deploy)
 1. `getWebhookInfo` shows the URL, `max_connections` 1 and no error.
