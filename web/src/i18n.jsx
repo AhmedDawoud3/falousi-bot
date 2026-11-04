@@ -67,6 +67,7 @@ const TEXT = {
     cancel: "إلغاء",
     delete: "مسح",
     loggedOn: "اتسجل",
+    fromSms: "رسالة البنك",
     chatUi: {
       introTitle: "أهلاً، أنا المساعد",
       intro: "اتكلم معايا عادي. أقدر أساعدك تجهّز الأبليكيشن خطوة بخطوة: حساباتك، الدخل بييجي إزاي، المصاريف الثابتة، أهدافك، ورقم المصروف الحر. أي تغيير هقترحه في كارت، ومفيش حاجة بتتغير غير لما تدوس «تنفيذ». وبفتكر اللي بتقوله لي.",
@@ -446,6 +447,7 @@ const TEXT = {
     cancel: "Cancel",
     delete: "Delete",
     loggedOn: "logged",
+    fromSms: "Bank SMS",
     chatUi: {
       introTitle: "Hi, I'm the assistant",
       intro: "Talk to me normally. I can help you set the app up step by step: your accounts, how income arrives, fixed costs, goals and the free-to-spend number. Any change comes as a card, and nothing changes until you tap Apply. I remember what you tell me.",

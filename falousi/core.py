@@ -4,7 +4,7 @@ import json
 import os
 import re
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from uuid import uuid4
 
 from falousi import dates, export, messages, planner, policy, readers
@@ -17,6 +17,7 @@ PENDING_MINUTES = 10
 LAST_COUNT = 5
 SPENDING_KINDS = {"free", "fixed", "goal"}
 PERSON_KINDS = {"to_person", "from_person"}
+SMS_KINDS = {"spend": "free", "income": "income", "own_transfer": "transfer"}
 EXPORT_MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
 FIRST_ACCOUNTS = (
     ("cash", "كاش", "cash", True),
@@ -88,6 +89,9 @@ def _question(entry):
         return messages.SCREENSHOT_ASK.format(lines=lines)
     if entry["action"] == "trade":
         return messages.ASK_TRADE.format(**_trade_fields(entry["trade"]))
+    if entry.get("duplicate"):
+        what = messages.what(items[0]["amount_pt"], items[0]["note"])
+        return messages.SMS_DUPLICATE.format(what=what, **entry["duplicate"])
     if _involves_people(items):
         return messages.ASK_PEOPLE.format(lines="\n".join(messages.people_line(item) for item in items))
     if entry["action"] == "balance":
@@ -213,6 +217,66 @@ class Core:
         adds_up = all(readers.holding_adds_up(row) for row in result.holdings)
         entry = origin | {"action": "screenshot", "values": values}
         return self._commit(entry, now) if close and adds_up and result.confidence != "low" else self._ask(entry, now)
+
+    def handle_sms(self, result, text, channel, message_id, now):
+        """A bank or wallet SMS saves without asking, unless it may already be logged or was misread."""
+        lead, pending = self._live_pending(now)
+        reply = self._read_sms(result, text, channel, str(message_id), now)
+        return messages.join(lead, reply, self._reminder(pending))
+
+    def _read_sms(self, result, text, channel, message_id, now):
+        kind = SMS_KINDS.get(result.direction)
+        if result.kind != "money" or not result.amount or not kind:
+            return messages.SMS_IGNORED
+        accounts = [row for row in self.store.rows("accounts") if not row.get("archived")]
+        by_name = {row["name"]: row["RowKey"] for row in accounts}
+        bank = next((row["RowKey"] for row in accounts if row["type"] == "bank"), None)
+        account = by_name.get(result.account) or bank or self.default_account()
+        to_account = by_name.get(result.to_account, "") if kind == "transfer" else ""
+        if kind == "transfer" and (not to_account or to_account == account):
+            return messages.SMS_TRANSFER_UNKNOWN
+        amount = to_pt(result.amount)
+        item = {
+            "amount_pt": amount,
+            "note": (result.merchant or "").strip()[:80],
+            "kind": kind,
+            "category": (result.category or "") if kind == "free" else "",
+            "goal_id": "",
+            "goal": "",
+            "person": "",
+            "paid_by": "",
+            "others": [],
+        }
+        today = date.fromisoformat(dates.local_date(now))
+        entry = {
+            "action": "add" if kind == "free" else kind,
+            "items": [item],
+            "account": account,
+            "to_account": to_account,
+            "raw_text": text,
+            "source": "sms",
+            "channel": channel,
+            "message_id": message_id,
+            "date": policy.sms_date(result.day, result.month, result.year, today),
+        }
+        same = self._same_amount(amount, entry["date"])
+        if any(row.get("source") == "sms" and row["raw_text"] == text for row in same):
+            return messages.SMS_SEEN
+        if same:
+            earlier = same[0]
+            entry["duplicate"] = {"earlier": messages.what(amount, earlier["note"]), "date": earlier["date"]}
+            return self._ask(entry, now)
+        misread = not policy.amounts_match_digits(text, [amount]) or not policy.digit_amounts(text)
+        if misread or result.confidence == "low" or (kind == "free" and amount > MAX_SPENDING_PT):
+            return self._ask(entry, now)
+        return messages.join(messages.SMS_FROM, self._commit(entry, now))
+
+    def _same_amount(self, amount_pt, day):
+        """Live entries of this amount dated within a day of it, so one payment isn't counted twice."""
+        stated = date.fromisoformat(day)
+        low, high = (stated + timedelta(days=offset) for offset in (-1, 1))
+        where = f"deleted eq false and amount_pt eq {amount_pt} and date ge '{low}' and date le '{high}'"
+        return self.store.rows("transactions", where)
 
     def voice_refusal(self, seconds, now):
         """A reply refusing this voice note, or None after counting it."""
