@@ -30,6 +30,12 @@
   --chart-2: #1b6c80;
   --chart-3: #b45309;
   --chart-4: #2e7d32;
+  /* trace dashboards: validated categorical slots (dataviz reference palette), fixed order */
+  --viz-1: #2a78d6;
+  --viz-2: #eb6834;
+  --viz-3: #1baf7a;
+  --viz-4: #eda100;
+  --viz-5: #e87ba4;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
@@ -63,6 +69,11 @@
     --chart-2: #44a282;
     --chart-3: #d9a441;
     --chart-4: #e5566f;
+    --viz-1: #3987e5;
+    --viz-2: #d95926;
+    --viz-3: #199e70;
+    --viz-4: #c98500;
+    --viz-5: #d55181;
   }
 }
 
@@ -93,6 +104,11 @@
   --chart-2: #44a282;
   --chart-3: #d9a441;
   --chart-4: #e5566f;
+  --viz-1: #3987e5;
+  --viz-2: #d95926;
+  --viz-3: #199e70;
+  --viz-4: #c98500;
+  --viz-5: #d55181;
 }
 
 @layer base {

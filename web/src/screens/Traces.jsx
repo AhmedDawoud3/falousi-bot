@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import clsx from "clsx";
 import { useLanguage } from "../i18n.jsx";
 import { api } from "../lib.js";
+import { TraceDashboards } from "./TraceDashboards.jsx";
 import { Badge, Button, EmptyState, Icon, Input, Panel, Section, Select, Sheet, Skeleton } from "../ui.jsx";
 
 // Trace content is the owner's own data and model text: it is always shown as plain text, never as HTML,
@@ -55,12 +56,30 @@ function emailOf(span) {
 }
 
 export function Traces({ openId }) {
+  const { t } = useLanguage();
   const [selected, setSelected] = useState(openId || null);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
-  return selected ? (
-    <TraceDetail key={selected} id={selected} onBack={() => setSelected(null)} onOpen={setSelected} />
-  ) : (
-    <TraceList onOpen={setSelected} filters={filters} setFilters={setFilters} />
+  const [tab, setTab] = useState("list");
+  if (selected) return <TraceDetail key={selected} id={selected} onBack={() => setSelected(null)} onOpen={setSelected} />;
+  return (
+    <div className="space-y-3">
+      <div className="inline-flex rounded-md bg-raised border border-line p-0.5 gap-0.5">
+        {["list", "dashboards"].map((name) => (
+          <button
+            key={name}
+            type="button"
+            onClick={() => setTab(name)}
+            className={clsx(
+              "pressable px-3 py-1 rounded text-xs font-medium",
+              tab === name ? "bg-surface text-ink border border-line" : "text-muted hover:text-ink"
+            )}
+          >
+            {t.tracesUi.dash.tabs[name]}
+          </button>
+        ))}
+      </div>
+      {tab === "list" ? <TraceList onOpen={setSelected} filters={filters} setFilters={setFilters} /> : <TraceDashboards />}
+    </div>
   );
 }
 

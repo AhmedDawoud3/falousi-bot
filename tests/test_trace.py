@@ -319,3 +319,48 @@ def test_undoing_an_agent_run_flags_its_trace(store, traces):
     row = traces.row(tick.id)
     assert row["flags"] == "corrected"
     assert {change.get("undone_run") for change in json.loads(row["corrections"])} >= {run_id}
+
+
+# Dashboards (T4)
+
+
+def test_percentiles_use_the_nearest_rank():
+    assert trace.percentile([5], 0.95) == 5
+    assert trace.percentile([1, 2, 3, 4], 0.5) == 2
+    assert trace.percentile(list(range(1, 101)), 0.95) == 95
+
+
+def test_stats_count_by_cairo_day_and_split_cost_by_step():
+    from datetime import date
+
+    def row(utc, **fields):
+        return {"created_utc": utc, "source": "telegram", "status": "ok", "ms": 100, "usd": 0.0, "flags": ""} | fields
+
+    rows = [
+        row("2026-11-03T22:30:00+00:00", ms=900, usd=0.03, stepstats='{"parse": [400, 0.01], "speech_to_text": [300, 0.0]}'),
+        row("2026-11-04T10:00:00+00:00", status="error", flags="failed,unknown"),
+        row("2026-11-04T11:00:00+00:00", source="web", flags="corrected", usd=0.02),  # saved before step stats: "other"
+        row("2026-11-04T12:00:00+00:00", status="outsider", source="web"),
+        row("2026-10-01T12:00:00+00:00"),  # outside the window
+    ]
+    figures = trace.stats(rows, date(2026, 11, 4), 7)
+    today = figures["volume"][-1]
+    assert figures["days"][-1] == "2026-11-04" and len(figures["days"]) == 7
+    assert (today["telegram"], today["web"], today["outsider"]) == (2, 1, 1)  # 22:30 UTC on the 3rd is the 4th in Cairo
+    assert figures["quality"][-1] == {"day": "2026-11-04", "traces": 3, "errors": 1, "unknown": 1, "corrected": 1, "bad": 0}
+    spent = figures["cost"][-1]
+    assert (spent["parse"], round(spent["other"], 6), spent["total"]) == (0.01, 0.04, 0.05)
+    speed = {item["step"]: item for item in figures["speed"]}
+    assert speed["parse"]["p50"] == 400 and speed["request · telegram"]["count"] == 2
+
+
+def test_the_dashboard_endpoint_reports_todays_traffic(app, traces):
+    app.say("قهوة بخمسين")
+    app.deliver({"text": "x"}, secret="wrong")
+    answer = web("GET", "api/traces/stats", params={"days": "7"})
+    figures = json.loads(answer.get_body())
+    assert answer.status_code == 200
+    assert (figures["volume"][-1]["telegram"], figures["volume"][-1]["outsider"]) == (1, 1)
+    assert {"parse", "speech_to_text", "request · telegram"} <= {item["step"] for item in figures["speed"]}
+    assert figures["cap_usd"] > 0
+    assert web("GET", "api/traces/stats", params={"days": "1000"}).status_code == 400

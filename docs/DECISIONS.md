@@ -299,3 +299,9 @@ The owner wants LangSmith-style tracing with no data leaving `rg-falousi`. Decid
 - **Known gaps:** an entry confirmed with «أيوه» is made by the confirming trace, so a later correction flags that trace, not the one that parsed the amount. Agent tools that edit the owner's entry also count as a correction.
 - **Clearing** removes the flags and the note but keeps the correction history.
 
+## 2026-11-04: traces, slice T4 (dashboards)
+- **Numbers from code:** `trace.stats()` computes per Cairo day volume by source plus outsiders, cost by call site, and quality (errors, unknown, corrected, wrong), plus nearest-rank p50/p95 time per step and per whole request by source. `GET /api/traces/stats?days=7|30|90` serves it with this month's AI spend and the cap. The screen only draws.
+- **Step stats on the index row:** each saved trace records `stepstats`, the time and cost per followed step (model steps by name, agent runs as `agent`, tool calls as `tools`), so dashboards never read trace blobs. Traces saved before this have no step stats; their cost shows as `other`.
+- **Colors:** the app's existing chart palette fails the dataviz validator (light: a near-gray slot and two pairs too close; dark: one slot outside the lightness band). The dashboards use the reference palette's first five slots as `--viz-1..5`, which pass in both modes. Three light colors are under 3:1 against the surface, so every chart has a table view. Repainting the rest of the app's charts is left for a separate change.
+- **Speed chart:** a p50 bar over a p95 bar on one millisecond axis, with the 5-second logging limit marked on whole-request rows.
+
