@@ -50,6 +50,14 @@ class Store:
         for name in PARTITIONS:
             self.service.create_table_if_not_exists(name)
 
+    def _noticed(self, table, row, after):
+        """An entry changed by a later request flags the trace that made it, with the before and after."""
+        if table != "transactions" or not trace.current_id():
+            return
+        before = self.get(table, row)
+        if before and before.get("trace"):
+            trace.mark(before["trace"], "corrected", {"row": row, "before": dict(before), "after": after})
+
     def get(self, table, row):
         try:
             return self.tables[table].get_entity(PARTITIONS[table], row)
@@ -58,6 +66,7 @@ class Store:
 
     def merge(self, table, row, fields):
         trace.write(table, row, "merge", fields)
+        self._noticed(table, row, fields)
         self.tables[table].upsert_entity({"PartitionKey": PARTITIONS[table], "RowKey": row} | fields)
 
     def put(self, table, row, fields):
@@ -68,6 +77,7 @@ class Store:
 
     def delete(self, table, row):
         trace.write(table, row, "delete")
+        self._noticed(table, row, None)
         self.tables[table].delete_entity(PARTITIONS[table], row)
 
     def rows(self, table, where=None):

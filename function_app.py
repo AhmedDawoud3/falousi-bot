@@ -62,6 +62,8 @@ def build(http):
         trace.searchable(text)
         with trace.step("parse", "model", input={"text": text, **labels}, deployment=deployment) as step:
             step.output = parse_text(foundry, deployment, text, on_usage=counted(deployment), **labels)
+            if step.output.intent == "unknown":
+                trace.flag("unknown")
             return step.output
 
     def listen(audio, content_type="audio/ogg"):
@@ -83,6 +85,8 @@ def build(http):
         def read_photo(image, media_type):
             with trace.step("read_screenshot", "model", input=trace.Media(image, media_type), deployment=vision) as step:
                 step.output = readers.read_screenshot(foundry, vision, image, media_type, counted(vision))
+                if step.output.doc_type == "unknown":
+                    trace.flag("unknown")
                 return step.output
 
     read_email = None

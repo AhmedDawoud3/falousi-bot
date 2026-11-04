@@ -386,6 +386,8 @@ class Agent:
     def undo_run(self, run_id):
         """Put back everything one run changed, newest change first."""
         changed = [row for row in self.store.rows("audit", f"run_id eq '{run_id}'") if not row.get("undone")]
+        if changed:
+            trace.mark((self.store.get("agentruns", run_id) or {}).get("trace"), "corrected", {"undone_run": run_id})
         for row in sorted(changed, key=lambda item: item["RowKey"]):
             if row["before"]:
                 self.store.tables[row["table"]].upsert_entity(json.loads(row["before"]), mode="replace")

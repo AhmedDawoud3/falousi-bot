@@ -99,7 +99,55 @@ def trace_view(row, snippet=None):
         "steps": row.get("steps", 0),
         "media": row.get("media", 0),
         "text": row.get("text", "")[:snippet],
+        "flags": [name for name in row.get("flags", "").split(",") if name],
+        "note": row.get("note", ""),
     }
+
+
+TRACE_SOURCES = ("telegram", "web", "email", "job")
+TRACE_STATUSES = ("ok", "error", "outsider")
+DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def trace_filters(query):
+    """OData clauses from checked values only, and a Python test for text, model and one flag."""
+    where = []
+    source, status, flag = query.get("source", ""), query.get("status", ""), query.get("flag", "")
+    if source:
+        if source not in TRACE_SOURCES:
+            raise Invalid("source")
+        where.append(f"source eq '{source}'")
+    if status:
+        if status not in TRACE_STATUSES:
+            raise Invalid("status")
+        where.append(f"status eq '{status}'")
+    if flag:
+        if flag != "any" and flag not in trace.FLAGS:
+            raise Invalid("flag")
+        where.append("flagged eq true")
+    # created_utc is ISO text, so a day's rows sort between "day" and "day~" ("~" sorts after any time).
+    for key, bound in (("from", "ge '{}'"), ("to", "lt '{}~'")):
+        day = query.get(key, "")
+        if day:
+            if not DAY.fullmatch(day):
+                raise Invalid(key)
+            where.append("created_utc " + bound.format(day))
+    if query.get("min_usd"):
+        try:
+            where.append(f"usd ge {float(query['min_usd'])}")
+        except ValueError as error:
+            raise Invalid("min_usd") from error
+    words = query.get("q", "").strip().lower()
+    model = query.get("model", "").strip()
+
+    def keep(row):
+        if words and words not in (row.get("text", "") + " " + row.get("name", "")).lower():
+            return False
+        if model and model not in row.get("models", "").split(","):
+            return False
+        return flag in ("", "any") or flag in row.get("flags", "").split(",")
+
+    return where, keep
 
 
 def entry_view(row, names=None):
@@ -229,6 +277,7 @@ class WebApi:
             (r"traces", {"GET": self.traces_page}),
             (r"traces/([\w-]+)", {"GET": self.trace_detail, "DELETE": self.delete_trace}),
             (r"traces/([\w-]+)/media/(\d+)", {"GET": self.trace_media}),
+            (r"traces/([\w-]+)/flag", {"POST": self.flag_trace, "DELETE": self.clear_trace_flag}),
         ]
         return routes + (self.agent.web_routes() if self.agent else [])
 
@@ -831,8 +880,10 @@ class WebApi:
         after = query.get("after", "")
         if after:
             self._trace_id(after)
-        rows = self.traces.page(after, TRACE_PAGE) if self.traces else []
-        return _json({"traces": [trace_view(row, TRACE_SNIPPET) for row in rows], "next": rows[-1]["RowKey"] if len(rows) == TRACE_PAGE else ""})
+        if not self.traces:
+            return _json({"traces": [], "next": ""})
+        rows, after = self.traces.page(after, TRACE_PAGE, *trace_filters(query))
+        return _json({"traces": [trace_view(row, TRACE_SNIPPET) for row in rows], "next": after})
 
     def trace_detail(self, trace_id, **_):
         trace_id = self._trace_id(trace_id)
@@ -841,7 +892,23 @@ class WebApi:
             root = None if row.get("status") == "outsider" else self.traces.tree(trace_id)["root"]
         except ResourceNotFoundError:
             return _empty(404)
-        return _json({"trace": trace_view(row) | {"writes": json.loads(row.get("writes") or "[]")}, "root": root})
+        extra = {"writes": json.loads(row.get("writes") or "[]"), "corrections": json.loads(row.get("corrections") or "[]")}
+        return _json({"trace": trace_view(row) | extra, "root": root})
+
+    def flag_trace(self, trace_id, *, body, **_):
+        note = _text(self._body(body).get("note", ""), "note", 1000)
+        try:
+            self.traces.mark(self._trace_id(trace_id), "bad", note=note)
+        except ResourceNotFoundError:
+            return _empty(404)
+        return _json({"ok": True})
+
+    def clear_trace_flag(self, trace_id, **_):
+        try:
+            self.traces.clear(self._trace_id(trace_id))
+        except ResourceNotFoundError:
+            return _empty(404)
+        return _json({"ok": True})
 
     def trace_media(self, trace_id, number, **_):
         try:

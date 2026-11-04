@@ -13,7 +13,6 @@ import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
-from itertools import islice
 from uuid import uuid4
 
 from falousi import dates
@@ -37,6 +36,9 @@ TEXT_TYPES = ("application/json", "text/", "application/x-www-form-urlencoded")
 DATA_URL = re.compile(r"(data:[\w/+.-]+;base64,)[A-Za-z0-9+/=]+")
 MAX_TEXT = 4000
 MAX_WRITES = 200
+MAX_CORRECTIONS_CHARS = 30_000
+SCAN_LIMIT = 5000
+FLAGS = ("bad", "corrected", "failed", "unknown")
 TRACE_ID = re.compile(r"\d{13}-[0-9a-f]{8}")
 
 _trace = ContextVar("trace", default=None)
@@ -70,6 +72,7 @@ class Trace:
         self.root = Span(name, "request", {}, 0)
         self.media, self.text, self.writes, self.models = [], [], [], set()
         self.usd, self.outsider = 0.0, ""
+        self.flags, self.marks = set(), []
         self.secrets = [os.environ[name] for name in SECRET_SETTINGS if len(os.environ.get(name, "")) >= 8]
 
     def now_ms(self):
@@ -118,7 +121,7 @@ class Trace:
 
     def worth_saving(self):
         """Page loads, cached translations and idle ticks leave nothing: no outbound call, no write, no error."""
-        return bool(self.outsider) or any(span.kind in ("http", "write") or span.error for span in self.spans())
+        return bool(self.outsider or self.marks) or any(span.kind in ("http", "write") or span.error for span in self.spans())
 
     def document(self):
         return {"id": self.id, "source": self.source, "parent": self.parent, "created_utc": self.created.isoformat(), "root": self._span_doc(self.root)}
@@ -137,7 +140,10 @@ class Trace:
         }
         if self.outsider:
             return row | {"reason": self.outsider}
+        flags = self.flags | ({"failed"} if errors else set())
         return row | {
+            "flags": ",".join(sorted(flags)),
+            "flagged": bool(flags),
             "parent": self.parent,
             "errors": ",".join(errors),
             "usd": self.usd,
@@ -178,13 +184,48 @@ class Sink:
                 f"{trace.id}/trace.json", document, overwrite=True, content_settings=ContentSettings(content_type="application/json")
             )
         self.table.upsert_entity(trace.index())  # last, so every listed trace has its tree
+        for trace_id, flag, detail in trace.marks:
+            try:
+                self.mark(trace_id, flag, detail)
+            except Exception as error:  # noqa: BLE001
+                log.error("trace mark failed: %s", type(error).__name__)
+
+    # Flags. A flag only adds to the index row; the tree is never rewritten.
+
+    def mark(self, trace_id, flag, detail=None, note=None):
+        row = self.table.get_entity(PARTITION, trace_id)
+        flags = {name for name in row.get("flags", "").split(",") if name} | {flag}
+        fields = {"PartitionKey": PARTITION, "RowKey": trace_id, "flags": ",".join(sorted(flags)), "flagged": True}
+        if note is not None:
+            fields["note"] = note
+        if detail is not None:
+            corrections = json.loads(row.get("corrections") or "[]") + [detail]
+            while len(corrections) > 1 and len(json.dumps(corrections, ensure_ascii=False)) > MAX_CORRECTIONS_CHARS:
+                corrections.pop(0)  # keep the newest
+            fields["corrections"] = json.dumps(corrections, ensure_ascii=False)[:MAX_CORRECTIONS_CHARS]
+        self.table.upsert_entity(fields)
+
+    def clear(self, trace_id):
+        """Reviewed: flags and note go, the correction history stays."""
+        self.table.get_entity(PARTITION, trace_id)  # 404 for a trace that does not exist
+        self.table.upsert_entity({"PartitionKey": PARTITION, "RowKey": trace_id, "flags": "", "flagged": False, "note": ""})
 
     # Reading, for the viewer. Ids are checked against TRACE_ID by the caller.
 
-    def page(self, after="", limit=50):
-        """Newest first, `limit` rows older than `after`."""
-        where = f"PartitionKey eq '{PARTITION}'" + (f" and RowKey gt '{after}'" if after else "")
-        return list(islice(self.table.query_entities(where, results_per_page=limit), limit))
+    def page(self, after="", limit=50, where=(), keep=None):
+        """Newest first, up to `limit` rows older than `after` that pass `where` (OData, from checked values) and `keep`.
+
+        Returns (rows, next). Text search runs in Python over index rows only.
+        ponytail: a search scans at most SCAN_LIMIT rows per page; add a search index if years of traces make that slow."""
+        clauses = [f"PartitionKey eq '{PARTITION}'", *([f"RowKey gt '{after}'"] if after else []), *where]
+        found, last = [], ""
+        for scanned, row in enumerate(self.table.query_entities(" and ".join(clauses), results_per_page=200), 1):
+            last = row["RowKey"]
+            if keep is None or keep(row):
+                found.append(row)
+            if len(found) == limit or scanned == SCAN_LIMIT:
+                return found, last
+        return found, ""
 
     def row(self, trace_id):
         return self.table.get_entity(PARTITION, trace_id)
@@ -281,6 +322,20 @@ def cost(deployment, tokens_in, tokens_out, usd):
     for key, value in (("tokens_in", tokens_in), ("tokens_out", tokens_out), ("usd", usd)):
         span.fields[key] = span.fields.get(key, 0) + value
     span.fields["model"] = deployment
+
+
+def flag(name):
+    """Flag the running trace, such as unknown when the parser gave up."""
+    trace = _trace.get()
+    if trace is not None:
+        trace.flags.add(name)
+
+
+def mark(trace_id, flag, detail=None):
+    """Flag another, earlier trace when this one changes what it made. Applied when this trace is saved."""
+    trace = _trace.get()
+    if trace is not None and trace_id and trace_id != trace.id:
+        trace.marks.append((trace_id, flag, trace.plain(detail | {"by": trace.id}) if detail else {"by": trace.id}))
 
 
 def searchable(text):

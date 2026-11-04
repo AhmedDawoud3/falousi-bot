@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import clsx from "clsx";
 import { useLanguage } from "../i18n.jsx";
 import { api } from "../lib.js";
-import { Badge, Button, EmptyState, Icon, Panel, Section, Sheet, Skeleton } from "../ui.jsx";
+import { Badge, Button, EmptyState, Icon, Input, Panel, Section, Select, Sheet, Skeleton } from "../ui.jsx";
 
 // Trace content is the owner's own data and model text: it is always shown as plain text, never as HTML,
 // and never passed through the translator (that would send it to a model).
@@ -56,67 +56,150 @@ function emailOf(span) {
 
 export function Traces({ openId }) {
   const [selected, setSelected] = useState(openId || null);
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
   return selected ? (
-    <TraceDetail id={selected} onBack={() => setSelected(null)} />
+    <TraceDetail key={selected} id={selected} onBack={() => setSelected(null)} onOpen={setSelected} />
   ) : (
-    <TraceList onOpen={setSelected} />
+    <TraceList onOpen={setSelected} filters={filters} setFilters={setFilters} />
   );
 }
 
-function TraceList({ onOpen }) {
+const EMPTY_FILTERS = { q: "", source: "", status: "", flag: "", from: "", to: "" };
+const FLAG_TONE = { bad: "stop", corrected: "wait", failed: "stop", unknown: "wait" };
+
+function FlagBadges({ flags = [] }) {
+  const { t } = useLanguage();
+  return flags.map((name) => (
+    <Badge key={name} tone={FLAG_TONE[name] || "neutral"}>
+      {t.tracesUi.flags[name] || name}
+    </Badge>
+  ));
+}
+
+function TraceList({ onOpen, filters, setFilters }) {
   const { t, lang } = useLanguage();
+  const u = t.tracesUi;
   const [rows, setRows] = useState(null);
   const [next, setNext] = useState("");
+  const [draft, setDraft] = useState(filters.q);
 
-  const load = useCallback((after = "") => {
-    api(`traces${after ? `?after=${after}` : ""}`)
-      .then((res) => {
-        setRows((old) => (after ? [...(old || []), ...(res.traces || [])] : res.traces || []));
-        setNext(res.next || "");
-      })
-      .catch(() => setRows((old) => old || []));
-  }, []);
+  const load = useCallback(
+    (after = "") => {
+      const params = new URLSearchParams(Object.entries(filters).filter(([, value]) => value));
+      if (after) params.set("after", after);
+      const query = params.toString();
+      api(`traces${query ? `?${query}` : ""}`)
+        .then((res) => {
+          setRows((old) => (after ? [...(old || []), ...(res.traces || [])] : res.traces || []));
+          setNext(res.next || "");
+        })
+        .catch(() => setRows((old) => old || []));
+    },
+    [filters]
+  );
 
-  useEffect(() => load(), [load]);
+  useEffect(() => {
+    setRows(null);
+    load();
+  }, [load]);
 
-  if (!rows) return <Panel><Skeleton rows={6} /></Panel>;
-  if (!rows.length) return <Panel><EmptyState message={t.tracesUi.none} /></Panel>;
+  const set = (key) => (e) => setFilters((old) => ({ ...old, [key]: e.target.value }));
+  const filtering = Object.values(filters).some(Boolean);
 
   return (
     <Section title={t.nav.traces} noPad>
-      <div className="divide-y divide-rule">
-        {rows.map((row) => (
-          <button
-            key={row.id}
-            type="button"
-            onClick={() => onOpen(row.id)}
-            className="pressable w-full text-start px-4 py-3 hover-active flex flex-col gap-1.5"
-          >
-            <div className="flex items-center gap-2 flex-wrap">
-              <Badge tone={STATUS_TONE[row.status]}>{t.tracesUi.status[row.status] || row.status}</Badge>
-              <Badge tone="neutral">{row.source}</Badge>
-              <span className="num text-[13px] font-semibold text-ink truncate" dir="ltr">{row.name}</span>
-              <span className="ms-auto num text-xs text-muted" dir="ltr">
-                {row.ms} ms {money(row.usd)}
-              </span>
-            </div>
-            <div className="flex items-center gap-3 text-xs text-muted">
-              <span className="num shrink-0">{when(row.created_utc, lang)}</span>
-              {row.reason && <span className="num" dir="ltr">{row.reason}</span>}
-              {row.errors && <span className="num text-stop" dir="ltr">{row.errors}</span>}
-            </div>
-            {row.text && (
-              <p className="text-[13px] text-ink line-clamp-2 whitespace-pre-line" dir="auto">
-                {row.text}
-              </p>
-            )}
-          </button>
-        ))}
-      </div>
+      <form
+        className="p-3 border-b border-line grid grid-cols-2 md:grid-cols-[minmax(0,3fr)_repeat(5,minmax(0,1fr))] gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setFilters((old) => ({ ...old, q: draft.trim() }));
+        }}
+      >
+        <Input
+          className="col-span-2 md:col-span-1"
+          type="search"
+          value={draft}
+          placeholder={u.search}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => setFilters((old) => ({ ...old, q: draft.trim() }))}
+        />
+        <Select value={filters.source} onChange={set("source")} aria-label={u.source}>
+          <option value="">{u.source}</option>
+          {["telegram", "web", "email", "job"].map((name) => (
+            <option key={name} value={name}>{name}</option>
+          ))}
+        </Select>
+        <Select value={filters.status} onChange={set("status")} aria-label={u.statusLabel}>
+          <option value="">{u.statusLabel}</option>
+          {["ok", "error", "outsider"].map((name) => (
+            <option key={name} value={name}>{u.status[name]}</option>
+          ))}
+        </Select>
+        <Select value={filters.flag} onChange={set("flag")} aria-label={u.flagLabel}>
+          <option value="">{u.flagLabel}</option>
+          <option value="any">{u.anyFlag}</option>
+          {["bad", "corrected", "failed", "unknown"].map((name) => (
+            <option key={name} value={name}>{u.flags[name]}</option>
+          ))}
+        </Select>
+        <Input type="date" numeric value={filters.from} onChange={set("from")} aria-label={u.from} title={u.from} />
+        <Input type="date" numeric value={filters.to} onChange={set("to")} aria-label={u.to} title={u.to} />
+        {filtering && (
+          <div className="col-span-2 md:col-span-6">
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                setDraft("");
+                setFilters(EMPTY_FILTERS);
+              }}
+            >
+              {u.clearFilters}
+            </Button>
+          </div>
+        )}
+      </form>
+      {!rows ? (
+        <div className="p-4"><Skeleton rows={6} /></div>
+      ) : !rows.length ? (
+        <div className="p-4"><EmptyState message={filtering ? u.noMatch : u.none} /></div>
+      ) : (
+        <div className="divide-y divide-rule">
+          {rows.map((row) => (
+            <button
+              key={row.id}
+              type="button"
+              onClick={() => onOpen(row.id)}
+              className="pressable w-full text-start px-4 py-3 hover-active flex flex-col gap-1.5"
+            >
+              <div className="flex items-center gap-2 flex-wrap">
+                <Badge tone={STATUS_TONE[row.status]}>{u.status[row.status] || row.status}</Badge>
+                <Badge tone="neutral">{row.source}</Badge>
+                <FlagBadges flags={row.flags} />
+                <span className="num text-[13px] font-semibold text-ink truncate" dir="ltr">{row.name}</span>
+                <span className="ms-auto num text-xs text-muted" dir="ltr">
+                  {row.ms} ms {money(row.usd)}
+                </span>
+              </div>
+              <div className="flex items-center gap-3 text-xs text-muted">
+                <span className="num shrink-0">{when(row.created_utc, lang)}</span>
+                {row.reason && <span className="num" dir="ltr">{row.reason}</span>}
+                {row.errors && <span className="num text-stop" dir="ltr">{row.errors}</span>}
+                {row.note && <span className="text-ink truncate" dir="auto">“{row.note}”</span>}
+              </div>
+              {row.text && (
+                <p className="text-[13px] text-ink line-clamp-2 whitespace-pre-line" dir="auto">
+                  {row.text}
+                </p>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
       {next && (
         <div className="p-3 border-t border-line">
           <Button variant="secondary" size="sm" onClick={() => load(next)}>
-            {t.tracesUi.more}
+            {u.more}
           </Button>
         </div>
       )}
@@ -124,17 +207,113 @@ function TraceList({ onOpen }) {
   );
 }
 
-function TraceDetail({ id, onBack }) {
+function FlagSheet({ open, onClose, onSave }) {
+  const { t } = useLanguage();
+  const [note, setNote] = useState("");
+  return (
+    <Sheet open={open} onClose={onClose} title={t.tracesUi.flagIt}>
+      <form
+        className="space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSave(note.trim());
+        }}
+      >
+        <textarea
+          value={note}
+          maxLength={1000}
+          rows={4}
+          dir="auto"
+          placeholder={t.tracesUi.notePlaceholder}
+          onChange={(e) => setNote(e.target.value)}
+          className="w-full rounded-md bg-surface border border-control px-3 py-2 text-[13px] text-ink"
+        />
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose}>{t.cancel}</Button>
+          <Button type="submit">{t.save}</Button>
+        </div>
+      </form>
+    </Sheet>
+  );
+}
+
+function Corrections({ list, onOpen }) {
+  const { t } = useLanguage();
+  if (!list?.length) return null;
+  return (
+    <Section title={t.tracesUi.corrections} className="mb-3">
+      <div className="space-y-3">
+        {list.map((change, index) => {
+          const before = change.before || {};
+          const after = change.after;
+          const keys = after
+            ? Object.keys(after).filter((key) => JSON.stringify(after[key]) !== JSON.stringify(before[key]))
+            : [];
+          return (
+            <div key={index} className="rounded-md border border-rule bg-raised p-3 space-y-2" dir="ltr">
+              <div className="flex items-center gap-2 flex-wrap text-xs">
+                <Badge tone="wait">
+                  {change.undone_run ? t.tracesUi.runUndone : after ? t.tracesUi.edited : t.tracesUi.removed}
+                </Badge>
+                {before.note && <span className="text-ink" style={{ unicodeBidi: "plaintext" }}>{before.note}</span>}
+                {change.by && (
+                  <button type="button" className="pressable ms-auto text-brand num" onClick={() => onOpen(change.by)}>
+                    {t.tracesUi.byTrace} →
+                  </button>
+                )}
+              </div>
+              {keys.length > 0 && (
+                <dl className="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs num">
+                  {keys.map((key) => (
+                    <div key={key} className="contents">
+                      <dt className="text-muted">{key}</dt>
+                      <dd className="text-stop line-through break-all">{JSON.stringify(before[key] ?? null)}</dd>
+                      <dd className="text-ink break-all">{JSON.stringify(after[key])}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </Section>
+  );
+}
+
+function TraceDetail({ id, onBack, onOpen }) {
   const { t, lang } = useLanguage();
   const [data, setData] = useState(null);
   const [picked, setPicked] = useState("0");
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [flagging, setFlagging] = useState(false);
 
-  useEffect(() => {
+  const reload = useCallback(() => {
     api(`traces/${id}`)
       .then(setData)
       .catch(() => setData({ missing: true }));
   }, [id]);
+
+  useEffect(() => reload(), [reload]);
+
+  async function flag(note) {
+    try {
+      await api(`traces/${id}/flag`, { method: "POST", body: { note } });
+      setFlagging(false);
+      reload();
+    } catch (err) {
+      toast.error(err?.message || "Failed");
+    }
+  }
+
+  async function clearFlags() {
+    try {
+      await api(`traces/${id}/flag`, { method: "DELETE" });
+      reload();
+    } catch (err) {
+      toast.error(err?.message || "Failed");
+    }
+  }
 
   const rows = useMemo(() => flatten(data?.root), [data]);
   const total = Math.max(1, data?.root?.ms || 1);
@@ -165,9 +344,23 @@ function TraceDetail({ id, onBack }) {
           <span className="num text-xs text-muted" dir="ltr">
             {data.trace.ms} ms · {data.trace.steps} {t.tracesUi.steps} {money(data.trace.usd)}
           </span>
+          <FlagBadges flags={data.trace.flags} />
+          {data.trace.note && <span className="text-xs text-ink" dir="auto">“{data.trace.note}”</span>}
         </>
       )}
-      <Button variant="danger" size="sm" className="ms-auto" onClick={remove}>
+      <span className="ms-auto" />
+      {data?.trace?.flags?.length > 0 && (
+        <Button variant="ghost" size="sm" onClick={clearFlags}>
+          {t.tracesUi.clearFlag}
+        </Button>
+      )}
+      {data?.trace && (
+        <Button variant="secondary" size="sm" onClick={() => setFlagging(true)}>
+          👎 {t.tracesUi.flagIt}
+        </Button>
+      )}
+      <FlagSheet key={String(flagging)} open={flagging} onClose={() => setFlagging(false)} onSave={flag} />
+      <Button variant="danger" size="sm" onClick={remove}>
         <Icon name="trash" className="w-3.5 h-3.5" />
         {t.delete}
       </Button>
@@ -191,6 +384,7 @@ function TraceDetail({ id, onBack }) {
   return (
     <>
       {header}
+      <Corrections list={data.trace.corrections} onOpen={onOpen} />
       <div className="grid grid-cols-1 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-4 items-start">
         <Panel noPad className="overflow-hidden">
           <ol dir="ltr">

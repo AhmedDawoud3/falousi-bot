@@ -64,6 +64,7 @@ When it passes: set `THNDR_READER_ENABLED=1` and `VISION_DEPLOYMENT` in the app 
 - Agent: audit written for every write, undo restores, budget and split rejected, step limit, cost cap stops the run but not logging, no raw email or screenshot in its context, read-only tool set for `ask`, message limit.
 - Backup: restore into empty Azurite matches the source.
 - Traces: one tree per request with its audio, prompts, writes and reply; no secret anywhere in a trace; outsiders leave only when and why; page loads and cached translations are not saved; a failed save never costs the reply; agent tool calls show arguments, results and cost; the backup trace holds the size, not the backup.
+- Trace search and flags: filters by text, source, status, flag and day, with bad values refused; `unknown` on a parse that gave up; `failed` on an error; `corrected` with before and after when an entry is edited or undone, or an agent run is undone; the owner's flag and note, and clearing them.
 
 ## E. End-to-end checklist (after deploy)
 1. `getWebhookInfo` shows the URL, `max_connections` 1 and no error.
