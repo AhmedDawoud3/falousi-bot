@@ -6,6 +6,8 @@ from itertools import islice
 from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
 from azure.data.tables import TableServiceClient
 
+from falousi import trace
+
 PARTITIONS = {
     "transactions": "t",
     "accounts": "a",
@@ -55,14 +57,17 @@ class Store:
             return None
 
     def merge(self, table, row, fields):
+        trace.write(table, row, "merge", fields)
         self.tables[table].upsert_entity({"PartitionKey": PARTITIONS[table], "RowKey": row} | fields)
 
     def put(self, table, row, fields):
+        trace.write(table, row, "put", fields)
         self.tables[table].upsert_entity(
             {"PartitionKey": PARTITIONS[table], "RowKey": row} | fields, mode="replace"
         )
 
     def delete(self, table, row):
+        trace.write(table, row, "delete")
         self.tables[table].delete_entity(PARTITIONS[table], row)
 
     def rows(self, table, where=None):
@@ -72,11 +77,15 @@ class Store:
         """True for the first delivery of a message, False for a repeat."""
         try:
             self.tables["state"].create_entity({"PartitionKey": "s", "RowKey": f"msg-{channel}-{message_id}"})
+            trace.write("state", f"msg-{channel}-{message_id}", "claim")
             return True
         except ResourceExistsError:
+            trace.write("state", f"msg-{channel}-{message_id}", "repeat")
             return False
 
     def add_transactions(self, rows):
+        for row in rows:
+            trace.write("transactions", row["RowKey"], "create", row)
         batch = [("create", {"PartitionKey": "t"} | row) for row in rows]
         self.tables["transactions"].submit_transaction(batch)
 

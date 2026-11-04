@@ -131,7 +131,7 @@ class World:
 
 
 @pytest.fixture
-def world(store, tables_connection, monkeypatch):
+def world(store, traces, tables_connection, monkeypatch):
     for name, value in {
         "TABLES_CONNECTION": tables_connection,
         "TELEGRAM_BOT_TOKEN": TOKEN,

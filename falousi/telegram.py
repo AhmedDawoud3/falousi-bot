@@ -6,7 +6,7 @@ import os
 
 import httpx
 
-from falousi import messages
+from falousi import messages, trace
 from falousi.core import Reply
 from falousi.net import with_retry
 
@@ -40,6 +40,8 @@ def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, rea
     """`listen` turns audio into a transcript. Other chats and repeats are ignored without a word."""
     message = update.get("message")
     if not message or message.get("chat", {}).get("id") != chat_id:
+        if message:
+            trace.outsider("other_chat")
         return
     message_id = message["message_id"]
     if not core.store.claim("telegram", message_id):
@@ -51,6 +53,7 @@ def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, rea
         reply = Reply(messages.FAILURE)
     if reply.document:
         telegram.send_document(chat_id, reply.filename, reply.document)
+    trace.searchable(reply.text)
     if reply.text:
         telegram.call("sendMessage", chat_id=chat_id, text=reply.text)
     log.info("message %s handled", message_id)
@@ -60,17 +63,22 @@ def _route(message, core, telegram, listen, now, on_ask, read_photo):
     message_id = message["message_id"]
     text = message.get("text")
     if text:
+        trace.searchable(text)
         if text.startswith("/"):
+            trace.label("command")
             return core.command(text, now)
+        trace.label("text")
         return Reply(core.handle_text(text, "text", "telegram", message_id, now, on_ask))
     photos = message.get("photo")
     if photos and read_photo:
+        trace.label("screenshot")
         largest = max(photos, key=lambda photo: photo.get("file_size", 0))
         result = read_photo(telegram.download(largest["file_id"]), "image/jpeg")
         return Reply(core.handle_screenshot(result, "telegram", message_id, now))
     voice = message.get("voice")
     if not voice:
         return Reply(messages.HELP)
+    trace.label("voice")
     refusal = core.voice_refusal(voice.get("duration", 0), now)
     if refusal:
         return Reply(refusal)

@@ -63,6 +63,7 @@ When it passes: set `THNDR_READER_ENABLED=1` and `VISION_DEPLOYMENT` in the app 
 - Security: wrong secret header, wrong chat id, replayed message id, lower `update_id` after a gap still accepted, voice longer than the limit, daily limit reached, tokens absent from logs, forged email (each check), right password, wrong password, any characters in a password, lockout after five wrong tries and its end, no password set, bad `Origin` not counted toward lockout, missing cookie, forged cookie.
 - Agent: audit written for every write, undo restores, budget and split rejected, step limit, cost cap stops the run but not logging, no raw email or screenshot in its context, read-only tool set for `ask`, message limit.
 - Backup: restore into empty Azurite matches the source.
+- Traces: one tree per request with its audio, prompts, writes and reply; no secret anywhere in a trace; outsiders leave only when and why; page loads and cached translations are not saved; a failed save never costs the reply; agent tool calls show arguments, results and cost; the backup trace holds the size, not the backup.
 
 ## E. End-to-end checklist (after deploy)
 1. `getWebhookInfo` shows the URL, `max_connections` 1 and no error.

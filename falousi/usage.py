@@ -3,6 +3,8 @@
 import json
 import os
 
+from falousi import trace
+
 # USD per million tokens, checked 2026-10-31, with about 10% added for the EU data zone.
 PRICES = {"default": (2.20, 11.00), "gpt-4.1-mini": (0.44, 1.76), "gpt-4.1-nano": (0.11, 0.44), "gpt-5-mini": (0.28, 2.20), "gpt-5-nano": (0.06, 0.44)}
 MILLION = 1_000_000
@@ -24,7 +26,9 @@ def record(store, now, deployment, usage):
     tokens = json.loads(row.get("tokens") or "{}")
     used = tokens.get(deployment, [0, 0])
     tokens[deployment] = [used[0] + prompt, used[1] + completion]
-    usd = float(row.get("usd", 0.0)) + (prompt * price_in + completion * price_out) / MILLION
+    spent = (prompt * price_in + completion * price_out) / MILLION
+    trace.cost(deployment, prompt, completion, spent)
+    usd = float(row.get("usd", 0.0)) + spent
     store.merge("state", _row(now), {"usd": usd, "tokens": json.dumps(tokens)})
 
 
