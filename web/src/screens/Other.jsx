@@ -708,7 +708,6 @@ export function Investments() {
 function AddTradeSheet({ open, onClose, onSaved }) {
   const { t } = useLanguage();
   const [ticker, setTicker] = useState("");
-  const [assetClass, setAssetClass] = useState("stock");
   const [side, setSide] = useState("buy");
   const [quantity, setQuantity] = useState("");
   const [price, setPrice] = useState("");
@@ -724,9 +723,8 @@ function AddTradeSheet({ open, onClose, onSaved }) {
         method: "POST",
         body: {
           ticker,
-          asset_class: assetClass,
           side,
-          quantity: side === "dividend" ? Number(quantity || 0) : Number(quantity),
+          quantity: Number(quantity),
           price,
           fees: fees || 0,
           date,
@@ -752,37 +750,26 @@ function AddTradeSheet({ open, onClose, onSaved }) {
           <Field label={t.ticker}>
             <Input value={ticker} onChange={(e) => setTicker(e.target.value)} required />
           </Field>
-          <Field label={t.assetClass}>
-            <Select value={assetClass} onChange={(e) => setAssetClass(e.target.value)}>
-              {["stock", "fund", "gold"].map((item) => (
-                <option key={item} value={item}>
-                  {t.assetClasses[item]}
-                </option>
-              ))}
-            </Select>
-          </Field>
           <Field label={t.side}>
             <Select value={side} onChange={(e) => setSide(e.target.value)}>
-              {["buy", "sell", "dividend"].map((item) => (
+              {["buy", "sell"].map((item) => (
                 <option key={item} value={item}>
                   {t.sides[item]}
                 </option>
               ))}
             </Select>
           </Field>
-          {side !== "dividend" && (
-            <Field label={t.quantity}>
-              <Input
-                type="number"
-                step="0.0001"
-                min="0.0001"
-                numeric
-                required
-                value={quantity}
-                onChange={(e) => setQuantity(e.target.value)}
-              />
-            </Field>
-          )}
+          <Field label={t.quantity}>
+            <Input
+              type="number"
+              step="0.0001"
+              min="0.0001"
+              numeric
+              required
+              value={quantity}
+              onChange={(e) => setQuantity(e.target.value)}
+            />
+          </Field>
           <Field label={t.pricePerUnit}>
             <Input
               type="number"
@@ -834,7 +821,7 @@ function AddValuationSheet({ open, onClose, onSaved }) {
     try {
       await api("valuations", {
         method: "POST",
-        body: { scope: ticker ? "holding" : "thndr", ticker, value, date },
+        body: { account: "thndr", ticker, value, as_of: date },
       });
       toast.success(t.saved);
       setTicker("");
@@ -926,7 +913,7 @@ export function Settings() {
     try {
       await api("accounts", {
         method: "POST",
-        body: { name: accountName, opening: opening || 0 },
+        body: { name: accountName, opening_balance: opening || 0 },
       });
       setAccountName("");
       setOpening("");
@@ -1073,7 +1060,7 @@ export function Settings() {
       {/* Row 5: Owner Profile */}
       <SettingRow title={t.profile} description={t.profileDesc}>
         <Panel>
-          <ProfileForm profile={data.profile || {}} onChanged={load} />
+          <ProfileForm profile={typeof data.profile === "string" ? data.profile : ""} onChanged={load} />
         </Panel>
       </SettingRow>
     </div>
@@ -1128,7 +1115,7 @@ function AccountRow({ account, onChanged }) {
           value={opening}
           onChange={(e) => setOpening(e.target.value)}
         />
-        <Button variant="secondary" size="sm" onClick={() => save({ opening: opening || 0 })}>
+        <Button variant="secondary" size="sm" onClick={() => save({ opening_balance: opening || 0 })}>
           {t.save}
         </Button>
         {!account.is_default && (
@@ -1149,7 +1136,7 @@ function CategoryRow({ category, onChanged }) {
     try {
       await api(`categories/${encodeURIComponent(category.key)}`, {
         method: "PATCH",
-        body: { monthly_limit: limit || 0 },
+        body: { limit: limit || 0 },
       });
       toast.success(t.saved);
       onChanged();
@@ -1182,25 +1169,12 @@ function CategoryRow({ category, onChanged }) {
 
 function ProfileForm({ profile, onChanged }) {
   const { t } = useLanguage();
-  const [incomeNote, setIncomeNote] = useState(profile.income_note || "");
-  const [payday, setPayday] = useState(profile.payday || "");
-  const [riskNote, setRiskNote] = useState(profile.risk_note || "");
-  const [focusNote, setFocusNote] = useState(profile.focus_note || "");
+  const [text, setText] = useState(profile);
 
   async function submit(e) {
     e.preventDefault();
     try {
-      await api("settings", {
-        method: "PATCH",
-        body: {
-          profile: {
-            income_note: incomeNote,
-            payday: Number(payday || 0),
-            risk_note: riskNote,
-            focus_note: focusNote,
-          },
-        },
-      });
+      await api("settings", { method: "PATCH", body: { profile: text } });
       toast.success(t.saved);
       onChanged();
     } catch (err) {
@@ -1209,28 +1183,16 @@ function ProfileForm({ profile, onChanged }) {
   }
 
   return (
-    <form onSubmit={submit} className="space-y-4">
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <Field label={t.incomeNote}>
-          <Input value={incomeNote} onChange={(e) => setIncomeNote(e.target.value)} />
-        </Field>
-        <Field label={t.payday}>
-          <Input
-            type="number"
-            min="0"
-            max="31"
-            numeric
-            value={payday}
-            onChange={(e) => setPayday(e.target.value)}
-          />
-        </Field>
-        <Field label={t.riskNote}>
-          <Input value={riskNote} onChange={(e) => setRiskNote(e.target.value)} />
-        </Field>
-        <Field label={t.focusNote}>
-          <Input value={focusNote} onChange={(e) => setFocusNote(e.target.value)} />
-        </Field>
-      </div>
+    <form onSubmit={submit} className="space-y-3">
+      <textarea
+        value={text}
+        maxLength={4000}
+        rows={6}
+        dir="auto"
+        placeholder={t.plannerUi.profileText}
+        onChange={(e) => setText(e.target.value)}
+        className="w-full rounded-md bg-surface border border-control px-3 py-2 text-[13px] text-ink"
+      />
       <div className="flex justify-end pt-2 border-t border-rule">
         <Button type="submit">{t.save}</Button>
       </div>

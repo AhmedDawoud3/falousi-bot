@@ -455,7 +455,10 @@ def test_dashboard_numbers(web):
     assert data["top_notes"][1] == {"note": "قهوة", "total_pt": 15000, "count": 2}
     assert data["categories"][0]["category"] == "أكل"
     assert data["history"][-1]["used_pt"] == 45000
+    assert data["history"][-1]["fixed_pt"] == 100000
     assert len(data["history"]) == 12
+    assert (data["used_pt"], data["fixed_pt"], data["remaining_pt"]) == (45000, 100000, 310000 - 45000)
+    assert data["months"][0] == "2026-10" and len(data["months"]) == 12
     assert data["money"]["cash_pt"] == -145000
 
 
