@@ -30,7 +30,7 @@ import {
 } from "../ui.jsx";
 
 export function People() {
-  const { t } = useLanguage();
+  const { t, tr } = useLanguage();
   const [people, setPeople] = useState(null);
   const [busyKey, setBusyKey] = useState("");
 
@@ -101,7 +101,7 @@ export function People() {
                 >
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="text-[14px] font-semibold text-ink">{person.name}</span>
+                      <span className="text-[14px] font-semibold text-ink">{tr(person.name)}</span>
                       <Badge tone={bal > 0 ? "brand" : bal < 0 ? "wait" : "neutral"}>
                         {bal > 0 ? t.owesMe : bal < 0 ? t.iOwe : t.settled}
                       </Badge>
@@ -822,7 +822,7 @@ function AddTradeSheet({ open, onClose, onSaved }) {
 }
 
 function AddValuationSheet({ open, onClose, onSaved }) {
-  const { t } = useLanguage();
+  const { lang, t } = useLanguage();
   const [ticker, setTicker] = useState("");
   const [value, setValue] = useState("");
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -853,7 +853,7 @@ function AddValuationSheet({ open, onClose, onSaved }) {
         <Field label={t.ticker}>
           <Input
             value={ticker}
-            placeholder="COMI (أو سيبه فاضي لإجمالي المحفظة)"
+            placeholder={lang === "ar" ? "COMI (أو سيبه فاضي لإجمالي المحفظة)" : "COMI (or leave blank for total portfolio)"}
             onChange={(e) => setTicker(e.target.value)}
           />
         </Field>
@@ -1093,7 +1093,7 @@ function SettingRow({ title, description, children }) {
 }
 
 function AccountRow({ account, onChanged }) {
-  const { t } = useLanguage();
+  const { t, tr } = useLanguage();
   const [opening, setOpening] = useState(() => fromEgp(account.opening_pt));
 
   async function save(patch) {
@@ -1110,7 +1110,7 @@ function AccountRow({ account, onChanged }) {
     <div className="py-3 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0">
         <div className="flex items-center gap-2">
-          <span className="text-[13px] font-semibold text-ink">{account.name}</span>
+          <span className="text-[13px] font-semibold text-ink">{tr(account.name)}</span>
           {account.is_default && <Badge tone="brand">{t.defaultAccount}</Badge>}
         </div>
         <div className="text-xs text-muted mt-0.5">
@@ -1142,7 +1142,7 @@ function AccountRow({ account, onChanged }) {
 }
 
 function CategoryRow({ category, onChanged }) {
-  const { t } = useLanguage();
+  const { t, tr } = useLanguage();
   const [limit, setLimit] = useState(() => fromEgp(category.monthly_limit_pt));
 
   async function save() {
@@ -1160,7 +1160,7 @@ function CategoryRow({ category, onChanged }) {
 
   return (
     <div className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
-      <span className="text-[13px] font-medium text-ink">{category.name}</span>
+      <span className="text-[13px] font-medium text-ink">{tr(category.name)}</span>
       <div className="flex items-center gap-2">
         <Input
           type="number"

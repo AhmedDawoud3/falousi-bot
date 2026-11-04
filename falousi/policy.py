@@ -9,10 +9,10 @@ from falousi.money import to_pt
 DIACRITICS = re.compile(r"[ً-ْٰـ]")
 ALEF_FORMS = str.maketrans("أإآٱ", "اااا")
 EASTERN_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫٬", "0123456789.,")
-NUMBER = re.compile(r"(\d[\d,]*(?:\.\d+)?)(?:\s*(?:جنيه|جنية|ج)?\s*و\s*(نص|ربع))?")
+NUMBER = re.compile(r"(\d[\d,]*(?:\.\d+)?)(?:\s*(?:جنيه|جنية|ج|egp|le|pounds|pound)?\s*و\s*(نص|ربع))?", re.IGNORECASE)
 FRACTIONS_PT = {"نص": 50, "ربع": 25}
-CONFIRM_WORDS = {"ايوه", "اه", "صح", "تمام", "ok"}
-CANCEL_WORDS = {"لا"}
+CONFIRM_WORDS = {"ايوه", "اه", "صح", "تمام", "ok", "yes", "y", "sure", "confirm", "yeah", "yep"}
+CANCEL_WORDS = {"لا", "no", "n", "cancel", "nope"}
 AMOUNT = re.compile(r"\d[\d,]*(?:\.\d{1,2})?")
 MAX_STORED_PT = 2_000_000_000  # table integers are 32-bit
 

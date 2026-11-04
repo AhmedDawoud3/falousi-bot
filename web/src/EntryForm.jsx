@@ -7,7 +7,7 @@ import { Button, Field, Icon, Input, Select } from "./ui.jsx";
 const KINDS = ["free", "fixed", "goal", "income", "transfer", "to_person", "from_person"];
 
 export function EntryForm({ accounts = [], categories = [], people = [], onDone, onCancel }) {
-  const { t } = useLanguage();
+  const { t, tr } = useLanguage();
   const defaultAccount = accounts.find((item) => item.is_default)?.key || accounts[0]?.key || "cash";
   const [kind, setKind] = useState("free");
   const [amount, setAmount] = useState("");
@@ -110,7 +110,7 @@ export function EntryForm({ accounts = [], categories = [], people = [], onDone,
             />
             <datalist id="falousi-categories">
               {categories.map((item) => (
-                <option key={item} value={item} />
+                <option key={item} value={tr(item)} />
               ))}
             </datalist>
           </Field>
@@ -119,7 +119,7 @@ export function EntryForm({ accounts = [], categories = [], people = [], onDone,
           <Select value={account} onChange={(e) => setAccount(e.target.value)}>
             {accounts.map((item) => (
               <option key={item.key} value={item.key}>
-                {item.name}
+                {tr(item.name)}
               </option>
             ))}
           </Select>
@@ -132,7 +132,7 @@ export function EntryForm({ accounts = [], categories = [], people = [], onDone,
                 .filter((item) => item.key !== account)
                 .map((item) => (
                   <option key={item.key} value={item.key}>
-                    {item.name}
+                    {tr(item.name)}
                   </option>
                 ))}
             </Select>
@@ -155,7 +155,7 @@ export function EntryForm({ accounts = [], categories = [], people = [], onDone,
 
       <datalist id="falousi-people">
         {people.map((item) => (
-          <option key={item.key} value={item.name} />
+          <option key={item.key} value={tr(item.name)} />
         ))}
       </datalist>
 

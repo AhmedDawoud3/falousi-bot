@@ -14,7 +14,7 @@ export function QuickCapture({
   setOpenEntrySheet,
   variant = "desktop",
 }) {
-  const { t } = useLanguage();
+  const { lang, t, tr } = useLanguage();
   const [text, setText] = useState("");
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
@@ -54,7 +54,7 @@ export function QuickCapture({
     try {
       const answer = await api("message", {
         method: "POST",
-        body: { id: shortId(), text: clean },
+        body: { id: shortId(), text: clean, lang },
       });
       setText("");
       if (answer.reply) {
@@ -161,14 +161,14 @@ export function QuickCapture({
         <div className="mb-2 px-3 py-2 rounded-md bg-wait-soft border border-wait/30 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Badge tone="wait">{t.pendingTitle}</Badge>
-            <p className="text-xs font-medium text-ink truncate">{pending}</p>
+            <p className="text-xs font-medium text-ink truncate">{tr(pending)}</p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            <Button size="xs" variant="brand" disabled={busy} onClick={() => sendText("أيوه")}>
+            <Button size="xs" variant="brand" disabled={busy} onClick={() => sendText(lang === "en" ? "yes" : "أيوه")}>
               <Icon name="check" className="w-3.5 h-3.5" />
               {t.yes}
             </Button>
-            <Button size="xs" variant="secondary" disabled={busy} onClick={() => sendText("لأ")}>
+            <Button size="xs" variant="secondary" disabled={busy} onClick={() => sendText(lang === "en" ? "no" : "لأ")}>
               <Icon name="x" className="w-3.5 h-3.5" />
               {t.no}
             </Button>
@@ -251,7 +251,7 @@ export function QuickCapture({
 
       {reply && !pending && (
         <div className="mt-2 px-3 py-1.5 rounded bg-raised border border-rule flex items-center justify-between gap-2 text-xs text-ink">
-          <p className="whitespace-pre-line leading-relaxed">{reply}</p>
+          <p className="whitespace-pre-line leading-relaxed">{tr(reply)}</p>
           <button
             type="button"
             onClick={() => setReply("")}

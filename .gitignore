@@ -19,4 +19,9 @@ tests/samples/
 *.ogg
 *.oga
 .claude/settings.local.json
+.claude/launch.json
+.claude/skills/
+.claude/agents/
 .playwright-mcp/
+.taste-skill/
+.impeccable/

@@ -522,3 +522,95 @@ def test_voice_from_the_web_keeps_its_audio_format():
 def test_result_helper_stays_available():
     assert result("undo").intent == "undo"
     assert item(1)["amount"] == 1
+
+
+# Bilingual AI translation & language detection tests
+
+
+def test_translate_endpoint_seeded_terms(web):
+    res = web.post(
+        "translate",
+        {"target": "en", "texts": ["أكل وشرب", "قهوة", "أحمد", "كاش", "COMI", "123"]},
+    )
+    tr = res["translations"]
+    assert tr["أكل وشرب"] == "Food & Dining"
+    assert tr["قهوة"] == "Coffee"
+    assert tr["أحمد"] == "Ahmed"
+    assert tr["كاش"] == "Cash"
+    assert tr["COMI"] == "COMI"
+    assert tr["123"] == "123"
+
+
+def test_translate_endpoint_seeded_en_to_ar(web):
+    res = web.post("translate", {"target": "ar", "texts": ["Coffee", "Cash", "Uber"]})
+    tr = res["translations"]
+    assert tr["Coffee"] == "قهوة"
+    assert tr["Cash"] == "كاش"
+    assert tr["Uber"] == "أوبر"
+
+
+def test_translate_endpoint_validates_target(web):
+    assert web.call("POST", "/api/translate", {"target": "fr", "texts": ["قهوة"]}).status == 400
+
+
+def test_translate_batch_with_cache_and_mock_client(store):
+    from types import SimpleNamespace
+    from falousi import translate
+
+    class MockCompletion:
+        def __init__(self, items):
+            self.choices = [SimpleNamespace(message=SimpleNamespace(parsed=SimpleNamespace(items=items)))]
+            self.usage = SimpleNamespace(prompt_tokens=10, completion_tokens=5, total_tokens=15)
+
+    calls = []
+
+    class MockCompletions:
+        def parse(self, **kwargs):
+            calls.append(kwargs)
+            return MockCompletion(
+                [
+                    SimpleNamespace(index=0, translated="Large office party"),
+                    SimpleNamespace(index=1, translated="Supermarket run"),
+                ]
+            )
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=MockCompletions()))
+
+    # First call calls mock client
+    res1 = translate.translate_texts(
+        client,
+        "mock-deploy",
+        ["عزومة مكتب كبيرة", "طلبات سوبرماركت للبيت"],
+        target_lang="en",
+        store=store,
+    )
+    assert res1["عزومة مكتب كبيرة"] == "Large office party"
+    assert len(calls) == 1
+
+    # Second call for the same string uses persistent cache without calling AI client
+    res2 = translate.translate_texts(
+        client,
+        "mock-deploy",
+        ["عزومة مكتب كبيرة"],
+        target_lang="en",
+        store=store,
+    )
+    assert res2["عزومة مكتب كبيرة"] == "Large office party"
+    assert len(calls) == 1  # No second AI call
+
+
+def test_english_confirmation_words_policy():
+    from falousi import policy
+
+    assert policy.confirmation_word("yes") == "yes"
+    assert policy.confirmation_word("y") == "yes"
+    assert policy.confirmation_word("sure") == "yes"
+    assert policy.confirmation_word("no") == "no"
+    assert policy.confirmation_word("cancel") == "no"
+    assert policy.confirmation_word("nope") == "no"
+
+
+def test_message_with_lang_english(web):
+    web.bot.scripted = add(50, "قهوة")
+    res = web.post("message", {"id": "m-en-1", "text": "50 قهوة", "lang": "en"})
+    assert "Saved" in res["reply"] or "left of" in res["reply"]

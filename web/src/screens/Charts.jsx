@@ -51,7 +51,7 @@ function quantile(sorted, q) {
 }
 
 export function Charts() {
-  const { lang, t } = useLanguage();
+  const { lang, t, tr } = useLanguage();
   const [data, setData] = useState(null);
   const [entries, setEntries] = useState([]);
 
@@ -143,7 +143,7 @@ export function Charts() {
       const usedEgp = egpNumber(c.used_pt);
       const limitEgp = egpNumber(c.limit_pt);
       return {
-        category: c.category,
+        category: tr(c.category),
         usedEgp,
         limitEgp,
         sharePct: Number((((c.used_pt || 0) / totalCatPt) * 100).toFixed(1)),
@@ -253,7 +253,7 @@ export function Charts() {
       const totalEgp = egpNumber(item.pt);
       const count = Math.max(1, item.count || 1);
       return {
-        name: item.note,
+        name: tr(item.note),
         freq: count,
         meanTicket: Math.round(totalEgp / count),
         totalEgp: Math.round(totalEgp),
@@ -305,7 +305,7 @@ export function Charts() {
       runwayMonths,
       latestSavingsRate: latestMonth?.savingsRate || 0,
     };
-  }, [data, entries, lang]);
+  }, [data, entries, lang, tr]);
 
   if (!data || !analytics) {
     return (

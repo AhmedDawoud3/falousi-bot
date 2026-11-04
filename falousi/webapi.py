@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 from uuid import uuid4
 
-from falousi import auth, dates, export, investments, messages, planner, policy, readers
+from falousi import auth, dates, export, investments, messages, planner, policy, readers, translate as tr_mod
 from falousi.money import fmt, to_pt
 from falousi.store import time_key
 
@@ -108,7 +108,7 @@ def entry_view(row, names=None):
 
 
 class WebApi:
-    def __init__(self, core, secret, base_url, listen, agent=None, inbound_secret="", read_email=None, read_screenshot=None, notify=None, password_hash=""):
+    def __init__(self, core, secret, base_url, listen, agent=None, inbound_secret="", read_email=None, read_screenshot=None, notify=None, password_hash="", translate=None):
         self.core = core
         self.store = core.store
         self.secret = secret
@@ -120,6 +120,7 @@ class WebApi:
         self.read_screenshot = read_screenshot
         self.notify = notify
         self.password_hash = password_hash
+        self.translate = translate
 
     # Entry point
 
@@ -183,6 +184,7 @@ class WebApi:
     def _routes(self):
         routes = [
             (r"home", {"GET": self.home}),
+            (r"translate", {"POST": self.translate_view}),
             (r"message", {"POST": self.message}),
             (r"voice", {"POST": self.voice}),
             (r"screenshot", {"POST": self.screenshot}),
@@ -250,8 +252,34 @@ class WebApi:
         if not self.store.claim("web", message_id):
             return _json({"reply": ""})
         if text.startswith("/"):
-            return _json({"reply": self.core.command(text, now).text})
-        return _json({"reply": self.core.handle_text(text, "text", "web", message_id, now, self._on_ask(now))})
+            reply = self.core.command(text, now).text
+        else:
+            reply = self.core.handle_text(text, "text", "web", message_id, now, self._on_ask(now))
+
+
+        return _json({"reply": self._localize_reply(reply, data.get("lang"))})
+
+    def _localize_reply(self, reply, lang):
+        if not reply or lang not in ("en", "ar"):
+            return reply
+        mapped = self._translate_batch([reply], lang)
+        return mapped.get(reply.strip(), reply)
+
+    def _translate_batch(self, texts, target_lang):
+        if self.translate:
+            return self.translate(texts, target_lang)
+        return tr_mod.translate_texts(None, "", texts, target_lang, store=self.store)
+
+    def translate_view(self, *, body, **_):
+        data = self._body(body)
+        target = data.get("target", "en")
+        if target not in ("en", "ar"):
+            raise Invalid("target")
+        raw_texts = data.get("texts")
+        if not isinstance(raw_texts, list):
+            raise Invalid("texts")
+        cleaned = [str(item)[:tr_mod.MAX_TEXT_LEN] for item in raw_texts[:tr_mod.MAX_BATCH] if isinstance(item, str) and item.strip()]
+        return _json({"translations": self._translate_batch(cleaned, target)})
 
     def _on_ask(self, now):
         return (lambda question: self.agent.answer(question, now)) if self.agent else None
@@ -330,7 +358,7 @@ class WebApi:
         if not heard:
             return _json({"reply": self.core.failure_text()})
         reply = self.core.handle_text(heard, "voice", "web", message_id, now, self._on_ask(now))
-        return _json({"reply": reply, "heard": heard})
+        return _json({"reply": self._localize_reply(reply, headers.get("x-lang")), "heard": heard})
 
     # Entries
 

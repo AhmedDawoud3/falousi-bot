@@ -28,7 +28,7 @@ import {
 } from "../ui.jsx";
 
 export function Home({ onNavigate, onOpenEntry, onMetaLoaded }) {
-  const { t } = useLanguage();
+  const { t, tr } = useLanguage();
   const [data, setData] = useState(null);
   const [dash, setDash] = useState(null);
   const [goals, setGoals] = useState([]);
@@ -103,15 +103,10 @@ export function Home({ onNavigate, onOpenEntry, onMetaLoaded }) {
             </span>
             <div className="min-w-0">
               <div className="text-[13px] font-semibold text-ink">{t.insight}</div>
-              <p className="text-[13px] text-muted mt-0.5 leading-relaxed">{data.insight}</p>
+              <p className="text-[13px] text-muted mt-0.5 leading-relaxed">{tr(data.insight)}</p>
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            {onNavigate && (
-              <Button variant="secondary" size="xs" onClick={() => onNavigate("studio")}>
-                {t.nav.studio}
-              </Button>
-            )}
             {onNavigate && (
               <Button variant="ghost" size="xs" onClick={() => onNavigate("charts")}>
                 {t.nav.charts}
@@ -295,7 +290,7 @@ export function Home({ onNavigate, onOpenEntry, onMetaLoaded }) {
                       className="p-3 rounded-md bg-raised border border-rule space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2 text-[13px]">
-                        <span className="font-semibold text-ink truncate">{goal.name}</span>
+                        <span className="font-semibold text-ink truncate">{tr(goal.name)}</span>
                         <span className="text-muted num shrink-0">
                           <Money pt={goal.saved_pt} showCurrency={false} /> /{" "}
                           <Money pt={goal.target_pt} />
@@ -341,7 +336,7 @@ export function Home({ onNavigate, onOpenEntry, onMetaLoaded }) {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[13px] font-medium text-muted truncate">
-                      {account.name}
+                      {tr(account.name)}
                     </span>
                     {account.is_default && (
                       <Badge tone="neutral">{t.defaultAccount}</Badge>
@@ -375,7 +370,7 @@ export function Home({ onNavigate, onOpenEntry, onMetaLoaded }) {
                         className="w-2 h-2 rounded-full"
                         style={{ backgroundColor: catColors[idx % catColors.length] }}
                       />
-                      <span className="text-ink font-medium">{c.category}</span>
+                      <span className="text-ink font-medium">{tr(c.category)}</span>
                       <span>({Math.round(((c.used_pt || 0) / totalCatPt) * 100)}%)</span>
                     </span>
                   ))}
@@ -420,10 +415,10 @@ export function Home({ onNavigate, onOpenEntry, onMetaLoaded }) {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span className="text-[13px] font-medium text-ink truncate">
-                          {entry.note || t.kinds[entry.kind] || entry.kind}
+                          {entry.note ? tr(entry.note) : t.kinds[entry.kind] || entry.kind}
                         </span>
                         {entry.category && (
-                          <Badge tone="neutral">{entry.category}</Badge>
+                          <Badge tone="neutral">{tr(entry.category)}</Badge>
                         )}
                         {entry.shares?.length > 0 && (
                           <Badge tone="brand">
@@ -438,7 +433,7 @@ export function Home({ onNavigate, onOpenEntry, onMetaLoaded }) {
                         {entry.account && (
                           <>
                             <span>·</span>
-                            <span>{entry.account}</span>
+                            <span>{tr(entry.account)}</span>
                           </>
                         )}
                       </div>

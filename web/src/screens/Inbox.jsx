@@ -12,7 +12,7 @@ import {
 } from "../ui.jsx";
 
 export function Inbox({ onProposalsCount }) {
-  const { t } = useLanguage();
+  const { t, tr } = useLanguage();
   const [data, setData] = useState(null);
 
   const load = useCallback(() => {
@@ -96,7 +96,7 @@ export function Inbox({ onProposalsCount }) {
                     <Badge tone="brand">{proposal.type}</Badge>
                   </div>
                   <p className="text-[13px] font-medium text-ink leading-relaxed">
-                    {proposal.reason}
+                    {tr(proposal.reason)}
                   </p>
                   {proposal.payload && Object.keys(proposal.payload).length > 0 && (
                     <div className="p-2 rounded bg-surface border border-line num text-xs text-muted overflow-x-auto" dir="ltr">
@@ -127,7 +127,7 @@ export function Inbox({ onProposalsCount }) {
                   <Badge tone="neutral" className="num">
                     {note.key}
                   </Badge>
-                  <span className="text-ink flex-1 text-end">{note.text}</span>
+                  <span className="text-ink flex-1 text-end">{tr(note.text)}</span>
                 </div>
               ))}
             </div>
@@ -154,7 +154,7 @@ export function Inbox({ onProposalsCount }) {
                       </Badge>
                       {run.undone && <Badge tone="wait">{t.undone}</Badge>}
                     </div>
-                    <p className="text-xs text-ink leading-relaxed">{run.summary}</p>
+                    <p className="text-xs text-ink leading-relaxed">{tr(run.summary)}</p>
                   </div>
                   {run.can_undo && !run.undone && (
                     <Button variant="secondary" size="xs" onClick={() => undo(run.id)}>

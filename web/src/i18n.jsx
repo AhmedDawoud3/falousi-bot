@@ -1,4 +1,6 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { api } from "./lib.js";
+import { getDataMode } from "./worstData.js";
 
 const TEXT = {
   ar: {
@@ -535,9 +537,266 @@ const TEXT = {
   },
 };
 
+const SEED_AR_TO_EN = {
+  "كاش": "Cash",
+  "بنك": "Bank",
+  "بنك CIB": "CIB Bank",
+  "إنستا باي / محفظة": "InstaPay / Wallet",
+  "إنستا باي": "InstaPay",
+  "فودافون كاش": "Vodafone Cash",
+  "ثاندر": "Thndr",
+  "محفظة": "Wallet",
+  "أكل وشرب": "Food & Dining",
+  "أكل وشرب ومناسبات عائلية": "Food, Dining & Family Events",
+  "أكل": "Food",
+  "قهوة": "Coffee",
+  "قهوة الصبح": "Morning Coffee",
+  "شاي": "Tea",
+  "مواصلات": "Transport",
+  "بنزين": "Fuel / Gas",
+  "تسوق": "Shopping",
+  "سوق": "Groceries",
+  "بقالة": "Groceries",
+  "بيت وفواتير": "Home & Bills",
+  "بيت": "Home",
+  "فواتير": "Bills",
+  "إيجار": "Rent",
+  "إيجار الشقة": "Apartment Rent",
+  "إيجار الجراج": "Garage Rent",
+  "صحة": "Health & Medical",
+  "صيدلية": "Pharmacy",
+  "صيدلية وصحة": "Pharmacy & Health",
+  "جيم": "Gym",
+  "اشتراك الجيم": "Gym Membership",
+  "اشتراك": "Subscription",
+  "ترفيه": "Entertainment",
+  "هدية": "Gift",
+  "مرتب": "Salary",
+  "قبض": "Salary",
+  "مرتب شهر نوفمبر": "November Salary",
+  "سلفة": "Loan",
+  "رجعلي": "Repaid to me",
+  "مش متسجل": "Unlogged",
+  "زيادة": "Surplus",
+  "من صورة": "From screenshot",
+  "الإجمالي": "Total",
+  "شحن موبايل": "Mobile Top-up",
+  "شحن عداد": "Meter Top-up",
+  "أوبر": "Uber",
+  "أوبر ومواصلات": "Uber & Transport",
+  "غداء وعشاء خارجي": "Dining Out (Lunch & Dinner)",
+  "تسوق ومستلزمات": "Shopping & Essentials",
+  "فواتير وشحن": "Bills & Top-ups",
+  "غداء مع الفريق": "Team Lunch",
+  "سوبرماركت سعودي": "Seoudi Supermarket",
+  "قهوة ومخبوزات": "Coffee & Bakery",
+  "أوبر للمكتب": "Uber to Office",
+  "تحويل لبنك CIB": "Transfer to CIB Bank",
+  "سلفة سريعة": "Quick Loan",
+  "فاتورة الإنترنت والكهرباء": "Internet & Electricity Bill",
+  "أدوية وفيتامينات": "Medicine & Vitamins",
+  "عشاء مشترك": "Shared Dinner",
+  "عشاء مشترك في المعادي": "Shared Dinner in Maadi",
+  "سبانيش لاتيه وكرواسون": "Spanish Latte & Croissant",
+  "أوبر للتجمع الخامس": "Uber to New Cairo (5th Settlement)",
+  "مستلزمات مكتب وإلكترونيات": "Office Supplies & Electronics",
+  "قهوة مختصة V60": "V60 Specialty Coffee",
+  "برنش الجمعة في الزمالك": "Friday Brunch in Zamalek",
+  "صيدلية وفيتامينات شهرية": "Pharmacy & Monthly Vitamins",
+  "أوبر وسط البلد": "Uber to Downtown",
+  "طلبات سوبرماركت للبيت": "Home Supermarket Groceries",
+  "فلات وايت الصبح": "Morning Flat White",
+  "تموين بنزين 95": "95 Octane Fuel Fill-up",
+  "كتب ومراجع علم بيانات": "Data Science Books & References",
+  "إيجار وصيانة الشهر": "Monthly Rent & Maintenance",
+  "غداء الجمعة مع العائلة": "Friday Family Lunch",
+  "تحويل لصندوق الطوارئ": "Transfer to Emergency Fund",
+  "إسبريسو دبل": "Double Espresso",
+  "شحن عداد كهرباء وإنترنت فايبر": "Electricity Meter & Fiber Internet",
+  "ملابس خريفية": "Autumn Apparel",
+  "فطور وقهوة أول الشهر": "Month-Start Breakfast & Coffee",
+  "راتب ومكافأة الربع": "Monthly Salary & Quarterly Bonus",
+  "قسط صندوق الطوارئ": "Emergency Fund Contribution",
+  "فول وفطار": "Foul & Breakfast",
+  "بنزين 92": "92 Octane Fuel",
+  "قهوة مختصة": "Specialty Coffee",
+  "كتب ومراجع": "Books & References",
+  "خضار وفاكهة": "Vegetables & Fruit",
+  "أوبر مشوار مسائي": "Evening Uber Ride",
+  "صندوق الطوارئ (6 شهور)": "Emergency Fund (6 Months)",
+  "سفرية الصيف - دهب وأوروبا": "Summer Trip - Dahab & Europe",
+  "سفرية دهب": "Dahab Trip",
+  "تحديث اللابتوب": "Laptop Upgrade",
+  "محفظة الأسهم (ثاندر)": "Equity Portfolio (Thndr)",
+  "محفظة الأسهم وصناديق الدخل (ثاندر)": "Equities & Income Funds Portfolio (Thndr)",
+  "سبيكة ذهب عيار 24 + صندوق نقدي": "24K Gold Bullion + Money Market Fund",
+  "سبائك وصناديق ذهب": "Gold Bullion & Funds",
+  "صندوق دخل ثابت": "Fixed Income Fund",
+  "أحمد": "Ahmed",
+  "أحمد طارق": "Ahmed Tarek",
+  "أحمد طارق عبد الرحمن": "Ahmed Tarek Abdelrahman",
+  "سارة": "Sara",
+  "سارة محمود": "Sara Mahmoud",
+  "سارة محمود الشافعي": "Sara Mahmoud El-Shafei",
+  "كريم": "Karim",
+  "كريم حسن": "Karim Hassan",
+  "كريم حسن المنشاوي": "Karim Hassan El-Menshawy",
+  "محمد": "Mohamed",
+  "ماما": "Mom",
+  "صاحبي": "My Friend",
+  "مصروف سريع": "Quick expense",
+  "سرعة الحرق اليومي (413.8 ج.م/يوم) أقل بـ 31% من السقف اليومي المتاح؛ معامل الاختلاف اليومي مستقر عند CV = 0.64 مع تركز 38% من الإنفاق يومي الخميس والجمعة.":
+    "Daily burn velocity (413.8 EGP/day) is 31% below your safe daily cap; daily coefficient of variation is stable at CV = 0.64 with 38% of spend concentrated on Thu & Fri.",
+  "سمعت 12,450.75 ج.م عزومة عشاء كبيرة ومشتريات للبيت مع أحمد طارق وسارة محمود وكريم حسن، صح؟":
+    "Heard 12,450.75 EGP for a large dinner gathering and home groceries split with Ahmed Tarek, Sara Mahmoud, and Karim Hassan — confirm?",
+  "تنبيه: تجاوزت ميزانية المصاريف الحرة بمقدار 4,450.50 ج.م قبل نهاية الشهر بـ 4 أيام بسبب بند التسوق والعزومات المشتركة.":
+    "Alert: Free spending budget exceeded by 4,450.50 EGP with 4 days left in the month, driven by shopping and shared dining.",
+  "عزومة عشاء كبيرة جداً في الزمالك مع صحاب الشغل والأسرة شاملة الخدمة والضريبة والحلويات":
+    "Large dinner gathering in Zamalek with work colleagues and family including service, tax, and desserts",
+  "صرف القهوة زاد 18% آخر شهرين؛ نقترح رفع السقف من 1,800 إلى 2,000 ج.م أو تفعيل تنبيه عند 1,500 ج.م.":
+    "Coffee spending rose 18% over the last two months; we suggest raising the monthly cap from 1,800 to 2,000 EGP or setting an alert at 1,500 EGP.",
+  "مراجعة مصاريف أمس وتحديث ملاحظة الإيقاع اليومي على الصفحة الرئيسية.":
+    "Reviewed yesterday's expenses and updated the daily burn-pace insight on the Home screen.",
+  "قراءة فاتورة شراء 100 سهم COMI من بريد ثاندر وتسجيلها في المحفظة.":
+    "Parsed Thndr email receipt for buying 100 COMI shares and logged the trade in your portfolio.",
+  "الراتب بينزل يوم 27 من كل شهر في حساب CIB.":
+    "Salary is deposited on the 27th of each month into CIB Bank.",
+  "يفضل إبقاء مصاريف القهوة تحت 1,800 ج.م شهرياً.":
+    "Prefer keeping coffee spending below 1,800 EGP per month.",
+  "راتب شهري ثابت + مكافأة ربع سنوية": "Fixed monthly salary + quarterly bonus",
+  "متوازن يميل للنمو (أسهم قيادية + دهب + صناديق نقدية)":
+    "Balanced growth-tilted (blue-chip equities + gold + money market funds)",
+  "إقفال صندوق الطوارئ قبل مايو 2027": "Complete 6-month emergency fund before May 2027",
+};
+
+const SEED_EN_TO_AR = Object.fromEntries(
+  Object.entries(SEED_AR_TO_EN).map(([ar, en]) => [en.toLowerCase(), ar])
+);
+
+const ARABIC_CHAR_RE = /[\u0600-\u06FF]/;
+const LATIN_WORD_RE = /[A-Za-z]{2,}/;
+
+function loadLocalCache(targetLang) {
+  if (typeof localStorage === "undefined") return {};
+  try {
+    return JSON.parse(localStorage.getItem(`falousi.tr.${targetLang}`) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalCache(targetLang, map) {
+  if (typeof localStorage === "undefined") return;
+  try {
+    const keys = Object.keys(map);
+    const trimmed = keys.length > 500
+      ? Object.fromEntries(keys.slice(-500).map((k) => [k, map[k]]))
+      : map;
+    localStorage.setItem(`falousi.tr.${targetLang}`, JSON.stringify(trimmed));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+const RUNTIME_CACHE = {
+  en: loadLocalCache("en"),
+  ar: loadLocalCache("ar"),
+};
+
+const PENDING_QUEUE = {
+  en: new Set(),
+  ar: new Set(),
+};
+
+const ATTEMPTED = {
+  en: new Set(),
+  ar: new Set(),
+};
+
+let flushTimer = null;
+const subscribers = new Set();
+
+function notifySubscribers() {
+  for (const fn of subscribers) {
+    fn();
+  }
+}
+
+function scheduleTranslationFlush() {
+  if (flushTimer) return;
+  flushTimer = setTimeout(async () => {
+    flushTimer = null;
+    for (const targetLang of ["en", "ar"]) {
+      const batch = Array.from(PENDING_QUEUE[targetLang]).slice(0, 60);
+      if (!batch.length) continue;
+      for (const item of batch) {
+        PENDING_QUEUE[targetLang].delete(item);
+        ATTEMPTED[targetLang].add(item);
+      }
+      if (getDataMode()) {
+        continue;
+      }
+      try {
+        const res = await api("translate", {
+          method: "POST",
+          body: { target: targetLang, texts: batch },
+        });
+        if (res && res.translations && typeof res.translations === "object") {
+          let changed = false;
+          for (const [src, translated] of Object.entries(res.translations)) {
+            if (translated && typeof translated === "string") {
+              RUNTIME_CACHE[targetLang][src] = translated;
+              changed = true;
+            }
+          }
+          if (changed) {
+            saveLocalCache(targetLang, RUNTIME_CACHE[targetLang]);
+            notifySubscribers();
+          }
+        }
+      } catch {
+        // Keep original text if offline or unauthenticated
+      }
+    }
+  }, 60);
+}
+
+export function translateDynamicText(rawText, targetLang) {
+  if (rawText === null || rawText === undefined) return "";
+  const text = String(rawText);
+  const trimmed = text.trim();
+  if (!trimmed) return text;
+
+  if (targetLang === "en") {
+    if (!ARABIC_CHAR_RE.test(trimmed)) return text;
+    if (SEED_AR_TO_EN[trimmed]) return SEED_AR_TO_EN[trimmed];
+    if (RUNTIME_CACHE.en[trimmed]) return RUNTIME_CACHE.en[trimmed];
+    if (!ATTEMPTED.en.has(trimmed) && ! getDataMode()) {
+      PENDING_QUEUE.en.add(trimmed);
+      scheduleTranslationFlush();
+    }
+    return text;
+  }
+
+  if (targetLang === "ar") {
+    if (ARABIC_CHAR_RE.test(trimmed) || !LATIN_WORD_RE.test(trimmed)) return text;
+    const low = trimmed.toLowerCase();
+    if (SEED_EN_TO_AR[low]) return SEED_EN_TO_AR[low];
+    if (RUNTIME_CACHE.ar[trimmed]) return RUNTIME_CACHE.ar[trimmed];
+    if (!ATTEMPTED.ar.has(trimmed) && !getDataMode()) {
+      PENDING_QUEUE.ar.add(trimmed);
+      scheduleTranslationFlush();
+    }
+    return text;
+  }
+
+  return text;
+}
+
 const LanguageContext = createContext({
   lang: "ar",
   t: TEXT.ar,
+  tr: (s) => s ?? "",
   setLang: () => {},
   theme: "dark",
   resolvedTheme: "dark",
@@ -586,6 +845,13 @@ export function LanguageProvider({ children }) {
   const [resolvedTheme, setResolvedTheme] = useState(() =>
     resolveEffectiveTheme(localStorage.getItem("falousi.theme") || "dark")
   );
+  const [trTick, setTrTick] = useState(0);
+
+  useEffect(() => {
+    const onUpdate = () => setTrTick((n) => n + 1);
+    subscribers.add(onUpdate);
+    return () => subscribers.delete(onUpdate);
+  }, []);
 
   useEffect(() => {
     const chosen = lang === "en" ? "en" : "ar";
@@ -620,12 +886,16 @@ export function LanguageProvider({ children }) {
     }
   }, [theme]);
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const tr = useCallback((value) => translateDynamicText(value, lang), [lang, trTick]);
+
   const t = TEXT[lang] || TEXT.ar;
   return (
     <LanguageContext.Provider
       value={{
         lang,
         t,
+        tr,
         setLang: setLangState,
         theme,
         resolvedTheme,

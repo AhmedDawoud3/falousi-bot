@@ -12,7 +12,7 @@ import azure.functions as func
 import httpx
 import openai
 
-from falousi import export, messages, readers, usage, webapi
+from falousi import export, messages, readers, translate as tr_mod, usage, webapi
 from falousi.agent import Agent, guess_unlogged
 from falousi.core import Core, Settings
 from falousi.dates import local_date
@@ -45,6 +45,7 @@ def build(http):
     deployment = os.environ["PARSE_DEPLOYMENT"]
     analysis = os.environ.get("ANALYSIS_DEPLOYMENT", "")
     vision = os.environ.get("VISION_DEPLOYMENT", "")
+    translator = os.environ.get("TRANSLATE_DEPLOYMENT") or deployment
     store = connect()
     if os.environ.get("TABLES_CONNECTION"):
         store.create_tables()
@@ -106,6 +107,11 @@ def build(http):
         read_photo,
         send,
         os.environ.get("WEB_PASSWORD_HASH", ""),
+        translate=lambda texts, target: (
+            tr_mod.translate_texts(None, "", texts, target, store=store)
+            if usage.over_cap(store, datetime.now(UTC))
+            else tr_mod.translate_texts(foundry, translator, texts, target, store=store, on_usage=counted(translator))
+        ),
     )
     return Deps(
         core=core,

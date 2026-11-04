@@ -461,12 +461,70 @@ export function mockApiResponse(mode, path, options = {}) {
       dataset.home.recent = dataset.home.recent.filter((e) => e.id !== id);
       return { removed: 1 };
     }
-    if (clean === "message" && method === "POST") {
-      if (body.text === "أيوه" || body.text === "لأ") {
-        dataset.home.pending = "";
-        return { reply: body.text === "أيوه" ? "تم التأكيد والحفظ." : "تم الإلغاء." };
+    if (clean === "translate" && method === "POST") {
+      const texts = Array.isArray(body.texts) ? body.texts : [];
+      const translations = {};
+      for (const txt of texts) {
+        if (typeof txt === "string" && txt.trim()) {
+          translations[txt.trim()] = txt.trim();
+        }
       }
-      return { reply: `تم تسجيل: ${body.text}` };
+      return { translations };
+    }
+    if (clean === "message" && method === "POST") {
+      const text = String(body.text || "").trim();
+      const isEn = body.lang === "en" || (/^[A-Za-z0-9\s.,?!'"$-]+$/.test(text) && /[A-Za-z]/.test(text));
+      const low = text.toLowerCase();
+      if (text === "أيوه" || low === "yes" || text === "لأ" || low === "no") {
+        const confirmed = text === "أيوه" || low === "yes";
+        dataset.home.pending = "";
+        if (isEn) {
+          return { reply: confirmed ? "Confirmed and saved." : "Cancelled." };
+        }
+        return { reply: confirmed ? "تم التأكيد والحفظ." : "تم الإلغاء." };
+      }
+      const m = text.match(/(\d+(?:\.\d+)?)/);
+      if (m) {
+        const amount = Number(m[1]);
+        const pt = Math.round(amount * 100);
+        const note = text.replace(m[0], "").replace(/\b(egp|le|ج\.?م?|جنيه)\b/gi, "").trim() || (isEn ? "Quick expense" : "مصروف سريع");
+        const lowerNote = note.toLowerCase();
+        let category = "تسوق";
+        if (/coffee|latte|espresso|cafe|قهوة|شاي/.test(lowerNote)) category = "قهوة";
+        else if (/uber|taxi|gas|fuel|bus|مواصلات|أوبر|بنزين/.test(lowerNote)) category = "مواصلات";
+        else if (/lunch|dinner|breakfast|food|grocery|أكل|غداء|عشاء|فطور|سوبرماركت/.test(lowerNote)) category = "أكل وشرب";
+        else if (/pharmacy|medicine|doctor|صحة|صيدلية|دواء/.test(lowerNote)) category = "صحة";
+        else if (/rent|bill|internet|electric|إيجار|فاتورة|كهرباء|إنترنت/.test(lowerNote)) category = "بيت وفواتير";
+        const entry = {
+          id: `tx-${Date.now()}`,
+          date: "2026-11-18",
+          amount_pt: pt,
+          my_share_pt: pt,
+          kind: "free",
+          category,
+          note,
+          account: "cib",
+          to_account: "",
+          source: "text",
+          estimated: false,
+          shares: [],
+        };
+        dataset.home.recent = [entry, ...dataset.home.recent];
+        dataset.home.used_pt += pt;
+        dataset.home.remaining_pt -= pt;
+        dataset.home.count += 1;
+        if (isEn) {
+          return {
+            reply: `Saved ${amount.toLocaleString("en-US")} EGP on "${note}".\n${(dataset.home.remaining_pt / 100).toLocaleString("en-US")} EGP left of ${(dataset.home.budget_pt / 100).toLocaleString("en-US")} EGP.`,
+          };
+        }
+        return {
+          reply: `تمام. ${amount.toLocaleString("en-US")} ج على «${note}».\nفاضل ${(dataset.home.remaining_pt / 100).toLocaleString("en-US")} ج من ${(dataset.home.budget_pt / 100).toLocaleString("en-US")} ج.`,
+        };
+      }
+      return {
+        reply: isEn ? `Logged: ${text}` : `تم تسجيل: ${text}`,
+      };
     }
     return { ok: true, reply: "تم الحفظ." };
   }

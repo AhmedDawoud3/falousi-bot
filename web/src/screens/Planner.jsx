@@ -39,7 +39,7 @@ function compoundSeries(monthlyEgp, annualPct, months = 36) {
 }
 
 export function Planner() {
-  const { lang, t } = useLanguage();
+  const { lang, t, tr } = useLanguage();
   const [data, setData] = useState(null);
   const [selectedPathId, setSelectedPathId] = useState("all");
 
@@ -133,7 +133,7 @@ export function Planner() {
                       : "text-muted hover:text-ink"
                   )}
                 >
-                  {p.name}
+                  {tr(p.name)}
                 </button>
               ))}
             </div>
@@ -279,7 +279,7 @@ export function Planner() {
 }
 
 function Goals({ goals, onChanged }) {
-  const { t } = useLanguage();
+  const { t, tr } = useLanguage();
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(null);
   const [name, setName] = useState("");
@@ -378,7 +378,7 @@ function Goals({ goals, onChanged }) {
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="text-[13px] font-semibold text-ink">{goal.name}</div>
+                    <div className="text-[13px] font-semibold text-ink">{tr(goal.name)}</div>
                     {goal.target_date && (
                       <div className="text-xs text-faint num mt-0.5">
                         {t.targetDate}: {goal.target_date}
@@ -635,7 +635,7 @@ function MonthlySplit({ month, plan, onChanged }) {
 }
 
 function Paths({ paths, onChanged }) {
-  const { t } = useLanguage();
+  const { t, tr } = useLanguage();
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [monthly, setMonthly] = useState("");
@@ -708,7 +708,7 @@ function Paths({ paths, onChanged }) {
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="text-[13px] font-semibold text-ink">{path.name}</div>
+                  <div className="text-[13px] font-semibold text-ink">{tr(path.name)}</div>
                   <div className="text-xs text-muted num mt-0.5">
                     <Money pt={path.monthly_pt} /> / mo · {path.annual_return_pct}%
                   </div>

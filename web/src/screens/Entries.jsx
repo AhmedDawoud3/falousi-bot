@@ -16,7 +16,7 @@ import {
 import { EditEntrySheet } from "./Home.jsx";
 
 export function Entries({ onOpenEntry }) {
-  const { t } = useLanguage();
+  const { t, tr } = useLanguage();
   const [month, setMonth] = useState("");
   const [months, setMonths] = useState([]);
   const [entries, setEntries] = useState(null);
@@ -62,17 +62,20 @@ export function Entries({ onOpenEntry }) {
       if (!q) return true;
       const hay = [
         item.note,
+        tr(item.note),
         item.category,
+        tr(item.category),
         item.account,
+        tr(item.account),
         item.date,
-        ...(item.shares || []).map((s) => s.name),
+        ...(item.shares || []).flatMap((s) => [s.name, tr(s.name)]),
       ]
         .filter(Boolean)
         .join(" ")
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [entries, search, kindFilter, catFilter, accFilter]);
+  }, [entries, search, kindFilter, catFilter, accFilter, tr]);
 
   const filteredFreeSumPt = useMemo(
     () =>
@@ -162,7 +165,7 @@ export function Entries({ onOpenEntry }) {
               <option value="all">{t.allCategories}</option>
               {categories.map((c) => (
                 <option key={c} value={c}>
-                  {c}
+                  {tr(c)}
                 </option>
               ))}
             </Select>
@@ -172,7 +175,7 @@ export function Entries({ onOpenEntry }) {
               <option value="all">{t.allAccounts}</option>
               {accounts.map((a) => (
                 <option key={a.key} value={a.key}>
-                  {a.name}
+                  {tr(a.name)}
                 </option>
               ))}
             </Select>
@@ -236,13 +239,13 @@ export function Entries({ onOpenEntry }) {
                       <td className="py-3 px-4 text-muted num whitespace-nowrap">{entry.date}</td>
                       <td className="py-3 px-4">
                         <div className="font-medium text-ink text-[13px]">
-                          {entry.note || t.kinds[entry.kind] || entry.kind}
+                          {entry.note ? tr(entry.note) : t.kinds[entry.kind] || entry.kind}
                         </div>
                         {entry.shares?.length > 0 && (
                           <div className="mt-1 flex flex-wrap gap-1.5">
                             {entry.shares.map((share) => (
                               <Badge key={share.person} tone="brand">
-                                {share.name}: {egp(share.pt)} {t.egp}
+                                {tr(share.name)}: {egp(share.pt)} {t.egp}
                               </Badge>
                             ))}
                           </div>
@@ -250,7 +253,7 @@ export function Entries({ onOpenEntry }) {
                       </td>
                       <td className="py-3 px-3">
                         {entry.category ? (
-                          <Badge tone="neutral">{entry.category}</Badge>
+                          <Badge tone="neutral">{tr(entry.category)}</Badge>
                         ) : (
                           <span className="text-faint">-</span>
                         )}
@@ -259,8 +262,8 @@ export function Entries({ onOpenEntry }) {
                         {t.kinds[entry.kind] || entry.kind}
                       </td>
                       <td className="py-3 px-3 text-muted whitespace-nowrap">
-                        {entry.account}
-                        {entry.to_account ? ` → ${entry.to_account}` : ""}
+                        {tr(entry.account)}
+                        {entry.to_account ? ` → ${tr(entry.to_account)}` : ""}
                       </td>
                       <td className="py-3 px-4 text-end whitespace-nowrap">
                         <div
@@ -300,9 +303,9 @@ export function Entries({ onOpenEntry }) {
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-[13px] font-medium text-ink">
-                        {entry.note || t.kinds[entry.kind] || entry.kind}
+                        {entry.note ? tr(entry.note) : t.kinds[entry.kind] || entry.kind}
                       </span>
-                      {entry.category && <Badge tone="neutral">{entry.category}</Badge>}
+                      {entry.category && <Badge tone="neutral">{tr(entry.category)}</Badge>}
                     </div>
                     <div className="text-xs text-faint num flex flex-wrap items-center gap-1.5">
                       <span>{entry.date}</span>
@@ -311,7 +314,7 @@ export function Entries({ onOpenEntry }) {
                       {entry.account && (
                         <>
                           <span>·</span>
-                          <span>{entry.account}</span>
+                          <span>{tr(entry.account)}</span>
                         </>
                       )}
                     </div>
@@ -319,7 +322,7 @@ export function Entries({ onOpenEntry }) {
                       <div className="flex flex-wrap gap-1 pt-0.5">
                         {entry.shares.map((share) => (
                           <Badge key={share.person} tone="brand">
-                            {share.name}: {egp(share.pt)} {t.egp}
+                            {tr(share.name)}: {egp(share.pt)} {t.egp}
                           </Badge>
                         ))}
                       </div>

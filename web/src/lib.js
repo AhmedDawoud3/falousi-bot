@@ -25,16 +25,19 @@ export async function api(path, options = {}) {
     throw new Error(error.error || "failed");
   }
   const result = await response.json();
-  if (options.method && options.method !== "GET") {
+  if (options.method && options.method !== "GET" && path !== "translate") {
     notifyDataChanged();
   }
   return result;
 }
 
 export async function sendAudio(blob, seconds) {
+  const lang = typeof localStorage !== "undefined" ? localStorage.getItem("falousi.lang") || "ar" : "ar";
   const mode = getDataMode();
   if (mode) {
-    return { reply: "تم تسجيل الصوت في وضع المعاينة.", heard: "50 قهوة" };
+    return lang === "en"
+      ? { reply: "Voice note processed in preview mode.", heard: "50 coffee" }
+      : { reply: "تم تسجيل الصوت في وضع المعاينة.", heard: "50 قهوة" };
   }
   const response = await fetch("/api/voice", {
     method: "POST",
@@ -42,6 +45,7 @@ export async function sendAudio(blob, seconds) {
       "Content-Type": blob.type || "audio/wav",
       "X-Message-Id": shortId(),
       "X-Seconds": String(seconds),
+      "X-Lang": lang,
     },
     body: blob,
   });
@@ -58,9 +62,12 @@ export async function sendAudio(blob, seconds) {
 }
 
 export async function sendImage(file) {
+  const lang = typeof localStorage !== "undefined" ? localStorage.getItem("falousi.lang") || "ar" : "ar";
   const mode = getDataMode();
   if (mode) {
-    return { reply: "تم قراءة الصورة في وضع المعاينة." };
+    return {
+      reply: lang === "en" ? "Screenshot parsed in preview mode." : "تم قراءة الصورة في وضع المعاينة.",
+    };
   }
   const response = await fetch("/api/screenshot", {
     method: "POST",
