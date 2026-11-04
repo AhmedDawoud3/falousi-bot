@@ -319,3 +319,93 @@ def test_guess_failure_gives_no_guess():
         chat = SimpleNamespace(completions=SimpleNamespace(parse=lambda **_: (_ for _ in ()).throw(__import__("openai").APITimeoutError(request=None))))
 
     assert guess_unlogged(Broken, "parse", ["قهوة"], "500") == ""
+
+
+# The chat
+
+
+def chat_api(agent, core):
+    api = webapi.WebApi(core, SECRET, BASE, None, agent)
+    headers = {"origin": BASE, "cookie": session_cookie(SECRET, NOW).split(";")[0]}
+
+    def call(method, path, body=None, at=NOW):
+        answer = api.handle(method, f"/api/{path}", {}, headers, json.dumps(body).encode() if body else b"", at)
+        assert answer.status == 200, path
+        return json.loads(answer.body)
+
+    return call
+
+
+def test_chat_sends_the_conversation_so_far(setup):
+    agent, model = setup.make("أهلا، عندك حسابات إيه؟", "تمام")
+    call = chat_api(agent, setup.bot.core)
+    call("POST", "chat", {"text": "ساعدني أجهز الأبليكيشن"})
+    answer = call("POST", "chat", {"text": "عندي حساب في البنك"}, NOW + timedelta(minutes=1))
+    assert [(row["role"], row["content"]) for row in model.calls[1]["input"]] == [
+        ("user", "ساعدني أجهز الأبليكيشن"),
+        ("assistant", "أهلا، عندك حسابات إيه؟"),
+        ("user", "عندي حساب في البنك"),
+    ]
+    assert "never assume a fixed monthly salary" in model.calls[0]["instructions"]
+    assert [row["role"] for row in answer["messages"]] == ["user", "assistant", "user", "assistant"]
+
+
+def test_chat_accounts_and_goals_are_only_proposals_until_applied(setup):
+    account = proposal(type="account", name="حساب التوفير", account_type="bank", amount=12000, reason="حسابك")
+    goal = proposal(type="goal", name="لابتوب", amount=30000, priority=1, reason="هدفك")
+    agent, _ = setup.make([account, goal], "اقترحت حساب وهدف")
+    accounts = len(setup.store.rows("accounts"))
+    call = chat_api(agent, setup.bot.core)
+    reply = call("POST", "chat", {"text": "سجل حسابي وهدفي"})["messages"][-1]
+    assert len(setup.store.rows("accounts")) == accounts
+    assert not setup.store.rows("goals")
+    cards = {card["type"]: card for card in reply["proposals"]}
+    assert cards["account"]["payload"] == {"name": "حساب التوفير", "type": "bank", "opening_balance_pt": 1200000}
+    assert cards["goal"]["status"] == "open"
+    call("POST", f"proposals/{cards['account']['id']}/approve")
+    call("POST", f"proposals/{cards['goal']['id']}/reject")
+    assert [(row["name"], row["opening_balance_pt"]) for row in setup.store.rows("accounts") if row["name"] == "حساب التوفير"] == [("حساب التوفير", 1200000)]
+    assert not setup.store.rows("goals")
+    assert {card["status"] for card in call("GET", "chat")["messages"][-1]["proposals"]} == {"approved", "rejected"}
+    agent, _ = setup.make([goal], "تاني")
+    agent.chat("الهدف تاني", NOW)
+    agent.web_approve(setup.store.rows("proposals", "status eq 'open'")[0]["RowKey"], now=NOW)
+    assert [(row["name"], row["price_pt"], row["priority"]) for row in setup.store.rows("goals")] == [("لابتوب", 3000000, 1)]
+
+
+def test_chat_cannot_log_or_edit_entries(setup):
+    setup.bot.say("قهوة", add(50))
+    entry = setup.bot.saved()[0]
+    agent, model = setup.make([add_tool(), edit(entry["RowKey"], amount=999)], "خلصت")
+    agent.chat("سجل اشتراك", NOW)
+    offered = {tool["name"] for tool in model.calls[0]["tools"]}
+    assert offered == {tool.__name__ for tool in READ_TOOLS} | {"WriteNote", "DeleteNote", "CreateProposal"}
+    assert tool_results(model) == [{"error": "That tool is not available here."}] * 2
+    assert [(row["amount_pt"], row["note"]) for row in setup.bot.saved()] == [(5000, "قهوة")]
+
+
+def test_starting_over_keeps_the_notes(setup):
+    agent, model = setup.make([("WriteNote", {"id": None, "text": "الدخل بييجي على دفعات"})], "حفظت")
+    call = chat_api(agent, setup.bot.core)
+    call("POST", "chat", {"text": "دخلي مش ثابت"})
+    call("DELETE", "chat")
+    assert call("GET", "chat") == {"messages": []}
+    assert [row["text"] for row in setup.store.rows("agentnotes")] == ["الدخل بييجي على دفعات"]
+    call("POST", "chat", {"text": "تاني"})
+    assert [row["content"] for row in model.calls[-1]["input"]] == ["تاني"]
+
+
+def test_chat_after_the_cap_answers_with_the_cap_message(setup, monkeypatch):
+    monkeypatch.setenv("AI_MONTHLY_CAP_USD", "0")
+    agent, model = setup.make("x")
+    assert agent.chat("أهلا", NOW) == "وقفت تحليل الذكاء الاصطناعي الشهر ده عشان وصل للحد. التسجيل شغال عادي."
+    assert not model.calls
+    assert [row["role"] for row in setup.store.rows("chat")] == ["assistant", "user"]
+
+
+def test_chat_refuses_an_empty_message(setup):
+    agent, model = setup.make("x")
+    api = webapi.WebApi(setup.bot.core, SECRET, BASE, None, agent)
+    headers = {"origin": BASE, "cookie": session_cookie(SECRET, NOW).split(";")[0]}
+    assert api.handle("POST", "/api/chat", {}, headers, b'{"text": "  "}', NOW).status == 400
+    assert not model.calls

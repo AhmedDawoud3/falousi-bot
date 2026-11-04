@@ -23,6 +23,7 @@ PARTITIONS = {
     "proposals": "pr",
     "agentnotes": "n",
     "state": "s",
+    "chat": "ch",
 }
 
 

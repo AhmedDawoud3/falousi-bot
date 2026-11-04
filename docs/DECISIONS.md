@@ -312,3 +312,13 @@ The owner wants LangSmith-style tracing with no data leaving `rg-falousi`. Decid
 - **Running:** `eval_parser.py --private` and `eval_stt.py --private` print each case's id and the names of failing fields only (rule 16). Reader cases (screenshots, emails) are not covered yet; their evals still use `tests/samples/raw`.
 - **Azure:** `evalcases` table created in `stfalousi<suffix>`.
 
+
+## 2026-11-05: setup chat with memory (المساعد)
+- **What:** an Assistant screen (first item under Agent & System on desktop and in the phone's More sheet). A long conversation with the agent, mainly to set the app up: accounts and balances, how income arrives, fixed costs, goals, the free number and split, the profile.
+- **Changes are proposals, applied by a tap.** The chat's tools are the read tools plus WriteNote, DeleteNote and CreateProposal. It cannot add, edit or delete entries or merge categories. Its notes (memory) are written directly and audited like any agent run. CreateProposal gained two types, `account` (name, type, current balance as the opening balance) and `goal` (name, price, priority); code creates them on approval with the same fields as the web forms. Cards show inline under the reply with Apply / No; the Inbox shows the same cards readable instead of JSON.
+- **Memory:** the last 40 messages go back to the model as conversation; lasting facts live in the agent's notes, which the prompt tells it to keep. "Start over" deletes the conversation only; notes stay. The screen shows up to 200 messages.
+- **Prompt:** `prompts/chat_system.md` is added after the agent prompt. It tells the agent to ask how income arrives and never assume a fixed salary, to use the owner's amounts in proposals rather than work out its own, and not to duplicate existing accounts or goals. No private facts in it.
+- **Storage:** new `chat` table (in backups through `PARTITIONS`), created in `stfalousi<suffix>`.
+- **Cap:** over the monthly AI cap the chat answers with the cap message and makes no model call.
+- **Small fix:** the `check` icon used by the pending Yes button never existed and fell back to the home icon; added it with `chat` and `send`.
+- **Known gaps:** a reply waits for the whole tool loop (10-40 s, no streaming). A very long loop (20 steps at up to 60 s each) could pass the HTTP front-end's 230 s limit and show an error while the run still finishes; the reply then appears on the next open. Balance or price changes to an existing account or goal are not proposals; the agent points the owner to Settings or the Planner.

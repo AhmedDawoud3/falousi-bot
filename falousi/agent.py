@@ -15,10 +15,21 @@ from pydantic import BaseModel, Field, ValidationError
 from falousi import dates, investments, messages, planner, policy, trace, usage
 from falousi.money import fmt, to_pt
 from falousi.store import time_key
-from falousi.webapi import Invalid, _empty, _json
+from falousi.webapi import Invalid, _empty, _json, _text
+
+
+def _body_json(body):
+    try:
+        return json.loads(body or b"{}")
+    except ValueError as error:
+        raise Invalid("body") from error
+
 
 log = logging.getLogger(__name__)
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "agent_system.md"
+CHAT_PROMPT_PATH = PROMPT_PATH.with_name("chat_system.md")
+CHAT_TURNS = 40  # messages sent back to the model; lasting facts live in notes
+CHAT_SHOWN = 200
 QUERY_LIMIT = 200
 MODEL_TIMEOUT_SECONDS = 60
 RECENT_RUNS = 15
@@ -177,9 +188,13 @@ class SendMessage(BaseModel):
 
 
 class CreateProposal(BaseModel):
-    """Propose a change you may not make yourself. The owner approves or rejects it in the inbox."""
+    """Propose a change you may not make yourself. The owner approves or rejects it in the inbox or the chat."""
 
-    type: Literal["budget", "split", "profile"]
+    type: Literal["budget", "split", "profile", "account", "goal"]
+    name: str | None = Field(default=None, max_length=40, description="Account or goal name, for account and goal")
+    account_type: Literal["cash", "bank", "wallet", "investment"] | None = Field(default=None, description="For account")
+    amount: float | None = Field(default=None, ge=0, le=100_000_000, description="Account's current balance, or goal's price")
+    priority: int | None = Field(default=None, ge=0, le=100, description="Goal order, 1 comes first")
     free: float | None = Field(description="New free number, for budget and split")
     income: float | None
     fixed: float | None
@@ -190,6 +205,8 @@ class CreateProposal(BaseModel):
 
 
 WRITE_TOOLS = (AddTransaction, EditTransaction, DeleteTransaction, MergeCategories, WriteNote, DeleteNote, SendMessage, CreateProposal)
+# The chat reads everything and keeps its own notes; every other change is a proposal the owner taps.
+CHAT_TOOLS = (*READ_TOOLS, WriteNote, DeleteNote, CreateProposal)
 
 
 class Agent:
@@ -207,24 +224,26 @@ class Agent:
 
     # Running
 
-    def run(self, trigger, job, now, read_only=False):
+    def run(self, trigger, job, now, read_only=False, tools=None, history=None, guide="", run_id=None):
         """One run. Returns its final text, or "" if it was stopped by the cap, the step limit or an error."""
         with trace.step(f"agent {trigger}", "agent", input=job, read_only=read_only) as step:
-            step.output = self._run(trigger, job, now, read_only)
+            step.output = self._run(trigger, job, now, read_only, tools, history, guide, run_id)
             trace.searchable(step.output)
             return step.output
 
-    def _run(self, trigger, job, now, read_only):
+    def _run(self, trigger, job, now, read_only, tools=None, history=None, guide="", run_id=None):
         if usage.over_cap(self.store, now):
             self._tell_cap_once(now)
             return ""
-        tools = READ_TOOLS if read_only else READ_TOOLS + WRITE_TOOLS
+        tools = tools or (READ_TOOLS if read_only else READ_TOOLS + WRITE_TOOLS)
         by_name = {model.__name__: model for model in tools}
         schemas = [{"type": "function", **openai.pydantic_function_tool(model)["function"]} for model in tools]
-        run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
+        run_id = run_id or time_key(dates.epoch_ms(now), uuid4().hex[:8])
         system = PROMPT_PATH.read_text(encoding="utf-8").split("\n", 1)[1].strip()
+        if guide:
+            system += "\n\n" + guide
         instructions = system + f"\n\nToday in Cairo is {dates.local_date(now)}."
-        history = [{"role": "user", "content": job}]
+        history = list(history) if history else [{"role": "user", "content": job}]
         steps, status, final = 0, "running", ""
         while True:
             if usage.over_cap(self.store, now):
@@ -300,6 +319,60 @@ class Agent:
             return messages.AI_CAP
         text = self.run("ask", f"The owner asks: {question}\nAnswer using the read tools.", now, read_only=True)
         return text or messages.ASK_FAILED
+
+    # The chat: a long conversation with memory, for setting the app up and anything else.
+
+    def chat(self, text, now):
+        """Answer one chat message with the recent conversation in view. Changes come back as proposals to tap."""
+        self._chat_save("user", text, now, 0)
+        if usage.over_cap(self.store, now):
+            reply, proposals = messages.AI_CAP, []
+        else:
+            recent = list(reversed(self.store.rows("chat")[:CHAT_TURNS]))
+            history = [{"role": row["role"], "content": row["text"]} for row in recent]
+            run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
+            guide = CHAT_PROMPT_PATH.read_text(encoding="utf-8").split("\n", 1)[1].strip()
+            reply = self.run("chat", text, now, tools=CHAT_TOOLS, history=history, guide=guide, run_id=run_id) or messages.ASK_FAILED
+            proposals = [row["RowKey"] for row in self.store.rows("proposals", f"run_id eq '{run_id}'")]
+        self._chat_save("assistant", reply, now, 1, proposals)
+        return reply
+
+    def _chat_save(self, role, text, now, order, proposals=()):
+        key = time_key(dates.epoch_ms(now) + order, uuid4().hex[:8])  # the reply sorts after its question
+        self.store.merge("chat", key, {"role": role, "text": text[:4000], "proposals": json.dumps(list(proposals)), "created_utc": now.isoformat()})
+
+    def web_chat(self, *, now, **_):
+        rows = list(reversed(self.store.rows("chat")[:CHAT_SHOWN]))
+        proposals = {row["RowKey"]: row for row in self.store.rows("proposals")}
+        return _json(
+            {
+                "messages": [
+                    {
+                        "id": row["RowKey"],
+                        "role": row["role"],
+                        "text": row["text"],
+                        "created_utc": row.get("created_utc", ""),
+                        "proposals": [
+                            {"id": key, "type": proposals[key]["type"], "payload": json.loads(proposals[key]["payload"]), "reason": proposals[key]["reason"], "status": proposals[key]["status"]}
+                            for key in json.loads(row.get("proposals") or "[]")
+                            if key in proposals
+                        ],
+                    }
+                    for row in rows
+                ]
+            }
+        )
+
+    def web_chat_send(self, *, body, now, **_):
+        text = _text(_body_json(body).get("text"), "text", 2000, True)
+        self.chat(text, now)
+        return self.web_chat(now=now)
+
+    def web_chat_clear(self, **_):
+        """Start over: the conversation goes, the notes (memory) stay."""
+        for row in self.store.rows("chat"):
+            self.store.delete("chat", row["RowKey"])
+        return _json({"ok": True})
 
     def tick(self, now):
         """Runs hourly. Code decides what is due in Cairo time, because timers are UTC."""
@@ -632,7 +705,17 @@ class Agent:
         return {"ok": True}
 
     def _tool_CreateProposal(self, args, run_id, now):
-        if args.type == "profile":
+        if args.type in ("account", "goal"):
+            name = (args.name or "").strip()
+            if not name or args.amount is None:
+                return {"error": f"An {args.type} proposal needs a name and an amount."}
+            if args.type == "account":
+                payload = {"name": name, "type": args.account_type or "bank", "opening_balance_pt": to_pt(args.amount)}
+            else:
+                if not args.amount:
+                    return {"error": "A goal needs a price above zero."}
+                payload = {"name": name, "price_pt": to_pt(args.amount), "priority": args.priority or 0}
+        elif args.type == "profile":
             payload = {"profile": (args.profile_text or "").strip()}
             if not payload["profile"]:
                 return {"error": "A profile proposal needs the new text."}
@@ -656,6 +739,7 @@ class Agent:
     def web_routes(self):
         return [
             (r"inbox", {"GET": self.web_inbox}),
+            (r"chat", {"GET": self.web_chat, "POST": self.web_chat_send, "DELETE": self.web_chat_clear}),
             (r"proposals/([\w-]+)/approve", {"POST": self.web_approve}),
             (r"proposals/([\w-]+)/reject", {"POST": self.web_reject}),
             (r"runs/([\w-]+)/undo", {"POST": self.web_undo}),
@@ -710,6 +794,13 @@ class Agent:
                 self.core.save_valuation("thndr", "", payload["balance_pt"], dates.local_date(now), "email", now)
         elif row["type"] == "profile":
             self.store.merge("state", "config", {"profile": payload["profile"][:4000]})
+        elif row["type"] == "account":
+            account_type = payload["type"] if payload["type"] in ("cash", "bank", "wallet", "investment") else "bank"
+            fields = {"name": payload["name"][:40], "type": account_type, "is_default": False, "opening_balance_pt": max(0, int(payload["opening_balance_pt"])), "archived": False}
+            self.store.merge("accounts", uuid4().hex[:8], fields)
+        elif row["type"] == "goal":
+            fields = {"name": payload["name"][:60], "price_pt": max(1, int(payload["price_pt"])), "priority": int(payload.get("priority") or 0), "status": "active"}
+            self.store.merge("goals", uuid4().hex[:8], fields)
         else:
             self.core.budget(month)
             allowed = {f"{name}_pt": payload[name] for name in ("free", "income", "fixed", "invest", "safety") if name in payload}

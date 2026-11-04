@@ -5,6 +5,7 @@ import { CommandMenu, QuickCapture } from "./QuickCapture.jsx";
 import { useLanguage } from "./i18n.jsx";
 import { api } from "./lib.js";
 import { Charts } from "./screens/Charts.jsx";
+import { Chat } from "./screens/Chat.jsx";
 import { Entries } from "./screens/Entries.jsx";
 import { Home } from "./screens/Home.jsx";
 import { Inbox } from "./screens/Inbox.jsx";
@@ -15,12 +16,12 @@ import { Badge, Button, Icon, Sheet } from "./ui.jsx";
 import { getDataMode, setDataMode } from "./worstData.js";
 
 const PRIMARY_MOBILE_TABS = ["home", "entries", "charts", "planner"];
-const SECONDARY_MOBILE_VIEWS = ["investments", "people", "inbox", "traces", "settings"];
+const SECONDARY_MOBILE_VIEWS = ["chat", "investments", "people", "inbox", "traces", "settings"];
 
 const DESKTOP_GROUPS = [
   { labelKey: "navDaily", items: ["home", "entries", "charts"] },
   { labelKey: "navWealth", items: ["planner", "investments", "people"] },
-  { labelKey: "navSystem", items: ["inbox", "traces", "settings"] },
+  { labelKey: "navSystem", items: ["chat", "inbox", "traces", "settings"] },
 ];
 
 export default function App() {
@@ -260,6 +261,7 @@ export default function App() {
             {screen === "entries" && (
               <Entries onOpenEntry={() => setOpenEntrySheet(true)} />
             )}
+            {screen === "chat" && <Chat />}
             {screen === "charts" && <Charts />}
             {screen === "planner" && <Planner />}
             {screen === "investments" && <Investments />}
