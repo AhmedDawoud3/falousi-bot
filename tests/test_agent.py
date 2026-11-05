@@ -8,9 +8,10 @@ import pytest
 from helpers import NOW, Bot, add, item, result
 from test_web import BASE, SECRET
 
-from falousi import usage, webapi
+from falousi import planner, usage, webapi
 from falousi.agent import CHAT_TOOLS, READ_TOOLS, WRITE_TOOLS, Agent, guess_unlogged
 from falousi.auth import session_cookie
+from falousi.money import fmt
 from falousi.telegram import handle_update, undo_button
 
 
@@ -585,3 +586,21 @@ def test_the_capture_bar_offers_undo_for_a_change(setup):
     assert not setup.bot.saved()
     api.handle("POST", f"/api/runs/{answer['undo']['run_id']}/undo", {}, headers, b"", NOW)
     assert len(setup.bot.saved()) == 1
+
+
+def test_what_if_gives_the_model_code_computed_figures(setup):
+    setup.bot.say("قهوة", add(50))
+    asks = [
+        ("WhatIf", {"kind": "purchase", "amount": 1000}),
+        ("WhatIf", {"kind": "purchase", "amount": -5}),
+        ("WhatIf", {"kind": "sell_investments", "amount": 999999}),
+    ]
+    agent, model = setup.make(asks, "لو اشتريتها هيفضل معاك ...")
+    agent.chat("لو اشتريت لابتوب بألف؟", NOW)
+    view, negative, too_much = tool_results(model)
+    store = setup.store
+    cash = planner.money_now(store.rows("accounts"), store.rows("transactions", "deleted eq false"), store.rows("valuations"))["cash_pt"]
+    assert (view["before"]["cash"], view["after"]["cash"]) == (fmt(cash), fmt(cash - 100000))
+    assert {"monthly_saving", "in_12_months", "runway_months", "goals"} <= set(view["after"])
+    assert negative == {"error": "That amount can't be negative."}
+    assert too_much == {"error": "That is more than is invested."}

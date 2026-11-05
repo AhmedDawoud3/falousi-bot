@@ -285,3 +285,52 @@ def net_worth_history(accounts, rows, valuations, months):
         money = money_now(accounts, through, values)
         points.append({"month": month} | money)
     return points
+
+
+WHAT_IF_MONTHS = 12
+
+
+def what_if(kind, amount_pt, money, plan, goals, month):
+    """Before and after one change, all computed here: cash now, the monthly saving, money a year out, runway in months
+    at the planned spend, and each goal's ready month. Goals get their monthly share while the saving covers it; when it
+    no longer does, every share shrinks in proportion, and with no saving left no goal has a ready month.
+    kind: purchase (amount out of cash now), recurring_cost (monthly, negative is a saving), income_change (monthly,
+    negative is less), sell_investments (amount moved from investments to cash)."""
+    if kind == "sell_investments" and amount_pt > money["investments_pt"]:
+        raise ValueError("more than is invested")
+    saving = plan.get("income_pt", 0) - plan.get("free_pt", 0) - plan.get("fixed_pt", 0)
+    spend = plan.get("free_pt", 0) + plan.get("fixed_pt", 0)
+    before = _scenario(money["cash_pt"], money["investments_pt"], saving, spend, goals, month)
+    cash, investments = money["cash_pt"], money["investments_pt"]
+    if kind == "purchase":
+        cash -= amount_pt
+    elif kind == "sell_investments":
+        cash, investments = cash + amount_pt, investments - amount_pt
+    elif kind == "recurring_cost":
+        saving, spend = saving - amount_pt, spend + amount_pt
+    elif kind == "income_change":
+        saving += amount_pt
+    else:
+        raise ValueError("kind")
+    return {"before": before, "after": _scenario(cash, investments, saving, spend, goals, month)}
+
+
+def _scenario(cash, investments, saving, spend, goals, month):
+    wanted = sum(goal["monthly_pt"] for goal in goals)
+    fits = saving >= wanted
+    views = []
+    for goal in goals:
+        monthly = goal["monthly_pt"] if fits else goal["monthly_pt"] * max(0, saving) // wanted
+        months = -(-goal["left_pt"] // monthly) if monthly else None
+        ready = month if not goal["left_pt"] else add_months(month, months) if months else None
+        views.append({"id": goal["id"], "name": goal["name"], "monthly_pt": monthly, "ready_month": ready})
+    return {
+        "cash_pt": cash,
+        "investments_pt": investments,
+        "short_by_pt": max(0, -cash),
+        "monthly_saving_pt": saving,
+        "in_12_months_pt": cash + WHAT_IF_MONTHS * saving,
+        "runway_months": max(0, cash) // spend if spend > 0 else None,
+        "goals_fit": fits,
+        "goals": views,
+    }

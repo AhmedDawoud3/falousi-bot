@@ -78,6 +78,19 @@ class Lessons(BaseModel):
 
 
 
+class WhatIf(BaseModel):
+    """What one change would do, worked out by code: cash now, the monthly saving, money in 12 months, runway in months
+    and each goal's ready month, before and after. Quote these figures; never work out your own."""
+
+    kind: Literal["purchase", "recurring_cost", "income_change", "sell_investments"]
+    amount: float = Field(
+        ge=-10_000_000,
+        le=100_000_000,
+        description="purchase: its price; recurring_cost: per month, negative for a saving; income_change: per month, "
+        "negative for less; sell_investments: the value sold",
+    )
+
+
 # Write tools
 
 
@@ -166,7 +179,7 @@ class CreateProposal(BaseModel):
 
 # What each kind of run may do is a set of access levels, never a hand-built list of tools.
 ACCESS = {
-    "read": (MonthSummary, QueryTransactions, SpendingBy, Categories, GoalsAndPlan, IncomePaths, Holdings, People, Accounts, Profile, AgentNotes, Lessons),
+    "read": (MonthSummary, QueryTransactions, SpendingBy, Categories, GoalsAndPlan, IncomePaths, WhatIf, Holdings, People, Accounts, Profile, AgentNotes, Lessons),
     "entries": (AddTransaction, EditTransaction, DeleteTransaction, MergeCategories),
     "notes": (WriteNote, DeleteNote),
     "message": (SendMessage,),
@@ -234,6 +247,19 @@ class _NoGuard:
 
     def done(self, count=1, entry_id=None):
         pass
+
+
+def _shown(figures):
+    """Piaster figures as the model reads them; everything else as is."""
+    shown = {}
+    for key, value in figures.items():
+        if key.endswith("_pt"):
+            shown[key[:-3]] = fmt(value)
+        elif key == "goals":
+            shown[key] = [_shown(goal) for goal in value]
+        else:
+            shown[key] = value
+    return shown
 
 
 class Toolbox:
@@ -378,6 +404,22 @@ class Toolbox:
                 }
             )
         return {"paths": paths}
+
+    def _tool_WhatIf(self, args, _run, now):
+        if args.kind in ("purchase", "sell_investments") and args.amount < 0:
+            return {"error": "That amount can't be negative."}
+        month = dates.current_month(now)
+        self.core.budget(month)
+        plans = self.store.rows("plans")
+        plan = next((row for row in plans if row["RowKey"] == month), {})
+        splits = self.core.splits()
+        goals = [planner.goal_view(goal, plans, month, splits) for goal in self.store.rows("goals", "status eq 'active'")]
+        goals.sort(key=lambda goal: goal["priority"] or 999)
+        try:
+            view = planner.what_if(args.kind, to_pt(args.amount), self._money(), plan, goals, month)
+        except ValueError:
+            return {"error": "That is more than is invested."}
+        return {side: _shown(figures) for side, figures in view.items()}
 
     def _tool_Holdings(self, _args, _run, _now):
         trades = [row for row in self.store.rows("trades") if not row.get("deleted")]
