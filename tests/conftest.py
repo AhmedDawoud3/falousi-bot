@@ -64,6 +64,7 @@ def tables_connection():
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(azurite.pid)], check=False, capture_output=True)
     else:
         azurite.terminate()
+        azurite.wait()  # reap it here, or the next os.wait() in the process (mutmut's) gets an unknown pid
 
 
 @pytest.fixture(scope="session")
