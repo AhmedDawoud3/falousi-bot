@@ -8,6 +8,8 @@ from typing import Literal
 import openai
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
+from falousi import policy
+
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "parse_system.md"
 ITEMLESS_INTENTS = {"undo", "remaining", "ask", "unknown", "trade"}
 
@@ -121,15 +123,16 @@ def _prompt_template():
     return PROMPT_PATH.read_text(encoding="utf-8").split("\n", 1)[1].strip()
 
 
-def _system_prompt(categories, goals, accounts, people):
+def _system_prompt(categories, goals, accounts, people, examples=()):
     prompt = _prompt_template()
     for name, values in (("categories", categories), ("goals", goals), ("accounts", accounts), ("people", people)):
         prompt = prompt.replace(f"{{{name}}}", ", ".join(values) or "(none)")
-    return prompt
+    lines = "\n".join(f"- {line}" for line in examples[: policy.EXAMPLES_MAX])
+    return prompt.replace("{examples}", lines or "(none)")
 
 
 def parse_text(
-    client, deployment, text, categories=(), goals=(), accounts=(), people=(), reasoning_effort="low", on_usage=None
+    client, deployment, text, categories=(), goals=(), accounts=(), people=(), examples=(), reasoning_effort="low", on_usage=None
 ):
     """Return a validated ParseResult. Invalid model output becomes UNKNOWN; transport errors raise."""
     options = {"reasoning_effort": reasoning_effort} if reasoning_effort else {}
@@ -137,7 +140,7 @@ def parse_text(
         completion = client.chat.completions.parse(
             model=deployment,
             messages=[
-                {"role": "system", "content": _system_prompt(categories, goals, accounts, people)},
+                {"role": "system", "content": _system_prompt(categories, goals, accounts, people, examples)},
                 {"role": "user", "content": text},
             ],
             response_format=ParseResult,

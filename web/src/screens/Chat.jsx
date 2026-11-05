@@ -106,14 +106,22 @@ export function Chat() {
   const { t, lang } = useLanguage();
   const c = t.chatUi;
   const [messages, setMessages] = useState(null);
+  const [summarized, setSummarized] = useState("");
   const [text, setText] = useState("");
   const [sending, setSending] = useState("");
   const [deciding, setDeciding] = useState(false);
 
   const load = useCallback(() => {
-    api("chat")
-      .then((res) => setMessages(res.messages || []))
-      .catch(() => setMessages([]));
+    return api("chat")
+      .then((res) => {
+        setMessages(res.messages || []);
+        setSummarized(res.summarized_through || "");
+        return res;
+      })
+      .catch(() => {
+        setMessages((old) => old || []);
+        return null;
+      });
   }, []);
 
   useEffect(() => {
@@ -133,9 +141,18 @@ export function Chat() {
     try {
       const res = await api("chat", { method: "POST", body: { text: body } });
       if (res.messages) setMessages(res.messages);
+      setSummarized(res.summarized_through || "");
     } catch {
-      toast.error(c.failed);
-      setText(body);
+      // A slow reply can outlive the request: when the message was saved, the answer shows up on a reload.
+      const res = await load();
+      if (res?.messages?.some((message) => message.role === "user" && message.text === body)) {
+        toast(c.later);
+        setTimeout(load, 30000);
+        setTimeout(load, 90000);
+      } else {
+        toast.error(c.failed);
+        setText(body);
+      }
     } finally {
       setSending("");
     }
@@ -205,11 +222,21 @@ export function Chat() {
       {messages.map((message) => (
         <div key={message.id} className="space-y-2">
           <Bubble role={message.role}>{message.text}</Bubble>
+          {c.from[message.source] && (
+            <p className={clsx("text-[11px] text-faint px-1", message.role === "user" ? "text-end" : "text-start")}>{c.from[message.source]}</p>
+          )}
           {message.proposals?.length > 0 && (
             <div className="max-w-[85%] md:max-w-[70%] space-y-2">
               {message.proposals.map((proposal) => (
                 <ProposalCard key={proposal.id} proposal={proposal} onDecide={decide} deciding={deciding} />
               ))}
+            </div>
+          )}
+          {message.id === summarized && (
+            <div className="flex items-center gap-3 py-1 text-[11px] text-faint" role="note">
+              <span className="flex-1 border-t border-rule" />
+              {c.summarized}
+              <span className="flex-1 border-t border-rule" />
             </div>
           )}
         </div>

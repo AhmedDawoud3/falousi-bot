@@ -1097,7 +1097,90 @@ export function Settings() {
           <ProfileForm profile={typeof data.profile === "string" ? data.profile : ""} onChanged={load} />
         </Panel>
       </SettingRow>
+
+      {/* Row 6: What the AI learned (lessons and notes), so the memory can be checked */}
+      <SettingRow title={t.learned} description={t.learnedDesc}>
+        <Learned />
+      </SettingRow>
     </div>
+  );
+}
+
+function Learned() {
+  const { t, tr } = useLanguage();
+  const [data, setData] = useState(null);
+  const load = useCallback(() => {
+    api("learned")
+      .then(setData)
+      .catch(() => setData({}));
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function forget(path) {
+    try {
+      await api(path, { method: "DELETE" });
+      toast.success(t.forgotten);
+      load();
+    } catch (err) {
+      toast.error(err?.message || "Failed");
+    }
+  }
+
+  if (!data) return <Panel><Skeleton rows={2} /></Panel>;
+  const lessons = data.lessons || [];
+  const notes = data.notes || [];
+  const row = (key, content, path) => (
+    <div key={key} className="py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-3">
+      <div className="min-w-0 flex-1 text-[13px] text-ink leading-relaxed break-words">{content}</div>
+      <Button variant="ghost" size="xs" onClick={() => forget(path)}>
+        {t.forget}
+      </Button>
+    </div>
+  );
+  return (
+    <Panel>
+      {lessons.length === 0 && notes.length === 0 && <p className="text-xs text-muted">{t.learnedEmpty}</p>}
+      {lessons.length > 0 && (
+        <div className="space-y-2">
+          <h4 className="text-xs font-semibold text-muted">{t.learnedLessons}</h4>
+          <div className="divide-y divide-rule">
+            {lessons.map((lesson) =>
+              row(
+                lesson.key,
+                <>
+                  <bdi>{tr(lesson.was || lesson.note)}</bdi>
+                  <span className="text-faint mx-1.5 inline-block rtl:-scale-x-100" aria-hidden="true">→</span>
+                  {lesson.was && <bdi className="font-medium">{tr(lesson.note)}</bdi>}
+                  {lesson.was && lesson.category && <span className="text-faint">{" · "}</span>}
+                  {lesson.category && <bdi className="font-medium">{tr(lesson.category)}</bdi>}
+                  {lesson.kind !== "free" && (
+                    <Badge tone="neutral" className="ms-1.5">
+                      {t.kinds?.[lesson.kind] || lesson.kind}
+                    </Badge>
+                  )}
+                  {lesson.count > 1 && (
+                    <span className="text-[11px] text-faint ms-1.5">
+                      <span className="num">{lesson.count}</span> {t.learnedTimes}
+                    </span>
+                  )}
+                </>,
+                `lessons/${encodeURIComponent(lesson.key)}`
+              )
+            )}
+          </div>
+        </div>
+      )}
+      {notes.length > 0 && (
+        <div className={clsx("space-y-2", lessons.length > 0 && "mt-4 pt-4 border-t border-rule")}>
+          <h4 className="text-xs font-semibold text-muted">{t.learnedNotes}</h4>
+          <div className="divide-y divide-rule">
+            {notes.map((note) => row(note.id, <span dir="auto" className="block whitespace-pre-wrap">{tr(note.text)}</span>, `notes/${note.id}`))}
+          </div>
+        </div>
+      )}
+    </Panel>
   );
 }
 

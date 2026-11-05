@@ -187,3 +187,66 @@ def category_leaves(paths):
     """Only the deepest paths; their parents are implied."""
     keys = {category_key(path) for path in paths}
     return [path for path in paths if not any(other.startswith(category_key(path) + "›") for other in keys)]
+
+
+# Learning: the owner's corrections and habits become short example lines in the readers' prompts.
+# They are data, built and capped here, so a note can never smuggle an instruction or a long text in.
+LEARN_KINDS = {"free", "fixed", "goal", "income"}
+EXAMPLES_MAX = 12
+EXAMPLE_PART = 40
+HABIT_MIN = 2
+NOT_EXAMPLE = re.compile(r"[^\w\s›.\-]")
+
+
+def clean_example(text):
+    """Letters, digits, spaces and the path separator only, cut short."""
+    return " ".join(NOT_EXAMPLE.sub(" ", str(text or "")).split())[:EXAMPLE_PART]
+
+
+def lesson_line(row):
+    """One correction, like «أهوام» → note «قهوة», category «أكل › قهوة», kind free."""
+    parts = []
+    if row.get("was"):
+        parts.append(f"note «{clean_example(row['note'])}»")
+    if row.get("category"):
+        parts.append(f"category «{' › '.join(clean_example(part) for part in category_parts(row['category']))}»")
+    parts.append(f"kind {row['kind']}")
+    return f"«{clean_example(row.get('was') or row['note'])}» → " + ", ".join(parts)
+
+
+def habits(rows):
+    """The owner's usual category per note, from recent entries: at least twice, and the most common label."""
+    seen = defaultdict(lambda: defaultdict(int))
+    spelled = {}
+    for row in rows:
+        note, category = (row.get("note") or "").strip(), row.get("category") or ""
+        if row.get("kind") in LEARN_KINDS and note and category and row.get("source") != "agent":
+            key = normalize(note)
+            seen[key][(category, row["kind"])] += 1
+            spelled.setdefault(key, note)
+    found = []
+    for key, labels in seen.items():
+        (category, kind), times = max(labels.items(), key=lambda pair: pair[1])
+        if times >= HABIT_MIN:
+            found.append({"key": key, "note": spelled[key], "category": category, "kind": kind, "count": times})
+    return sorted(found, key=lambda habit: -habit["count"])
+
+
+def habit_line(habit):
+    path = " › ".join(clean_example(part) for part in category_parts(habit["category"]))
+    return f"«{clean_example(habit['note'])}» → category «{path}», kind {habit['kind']} ({habit['count']} times)"
+
+
+def relevant_examples(text, lessons, usual, limit=EXAMPLES_MAX):
+    """Lessons, then habits, that share a word with the text come first; the rest fill up to the limit by recency and
+    frequency. A habit already covered by a lesson is left out, since the correction is newer."""
+    words = {word for word in normalize(text).split() if len(word) > 1}
+
+    def hits(trigger):
+        return len(words & set(normalize(trigger).split()))
+
+    taught = {normalize(row.get("was") or row["note"]) for row in lessons}
+    ranked = [(hits(row.get("was") or row["note"]), 1, row.get("updated_utc", ""), lesson_line(row)) for row in lessons]
+    ranked += [(hits(habit["note"]), 0, f"{habit['count']:06d}", habit_line(habit)) for habit in usual if habit["key"] not in taught]
+    ranked.sort(key=lambda entry: (entry[0] > 0, entry[1], entry[2]), reverse=True)
+    return [entry[3] for entry in ranked[:limit]]
