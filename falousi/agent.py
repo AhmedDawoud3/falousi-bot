@@ -13,7 +13,7 @@ from uuid import uuid4
 import openai
 from pydantic import BaseModel, Field, ValidationError
 
-from falousi import dates, investments, messages, planner, policy, trace, usage
+from falousi import dates, investments, messages, planner, policy, proposals, trace, usage
 from falousi.money import fmt, to_pt
 from falousi.store import time_key, transaction_row
 from falousi.webapi import Invalid, _empty, _json, _text
@@ -472,24 +472,20 @@ class Agent:
         row = self.store.get("transactions", income_key)
         if self.core.mode() != "income" or not row or row.get("deleted") or row["kind"] != "income":
             return ""
-        if self.core.split_of(income_key) or self._open_splits(income_key):
+        if self.core.split_of(income_key) or proposals.open_splits(self.store, income_key):
             return ""
         run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
         job = JOBS["income"].format(id=income_key, amount=fmt(row["amount_pt"]), date=row["date"], note=row.get("note", ""))
         if not usage.over_cap(self.store, now):
             self.run("income", job, now, tools=INCOME_TOOLS, run_id=run_id)
-        proposals = [item for item in self.store.rows("proposals", f"run_id eq '{run_id}'") if item["type"] == "allocation"]
-        if proposals:
-            text = self.split_text(proposals[0])
-            self._chat_save("assistant", text, now, 0, [item["RowKey"] for item in proposals])
+        made = [item for item in self.store.rows("proposals", f"run_id eq '{run_id}'") if item["type"] == "allocation"]
+        if made:
+            text = self.split_text(made[0])
+            self._chat_save("assistant", text, now, 0, [item["RowKey"] for item in made])
         else:
             text = messages.SPLIT_MANUAL.format(amount=fmt(row["amount_pt"]))
         self.send(text)
         return text
-
-    def _open_splits(self, income_key):
-        rows = self.store.rows("proposals", "status eq 'open' and type eq 'allocation'")
-        return [row for row in rows if json.loads(row["payload"]).get("income_id") == income_key]
 
     @staticmethod
     def split_text(proposal):
@@ -917,65 +913,12 @@ class Agent:
             return {"error": "The daily message limit is reached. Do not try again today."}
         return {"ok": True}
 
-    def _allocation_payload(self, args):
-        income = self.store.get("transactions", args.income_id or "")
-        if not income or income.get("deleted") or income["kind"] != "income" or income["amount_pt"] <= 0:
-            return {"error": "income_id is not an income entry."}
-        if self.core.split_of(income["RowKey"]) or self._open_splits(income["RowKey"]):
-            return {"error": "That income is already split or has a split waiting."}
-        names = {row["RowKey"]: row["name"] for row in self.store.rows("goals", "status eq 'active'")}
-        values = [args.free, args.fixed, args.invest, args.safety, *(goal.amount for goal in args.goals or [])]
-        if any(value is not None and value < 0 for value in values):
-            return {"error": "Amounts can't be negative."}
-        goals = {}
-        for goal in args.goals or []:
-            goals[goal.goal_id] = goals.get(goal.goal_id, 0) + to_pt(goal.amount)
-        split = {name: to_pt(getattr(args, name) or 0) for name in planner.SPLIT_BUCKETS} | {"goals": goals}
-        try:
-            left = planner.check_split(split, income["amount_pt"], set(names))
-        except ValueError as error:
-            reasons = {"goal": "Unknown or inactive goal id.", "over income": "The amounts add up to more than the income."}
-            return {"error": reasons.get(str(error), "Invalid amounts.")}
-        return {"income_id": income["RowKey"], "income": income["amount_pt"], "date": income["date"]} | {
-            name: split[name] for name in planner.SPLIT_BUCKETS
-        } | {"goals": [{"id": key, "name": names[key], "pt": pt} for key, pt in goals.items()], "unassigned": left}
-
     def _tool_CreateProposal(self, args, run_id, now):
-        if args.type == "allocation":
-            payload = self._allocation_payload(args)
-            if "error" in payload:
-                return payload
-        elif args.type == "mode":
-            if not args.mode or args.mode == self.core.mode():
-                return {"error": "A mode proposal needs the other mode."}
-            payload = {"mode": args.mode}
-        elif args.type in ("account", "goal"):
-            name = (args.name or "").strip()
-            if not name or args.amount is None:
-                return {"error": f"An {args.type} proposal needs a name and an amount."}
-            if args.type == "account":
-                payload = {"name": name, "type": args.account_type or "bank", "opening_balance_pt": to_pt(args.amount)}
-            else:
-                if not args.amount:
-                    return {"error": "A goal needs a price above zero."}
-                payload = {"name": name, "price_pt": to_pt(args.amount), "priority": args.priority or 0}
-        elif args.type == "profile":
-            payload = {"profile": (args.profile_text or "").strip()}
-            if not payload["profile"]:
-                return {"error": "A profile proposal needs the new text."}
-        else:
-            amounts = {"free": args.free, "income": args.income, "fixed": args.fixed, "invest": args.invest, "safety": args.safety}
-            payload = {name: to_pt(value) for name, value in amounts.items() if value is not None and value >= 0}
-            if "free" not in payload and args.type == "budget":
-                return {"error": "A budget proposal needs the new free number."}
-            if not payload:
-                return {"error": "A split proposal needs at least one amount."}
-        key = time_key(dates.epoch_ms(now), uuid4().hex[:8])
-        self.store.merge(
-            "proposals",
-            key,
-            {"run_id": run_id, "type": args.type, "payload": json.dumps(payload, ensure_ascii=False), "reason": args.reason, "status": "open", "created_utc": now.isoformat()},
-        )
+        try:
+            payload = proposals.check(self.core, args)
+        except proposals.Refused as error:
+            return {"error": str(error)}
+        proposals.save(self.store, args.type, payload, args.reason, run_id, now)
         return {"ok": True}
 
     # Web routes
@@ -1029,36 +972,10 @@ class Agent:
         row = self.store.get("proposals", key)
         if not row or row["status"] != "open":
             return _empty(404)
-        payload = json.loads(row["payload"])
-        month = dates.current_month(now)
-        if row["type"] == "email_review":
-            for trade in payload.get("trades", []):
-                self.core.save_trade(trade, trade.get("date") or dates.local_date(now), "email", payload.get("ref", ""), now)
-            if payload.get("balance_pt") is not None:
-                self.core.save_valuation("thndr", "", payload["balance_pt"], dates.local_date(now), "email", now)
-        elif row["type"] == "profile":
-            self.store.merge("state", "config", {"profile": payload["profile"][:4000]})
-        elif row["type"] == "account":
-            account_type = payload["type"] if payload["type"] in ("cash", "bank", "wallet", "investment") else "bank"
-            fields = {"name": payload["name"][:40], "type": account_type, "is_default": False, "opening_balance_pt": max(0, int(payload["opening_balance_pt"])), "archived": False}
-            self.store.merge("accounts", uuid4().hex[:8], fields)
-        elif row["type"] == "goal":
-            fields = {"name": payload["name"][:60], "price_pt": max(1, int(payload["price_pt"])), "priority": int(payload.get("priority") or 0), "status": "active"}
-            self.store.merge("goals", uuid4().hex[:8], fields)
-        elif row["type"] == "mode":
-            self.core.set_mode(payload["mode"], now)
-        elif row["type"] == "allocation":
-            split = {name: payload[name] for name in planner.SPLIT_BUCKETS} | {"goals": {goal["id"]: goal["pt"] for goal in payload["goals"]}}
-            try:
-                self.core.save_allocation(payload["income_id"], split, "ai", now)
-            except ValueError as error:
-                raise Invalid(str(error)) from error
-        else:
-            self.core.budget(month)
-            allowed = {f"{name}_pt": payload[name] for name in ("free", "income", "fixed", "invest", "safety") if name in payload}
-            self.store.merge("plans", month, allowed)
-            if "free_pt" in allowed:
-                self.store.merge("state", "config", {"monthly_budget_pt": allowed["free_pt"]})
+        try:
+            proposals.apply(self.core, row["type"], json.loads(row["payload"]), now)
+        except ValueError as error:
+            raise Invalid(str(error)) from error
         self.store.merge("proposals", key, {"status": "approved"})
         return _json({"ok": True})
 

@@ -12,10 +12,22 @@ from uuid import uuid4
 
 from azure.core.exceptions import ResourceNotFoundError
 
-from falousi import auth, dates, export, imports, investments, messages, planner, policy, readers, trace, usage
+from falousi import (
+    auth,
+    dates,
+    export,
+    imports,
+    investments,
+    messages,
+    planner,
+    policy,
+    proposals,
+    readers,
+    trace,
+    usage,
+)
 from falousi import translate as tr_mod
 from falousi.money import fmt, to_pt
-from falousi.store import time_key
 
 DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
 MAX_AUDIO_BYTES = 10_000_000
@@ -445,10 +457,8 @@ class WebApi:
         return _empty(200)
 
     def _propose_review(self, trades, balance, reference, now):
-        key = time_key(dates.epoch_ms(now), uuid4().hex[:8])
         payload = {"trades": trades, "balance_pt": balance, "ref": reference}
-        fields = {"run_id": "", "type": "email_review", "payload": json.dumps(payload, ensure_ascii=False), "reason": messages.EMAIL_REVIEW, "status": "open", "created_utc": now.isoformat()}
-        self.store.merge("proposals", key, fields)
+        proposals.save(self.store, "email_review", payload, messages.EMAIL_REVIEW, "", now)
 
     def voice(self, *, headers, body, now, **_):
         message_id = _text(headers.get("x-message-id"), "id", 64, True)
@@ -728,7 +738,7 @@ class WebApi:
         )
 
     def _unsplit_view(self, row, now):
-        waiting = self.agent._open_splits(row["RowKey"]) if self.agent else []
+        waiting = proposals.open_splits(self.store, row["RowKey"])
         return {
             "id": row["RowKey"],
             "date": row["date"],
@@ -753,9 +763,8 @@ class WebApi:
             row = self.core.save_allocation(income_key, split, "manual", now)
         except ValueError as error:
             raise Invalid(str(error)) from error
-        if self.agent:
-            for waiting in self.agent._open_splits(income_key):
-                self.store.merge("proposals", waiting["RowKey"], {"status": "rejected"})
+        for waiting in proposals.open_splits(self.store, income_key):
+            self.store.merge("proposals", waiting["RowKey"], {"status": "rejected"})
         return _json(self._split_view(row))
 
     def add_goal(self, *, body, **_):

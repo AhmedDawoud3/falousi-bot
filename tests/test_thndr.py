@@ -8,7 +8,7 @@ import pytest
 from helpers import NOW, Bot
 from pydantic import ValidationError
 
-from falousi import investments, planner, readers, webapi
+from falousi import investments, planner, proposals, readers, webapi
 from falousi.readers import EmailResult, ReadHolding, ReadTrade, ScreenshotResult
 
 BASE = "https://app.example"
@@ -84,6 +84,17 @@ def test_low_confidence_goes_to_the_inbox_without_raw_text(box):
     proposal = box.store.rows("proposals")[0]
     assert proposal["type"] == "email_review"
     assert "سر من الإيميل" not in json.dumps(dict(proposal), ensure_ascii=False)
+
+
+def test_approving_a_review_saves_its_trades_and_balance(box):
+    box.outcome["result"] = EmailResult(doc="statement", trades=[TRADE], balance=51000.5, confidence="low")
+    box.post(email())
+    proposal = box.store.rows("proposals")[0]
+    proposals.apply(box.bot.core, proposal["type"], json.loads(proposal["payload"]), NOW)
+    trade = box.store.rows("trades")[0]
+    assert (trade["ticker"], trade["quantity"], trade["source"]) == ("COMI", 10, "email")
+    value = box.store.rows("valuations")[0]
+    assert (value["value_pt"], value["source"]) == (5100050, "email")
 
 
 def test_unrelated_low_confidence_mail_is_dropped(box):
