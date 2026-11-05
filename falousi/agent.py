@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from falousi import dates, investments, messages, planner, policy, trace, usage
 from falousi.money import fmt, to_pt
-from falousi.store import time_key
+from falousi.store import time_key, transaction_row
 from falousi.webapi import Invalid, _empty, _json, _text
 
 
@@ -822,33 +822,22 @@ class Agent:
 
     def _tool_AddTransaction(self, args, run_id, now):
         date = args.date or dates.local_date(now)
-        short_id = uuid4().hex[:8]
-        key = time_key(dates.epoch_ms(now), short_id)
-        fields = {
-            "PartitionKey": "t",
-            "RowKey": key,
-            "id": short_id,
-            "created_utc": now.isoformat(),
-            "date": date,
-            "amount_pt": to_pt(args.amount),
-            "my_share_pt": to_pt(args.amount),
-            "shares": "",
-            "kind": args.kind,
-            "category": self.core.category(args.category, self._writer(run_id, now)),
-            "note": args.note,
-            "raw_text": "",
-            "source": "agent",
-            "channel": "system",
-            "account": self.core.default_account(),
-            "to_account": "",
-            "goal_id": "",
-            "estimated": False,
-            "group_id": "",
-            "guess": "",
-            "message_id": run_id,
-            "agent_run_id": run_id,
-            "deleted": False,
-        }
+        fields = {"PartitionKey": "t"} | transaction_row(
+            now,
+            uuid4().hex[:8],
+            date=date,
+            amount_pt=to_pt(args.amount),
+            my_share_pt=to_pt(args.amount),
+            kind=args.kind,
+            category=self.core.category(args.category, self._writer(run_id, now)),
+            note=args.note,
+            source="agent",
+            channel="system",
+            account=self.core.default_account(),
+            message_id=run_id,
+            agent_run_id=run_id,
+        )
+        key = fields["RowKey"]
         self.store.add_transactions([{key_: value for key_, value in fields.items() if key_ != "PartitionKey"}])
         self._audit(run_id, "transactions", key, "add", None, fields, now)
         return {"ok": True, "id": key}
