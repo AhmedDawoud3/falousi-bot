@@ -20,7 +20,7 @@ toml = pathlib.Path("pyproject.toml")
 toml.write_text(re.sub(r"do_not_mutate = \[.*?\]", "do_not_mutate = " + repr(skip).replace("\x27", "\""), toml.read_text(), flags=re.S))
 PY
   fi
-  mutmut run --max-children 4 > /tmp/run.log 2>&1 || tail -c 3000 /tmp/run.log
+  mutmut run --max-children 2 > /tmp/run.log 2>&1 || tail -c 3000 /tmp/run.log
   mutmut results
   for m in $(mutmut results | grep -E "survived|no tests" | cut -d: -f1); do mutmut show "$m"; done
 ' mutate "$@" > .coverage-out/mutmut.txt
