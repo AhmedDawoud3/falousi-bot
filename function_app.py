@@ -59,13 +59,18 @@ def build(http):
     def counted(name):
         return lambda spent: usage.record(store, datetime.now(UTC), name, spent)
 
-    def parse(text, **labels):
-        trace.searchable(text)
-        with trace.step("parse", "model", input={"text": text, **labels}, deployment=deployment) as step:
-            step.output = parse_text(foundry, deployment, text, on_usage=counted(deployment), **labels)
-            if step.output.intent == "unknown":
+    def model_step(name, model, input, call, is_unknown=None):
+        """One traced model call; output the reader could not use is flagged for review."""
+        with trace.step(name, "model", input=input, deployment=model) as step:
+            step.output = call()
+            if is_unknown and is_unknown(step.output):
                 trace.flag("unknown")
             return step.output
+
+    def parse(text, **labels):
+        trace.searchable(text)
+        call = lambda: parse_text(foundry, deployment, text, on_usage=counted(deployment), **labels)
+        return model_step("parse", deployment, {"text": text, **labels}, call, lambda out: out.intent == "unknown")
 
     def listen(audio, content_type="audio/ogg"):
         with trace.step("speech_to_text", "model", input=trace.Media(audio, content_type)) as step:
@@ -75,44 +80,35 @@ def build(http):
     def guess(notes, gap):
         if not analysis or usage.over_cap(store, datetime.now(UTC)):
             return ""
-        with trace.step("guess_unlogged", "model", input={"notes": notes, "gap": gap}, deployment=analysis) as step:
-            step.output = guess_unlogged(foundry, analysis, notes, gap, counted(analysis))
-            return step.output
+        call = lambda: guess_unlogged(foundry, analysis, notes, gap, counted(analysis))
+        return model_step("guess_unlogged", analysis, {"notes": notes, "gap": gap}, call)
 
     # Both readers stay off until Gate G1b measures them on real samples.
     read_photo = None
     if vision:
 
         def read_photo(image, media_type):
-            with trace.step("read_screenshot", "model", input=trace.Media(image, media_type), deployment=vision) as step:
-                step.output = readers.read_screenshot(foundry, vision, image, media_type, counted(vision))
-                if step.output.doc_type == "unknown":
-                    trace.flag("unknown")
-                return step.output
+            call = lambda: readers.read_screenshot(foundry, vision, image, media_type, counted(vision))
+            return model_step("read_screenshot", vision, trace.Media(image, media_type), call, lambda out: out.doc_type == "unknown")
 
     def read_sms(text):
         accounts = [f"{row['name']}: {row['type']}" for row in store.rows("accounts") if not row.get("archived")]
         categories = core.category_tree()
         examples = core.examples(text)
-        with trace.step("read_sms", "model", input={"text": text, "accounts": accounts, "examples": examples}, deployment=deployment) as step:
-            step.output = readers.read_sms(foundry, deployment, text, accounts, counted(deployment), categories, examples)
-            if step.output.kind == "unknown":
-                trace.flag("unknown")
-            return step.output
+        call = lambda: readers.read_sms(foundry, deployment, text, accounts, counted(deployment), categories, examples)
+        return model_step("read_sms", deployment, {"text": text, "accounts": accounts, "examples": examples}, call, lambda out: out.kind == "unknown")
 
     def read_mapping(columns, rows):
-        with trace.step("read_mapping", "model", input={"columns": columns, "rows": rows}, deployment=deployment) as step:
-            step.output = readers.read_mapping(foundry, deployment, columns, rows, counted(deployment))
-            return step.output
+        call = lambda: readers.read_mapping(foundry, deployment, columns, rows, counted(deployment))
+        return model_step("read_mapping", deployment, {"columns": columns, "rows": rows}, call)
 
     read_email = None
     if analysis and os.environ.get("THNDR_READER_ENABLED") == "1":
 
         def read_email(subject, body):
             trace.searchable(subject)
-            with trace.step("read_email", "model", input={"subject": subject, "body": body}, deployment=analysis) as step:
-                step.output = readers.read_email(foundry, analysis, subject, body, counted(analysis))
-                return step.output
+            call = lambda: readers.read_email(foundry, analysis, subject, body, counted(analysis))
+            return model_step("read_email", analysis, {"subject": subject, "body": body}, call)
 
     settings = Settings.from_env()
     chat_id = int(os.environ["ALLOWED_CHAT_ID"])
