@@ -106,21 +106,22 @@ def test_monthly_is_the_default_and_switching_starts_the_pool_today(web):
 
 def test_income_is_queued_for_splitting_only_in_income_mode(web):
     core = web.bot.core
-    got_paid(web.bot, 1000)
-    assert core.take_new_income() == []
+    with core.collecting_income() as income:
+        got_paid(web.bot, 1000)
+    assert income == []
     income_mode(web)
-    key, reply = got_paid(web.bot, 5000)
+    with core.collecting_income() as income:
+        key, reply = got_paid(web.bot, 5000)
+        web.bot.say("قهوة", add(50))
     assert reply == "تمام. دخل 5,000 ج."
-    assert core.take_new_income() == [key]
-    assert core.take_new_income() == []
-    web.bot.say("قهوة", add(50))
-    assert core.take_new_income() == []
+    assert income == [key]
 
 
 def test_a_form_income_is_queued_too(web):
     income_mode(web)
-    web.post("entries", {"kind": "income", "amount": 3000, "note": "مشروع"})
-    assert len(web.bot.core.take_new_income()) == 1
+    with web.bot.core.collecting_income() as income:
+        web.post("entries", {"kind": "income", "amount": 3000, "note": "مشروع"})
+    assert len(income) == 1
 
 
 # The pool
@@ -356,3 +357,83 @@ def test_telegram_income_goes_through_the_work_queue(world, monkeypatch):
 
 
 world = session.world
+
+
+# A split follows its income (review finding 1)
+
+
+def test_a_split_stops_counting_when_its_income_is_edited_or_deleted(web):
+    income_mode(web)
+    laptop = goal(web)
+    key, _ = got_paid(web.bot, 10000)
+    web.post(f"income/{key}/split", {"free": 4000, "goals": {laptop: 1000}})
+    assert web.get("home")["budget_pt"] == 400_000
+    web.post(f"entries/{key}", {"amount": 8000}, method="PATCH")
+    home = web.get("home")
+    assert (home["budget_pt"], home["unsplit_pt"]) == (0, 800_000)  # the old split is void; the income waits again
+    view = web.get("planner")
+    assert [row["id"] for row in view["unsplit"]] == [key] and view["splits"] == []
+    assert {g["id"]: g["saved_pt"] for g in view["goals"]}[laptop] == 0
+    web.post(f"income/{key}/split", {"free": 3000})
+    assert web.get("home")["budget_pt"] == 300_000
+    assert json.loads(web.store.get("allocations", key)["voided"])["free_pt"] == 400_000  # the void split is recorded
+    web.call("DELETE", f"/api/entries/{key}")
+    assert web.get("home")["budget_pt"] == 0
+    assert web.get("planner")["splits"] == []
+
+
+def test_an_undone_income_no_longer_fills_the_pool(web):
+    income_mode(web)
+    key, _ = got_paid(web.bot, 1000)
+    web.post(f"income/{key}/split", {"free": 1000})
+    web.bot.say("امسح", result("undo"))
+    assert web.get("home")["budget_pt"] == 0
+
+
+# Income keys are per request (review finding 5)
+
+
+def test_new_income_is_collected_per_request_and_never_shared(web):
+    import threading
+
+    core = web.bot.core
+    income_mode(web)
+    with core.collecting_income() as mine:
+        other = threading.Thread(target=lambda: got_paid(web.bot, 700, note="تاني"))
+        other.start()
+        other.join()
+        assert mine == []  # another request's income is not this request's
+        key, _ = got_paid(web.bot, 500)
+    assert mine == [key]
+    got_paid(web.bot, 300, note="برا")  # outside any request: nothing is kept
+    with core.collecting_income() as later:
+        pass
+    assert later == []
+
+
+# The queue job: each unit of work on its own (review finding 3)
+
+
+class Flaky:
+    """An agent whose chat and first split fail, recording which incomes it was asked to split."""
+
+    def __init__(self):
+        self.split = []
+
+    def chat(self, *_args, **_kwargs):
+        raise RuntimeError("model down")
+
+    def split_income(self, key, _now):
+        self.split.append(key)
+        if len(self.split) == 1:
+            raise RuntimeError("one bad income")
+        return "ok"
+
+
+def test_a_failing_question_or_income_does_not_stop_the_other_incomes(world, monkeypatch):
+    built = session.function_app.deps()
+    agent = Flaky()
+    monkeypatch.setattr(session.function_app, "deps", lambda: replace(built, agent=agent))
+    job = json.dumps({"question": "صرفت كام", "income": ["a", "b", "c"]})
+    session.function_app.answer_question.build().get_user_function()(SimpleNamespace(get_body=lambda: job.encode()))
+    assert agent.split == ["a", "b", "c"]

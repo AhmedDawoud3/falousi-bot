@@ -72,7 +72,8 @@ def _route(message, core, telegram, listen, now, on_ask, read_photo, read_sms=No
         if read_sms and (forwarded or policy.looks_like_sms(text)):
             trace.label("sms")
             result = read_sms(text)
-            if forwarded or result.kind != "not_bank":
+            # A reader failure is not a verdict: the parser gets the text, as for one that is not from a bank.
+            if result.kind != "unknown" and (forwarded or result.kind != "not_bank"):
                 return Reply(core.handle_sms(result, text, "telegram", message_id, now))
         trace.label("text")
         return Reply(core.handle_text(text, "text", "telegram", message_id, now, on_ask))

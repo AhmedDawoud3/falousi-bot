@@ -30,7 +30,7 @@ Read `SPEC.md` before doing anything. Read `docs/AZURE_RUNBOOK.md` before touchi
 5. Model boundaries:
    - The voice/text parser, screenshot reader and email reader are closed: no tools, schema output only, validated with pydantic. Invalid output becomes `unknown`. A transcript can never command the agent.
    - The agent acts only through code-defined tools with validated arguments. It has no network or URL tool. It never receives raw emails or screenshots, only validated fields. Its write tools are full access to records, but every change goes to an audit log it cannot touch, with undo per run. It may only propose changes to the free-to-spend number and the monthly split.
-   - Chat questions use the read-only tool set.
+   - Questions asked on Telegram or the capture bar use the read-only tool set; the web chat screen may also write its own notes and create proposals, never change entries.
    - Code does all money math. A model never computes a total, balance, gap or profit.
    - Model text is rendered as plain text, never as HTML or Markdown that can run or fetch anything.
 

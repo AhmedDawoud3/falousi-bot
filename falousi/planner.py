@@ -6,7 +6,7 @@ from collections import defaultdict
 from datetime import date
 
 from falousi.dates import TZ
-from falousi.policy import CATEGORY_SEP, account_balances, category_key, category_parts, my_share, person_balances
+from falousi.policy import CATEGORY_SEP, account_balances, category_key, my_share, person_balances, stored_parts
 
 INVESTMENT_DROP_PERCENT = 20
 TOP_NOTES = 8
@@ -250,14 +250,14 @@ def by_category(free_rows, categories=()):
     nodes = {}
     roots = []
     for row in free_rows:
-        parts = category_parts(row.get("category")) or [""]
+        parts = stored_parts(row.get("category")) or [""]
         parent = roots
         for depth in range(1, len(parts) + 1):
             key = category_key(CATEGORY_SEP.join(parts[:depth]))
             if key not in nodes:
                 stored = known.get(key, {})
                 path = stored.get("canonical") or CATEGORY_SEP.join(parts[:depth])
-                nodes[key] = {"category": path, "name": category_parts(path)[-1] if path else "", "key": key, "total_pt": 0, "limit_pt": stored.get("limit_pt") or None, "children": []}
+                nodes[key] = {"category": path, "name": stored_parts(path)[-1] if path else "", "key": key, "total_pt": 0, "limit_pt": stored.get("limit_pt") or None, "children": []}
                 parent.append(nodes[key])
             nodes[key]["total_pt"] += my_share(row)
             parent = nodes[key]["children"]

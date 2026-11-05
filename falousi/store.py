@@ -97,11 +97,13 @@ class Store:
             trace.write("state", f"msg-{channel}-{message_id}", "repeat")
             return False
 
-    def add_transactions(self, rows):
+    def add_transactions(self, rows, overwrite=False):
+        """New entries, 100 per Table transaction. `overwrite` replaces rows already there, for a retried import."""
         for row in rows:
             trace.write("transactions", row["RowKey"], "create", row)
         made_by = {"trace": trace.current_id()} if trace.current_id() else {}
-        batch = [("create", {"PartitionKey": "t"} | row | made_by) for row in rows]
+        op = ("upsert", {"mode": "replace"}) if overwrite else ("create",)
+        batch = [(op[0], {"PartitionKey": "t"} | row | made_by, *op[1:]) for row in rows]
         for start in range(0, len(batch), BATCH):
             self.tables["transactions"].submit_transaction(batch[start : start + BATCH])
 

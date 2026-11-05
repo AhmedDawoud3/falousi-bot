@@ -34,7 +34,9 @@ export function Import() {
   }, [loadHistory]);
 
   function show(next) {
-    setPreview(next);
+    // One id per preview: pressing Import again after a failure finishes the same batch on the server, never a copy.
+    const bytes = crypto.getRandomValues(new Uint8Array(6));
+    setPreview({ ...next, importId: Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("") });
     setChecked(Object.fromEntries(next.rows.map((row, i) => [i, !row.duplicate && !row.check])));
   }
 
@@ -96,14 +98,16 @@ export function Import() {
   async function save() {
     setBusy("save");
     try {
-      const res = await api("import", { method: "POST", body: { source: preview.source, rows: selected } });
+      const res = await api("import", { method: "POST", body: { source: preview.source, rows: selected, import_id: preview.importId } });
       toast.success(ti.imported(res.saved));
       setPreview(null);
       setFile(null);
       setPile("");
       loadHistory();
     } catch (err) {
-      failed(err);
+      // Rows go in 100 at a time, so part may be saved: say so, and show the batch as it stands.
+      toast.error(ti.errors[err?.message] || ti.saveFailed);
+      loadHistory();
     } finally {
       setBusy("");
     }

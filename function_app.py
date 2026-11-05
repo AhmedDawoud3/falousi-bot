@@ -180,10 +180,9 @@ def secret_matches(given, expected):
     return bool(expected) and hmac.compare_digest(given.encode(), expected.encode())
 
 
-def queue_work(d, work, job):
+def queue_work(d, work, job, income):
     """One queue message per request: a question and any income saved in income mode, so logging stays fast."""
-    income = d.core.take_new_income() if d.agent else []
-    if income:
+    if income and d.agent:
         job["income"] = income
     if job:
         work.set(json.dumps(job | {"trace": trace.current_id()}, ensure_ascii=False))
@@ -207,18 +206,19 @@ def telegram_webhook(req: func.HttpRequest, work: func.Out[str]) -> func.HttpRes
                 return messages.ASK_QUEUED
 
             traced.root.input = update = json.loads(req.get_body())
-            handle_update(
-                update,
-                d.core,
-                d.telegram,
-                d.listen,
-                d.chat_id,
-                datetime.now(UTC),
-                on_ask if d.agent else None,
-                d.read_photo,
-                d.read_sms,
-            )
-            queue_work(d, work, job)
+            with d.core.collecting_income() as income:
+                handle_update(
+                    update,
+                    d.core,
+                    d.telegram,
+                    d.listen,
+                    d.chat_id,
+                    datetime.now(UTC),
+                    on_ask if d.agent else None,
+                    d.read_photo,
+                    d.read_sms,
+                )
+            queue_work(d, work, job, income)
     except Exception as error:  # noqa: BLE001
         log.error("webhook failed: %s", type(error).__name__)
     return func.HttpResponse(status_code=200)
@@ -226,21 +226,28 @@ def telegram_webhook(req: func.HttpRequest, work: func.Out[str]) -> func.HttpRes
 
 @app.queue_trigger(arg_name="message", queue_name="work", connection="AzureWebJobsStorage")
 def answer_question(message: func.QueueMessage) -> None:
-    """Slow work runs here, so the webhook answers quickly."""
+    """Slow work runs here, so the webhook answers quickly. The question and each income fail on their own."""
     try:
         d = deps()
         work = json.loads(message.get_body())
-        question = work.get("question")
-        if question:
+    except Exception as error:  # noqa: BLE001
+        log.error("queued work failed: %s", type(error).__name__)
+        return
+    question = work.get("question")
+    if question:
+        try:
             with trace.request(d.traces, "job", "question", input=question, parent=work.get("trace", "")) as traced:
                 trace.searchable(question)
                 traced.root.output = d.agent.chat(question, datetime.now(UTC), source="telegram")
                 d.telegram.call("sendMessage", chat_id=d.chat_id, text=traced.root.output)
-        for income in work.get("income", []):
+        except Exception as error:  # noqa: BLE001
+            log.error("queued question failed: %s", type(error).__name__)
+    for income in work.get("income", []):
+        try:
             with trace.request(d.traces, "job", "income", input=income, parent=work.get("trace", "")) as traced:
                 traced.root.output = d.agent.split_income(income, datetime.now(UTC))
-    except Exception as error:  # noqa: BLE001
-        log.error("queued work failed: %s", type(error).__name__)
+        except Exception as error:  # noqa: BLE001
+            log.error("queued income failed: %s", type(error).__name__)
 
 
 @app.timer_trigger(schedule="0 0 * * * *", arg_name="timer")
@@ -271,7 +278,7 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
         # The login form carries the password, so its body is never kept.
         kept = None if path.strip("/") == "login" else trace.body(headers.get("content-type"), body)
         sent = {"query": dict(req.params), "headers": trace.headers(headers), "body": kept}
-        with trace.request(d.traces, "web", f"{req.method} /{path}", input=sent) as traced:
+        with trace.request(d.traces, "web", f"{req.method} /{path}", input=sent) as traced, d.core.collecting_income() as income:
             answer = d.web.handle(req.method, path, dict(req.params), headers, body, datetime.now(UTC))
             shown = trace.body(answer.content_type, answer.body)
             traced.root.output = {"status": answer.status, "body": shown}
@@ -279,7 +286,7 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
                 trace.searchable(shown.get("reply"))
             if answer.status in (401, 403):
                 trace.outsider(f"http {answer.status}")
-            queue_work(d, work, {})
+            queue_work(d, work, {}, income)
     except Exception as error:  # noqa: BLE001
         log.error("web request failed: %s", type(error).__name__)
         return func.HttpResponse(status_code=500)

@@ -220,13 +220,14 @@ def test_import_saves_a_batch_without_alerts_or_split_proposals_and_undo_removes
     core = web.bot.core
     core.set_mode("income", NOW)
     _, preview = upload(web, CSV)
-    answer = save(web, preview["rows"])
+    with core.collecting_income() as income:
+        answer = save(web, preview["rows"])
     assert answer.status == 200
     batch = json.loads(answer.body)["import_id"]
     saved = web.bot.saved()
     assert len(saved) == 3 and {row["source"] for row in saved} == {"import"} and {row["import_id"] for row in saved} == {batch}
     assert {row["date"] for row in saved} == {"2026-10-05", "2026-10-06", "2026-10-07"}
-    assert core.take_new_income() == []
+    assert income == []
     assert core.unsplit_income(NOW) == []  # dated before the pool started
     assert (web.bot.store.get("state", "config") or {}).get("alerts_sent_month") is None
     history = web.get("imports")["imports"]
@@ -330,3 +331,49 @@ def test_imports_do_not_count_toward_the_agents_entry_trigger(web):
     agent = Agent(web.bot.core, None, "x", lambda text: None)
     assert agent._new_entries({"entries_since": "0"}, NOW) == 0
 
+
+
+# Saving is idempotent (review finding 4) and duplicate checks read only nearby days (review finding 10)
+
+
+def plain_rows(count):
+    return [{"date": "2026-10-05", "amount_pt": 100 + n, "kind": "free", "note": f"n{n}", "category": "", "account": "cash", "to_account": "", "raw_text": ""} for n in range(count)]
+
+
+def test_a_retried_import_completes_without_duplicates(web, monkeypatch):
+    table = web.bot.store.tables["transactions"]
+    real = table.submit_transaction
+    sent = []
+
+    def fail_second(batch):
+        sent.append(len(batch))
+        if len(sent) == 2:
+            raise RuntimeError("network")
+        return real(batch)
+
+    monkeypatch.setattr(table, "submit_transaction", fail_second)
+    body = {"source": "file", "rows": plain_rows(150), "import_id": "a1b2c3d4e5f6"}
+    with pytest.raises(RuntimeError):
+        web.call("POST", "/api/import", body)
+    assert len(web.bot.saved()) == 100  # the first batch landed
+    answer = web.call("POST", "/api/import", body)
+    assert answer.status == 200 and json.loads(answer.body) == {"import_id": "a1b2c3d4e5f6", "saved": 150}
+    assert len(web.bot.saved()) == 150
+    assert web.call("POST", "/api/import", body).status == 200  # a lost response retried: still no duplicates
+    assert len(web.bot.saved()) == 150
+    [batch] = web.get("imports")["imports"]
+    assert (batch["id"], batch["count"]) == ("a1b2c3d4e5f6", 150)
+    assert web.call("POST", "/api/import", body | {"import_id": "../x"}).status == 400
+
+
+def test_duplicate_checks_read_only_the_days_around_the_rows(web, monkeypatch):
+    web.bot.say("قهوة", add(50), at=NOW)
+    store = web.bot.store
+    real = store.rows
+    filters = []
+    monkeypatch.setattr(store, "rows", lambda table, where=None: filters.append(where) or real(table, where) if table == "transactions" else real(table, where))
+    rows = [{"date": "2026-10-14", "amount_pt": 5000, "raw_text": ""}, {"date": "2026-10-10", "amount_pt": 5000, "raw_text": ""}]
+    assert [row["duplicate"] for row in web.bot.core.mark_duplicates(rows)] == [True, False]
+    [where] = filters
+    assert "date ge '2026-10-09'" in where and "date le '2026-10-15'" in where
+    assert web.bot.core.mark_duplicates([]) == [] and len(filters) == 1

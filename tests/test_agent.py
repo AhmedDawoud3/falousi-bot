@@ -8,7 +8,7 @@ import pytest
 from helpers import NOW, Bot, add, item, result
 from test_web import BASE, SECRET
 
-from falousi import messages, usage, webapi
+from falousi import usage, webapi
 from falousi.agent import CHAT_TOOLS, READ_TOOLS, WRITE_TOOLS, Agent, guess_unlogged
 from falousi.auth import session_cookie
 
@@ -163,7 +163,7 @@ def test_questions_from_telegram_join_the_chat_and_cannot_edit_entries(setup):
     entry = setup.bot.saved()[0]
     agent, model = setup.make([edit(entry["RowKey"], amount=999)], "صرفت 50 ج", "امبارح مفيش")
     assert agent.chat("صرفت كام النهارده", NOW, source="telegram") == "صرفت 50 ج"
-    assert {tool["name"] for tool in model.calls[0]["tools"]} == {tool.__name__ for tool in CHAT_TOOLS}
+    assert {tool["name"] for tool in model.calls[0]["tools"]} == {tool.__name__ for tool in READ_TOOLS}
     assert "came from Telegram" in model.calls[0]["instructions"]
     assert setup.bot.saved()[0]["amount_pt"] == 5000
     assert tool_results(model)[0] == {"error": "That tool is not available here."}
@@ -179,13 +179,17 @@ def test_questions_from_telegram_join_the_chat_and_cannot_edit_entries(setup):
     assert [row["source"] for row in shown] == ["telegram", "telegram", "chat", "chat"]
 
 
-def test_a_proposal_from_telegram_says_where_it_waits(setup):
-    agent, _ = setup.make([proposal(free=9000)], "اقترحت 9,000 ج")
-    assert agent.chat("زود المصروف", NOW, source="telegram") == "اقترحت 9,000 ج\n" + messages.PROPOSED_IN_CHAT
-    cards = chat_api(agent, setup.bot.core)("GET", "chat")["messages"][-1]["proposals"]
-    assert [card["type"] for card in cards] == ["budget"]
-    agent, _ = setup.make("تمام")
-    assert agent.chat("شكرا", NOW, source="telegram") == "تمام"
+def test_questions_are_read_only_but_join_the_one_conversation(setup):
+    for source in ("telegram", "web"):
+        agent, model = setup.make([proposal(free=9000), ("WriteNote", {"id": None, "text": "ملاحظة"})], "مقدرش أغير من هنا")
+        assert agent.chat("زود المصروف", NOW, source=source) == "مقدرش أغير من هنا"
+        assert {tool["name"] for tool in model.calls[0]["tools"]} == {tool.__name__ for tool in READ_TOOLS}
+        assert [row.get("error") for row in tool_results(model)] == ["That tool is not available here."] * 2
+    assert not setup.store.rows("proposals") and not setup.store.rows("agentnotes")
+    assert sorted(row["source"] for row in setup.store.rows("chat")) == ["telegram", "telegram", "web", "web"]  # still one memory
+    agent, model = setup.make("تمام")
+    agent.chat("نجهز الحسابات", NOW)  # the chat page keeps its own tools
+    assert {tool["name"] for tool in model.calls[0]["tools"]} == {tool.__name__ for tool in CHAT_TOOLS}
 
 
 def test_question_after_the_cap_makes_no_model_call(setup, monkeypatch):

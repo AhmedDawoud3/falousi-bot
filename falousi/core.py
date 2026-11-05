@@ -1,8 +1,12 @@
 """What happens to a message: policy applied to storage. Imports nothing from any port."""
 
+import hashlib
 import json
 import os
 import re
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from uuid import uuid4
@@ -19,7 +23,8 @@ MODES = ("monthly", "income")
 INCOME_LOOKBACK_DAYS = 30  # income this long before the pool started can still be split
 PACE_DAYS = 30
 LESSONS_MAX = 200
-HABIT_ROWS = 500  # recent entries the habits are read from
+HABIT_ROWS = 150  # recent entries the habits are read from
+HABITS_SECONDS = 600  # lessons and habits are cached this long per instance; a lesson write refreshes them at once
 SPENDING_KINDS = {"free", "fixed", "goal"}
 PERSON_KINDS = {"to_person", "from_person"}
 SMS_KINDS = {"spend": "free", "income": "income", "own_transfer": "transfer"}
@@ -142,14 +147,16 @@ def _holding_fields(row):
     return fields
 
 
+_new_income = ContextVar("new_income", default=None)  # the income keys one request saved, see Core.collecting_income
+
+
 class Core:
     def __init__(self, store, parse, settings, guess=None):
         self.store = store
         self.parse = parse
         self.settings = settings
         self.guess = guess
-        # ponytail: shared by concurrent requests, so another request may drain a key; it is queued all the same.
-        self._new_income = []
+        self._learned = None  # (monotonic time, lessons, habits), see examples()
         self._config()
 
     # Messages
@@ -433,10 +440,34 @@ class Core:
             fields |= {"pool_start": dates.local_date(now), "pool_base_pt": 0, "pool_alert80": False, "pool_alert100": False}
         self.store.merge("state", "config", fields)
 
-    def take_new_income(self):
-        """Income saved in income mode since the last call, to be split by the agent off the request."""
-        taken, self._new_income = self._new_income, []
-        return taken
+    @contextmanager
+    def collecting_income(self):
+        """Income saved in income mode inside this block, to be split by the agent off the request. Each request has
+        its own list; income saved outside any block (the agent's own runs) is not collected."""
+        keys = []
+        token = _new_income.set(keys)
+        try:
+            yield keys
+        finally:
+            _new_income.reset(token)
+
+    def splits(self):
+        """Applied splits that still count: their income is live, still income, and has the amount it was split at.
+        A deleted or re-amounted income voids its split, by any path (web, /undo, an import's undo, the agent)."""
+        rows = self.store.rows("allocations")
+        if not rows:
+            return []
+        oldest = max(row["RowKey"] for row in rows)  # newer entries have smaller keys
+        live = self.store.rows("transactions", f"RowKey le '{oldest}' and kind eq 'income' and deleted eq false")
+        amounts = {row["RowKey"]: row["amount_pt"] for row in live}
+        return [row for row in rows if amounts.get(row["RowKey"]) == row["income_pt"]]
+
+    def split_of(self, income_key):
+        """The split of one income while it still counts, else None."""
+        row = self.store.get("allocations", income_key)
+        income = self.store.get("transactions", income_key) if row else None
+        valid = income and not income.get("deleted") and income["kind"] == "income" and income["amount_pt"] == row["income_pt"]
+        return row if valid else None
 
     def unsplit_income(self, now):
         """Income dated from shortly before the pool started that has no applied split yet, newest first."""
@@ -444,7 +475,7 @@ class Core:
         if config.get("budget_mode") != "income":
             return []
         since = (date.fromisoformat(config["pool_start"]) - timedelta(days=INCOME_LOOKBACK_DAYS)).isoformat()
-        split = {row["RowKey"] for row in self.store.rows("allocations")}
+        split = {row["RowKey"] for row in self.splits()}
         rows = self.store.transactions_since(dates.day_start_ms(since))
         # Imported history before the pool is the past: it was spent long ago, so it is never offered for a split.
         start = config["pool_start"]
@@ -457,7 +488,7 @@ class Core:
     def split_prefill(self, income_pt, now):
         """The last applied split's proportions for this amount, or this month's plan when nothing was split yet."""
         goal_ids = {row["RowKey"] for row in self.store.rows("goals", "status eq 'active'")}
-        last = max(self.store.rows("allocations"), key=lambda row: row["created_utc"], default=None)
+        last = max(self.splits(), key=lambda row: row["created_utc"], default=None)
         if last:
             split = {name: last[f"{name}_pt"] for name in planner.SPLIT_BUCKETS} | {"goals": json.loads(last["goals"])}
             return planner.scaled_split(split, last["income_pt"], income_pt, goal_ids)
@@ -470,8 +501,9 @@ class Core:
         income = self.store.get("transactions", income_key)
         if not income or income.get("deleted") or income["kind"] != "income" or income["amount_pt"] <= 0:
             raise ValueError("income")
-        if self.store.get("allocations", income_key):
+        if self.split_of(income_key):
             raise ValueError("already split")
+        void = self.store.get("allocations", income_key)
         goal_ids = {row["RowKey"] for row in self.store.rows("goals", "status eq 'active'")}
         left = planner.check_split(split, income["amount_pt"], goal_ids)
         row = {
@@ -484,7 +516,11 @@ class Core:
             "source": source,
             "created_utc": now.isoformat(),
         } | {f"{name}_pt": split.get(name, 0) for name in planner.SPLIT_BUCKETS}
-        self.store.merge("allocations", income_key, row)
+        if void:
+            # The income changed after its last split: that split stopped counting. It is kept here as the record.
+            kept = ("income_pt", "created_utc", "source", "goals", *(f"{name}_pt" for name in planner.SPLIT_BUCKETS))
+            row["voided"] = json.dumps({name: void.get(name) for name in kept})
+        self.store.put("allocations", income_key, row)
         pool = self._free(now)
         if pool.start:
             self.store.merge("state", "config", {"pool_base_pt": pool.remaining_pt, "pool_alert80": False, "pool_alert100": False})
@@ -575,7 +611,13 @@ class Core:
 
     def mark_duplicates(self, rows):
         """Flags rows that may already be logged: a live entry of the same amount within a day, or the same SMS text."""
-        live = self.store.rows("transactions", "deleted eq false")
+        if not rows:
+            return rows
+        first = min(date.fromisoformat(row["date"]) for row in rows) - timedelta(days=1)
+        last = max(date.fromisoformat(row["date"]) for row in rows) + timedelta(days=1)
+        # Only the days around these rows, plus saved SMS for the same-text check (an SMS may have been saved on another day).
+        near = f"date ge '{first.isoformat()}' and date le '{last.isoformat()}'"
+        live = self.store.rows("transactions", f"deleted eq false and (({near}) or source eq 'sms')")
         days = {}
         for row in live:
             days.setdefault(row["amount_pt"], []).append(date.fromisoformat(row["date"]))
@@ -586,13 +628,18 @@ class Core:
             row["duplicate"] = near or bool(row["raw_text"] and row["raw_text"] in texts)
         return rows
 
-    def save_import(self, rows, source, now):
-        """Saves checked rows as one batch with its own import id. Rows come validated from the port."""
-        import_id = uuid4().hex[:12]
+    def save_import(self, rows, source, now, import_id=None):
+        """Saves checked rows as one batch with its own import id. Rows come validated from the port.
+        Table Storage commits 100 rows at a time, so an import can stop halfway. A retry with the same import id writes
+        the same keys again, so it completes the import instead of adding a second copy."""
+        import_id = import_id or uuid4().hex[:12]
+        earlier = self.store.rows("transactions", f"import_id eq '{import_id}'")
+        if earlier:
+            now = datetime.fromisoformat(earlier[0]["created_utc"])  # the first attempt's time, so the keys repeat
         categories = {}
         saved = []
         for index, row in enumerate(rows):
-            short_id = uuid4().hex[:8]
+            short_id = hashlib.sha256(f"{import_id}-{index}".encode()).hexdigest()[:8]
             label = row["category"]
             if label not in categories:
                 categories[label] = self.category(label)
@@ -621,7 +668,7 @@ class Core:
                 "import_id": import_id,
                 "deleted": False,
             })
-        self.store.add_transactions(saved)
+        self.store.add_transactions(saved, overwrite=True)
         return {"import_id": import_id, "saved": len(saved)}
 
     def imports(self):
@@ -924,8 +971,9 @@ class Core:
                     shares.append({"person": key, "pt": other["pt"]})
                 add(item, item["kind"], amount, amount - sum(share["pt"] for share in shares), shares)
         self.store.add_transactions([{key: value for key, value in row.items() if key != "goal"} for row in rows])
-        if self.mode() == "income":
-            self._new_income += [row["RowKey"] for row in rows if row["kind"] == "income" and row["amount_pt"] > 0]
+        collected = _new_income.get()
+        if collected is not None and self.mode() == "income":
+            collected += [row["RowKey"] for row in rows if row["kind"] == "income" and row["amount_pt"] > 0]
         return rows, balances if people else None
 
     def _person(self, name):
@@ -938,12 +986,16 @@ class Core:
     def category(self, label, write=None):
         """The cleaned path in its stored spelling. Every missing node on the way is saved, parents first."""
         write = write or self.store.merge
+        known = self.store.get("categories", policy.category_key(label))
+        if known:
+            # An existing node keeps its spelling and key, even an old flat label with a "/" or over 30 characters.
+            return known["canonical"]
         path = []
         for part in policy.category_parts(label):
             key = policy.category_key(policy.CATEGORY_SEP.join([*path, part]))
             row = self.store.get("categories", key)
             if row:
-                path = policy.category_parts(row["canonical"])
+                path = policy.stored_parts(row["canonical"])
                 continue
             path.append(part)
             write("categories", key, {"canonical": policy.CATEGORY_SEP.join(path), "parent": policy.CATEGORY_SEP.join(path[:-1]), "name": part})
@@ -1014,7 +1066,7 @@ class Core:
         start = config["pool_start"]
         # ponytail: reads every entry since the pool started; fine for one person, add a running total if it grows slow.
         free = [row for row in self.store.transactions_since(dates.day_start_ms(start)) if row["kind"] == "free" and row["date"] >= start]
-        allocated = sum(row["free_pt"] for row in self.store.rows("allocations") if row["date"] >= start)
+        allocated = sum(row["free_pt"] for row in self.splits() if row["date"] >= start)
         return Month(dates.current_month(now), free, allocated, start)
 
     def _budget(self, key):
@@ -1036,7 +1088,7 @@ class Core:
         if self.mode() == "income":
             # Goals fill from income splits in this mode, so a new month's plan sets nothing aside by itself.
             latest = latest | {"goal_allocations": "{}"}
-        splits = self.store.rows("allocations")
+        splits = self.splits()
         for goal in self.store.rows("goals", "status eq 'active'"):
             left = planner.goal_view(goal, earlier, key, splits)["left_pt"]
             amount = min(left, planner.allocations(latest).get(goal["RowKey"], 0))
@@ -1103,7 +1155,7 @@ class Core:
         lines = []
         limit_alerts = json.loads(config.get("limit_alerts", "{}"))
         # A limit on any node counts everything under it, so each saved path checks itself and its parents.
-        nodes = {policy.category_key(policy.CATEGORY_SEP.join(parts[:depth])) for parts in map(policy.category_parts, categories) for depth in range(1, len(parts) + 1)}
+        nodes = {policy.category_key(policy.CATEGORY_SEP.join(parts[:depth])) for parts in map(policy.stored_parts, categories) for depth in range(1, len(parts) + 1)}
         for key in sorted(nodes):
             node = self.store.get("categories", key) or {}
             limit = node.get("limit_pt")
@@ -1147,9 +1199,17 @@ class Core:
     # Learning from the owner
 
     def examples(self, text):
-        """The corrections and habits most relevant to this text, as capped lines for a reader's prompt."""
-        recent = self.store.newest_transactions(HABIT_ROWS)
-        return policy.relevant_examples(text, self.store.rows("lessons"), policy.habits(recent))
+        """The corrections and habits most relevant to this text, as capped lines for a reader's prompt.
+        Lessons and habits are read once per HABITS_SECONDS, so a message's SMS reader and parser share one read."""
+        learned = self._learned
+        if not learned or time.monotonic() - learned[0] >= HABITS_SECONDS:
+            learned = self._learned = (time.monotonic(), self.store.rows("lessons"), policy.habits(self.store.newest_transactions(HABIT_ROWS)))
+        return policy.relevant_examples(text, learned[1], learned[2])
+
+    def forget_lesson(self, key):
+        if self.store.get("lessons", key):
+            self.store.delete("lessons", key)
+        self._learned = None
 
     def learn(self, before, fields, now):
         """The owner changed an entry's note, category or kind: remember it as a lesson. Agent edits never come here."""
@@ -1167,6 +1227,7 @@ class Core:
         known = self.store.get("lessons", key) or {}
         lesson = {"note": note[:80], "was": was[:80], "category": after.get("category") or "", "kind": after["kind"]}
         self.store.merge("lessons", key, lesson | {"count": known.get("count", 0) + 1, "updated_utc": now.isoformat()})
+        self._learned = None
         lessons = sorted(self.store.rows("lessons"), key=lambda row: row.get("updated_utc", ""), reverse=True)
         for row in lessons[LESSONS_MAX:]:
             self.store.delete("lessons", row["RowKey"])

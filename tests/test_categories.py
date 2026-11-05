@@ -117,3 +117,23 @@ def test_web_tree_limits_edits_and_csv(store):
     csv_text = web.call("GET", "/api/export", query={"month": "all"}).body.decode("utf-8-sig")
     assert "مشروبات › شاي" in csv_text
     assert json.loads(web.call("GET", "/api/home").body)["categories"][0] == "أكل"
+
+
+# Old flat labels keep their key (review finding 7)
+
+LONG = "مصاريف البيت والفواتير الشهرية كلها"  # 35 characters, from before paths were capped at 30 per part
+
+
+def test_old_flat_labels_with_slashes_or_over_30_characters_keep_their_key_limit_and_alerts(bot, store):
+    assert len(LONG) == 35
+    for label in (LONG, "أكل/شرب"):
+        store.merge("categories", policy.normalize(label), {"canonical": label, "limit_pt": 10_000})
+    reply = bot.say("عشا", add(150, "عشا", category="أكل/شرب"))
+    assert "عدّيت حد «أكل/شرب»: صرفت 150 ج من 100 ج." in reply
+    reply = bot.say("كهربا", add(120, "كهربا", category=LONG))
+    assert f"عدّيت حد «{LONG}»" in reply
+    assert {row["category"] for row in bot.saved()} == {"أكل/شرب", LONG}
+    assert len(store.rows("categories")) == 2  # no new node was made for either
+    tree = planner.by_category(bot.saved(), store.rows("categories"))
+    assert {(node["category"], node["limit_pt"], node["children"] == []) for node in tree} == {("أكل/شرب", 10_000, True), (LONG, 10_000, True)}
+    assert bot.core.category("أكل/عشا") == "أكل › عشا"  # a new label is still read as a path
