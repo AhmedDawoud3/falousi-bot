@@ -132,11 +132,11 @@ def looks_like_sms(text):
     return len(text) >= SMS_MIN_CHARS and bool(SMS_MARKERS.search(text))
 
 
-def sms_date(day, month, year, today):
-    """The date an SMS states, or today when it states none or one that can't be right.
+def stated_date(day, month, year, today):
+    """The date an SMS states, or None when it states none or an impossible one.
     Without a year it is the latest such date not after today."""
     if not day or not month:
-        return today.isoformat()
+        return None
     if year is not None and year < 100:
         year += 2000
     try:
@@ -144,8 +144,14 @@ def sms_date(day, month, year, today):
         if year is None and stated > today:
             stated = date(today.year - 1, month, day)
     except ValueError:
-        return today.isoformat()
-    return stated.isoformat() if 0 <= (today - stated).days <= SMS_MAX_AGE_DAYS else today.isoformat()
+        return None
+    return stated
+
+
+def sms_date(day, month, year, today):
+    """The date an SMS states, or today when it states none or one that can't be right."""
+    stated = stated_date(day, month, year, today)
+    return stated.isoformat() if stated and 0 <= (today - stated).days <= SMS_MAX_AGE_DAYS else today.isoformat()
 
 
 # Categories are paths of any depth, «أكل › قهوة › بن». A flat label is a one-part path.

@@ -8,6 +8,7 @@ import { Charts } from "./screens/Charts.jsx";
 import { Chat } from "./screens/Chat.jsx";
 import { Entries } from "./screens/Entries.jsx";
 import { Home } from "./screens/Home.jsx";
+import { Import } from "./screens/Import.jsx";
 import { Inbox } from "./screens/Inbox.jsx";
 import { Investments, People, Settings } from "./screens/Other.jsx";
 import { Planner } from "./screens/Planner.jsx";
@@ -16,10 +17,10 @@ import { Badge, Button, Icon, Sheet } from "./ui.jsx";
 import { getDataMode, setDataMode } from "./worstData.js";
 
 const PRIMARY_MOBILE_TABS = ["home", "entries", "charts", "planner"];
-const SECONDARY_MOBILE_VIEWS = ["chat", "investments", "people", "inbox", "traces", "settings"];
+const SECONDARY_MOBILE_VIEWS = ["import", "chat", "investments", "people", "inbox", "traces", "settings"];
 
 const DESKTOP_GROUPS = [
-  { labelKey: "navDaily", items: ["home", "entries", "charts"] },
+  { labelKey: "navDaily", items: ["home", "entries", "import", "charts"] },
   { labelKey: "navWealth", items: ["planner", "investments", "people"] },
   { labelKey: "navSystem", items: ["chat", "inbox", "traces", "settings"] },
 ];
@@ -259,9 +260,10 @@ export default function App() {
               />
             )}
             {screen === "entries" && (
-              <Entries onOpenEntry={() => setOpenEntrySheet(true)} />
+              <Entries onOpenEntry={() => setOpenEntrySheet(true)} onImport={() => chooseScreen("import")} />
             )}
             {screen === "chat" && <Chat />}
+            {screen === "import" && <Import />}
             {screen === "charts" && <Charts />}
             {screen === "planner" && <Planner />}
             {screen === "investments" && <Investments />}

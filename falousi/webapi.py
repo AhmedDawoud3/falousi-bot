@@ -5,14 +5,14 @@ import json
 import mimetypes
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs
 from uuid import uuid4
 
 from azure.core.exceptions import ResourceNotFoundError
 
-from falousi import auth, dates, export, investments, messages, planner, policy, readers, trace, usage
+from falousi import auth, dates, export, imports, investments, messages, planner, policy, readers, trace, usage
 from falousi import translate as tr_mod
 from falousi.money import fmt, to_pt
 from falousi.store import time_key
@@ -26,6 +26,8 @@ TRACE_PAGE = 50
 TRACE_SNIPPET = 240
 SPENDING_KINDS = ("free", "fixed", "goal")
 FORM_KINDS = (*SPENDING_KINDS, "income", "transfer", "to_person", "from_person")
+IMPORT_KINDS = ("free", "income", "transfer")
+IMPORT_SOURCES = {"file": "import", "sms": "sms"}
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
@@ -174,6 +176,7 @@ def entry_view(row, names=None):
         "account": row.get("account", ""),
         "to_account": row.get("to_account", ""),
         "source": row.get("source", ""),
+        "import_id": row.get("import_id", ""),
         "estimated": row.get("estimated", False),
         "trace": row.get("trace", ""),
         "shares": [
@@ -184,8 +187,10 @@ def entry_view(row, names=None):
 
 
 class WebApi:
-    def __init__(self, core, secret, base_url, listen, agent=None, inbound_secret="", read_email=None, read_screenshot=None, notify=None, password_hash="", translate=None, traces=None):
+    def __init__(self, core, secret, base_url, listen, agent=None, inbound_secret="", read_email=None, read_screenshot=None, notify=None, password_hash="", translate=None, traces=None, read_sms=None, read_mapping=None):
         self.core = core
+        self.read_sms = read_sms
+        self.read_mapping = read_mapping
         self.store = core.store
         self.secret = secret
         self.base_url = base_url.rstrip("/")
@@ -267,6 +272,11 @@ class WebApi:
             (r"screenshot", {"POST": self.screenshot}),
             (r"entries", {"GET": self.entries, "POST": self.add_entry}),
             (r"export", {"GET": self.export_csv}),
+            (r"import/file", {"POST": self.import_file}),
+            (r"import/sms", {"POST": self.import_sms}),
+            (r"import", {"POST": self.save_import}),
+            (r"imports", {"GET": self.import_history}),
+            (r"imports/([\w-]+)", {"DELETE": self.undo_import}),
             (r"entries/([\w-]+)", {"PATCH": self.edit_entry, "DELETE": self.delete_entry}),
             (r"planner", {"GET": self.planner_view}),
             (r"goals", {"POST": self.add_goal}),
@@ -543,6 +553,127 @@ class WebApi:
         for each in together:
             self.store.merge("transactions", each["RowKey"], {"deleted": True})
         return _json({"ok": True, "removed": len(together)})
+
+    # Import (history from other apps). The file stays in memory for this call only; rows go back to the screen.
+
+    def _account_names(self):
+        accounts = [row for row in self.store.rows("accounts") if not row.get("archived")]
+        return {policy.normalize(row["name"]) or row["name"]: row["RowKey"] for row in accounts}
+
+    def import_file(self, *, query, body, now, **_):
+        """Reads a CSV or .xlsx, proposes a column mapping (or applies the owner's), and returns rows to check."""
+        try:
+            header, rows, cut = imports.split_header(imports.read_table(body))
+        except imports.Unreadable as error:
+            raise Invalid(str(error)) from error
+        guessed = False
+        if query.get("mapping"):
+            try:
+                mapping = imports.check_mapping(readers.ColumnMapping.model_validate_json(query["mapping"]), len(header))
+            except ValueError as error:  # pydantic's ValidationError is a ValueError
+                raise Invalid("mapping") from error
+        else:
+            mapping = None
+            if self.read_mapping and not usage.over_cap(self.store, now):
+                mapping = self.read_mapping(header, rows[: imports.SAMPLE_ROWS])
+                try:
+                    mapping = mapping and imports.check_mapping(mapping, len(header))
+                except ValueError:
+                    mapping = None
+            guessed = mapping is not None
+            mapping = mapping or imports.empty_mapping()
+        today = date.fromisoformat(dates.local_date(now))
+        found, skipped = [], []
+        if mapping.date is not None and (mapping.amount, mapping.debit, mapping.credit) != (None, None, None):
+            found, skipped = imports.apply_mapping(rows, mapping, today, self._account_names(), self.core.default_account())
+        examples = [next((row[index] for row in rows if row[index].strip()), "")[:40] for index in range(len(header))]
+        return _json({
+            "columns": header,
+            "examples": examples,
+            "choices": imports.column_choices(rows),
+            "mapping": mapping.model_dump(),
+            "guessed": guessed,
+            "rows": self.core.mark_duplicates(found),
+            "skipped": skipped,
+            "cut": cut,
+        })
+
+    def import_sms(self, *, body, now, **_):
+        """Reads up to SMS_PER_REQUEST messages of a pasted pile from `start`; the screen asks again for the next part."""
+        if not self.read_sms:
+            return _empty(404)
+        data = self._body(body)
+        texts, repeats = imports.split_sms(_text(data.get("text", ""), "text", imports.MAX_FILE_BYTES))
+        start = data.get("start", 0)
+        if not isinstance(start, int) or isinstance(start, bool) or start < 0:
+            raise Invalid("start")
+        total = min(len(texts), imports.MAX_SMS)
+        part = texts[start : min(start + imports.SMS_PER_REQUEST, total)]
+        today = date.fromisoformat(dates.local_date(now))
+        rows, skipped, unread = imports.read_sms_pile(self.core, part, self.read_sms, today, lambda: usage.over_cap(self.store, now))
+        for each in [*rows, *skipped]:
+            each["line"] += start
+        end = start + len(part) - unread
+        return _json({
+            "rows": self.core.mark_duplicates(rows),
+            "skipped": skipped,
+            "total": total,
+            "cut": len(texts) - total,
+            "repeats": repeats,
+            "next": end if end < total and not unread else None,
+            "unread": total - end if unread else 0,
+        })
+
+    def _import_row(self, data, source, accounts, today):
+        """Every field again, as if typed: the screen sends back what it was shown, but it is still outside input."""
+        if not isinstance(data, dict):
+            raise Invalid("rows")
+        kind = data.get("kind")
+        if kind not in IMPORT_KINDS:
+            raise Invalid("kind")
+        amount = data.get("amount_pt")
+        cap = imports.MAX_SPENDING_PT if kind == "free" else policy.MAX_STORED_PT
+        if not isinstance(amount, int) or isinstance(amount, bool) or not 0 < amount <= cap:
+            raise Invalid("amount")
+        try:
+            day = date.fromisoformat(_date(data.get("date")))
+        except ValueError as error:
+            raise Invalid("date") from error
+        if not imports.OLDEST <= day <= today:
+            raise Invalid("date")
+        account = data.get("account")
+        to_account = data.get("to_account") or ""
+        if account not in accounts or (to_account and to_account not in accounts):
+            raise Invalid("account")
+        if (kind == "transfer") != bool(to_account) or to_account == account:
+            raise Invalid("to_account")
+        return {
+            "date": day.isoformat(),
+            "amount_pt": amount,
+            "kind": kind,
+            "note": _text(data.get("note", ""), "note"),
+            "category": _text(data.get("category", ""), "category", policy.CATEGORY_MAX) if kind == "free" else "",
+            "account": account,
+            "to_account": to_account,
+            "raw_text": _text(data.get("raw_text", ""), "raw_text", readers.MAX_SMS_CHARS) if source == "sms" else "",
+        }
+
+    def save_import(self, *, body, now, **_):
+        data = self._body(body)
+        source = IMPORT_SOURCES.get(data.get("source"))
+        rows = data.get("rows")
+        if not source or not isinstance(rows, list) or not 0 < len(rows) <= imports.MAX_ROWS:
+            raise Invalid("rows")
+        accounts = {row["RowKey"] for row in self.store.rows("accounts")}
+        today = date.fromisoformat(dates.local_date(now))
+        checked = [self._import_row(row, source, accounts, today) for row in rows]
+        return _json(self.core.save_import(checked, source, now))
+
+    def import_history(self, **_):
+        return _json({"imports": self.core.imports()})
+
+    def undo_import(self, import_id, **_):
+        return _json({"ok": True, "removed": self.core.undo_import(import_id)})
 
     # Planner
 

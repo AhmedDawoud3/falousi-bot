@@ -26,6 +26,7 @@ PARTITIONS = {
     "chat": "ch",
     "allocations": "al",
 }
+BATCH = 100  # the most one Table Storage transaction takes
 
 
 def time_key(epoch_ms, short_id):
@@ -100,7 +101,16 @@ class Store:
             trace.write("transactions", row["RowKey"], "create", row)
         made_by = {"trace": trace.current_id()} if trace.current_id() else {}
         batch = [("create", {"PartitionKey": "t"} | row | made_by) for row in rows]
-        self.tables["transactions"].submit_transaction(batch)
+        for start in range(0, len(batch), BATCH):
+            self.tables["transactions"].submit_transaction(batch[start : start + BATCH])
+
+    def mark_deleted(self, keys):
+        """Soft-deletes many entries at once, as a whole import's undo. Not a correction, so no trace is flagged."""
+        for key in keys:
+            trace.write("transactions", key, "merge", {"deleted": True})
+        batch = [("update", {"PartitionKey": "t", "RowKey": key, "deleted": True}, {"mode": "merge"}) for key in keys]
+        for start in range(0, len(batch), BATCH):
+            self.tables["transactions"].submit_transaction(batch[start : start + BATCH])
 
     def newest_transactions(self, count):
         return list(islice(self.tables["transactions"].query_entities("deleted eq false", results_per_page=count), count))

@@ -50,7 +50,7 @@ Single user and low volume. Small tables, one partition each, aggregation in Pyt
 
 | Table | Key | Properties |
 |---|---|---|
-| `transactions` (PK `t`) | time-ordered | `id`, `created_utc`, `date` (Cairo `YYYY-MM-DD`), `amount_pt` (integer piasters, never floats), `kind`, `category`, `note` (<= 80 chars), `raw_text`, `source` (`voice`, `text`, `form`, `screenshot`, `email`, `agent`, `reconcile`), `channel` (`telegram`, `web`, `system`), `account`, `to_account` (transfers), `goal_id`, `estimated` (bool), `guess` (AI suggestion for estimated entries), `message_id`, `agent_run_id`, `deleted` (soft delete) |
+| `transactions` (PK `t`) | time-ordered | `id`, `created_utc`, `date` (Cairo `YYYY-MM-DD`), `amount_pt` (integer piasters, never floats), `kind`, `category`, `note` (<= 80 chars), `raw_text`, `source` (`voice`, `text`, `form`, `screenshot`, `email`, `agent`, `reconcile`, `sms`, `import`), `import_id` (batch of an import; see section 12), `channel` (`telegram`, `web`, `system`), `account`, `to_account` (transfers), `goal_id`, `estimated` (bool), `guess` (AI suggestion for estimated entries), `message_id`, `agent_run_id`, `deleted` (soft delete) |
 | `people` (PK `pe`) | normalized name | `name`. Balances are never stored; code sums them from `shares`. |
 | `accounts` (PK `a`) | slug | `name`, `type` (`cash`, `bank`, `wallet`, `investment`), `is_default`, `opening_balance_pt`, `opened_date`, `archived` |
 | `trades` (PK `tr`) | time-ordered | `ticker`, `side` (`buy`, `sell`), `quantity`, `price_pt`, `fees_pt`, `trade_date`, `source`, `source_ref`, `deleted` |
@@ -281,6 +281,7 @@ React + Vite + Tailwind in `web/`, built to static files served by the Function 
 Screens:
 - Home: free number, guidance, chat box with text and mic, screenshot upload, quick form.
 - Entries: table with edit and delete for any entry.
+- Import: history from other apps. A CSV or .xlsx file (5 MB, 2,000 rows): a closed model call proposes which column is which from the header and 20 sample rows, the owner can change every choice, and code reads every date and amount. Or a pasted pile of old bank SMS (500), each read by the closed SMS reader, stopping at the AI cap. A preview marks possible duplicates (same amount within a day, or the same SMS text) unticked; the import endpoint checks every row again. Each import is one batch (`import_id`) that can be undone in one tap. Imports fire no budget alerts and no split proposals, and do not count toward the agent's entry trigger.
 - Dashboards: on-track, month history, top notes, categories, net worth, insights. Charts are hand-drawn SVG.
 - Planner: goals, monthly split, paths.
 - Investments: trades, holdings, profit and loss.
