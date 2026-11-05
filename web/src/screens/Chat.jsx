@@ -110,9 +110,17 @@ export function Chat() {
   const [text, setText] = useState("");
   const [sending, setSending] = useState("");
   const [deciding, setDeciding] = useState(false);
+  const [threads, setThreads] = useState([]);
+  const [thread, setThread] = useState("quick"); // Telegram and the capture bar write to the Quick thread
+
+  const loadThreads = useCallback(() => {
+    return api("threads")
+      .then((res) => setThreads(res.threads || []))
+      .catch(() => {});
+  }, []);
 
   const load = useCallback(() => {
-    return api("chat")
+    return api(`chat?thread=${encodeURIComponent(thread)}`)
       .then((res) => {
         setMessages(res.messages || []);
         setSummarized(res.summarized_through || "");
@@ -122,11 +130,55 @@ export function Chat() {
         setMessages((old) => old || []);
         return null;
       });
-  }, []);
+  }, [thread]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    loadThreads();
+  }, [loadThreads]);
+
+  function openThread(id) {
+    if (id === thread) return;
+    setMessages(null);
+    setThread(id);
+  }
+
+  async function newThread() {
+    try {
+      const res = await api("threads", { method: "POST" });
+      setMessages([]);
+      setThread(res.id);
+      loadThreads();
+    } catch (err) {
+      toast.error(err?.message || "Failed");
+    }
+  }
+
+  async function renameThread() {
+    const current = threads.find((item) => item.id === thread);
+    const title = window.prompt(c.renameThread, current?.title || "");
+    if (!title?.trim()) return;
+    try {
+      await api(`threads/${thread}`, { method: "PATCH", body: { title: title.trim() } });
+      loadThreads();
+    } catch (err) {
+      toast.error(err?.message || "Failed");
+    }
+  }
+
+  async function deleteThread() {
+    if (!window.confirm(c.confirmDeleteThread)) return;
+    try {
+      await api(`threads/${thread}`, { method: "DELETE" });
+      setThread("quick");
+      loadThreads();
+    } catch (err) {
+      toast.error(err?.message || "Failed");
+    }
+  }
 
   useEffect(() => {
     // The page scrolls, not a box, so the composer stays above the phone's capture dock.
@@ -139,9 +191,10 @@ export function Chat() {
     setSending(body);
     setText("");
     try {
-      const res = await api("chat", { method: "POST", body: { text: body } });
+      const res = await api("chat", { method: "POST", body: { text: body, thread } });
       if (res.messages) setMessages(res.messages);
       setSummarized(res.summarized_through || "");
+      loadThreads();
     } catch {
       // A slow reply can outlive the request: when the message was saved, the answer shows up on a reload.
       const res = await load();
@@ -184,7 +237,7 @@ export function Chat() {
   async function startOver() {
     if (!window.confirm(c.confirmStartOver)) return;
     try {
-      await api("chat", { method: "DELETE" });
+      await api(`chat?thread=${encodeURIComponent(thread)}`, { method: "DELETE" });
       setMessages([]);
     } catch (err) {
       toast.error(err?.message || "Failed");
@@ -197,13 +250,45 @@ export function Chat() {
 
   return (
     <div className="max-w-3xl mx-auto flex flex-col gap-3">
-      {messages.length > 0 && (
-        <div className="flex justify-end">
+      <div className="flex items-center gap-2">
+        <nav aria-label={c.threads} className="flex-1 min-w-0 flex gap-1.5 overflow-x-auto pb-1">
+          {threads.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              disabled={Boolean(sending)}
+              onClick={() => openThread(item.id)}
+              aria-current={item.id === thread ? "page" : undefined}
+              className={clsx(
+                "pressable shrink-0 max-w-[12rem] truncate px-3 py-1.5 rounded-md border text-[13px]",
+                item.id === thread ? "bg-surface border-control text-ink font-medium" : "border-rule text-muted hover-surface",
+              )}
+            >
+              {item.id === "quick" ? c.quickThread : item.title || c.newThread}
+            </button>
+          ))}
+        </nav>
+        <Button variant="secondary" size="xs" disabled={Boolean(sending)} onClick={newThread} title={c.newThread}>
+          <Icon name="plus" className="w-3.5 h-3.5" />
+        </Button>
+      </div>
+      <div className="flex justify-end gap-1">
+        {thread !== "quick" && (
+          <>
+            <Button variant="ghost" size="xs" disabled={Boolean(sending)} onClick={renameThread}>
+              {c.rename}
+            </Button>
+            <Button variant="ghost" size="xs" disabled={Boolean(sending)} onClick={deleteThread}>
+              {c.deleteThread}
+            </Button>
+          </>
+        )}
+        {messages.length > 0 && (
           <Button variant="ghost" size="xs" disabled={Boolean(sending)} onClick={startOver}>
             {c.startOver}
           </Button>
-        </div>
-      )}
+        )}
+      </div>
 
       {empty && (
         <div className="p-4 rounded-lg bg-raised border border-rule space-y-3">

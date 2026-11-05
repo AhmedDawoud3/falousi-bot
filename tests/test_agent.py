@@ -521,7 +521,7 @@ def test_starting_over_keeps_the_notes(setup):
     call = chat_api(agent, setup.bot.core)
     call("POST", "chat", {"text": "دخلي مش ثابت"})
     call("DELETE", "chat")
-    assert call("GET", "chat") == {"messages": []}
+    assert call("GET", "chat")["messages"] == []
     assert [row["text"] for row in setup.store.rows("agentnotes")] == ["الدخل بييجي على دفعات"]
     call("POST", "chat", {"text": "تاني"})
     assert [row["content"] for row in model.calls[-1]["input"]] == ["تاني"]
