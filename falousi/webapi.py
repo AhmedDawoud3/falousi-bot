@@ -289,6 +289,8 @@ class WebApi:
             (r"accounts", {"POST": self.add_account}),
             (r"accounts/([\w-]+)", {"PATCH": self.edit_account}),
             (r"categories/(.+)", {"PATCH": self.edit_category}),
+            (r"learned", {"GET": self.learned}),
+            (r"lessons/(.+)", {"DELETE": self.delete_lesson}),
             (r"people", {"GET": self.people}),
             (r"people/(.+)/settle", {"POST": self.settle_person}),
             (r"dashboard", {"GET": self.dashboard}),
@@ -384,7 +386,7 @@ class WebApi:
         return _json({"translations": self._translate_batch(cleaned, target)})
 
     def _on_ask(self, now):
-        return (lambda question: self.agent.answer(question, now)) if self.agent else None
+        return (lambda question: self.agent.chat(question, now, source="web")) if self.agent else None
 
     def screenshot(self, *, headers, body, now, **_):
         """Images stay in memory for the length of this call."""
@@ -517,7 +519,7 @@ class WebApi:
             raise Invalid("account")
         return _json(self.core.save_form_entry(item, account, to_account, date, _text(data.get("id", ""), "id", 64), now))
 
-    def edit_entry(self, row_key, *, body, **_):
+    def edit_entry(self, row_key, *, body, now, **_):
         data = self._body(body)
         row = self.store.get("transactions", row_key)
         if not row:
@@ -542,6 +544,7 @@ class WebApi:
                 raise Invalid("account")
             fields["account"] = data["account"]
         self.store.merge("transactions", row_key, fields)
+        self.core.learn(row, fields, now)
         return _json({"ok": True})
 
     def delete_entry(self, row_key, **_):
@@ -942,6 +945,25 @@ class WebApi:
             return _empty(404)
         limit = data.get("limit")
         self.store.merge("categories", key, {"limit_pt": _pt(limit, "limit", 0) if limit else 0})
+        return _json({"ok": True})
+
+    # What the AI learned: the owner's corrections (lessons) and the agent's notes, so the memory can be checked.
+
+    def learned(self, **_):
+        lessons = sorted(self.store.rows("lessons"), key=lambda row: row.get("updated_utc", ""), reverse=True)
+        return _json(
+            {
+                "lessons": [
+                    {"key": row["RowKey"], "was": row.get("was", ""), "note": row["note"], "category": row.get("category", ""), "kind": row["kind"], "count": row.get("count", 1)}
+                    for row in lessons
+                ],
+                "notes": [{"id": row["RowKey"], "text": row["text"]} for row in self.store.rows("agentnotes")],
+            }
+        )
+
+    def delete_lesson(self, key, **_):
+        if self.store.get("lessons", key):
+            self.store.delete("lessons", key)
         return _json({"ok": True})
 
     # People

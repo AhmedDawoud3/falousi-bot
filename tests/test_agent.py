@@ -8,8 +8,8 @@ import pytest
 from helpers import NOW, Bot, add, item, result
 from test_web import BASE, SECRET
 
-from falousi import usage, webapi
-from falousi.agent import READ_TOOLS, WRITE_TOOLS, Agent, guess_unlogged
+from falousi import messages, usage, webapi
+from falousi.agent import CHAT_TOOLS, READ_TOOLS, WRITE_TOOLS, Agent, guess_unlogged
 from falousi.auth import session_cookie
 
 
@@ -158,21 +158,40 @@ def test_the_cost_cap_stops_the_run_but_not_logging(setup, monkeypatch):
     assert setup.bot.say("قهوة", add(50)).startswith("تمام. 50 ج")
 
 
-def test_questions_use_read_tools_only(setup):
+def test_questions_from_telegram_join_the_chat_and_cannot_edit_entries(setup):
     setup.bot.say("قهوة", add(50))
     entry = setup.bot.saved()[0]
-    agent, model = setup.make([edit(entry["RowKey"], amount=999)], "صرفت 50 ج")
-    assert agent.answer("صرفت كام", NOW) == "صرفت 50 ج"
-    offered = {tool["name"] for tool in model.calls[0]["tools"]}
-    assert offered == {tool.__name__ for tool in READ_TOOLS}
+    agent, model = setup.make([edit(entry["RowKey"], amount=999)], "صرفت 50 ج", "امبارح مفيش")
+    assert agent.chat("صرفت كام النهارده", NOW, source="telegram") == "صرفت 50 ج"
+    assert {tool["name"] for tool in model.calls[0]["tools"]} == {tool.__name__ for tool in CHAT_TOOLS}
+    assert "came from Telegram" in model.calls[0]["instructions"]
     assert setup.bot.saved()[0]["amount_pt"] == 5000
     assert tool_results(model)[0] == {"error": "That tool is not available here."}
+    # The follow-up on the web sees the Telegram turn, so «وامبارح؟» makes sense.
+    call = chat_api(agent, setup.bot.core)
+    shown = call("POST", "chat", {"text": "وامبارح؟"}, NOW + timedelta(minutes=1))["messages"]
+    assert [(row["role"], row["content"]) for row in model.calls[-1]["input"]] == [
+        ("user", "صرفت كام النهارده"),
+        ("assistant", "صرفت 50 ج"),
+        ("user", "وامبارح؟"),
+    ]
+    assert "came from" not in model.calls[-1]["instructions"]
+    assert [row["source"] for row in shown] == ["telegram", "telegram", "chat", "chat"]
+
+
+def test_a_proposal_from_telegram_says_where_it_waits(setup):
+    agent, _ = setup.make([proposal(free=9000)], "اقترحت 9,000 ج")
+    assert agent.chat("زود المصروف", NOW, source="telegram") == "اقترحت 9,000 ج\n" + messages.PROPOSED_IN_CHAT
+    cards = chat_api(agent, setup.bot.core)("GET", "chat")["messages"][-1]["proposals"]
+    assert [card["type"] for card in cards] == ["budget"]
+    agent, _ = setup.make("تمام")
+    assert agent.chat("شكرا", NOW, source="telegram") == "تمام"
 
 
 def test_question_after_the_cap_makes_no_model_call(setup, monkeypatch):
     monkeypatch.setenv("AI_MONTHLY_CAP_USD", "0")
     agent, model = setup.make("x")
-    assert "وصل للحد" in agent.answer("صرفت كام", NOW)
+    assert "وصل للحد" in agent.chat("صرفت كام", NOW, source="telegram")
     assert not model.calls
 
 

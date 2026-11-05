@@ -93,8 +93,9 @@ def build(http):
     def read_sms(text):
         accounts = [f"{row['name']}: {row['type']}" for row in store.rows("accounts") if not row.get("archived")]
         categories = core.category_tree()
-        with trace.step("read_sms", "model", input={"text": text, "accounts": accounts}, deployment=deployment) as step:
-            step.output = readers.read_sms(foundry, deployment, text, accounts, counted(deployment), categories)
+        examples = core.examples(text)
+        with trace.step("read_sms", "model", input={"text": text, "accounts": accounts, "examples": examples}, deployment=deployment) as step:
+            step.output = readers.read_sms(foundry, deployment, text, accounts, counted(deployment), categories, examples)
             if step.output.kind == "unknown":
                 trace.flag("unknown")
             return step.output
@@ -233,7 +234,7 @@ def answer_question(message: func.QueueMessage) -> None:
         if question:
             with trace.request(d.traces, "job", "question", input=question, parent=work.get("trace", "")) as traced:
                 trace.searchable(question)
-                traced.root.output = d.agent.answer(question, datetime.now(UTC))
+                traced.root.output = d.agent.chat(question, datetime.now(UTC), source="telegram")
                 d.telegram.call("sendMessage", chat_id=d.chat_id, text=traced.root.output)
         for income in work.get("income", []):
             with trace.request(d.traces, "job", "income", input=income, parent=work.get("trace", "")) as traced:

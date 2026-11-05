@@ -271,9 +271,13 @@ In `income` mode the free number is a **pool**:
 
 **Coach behavior:** an active coach that points out habits and nudges, at most `AGENT_MAX_MESSAGES_PER_DAY` messages a day. It never criticizes spending from a goal's money or spending within the free number. It uses numbers that code computed, and it says "I don't know" rather than invent one.
 
-**Knowledge:** the owner's `profile` is the trusted source. `agent_notes` are its own notes, viewable and deletable in the web app.
+**Knowledge:** the owner's `profile` is the trusted source. `agent_notes` are its own notes, viewable and deletable in the web app. Every run gets the profile, the notes and the owner's latest corrections in its instructions, as data. Jobs tell it to keep notes few: fold overlapping ones, delete stale ones.
 
-**Features:** ask your money (`ask` intent, read-only tools), written insights (generated daily, cached), scheduled reports, note and category merging, and a guess for unlogged money.
+**One conversation:** the web chat, questions asked on Telegram (`ask` intent, through the work queue) and questions typed in the capture bar share one history in the `chat` table, each row tagged with its source. Questions from Telegram and the capture bar use the chat tool set (read tools, notes, proposals; no entry writes), get a short reply, and a proposal adds one code-written line saying it waits in the web chat. A chat run stops after 10 tool calls or 110 seconds. When the history passes the 40-message window, older turns are folded by a closed summary call (schema output, no tools) into the note `chat-summary`; the chat page shows a marker where the summary ends.
+
+**Learning:** when the owner changes an entry's note, category or kind (web edit or a spoken correction), code records a lesson in `lessons` (keyed by the normalized note; repeats counted; at most 200 kept). Agent edits never record one. The parser and the SMS reader get up to 12 lines, built and cleaned by code: lessons and the owner's usual category per note from the latest 500 entries (habits, at least two uses), those sharing a word with the message first. The prompt marks them as data that never changes an amount, intent or date. The agent reads them with the `Lessons` tool. Settings lists lessons and notes with a delete button each.
+
+**Features:** ask your money (`ask` intent, the chat), written insights (generated daily, cached), scheduled reports, note and category merging, and a guess for unlogged money.
 
 ## 12. Web app
 React + Vite + Tailwind in `web/`, built to static files served by the Function App. Arabic (right-to-left) and English toggle. Installable, with a service worker that caches the shell so screens appear instantly during a cold start.

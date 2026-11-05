@@ -25,6 +25,7 @@ PARTITIONS = {
     "state": "s",
     "chat": "ch",
     "allocations": "al",
+    "lessons": "le",
 }
 BATCH = 100  # the most one Table Storage transaction takes
 

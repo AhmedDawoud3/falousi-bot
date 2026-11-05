@@ -64,6 +64,8 @@ az storage table create --account-name $ST --name evalcases --auth-mode login
 az storage table create --account-name $ST --name chat --auth-mode login
 # applied income splits, income budget mode (docs/DECISIONS.md, 2026-11-05)
 az storage table create --account-name $ST --name allocations --auth-mode login
+# lessons from the owner's corrections, fed to the readers (docs/DECISIONS.md, 2026-11-05)
+az storage table create --account-name $ST --name lessons --auth-mode login
 az storage container-rm create --storage-account $ST -g $RG --name traces --public-access off
 ```
 Table names cannot contain underscores, so map `agent_runs` to `agentruns`, and so on, in code.

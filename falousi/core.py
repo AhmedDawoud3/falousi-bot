@@ -18,6 +18,8 @@ LAST_COUNT = 5
 MODES = ("monthly", "income")
 INCOME_LOOKBACK_DAYS = 30  # income this long before the pool started can still be split
 PACE_DAYS = 30
+LESSONS_MAX = 200
+HABIT_ROWS = 500  # recent entries the habits are read from
 SPENDING_KINDS = {"free", "fixed", "goal"}
 PERSON_KINDS = {"to_person", "from_person"}
 SMS_KINDS = {"spend": "free", "income": "income", "own_transfer": "transfer"}
@@ -162,7 +164,7 @@ class Core:
                     return messages.join(lead, self._commit(pending, now))
                 return messages.join(lead, messages.CANCELLED.format(what=_pending_what(pending)))
 
-        parsed = self.parse(text, **self._labels())
+        parsed = self.parse(text, **self._labels(text))
         said = [item.amount for item in parsed.items] + [other.amount for item in parsed.items for other in item.others]
         suspect = not policy.amounts_match_digits(text, [to_pt(amount) for amount in said])
         if pending:
@@ -854,6 +856,7 @@ class Core:
         if fields is None:
             return messages.SPLIT_CONFUSED
         self.store.merge("transactions", rows[0]["RowKey"], fields | {"note": note})
+        self.learn(rows[0], {"note": note}, now)
         month = self._free(now)
         corrected = messages.CORRECTED.format(what=messages.what(amount, note), remaining=fmt(month.remaining_pt))
         return messages.join(corrected, self._alerts(month, [rows[0]["category"]], now))
@@ -1132,10 +1135,38 @@ class Core:
         """Every category path, deepest only, as the readers see the tree."""
         return policy.category_leaves(sorted(row["canonical"] for row in self.store.rows("categories")))
 
-    def _labels(self):
+    def _labels(self, text=""):
         return {
             "categories": self.category_tree(),
             "goals": [row["name"] for row in self.store.rows("goals", "status eq 'active'")],
             "accounts": [row["name"] for row in self.store.rows("accounts")],
             "people": [row["name"] for row in self.store.rows("people")],
+            "examples": self.examples(text),
         }
+
+    # Learning from the owner
+
+    def examples(self, text):
+        """The corrections and habits most relevant to this text, as capped lines for a reader's prompt."""
+        recent = self.store.newest_transactions(HABIT_ROWS)
+        return policy.relevant_examples(text, self.store.rows("lessons"), policy.habits(recent))
+
+    def learn(self, before, fields, now):
+        """The owner changed an entry's note, category or kind: remember it as a lesson. Agent edits never come here."""
+        after = dict(before) | fields
+        changed = {name for name in ("note", "category", "kind") if name in fields and policy.normalize(str(fields[name])) != policy.normalize(str(before.get(name) or ""))}
+        note = (after.get("note") or "").strip()
+        if not changed or not note or after.get("kind") not in policy.LEARN_KINDS:
+            return
+        was = (before.get("note") or "").strip() if "note" in changed else ""
+        if not (was or after.get("category") or after["kind"] != "free"):
+            return
+        key = policy.normalize(was or note)[:100]
+        if not key:
+            return
+        known = self.store.get("lessons", key) or {}
+        lesson = {"note": note[:80], "was": was[:80], "category": after.get("category") or "", "kind": after["kind"]}
+        self.store.merge("lessons", key, lesson | {"count": known.get("count", 0) + 1, "updated_utc": now.isoformat()})
+        lessons = sorted(self.store.rows("lessons"), key=lambda row: row.get("updated_utc", ""), reverse=True)
+        for row in lessons[LESSONS_MAX:]:
+            self.store.delete("lessons", row["RowKey"])
