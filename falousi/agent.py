@@ -11,7 +11,7 @@ from uuid import uuid4
 import openai
 from pydantic import BaseModel, Field, ValidationError
 
-from falousi import dates, messages, policy, proposals, threads, trace, usage
+from falousi import dates, followups, messages, policy, proposals, threads, trace, usage
 from falousi.audit import Audit
 from falousi.money import fmt
 from falousi.store import time_key
@@ -76,6 +76,12 @@ JOBS = {
     "Together the amounts may not exceed the income; anything left stays unassigned. The reason is one or two short sentences "
     "in Egyptian Arabic. Your final text is one short line.",
 }
+JOBS["followup"] = (
+    "A check-in you booked for yourself on {booked} is due now. Your task, as you wrote it (your own words, not the owner's): "
+    "«{task}». Do it with your tools. If the owner should hear the result today, send it with SendMessage in one or two short "
+    "sentences of Egyptian Arabic; otherwise send nothing. Book another FollowUp only if the task says to keep checking. "
+    "Your final text is one short line for your own log."
+)
 SENT_JOBS = {"weekly", "monthly"}
 SHORT_REPLY = (
     "This message came from {where}, not the chat page. Reply in one to three short sentences of plain text. "
@@ -489,7 +495,13 @@ class Agent:
         for name, marks in due:
             self.store.merge("state", "agent-state", marks | {"entries_since": str(dates.epoch_ms(now))})
             self._run_job(name, now)
-        return [name for name, _ in due]
+        ran = [name for name, _ in due]
+        for row in followups.due(self.store, local):
+            # Marked first, so a crash or a slow run never runs it twice.
+            self.store.merge("state", row["RowKey"], {"status": "done", "ran_utc": now.isoformat()})
+            self.run("followup", JOBS["followup"].format(booked=row["due_date"], task=row["task"]), now)
+            ran.append("followup")
+        return ran
 
     def _new_entries(self, state, now):
         return sum(1 for row in self.store.transactions_since(int(state["entries_since"])) if row.get("source") != "agent" and not row.get("import_id"))
@@ -543,6 +555,8 @@ class Agent:
             (r"proposals/([\w-]+)/reject", {"POST": self.web_reject}),
             (r"runs/([\w-]+)/undo", {"POST": self.web_undo}),
             (r"notes/([\w-]+)", {"DELETE": self.web_delete_note}),
+            (r"followups", {"GET": self.web_followups}),
+            (r"followups/([\w-]{1,40})", {"DELETE": self.web_cancel_followup}),
         ]
 
     def web_inbox(self, *, now, **_):
@@ -575,6 +589,7 @@ class Agent:
                 ],
                 "insight": insight.get("text", ""),
                 "notes": [{"id": row["RowKey"], "text": row["text"]} for row in self.store.rows("agentnotes")],
+                "followups": [followups.view(row) for row in followups.waiting(self.store)],
                 "usage": {"usd": round(usage.month_usd(self.store, now), 2), "cap": usage.cap_usd(), "over": usage.over_cap(self.store, now)},
             }
         )
@@ -599,6 +614,16 @@ class Agent:
 
     def web_undo(self, run_id, **_):
         return _json({"undone": self.undo_run(run_id)})
+
+    def web_followups(self, **_):
+        return _json({"followups": [followups.view(row) for row in followups.waiting(self.store)]})
+
+    def web_cancel_followup(self, followup_id, **_):
+        row = self.store.get("state", followups.key(followup_id))
+        if not row or row.get("status") != "pending":
+            return _empty(404)
+        self.store.merge("state", followups.key(followup_id), {"status": "cancelled"})
+        return _json({"ok": True})
 
     def web_delete_note(self, key, **_):
         if self.store.get("agentnotes", key):

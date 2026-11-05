@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
-from falousi import dates, investments, planner, policy, proposals
+from falousi import dates, followups, investments, planner, policy, proposals
 from falousi.money import fmt, to_pt
 from falousi.store import transaction_row
 
@@ -89,6 +89,26 @@ class WhatIf(BaseModel):
         description="purchase: its price; recurring_cost: per month, negative for a saving; income_change: per month, "
         "negative for less; sell_investments: the value sold",
     )
+
+
+class FollowUps(BaseModel):
+    """The check-ins you booked for yourself that are still waiting, soonest first."""
+
+
+class FollowUp(BaseModel):
+    """Book a check-in for yourself: on that Cairo date and hour, a job runs with `task` as its instructions and the job
+    tools. Use it for something to look at later, like whether a refund arrived or how a habit is going. At most 10 wait
+    at once, at most 90 days ahead."""
+
+    date: str = Field(description="YYYY-MM-DD, from today to 90 days ahead")
+    hour: int | None = Field(default=None, description="Cairo hour 0-23, or null for 9")
+    task: str = Field(max_length=300, description="What to do then, written to yourself, in English")
+
+
+class CancelFollowUp(BaseModel):
+    """Cancel one of your waiting check-ins."""
+
+    id: str
 
 
 # Write tools
@@ -179,11 +199,12 @@ class CreateProposal(BaseModel):
 
 # What each kind of run may do is a set of access levels, never a hand-built list of tools.
 ACCESS = {
-    "read": (MonthSummary, QueryTransactions, SpendingBy, Categories, GoalsAndPlan, IncomePaths, WhatIf, Holdings, People, Accounts, Profile, AgentNotes, Lessons),
+    "read": (MonthSummary, QueryTransactions, SpendingBy, Categories, GoalsAndPlan, IncomePaths, WhatIf, Holdings, People, Accounts, Profile, AgentNotes, Lessons, FollowUps),
     "entries": (AddTransaction, EditTransaction, DeleteTransaction, MergeCategories),
     "notes": (WriteNote, DeleteNote),
     "message": (SendMessage,),
     "propose": (CreateProposal,),
+    "followups": (FollowUp, CancelFollowUp),
 }
 
 
@@ -192,10 +213,10 @@ def tools_for(*levels):
 
 
 READ_TOOLS = tools_for("read")
-WRITE_TOOLS = tools_for("entries", "notes", "message", "propose")
+WRITE_TOOLS = tools_for("entries", "notes", "message", "propose", "followups")
 # The chat, from any channel, may change entries when the owner asks (tools.Guard makes it ask first when unsure).
 # Accounts, goals, the free number, the split and the profile stay proposals the owner taps.
-CHAT_TOOLS = tools_for("read", "notes", "propose", "entries")
+CHAT_TOOLS = tools_for("read", "notes", "propose", "entries", "followups")
 INCOME_TOOLS = tools_for("read", "propose")
 
 
@@ -577,6 +598,26 @@ class Toolbox:
             return {"error": "No such note."}
         self.store.delete("agentnotes", args.id)
         self.audit.record(run_id, "agentnotes", args.id, "note", dict(before), None, now)
+        return {"ok": True}
+
+    def _tool_FollowUps(self, _args, _run, _now):
+        return {"waiting": [followups.view(row) for row in followups.waiting(self.store)]}
+
+    def _tool_FollowUp(self, args, run_id, now):
+        hour = followups.DEFAULT_HOUR if args.hour is None else args.hour
+        refused = followups.check(self.store, args.date, hour, now.astimezone(dates.TZ).date())
+        if refused:
+            return {"error": refused}
+        followup_id = uuid4().hex[:8]
+        fields = {"due_date": args.date, "hour": hour, "task": args.task.strip(), "status": "pending", "booked_run": run_id, "booked_utc": now.isoformat()}
+        self.audit.write(run_id, "state", followups.key(followup_id), "followup", fields, now)  # undoing the run cancels it
+        return {"ok": True, "id": followup_id}
+
+    def _tool_CancelFollowUp(self, args, run_id, now):
+        row = self.store.get("state", followups.key(args.id))
+        if not row or row.get("status") != "pending":
+            return {"error": "No such waiting follow-up."}
+        self.audit.write(run_id, "state", followups.key(args.id), "followup", {"status": "cancelled"}, now)
         return {"ok": True}
 
     def _tool_SendMessage(self, args, _run, now):
