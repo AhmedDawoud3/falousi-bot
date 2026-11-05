@@ -7,3 +7,11 @@ markers = ["live: real Foundry and Telegram calls, costs cents (run with -m live
 [tool.ruff]
 line-length = 120
 target-version = "py312"
+
+[tool.mutmut]
+source_paths = [
+    "falousi/money.py", "falousi/dates.py", "falousi/policy.py", "falousi/planner.py",
+    "falousi/investments.py", "falousi/usage.py", "falousi/export.py", "falousi/imports.py", "falousi/readers.py",
+]
+also_copy = ["scripts", "prompts", "function_app.py", "host.json"]
+pytest_add_cli_args = ["--ignore=tests/test_no_leaks.py"]
