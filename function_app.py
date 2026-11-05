@@ -99,6 +99,11 @@ def build(http):
                 trace.flag("unknown")
             return step.output
 
+    def read_mapping(columns, rows):
+        with trace.step("read_mapping", "model", input={"columns": columns, "rows": rows}, deployment=deployment) as step:
+            step.output = readers.read_mapping(foundry, deployment, columns, rows, counted(deployment))
+            return step.output
+
     read_email = None
     if analysis and os.environ.get("THNDR_READER_ENABLED") == "1":
 
@@ -148,6 +153,8 @@ def build(http):
         os.environ.get("WEB_PASSWORD_HASH", ""),
         translate=translate,
         traces=traces,
+        read_sms=read_sms,
+        read_mapping=read_mapping,
     )
     return Deps(
         core=core,

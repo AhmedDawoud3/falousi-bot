@@ -427,6 +427,13 @@ export function Icon({ name, className = "w-4 h-4" }) {
         <path d="m15 15 4.5 4.5" />
       </>
     ),
+    import: (
+      <>
+        <path d="M12 15V4" />
+        <path d="m7.5 8.5 4.5-4.5 4.5 4.5" />
+        <path d="M4 19h16" />
+      </>
+    ),
     download: (
       <>
         <path d="M12 4v11" />

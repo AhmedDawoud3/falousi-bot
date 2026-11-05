@@ -234,7 +234,8 @@ class Core:
         reply = self._read_sms(result, text, channel, str(message_id), now)
         return messages.join(lead, reply, self._reminder(pending))
 
-    def _read_sms(self, result, text, channel, message_id, now):
+    def sms_fields(self, result):
+        """The entry fields a read SMS means, or a reply saying why there are none."""
         kind = SMS_KINDS.get(result.direction)
         if result.kind != "money" or not result.amount or not kind:
             return messages.SMS_IGNORED
@@ -245,12 +246,25 @@ class Core:
         to_account = by_name.get(result.to_account, "") if kind == "transfer" else ""
         if kind == "transfer" and (not to_account or to_account == account):
             return messages.SMS_TRANSFER_UNKNOWN
-        amount = to_pt(result.amount)
-        item = {
-            "amount_pt": amount,
+        return {
+            "amount_pt": to_pt(result.amount),
             "note": (result.merchant or "").strip()[:80],
             "kind": kind,
             "category": (result.category or "") if kind == "free" else "",
+            "account": account,
+            "to_account": to_account,
+        }
+
+    def _read_sms(self, result, text, channel, message_id, now):
+        fields = self.sms_fields(result)
+        if isinstance(fields, str):
+            return fields
+        kind, amount, account, to_account = fields["kind"], fields["amount_pt"], fields["account"], fields["to_account"]
+        item = {
+            "amount_pt": amount,
+            "note": fields["note"],
+            "kind": kind,
+            "category": fields["category"],
             "goal_id": "",
             "goal": "",
             "person": "",
@@ -430,7 +444,13 @@ class Core:
         since = (date.fromisoformat(config["pool_start"]) - timedelta(days=INCOME_LOOKBACK_DAYS)).isoformat()
         split = {row["RowKey"] for row in self.store.rows("allocations")}
         rows = self.store.transactions_since(dates.day_start_ms(since))
-        return [row for row in rows if row["kind"] == "income" and row["amount_pt"] > 0 and row["date"] >= since and row["RowKey"] not in split]
+        # Imported history before the pool is the past: it was spent long ago, so it is never offered for a split.
+        start = config["pool_start"]
+        return [
+            row for row in rows
+            if row["kind"] == "income" and row["amount_pt"] > 0 and row["date"] >= since and row["RowKey"] not in split
+            and not (row.get("import_id") and row["date"] < start)
+        ]
 
     def split_prefill(self, income_pt, now):
         """The last applied split's proportions for this amount, or this month's plan when nothing was split yet."""
@@ -548,6 +568,77 @@ class Core:
             "deleted": False,
         }
         self.store.add_transactions([row])
+
+    # Imports (history from other apps). No alerts and no split proposals: this is the past, not new money.
+
+    def mark_duplicates(self, rows):
+        """Flags rows that may already be logged: a live entry of the same amount within a day, or the same SMS text."""
+        live = self.store.rows("transactions", "deleted eq false")
+        days = {}
+        for row in live:
+            days.setdefault(row["amount_pt"], []).append(date.fromisoformat(row["date"]))
+        texts = {row["raw_text"] for row in live if row.get("source") == "sms" and row.get("raw_text")}
+        for row in rows:
+            day = date.fromisoformat(row["date"])
+            near = any(abs((day - other).days) <= 1 for other in days.get(row["amount_pt"], []))
+            row["duplicate"] = near or bool(row["raw_text"] and row["raw_text"] in texts)
+        return rows
+
+    def save_import(self, rows, source, now):
+        """Saves checked rows as one batch with its own import id. Rows come validated from the port."""
+        import_id = uuid4().hex[:12]
+        categories = {}
+        saved = []
+        for index, row in enumerate(rows):
+            short_id = uuid4().hex[:8]
+            label = row["category"]
+            if label not in categories:
+                categories[label] = self.category(label)
+            saved.append({
+                "RowKey": time_key(dates.epoch_ms(now) + index, short_id),
+                "id": short_id,
+                "created_utc": now.isoformat(),
+                "date": row["date"],
+                "amount_pt": row["amount_pt"],
+                "my_share_pt": row["amount_pt"],
+                "shares": "",
+                "kind": row["kind"],
+                "category": categories[label],
+                "note": row["note"],
+                "raw_text": row["raw_text"],
+                "source": source,
+                "channel": "web",
+                "account": row["account"],
+                "to_account": row["to_account"],
+                "goal_id": "",
+                "estimated": False,
+                "group_id": "",
+                "guess": "",
+                "message_id": import_id,
+                "agent_run_id": "",
+                "import_id": import_id,
+                "deleted": False,
+            })
+        self.store.add_transactions(saved)
+        return {"import_id": import_id, "saved": len(saved)}
+
+    def imports(self):
+        """Every import batch, newest first, with its counts and code-summed totals per kind of what is still live."""
+        batches = {}
+        for row in self.store.rows("transactions", "import_id gt ''"):
+            batch = batches.setdefault(row["import_id"], {
+                "id": row["import_id"], "source": row["source"], "created_utc": row["created_utc"], "count": 0, "live": 0, "totals": {},
+            })
+            batch["count"] += 1
+            if not row["deleted"]:
+                batch["live"] += 1
+                batch["totals"][row["kind"]] = batch["totals"].get(row["kind"], 0) + row["amount_pt"]
+        return sorted(batches.values(), key=lambda batch: batch["created_utc"], reverse=True)
+
+    def undo_import(self, import_id):
+        rows = self.store.rows("transactions", f"import_id eq '{import_id}' and deleted eq false")
+        self.store.mark_deleted([row["RowKey"] for row in rows])
+        return len(rows)
 
     def save_trade(self, trade, date, source, source_ref, now):
         short_id = uuid4().hex[:8]

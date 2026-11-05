@@ -18,7 +18,7 @@ import {
 } from "../ui.jsx";
 import { EditEntrySheet } from "./Home.jsx";
 
-export function Entries({ onOpenEntry }) {
+export function Entries({ onOpenEntry, onImport }) {
   const { t, tr } = useLanguage();
   const [month, setMonth] = useState("");
   const [months, setMonths] = useState([]);
@@ -129,6 +129,13 @@ export function Entries({ onOpenEntry }) {
               <Icon name="download" className="w-3.5 h-3.5" />
               <span>{t.exportCsv}</span>
             </a>
+
+            {onImport && (
+              <Button size="md" variant="secondary" onClick={onImport}>
+                <Icon name="import" className="w-3.5 h-3.5" />
+                <span>{t.importUi.open}</span>
+              </Button>
+            )}
 
             {onOpenEntry && (
               <Button size="md" onClick={onOpenEntry}>
@@ -248,6 +255,7 @@ export function Entries({ onOpenEntry }) {
                         <div className="font-medium text-ink text-[13px] flex flex-wrap items-center gap-1.5">
                           {entry.note ? tr(entry.note) : t.kinds[entry.kind] || entry.kind}
                           {entry.source === "sms" && <Badge tone="neutral">{t.fromSms}</Badge>}
+                          {entry.import_id && <Badge tone="neutral">{t.importUi.imported_badge}</Badge>}
                         </div>
                         {entry.shares?.length > 0 && (
                           <div className="mt-1 flex flex-wrap gap-1.5">

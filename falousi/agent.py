@@ -465,7 +465,7 @@ class Agent:
         return [name for name, _ in due]
 
     def _new_entries(self, state, now):
-        return sum(1 for row in self.store.transactions_since(int(state["entries_since"])) if row.get("source") != "agent")
+        return sum(1 for row in self.store.transactions_since(int(state["entries_since"])) if row.get("source") != "agent" and not row.get("import_id"))
 
     def _run_job(self, name, now):
         final = self.run(name, JOBS[name], now)

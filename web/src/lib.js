@@ -130,3 +130,23 @@ export function entryWhen(entry, loggedLabel) {
 export function shortId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
+
+/** A CSV or .xlsx file sent as raw bytes, so traces keep only its size. With a mapping, the owner's choice is applied. */
+export async function uploadImport(file, mapping) {
+  if (getDataMode()) throw new Error("demo");
+  const query = mapping ? `?mapping=${encodeURIComponent(JSON.stringify(mapping))}` : "";
+  const response = await fetch(`/api/import/file${query}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: file,
+  });
+  if (response.status === 401) {
+    window.location.href = "/login";
+    throw new Error("unauthorized");
+  }
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ error: "failed" }));
+    throw new Error(error.error || "failed");
+  }
+  return response.json();
+}
