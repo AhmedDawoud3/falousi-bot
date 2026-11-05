@@ -557,20 +557,28 @@ def press(data, chat_id=7):
 
 
 def test_the_telegram_undo_button_reverts_the_run(setup):
-    telegram, undone = FakeTelegram(), []
-    handle_update(press("undo:123-abc"), setup.bot.core, telegram, None, 7, NOW, on_undo=lambda run: undone.append(run) or 2)
-    assert undone == ["123-abc"]
+    telegram, pressed = FakeTelegram(), []
+    handle_update(press("undo:123-abc"), setup.bot.core, telegram, None, 7, NOW, on_button=lambda *args: pressed.append(args) or "رجّعت 2 تغيير.")
+    assert pressed == [("undo", "123-abc")]
     assert [method for method, _ in telegram.calls] == ["answerCallbackQuery", "editMessageReplyMarkup", "sendMessage"]
     assert telegram.calls[-1][1]["text"] == "رجّعت 2 تغيير."
     assert undo_button("123-abc")["inline_keyboard"][0][0]["callback_data"] == "undo:123-abc"
 
 
 @pytest.mark.parametrize("update", [press("undo:123-abc", chat_id=999), press("undo:../../x"), press("delete:all")])
-def test_a_foreign_or_odd_button_press_undoes_nothing(setup, update):
-    telegram, undone = FakeTelegram(), []
-    handle_update(update, setup.bot.core, telegram, None, 7, NOW, on_undo=undone.append)
-    assert not undone
+def test_a_foreign_or_odd_button_press_does_nothing(setup, update):
+    telegram, pressed = FakeTelegram(), []
+    handle_update(update, setup.bot.core, telegram, None, 7, NOW, on_button=lambda *args: pressed.append(args))
+    assert not pressed
     assert all(method == "answerCallbackQuery" for method, _ in telegram.calls)
+
+
+def test_the_undo_button_reverts_a_real_run(setup):
+    agent, _ = setup.make([add_tool(350, "غدا", "free")], "سجلت")
+    turn = agent.chat_turn("دفعت 350 غدا", NOW)
+    assert agent.on_button("undo", turn["run_id"]).startswith("رجّعت")  # the entry and its new category
+    assert not setup.bot.saved()
+    assert agent.on_button("undo", turn["run_id"]) == "مفيش حاجة أرجعها."
 
 
 def test_the_capture_bar_offers_undo_for_a_change(setup):

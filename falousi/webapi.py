@@ -574,14 +574,10 @@ class WebApi:
         return _json({"ok": True})
 
     def delete_entry(self, row_key, **_):
-        row = self.store.get("transactions", row_key)
-        if not row:
+        removed = self.core.delete_entry(row_key)
+        if not removed:
             return _empty(404)
-        group = row.get("group_id")
-        together = self.store.rows("transactions", f"group_id eq '{group}'") if group else [row]
-        for each in together:
-            self.store.merge("transactions", each["RowKey"], {"deleted": True})
-        return _json({"ok": True, "removed": len(together)})
+        return _json({"ok": True, "removed": removed})
 
     # Import (history from other apps). The file stays in memory for this call only; rows go back to the screen.
 

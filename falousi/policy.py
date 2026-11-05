@@ -3,7 +3,7 @@
 import json
 import re
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime
 
 from falousi.money import to_pt
 
@@ -262,3 +262,29 @@ def relevant_examples(text, lessons, usual, limit=EXAMPLES_MAX):
     ranked += [(hits(habit["note"]), 0, f"{habit['count']:06d}", habit_line(habit)) for habit in usual if habit["key"] not in taught]
     ranked.sort(key=lambda entry: (entry[0] > 0, entry[1], entry[2]), reverse=True)
     return [entry[3] for entry in ranked[:limit]]
+
+
+DUPLICATE_MINUTES = 30
+UNUSUAL_TIMES = 3
+UNUSUAL_HISTORY = 3
+
+
+def entry_flags(row, nearby, same_note):
+    """What may be wrong with a new spending entry, decided by code before any model sees it: the same amount and
+    note logged up to DUPLICATE_MINUTES before it (a likely duplicate; the earlier one is the original), or UNUSUAL_TIMES the median of at least UNUSUAL_HISTORY
+    earlier entries with that note. `nearby` and `same_note` may include the row itself."""
+    note, amount, created = normalize(row.get("note", "")), my_share(row), datetime.fromisoformat(row["created_utc"])
+    flags = []
+    for other in nearby:
+        if other["RowKey"] == row["RowKey"] or other.get("deleted") or my_share(other) != amount or normalize(other.get("note", "")) != note:
+            continue
+        if 0 <= (created - datetime.fromisoformat(other["created_utc"])).total_seconds() <= DUPLICATE_MINUTES * 60:
+            flags.append({"kind": "duplicate", "of": other["RowKey"]})
+            break
+    earlier = sorted(my_share(other) for other in same_note if other["RowKey"] != row["RowKey"] and normalize(other.get("note", "")) == note)
+    if len(earlier) >= UNUSUAL_HISTORY:
+        middle = len(earlier) // 2
+        usual = earlier[middle] if len(earlier) % 2 else (earlier[middle - 1] + earlier[middle]) // 2
+        if usual > 0 and amount >= UNUSUAL_TIMES * usual:
+            flags.append({"kind": "unusual", "usual_pt": usual})
+    return flags

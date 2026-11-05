@@ -15,6 +15,7 @@ from falousi import dates, followups, messages, policy, proposals, threads, trac
 from falousi.audit import Audit
 from falousi.money import fmt
 from falousi.store import time_key
+from falousi.telegram import duplicate_buttons
 from falousi.tools import CHAT_TOOLS, INCOME_TOOLS, READ_TOOLS, WRITE_TOOLS, Guard, Toolbox
 from falousi.webapi import Invalid, _empty, _json, _text
 
@@ -82,6 +83,14 @@ JOBS["followup"] = (
     "sentences of Egyptian Arabic; otherwise send nothing. Book another FollowUp only if the task says to keep checking. "
     "Your final text is one short line for your own log."
 )
+JOBS["entry"] = (
+    "The owner just logged {amount} ج «{note}» on {date}. Code checked it and found: {found}. Read MonthSummary and, if it "
+    "helps, QueryTransactions for this note. Then write one or two short sentences of Egyptian Arabic telling the owner what "
+    "looks off and why it matters, with figures from tool results; for a likely duplicate, ask whether to delete the new one "
+    "(buttons follow your text). Change nothing. Your final text is sent to the owner."
+)
+ALERTS_PER_DAY = 5  # entry-check messages, apart from the coaching messages' own limit
+NEARBY_ROWS = 200
 SENT_JOBS = {"weekly", "monthly"}
 SHORT_REPLY = (
     "This message came from {where}, not the chat page. Reply in one to three short sentences of plain text. "
@@ -467,6 +476,59 @@ class Agent:
             return _empty(404)
         threads.delete(self.store, thread)
         return _json({"ok": True})
+
+    # The check on each new entry: code flags it, and only a flagged one wakes the agent (policy.entry_flags).
+
+    def check_entries(self, keys, now):
+        """For the owner's new spending, saved in one request: one short alert per flagged entry, at most ALERTS_PER_DAY a
+        day, sent after the logging reply. A likely duplicate comes with Delete and Keep buttons. Returns the keys alerted."""
+        alerted = []
+        for key in keys:
+            row = self.store.get("transactions", key)
+            if not row or row.get("deleted") or usage.over_cap(self.store, now):
+                continue
+            nearby = self.store.transactions_since(dates.epoch_ms(now) - policy.DUPLICATE_MINUTES * 60_000 * 2)
+            same_note = [item for item in self.store.newest_transactions(NEARBY_ROWS) if item["kind"] == "free"]
+            flags = policy.entry_flags(row, nearby, same_note)
+            if not flags or not self._take_alert(now):
+                continue
+            job = JOBS["entry"].format(amount=fmt(policy.my_share(row)), note=row.get("note", ""), date=row["date"], found=self._found(flags))
+            text = self.run("entry", job, now, tools=READ_TOOLS, max_steps=4)
+            if not text:
+                continue
+            if any(flag["kind"] == "duplicate" for flag in flags):
+                self.send(text, duplicate_buttons(key))
+            else:
+                self.send(text)
+            alerted.append(key)
+        return alerted
+
+    def _found(self, flags):
+        """The flags in words, written by code, so the model starts from facts it did not compute."""
+        found = []
+        for flag in flags:
+            if flag["kind"] == "duplicate":
+                other = self.store.get("transactions", flag["of"]) or {}
+                found.append(f"likely a duplicate of {fmt(policy.my_share(other))} ج «{other.get('note', '')}» logged minutes before")
+            else:
+                found.append(f"at least {policy.UNUSUAL_TIMES} times the usual {fmt(flag['usual_pt'])} ج for this note")
+        return "; ".join(found)
+
+    def _take_alert(self, now):
+        def take(row):
+            sent = row.get("count", 0)
+            return {"count": sent + 1} if sent < ALERTS_PER_DAY else None
+
+        return self.store.change("state", f"agent-alerts-{dates.local_date(now)}", take) is not None
+
+    def on_button(self, action, ident):
+        """A pressed Telegram button: undo a chat run, or delete or keep an entry an alert asked about."""
+        if action == "undo":
+            count = self.undo_run(ident)
+            return messages.UNDO_DONE.format(count=count) if count else messages.UNDO_NOTHING
+        if action == "del":
+            return messages.ENTRY_DELETED if self.core.delete_entry(ident) else messages.UNDO_NOTHING
+        return ""
 
     def tick(self, now):
         """Runs hourly. Code decides what is due in Cairo time, because timers are UTC."""
