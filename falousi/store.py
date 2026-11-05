@@ -3,8 +3,9 @@
 import os
 from itertools import islice
 
-from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
-from azure.data.tables import TableServiceClient
+from azure.core import MatchConditions
+from azure.core.exceptions import ResourceExistsError, ResourceModifiedError, ResourceNotFoundError
+from azure.data.tables import TableServiceClient, UpdateMode
 
 from falousi import trace
 
@@ -78,6 +79,30 @@ class Store:
         self.tables[table].upsert_entity(
             {"PartitionKey": PARTITIONS[table], "RowKey": row} | fields, mode="replace"
         )
+
+    def change(self, table, row, update):
+        """Read, update, write, with no lost update when another instance writes the same row in between.
+        `update` gets the current fields ({} if none) and returns fields to merge, or None to write nothing."""
+        while True:
+            try:
+                current = self.tables[table].get_entity(PARTITIONS[table], row)
+            except ResourceNotFoundError:
+                current = None
+            fields = update(dict(current) if current else {})
+            if fields is None:
+                return None
+            entity = {"PartitionKey": PARTITIONS[table], "RowKey": row} | fields
+            try:
+                if current is None:
+                    self.tables[table].create_entity(entity)
+                else:
+                    self.tables[table].update_entity(
+                        entity, mode=UpdateMode.MERGE, etag=current.metadata["etag"], match_condition=MatchConditions.IfNotModified
+                    )
+            except (ResourceExistsError, ResourceModifiedError):
+                continue  # someone else wrote first: read their value and apply ours on top
+            trace.write(table, row, "merge", fields)
+            return fields
 
     def delete(self, table, row):
         trace.write(table, row, "delete")

@@ -306,6 +306,40 @@ def test_usage_tracks_cost_by_month(store):
     assert json.loads(store.get("state", "ai-usage-2026-10")["tokens"]) == {"parse": [1_000_000, 100_000]}
 
 
+def _race_once(store, table, rival):
+    """The next read of `table` lets `rival` write first, as a second instance running at the same moment would."""
+    client = store.tables[table]
+    original = client.get_entity
+
+    def get_entity(*args, **kwargs):
+        client.get_entity = original
+        try:
+            return original(*args, **kwargs)
+        finally:
+            rival()
+
+    client.get_entity = get_entity
+
+
+def test_two_calls_at_once_both_count_toward_the_cap(store):
+    spent = SimpleNamespace(prompt_tokens=1_000_000, completion_tokens=0)
+    usage.record(store, NOW, "parse", spent)
+    _race_once(store, "state", lambda: usage.record(store, NOW, "parse", spent))
+    usage.record(store, NOW, "parse", spent)
+    assert usage.month_usd(store, NOW) == pytest.approx(6.60)
+    assert json.loads(store.get("state", "ai-usage-2026-10")["tokens"]) == {"parse": [3_000_000, 0]}
+
+
+def test_two_messages_at_once_cannot_pass_the_daily_limit(setup):
+    agent, _ = setup.make("x")
+    agent.max_messages = 1
+    sent = []
+    agent.send = sent.append
+    _race_once(agent.store, "state", lambda: agent._send_limited("rival", NOW))
+    agent._send_limited("mine", NOW)
+    assert len(sent) == 1
+
+
 def test_inbox_and_undo_over_the_web(setup):
     agent, _ = setup.make([add_tool(), proposal(free=9000)], "ملاحظة")
     agent.run("daily", "job", NOW)

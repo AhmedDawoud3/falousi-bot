@@ -602,11 +602,12 @@ class Agent:
         self.store.merge("state", "agent-state", {"last_report": today})
 
     def _send_limited(self, text, now):
-        row = f"agent-messages-{dates.local_date(now)}"
-        sent = (self.store.get("state", row) or {}).get("count", 0)
-        if sent >= self.max_messages:
+        def take(row):
+            sent = row.get("count", 0)
+            return {"count": sent + 1} if sent < self.max_messages else None
+
+        if self.store.change("state", f"agent-messages-{dates.local_date(now)}", take) is None:
             return False
-        self.store.merge("state", row, {"count": sent + 1})
         self.send(text)
         return True
 
