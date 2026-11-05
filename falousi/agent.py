@@ -36,6 +36,7 @@ CHAT_SECONDS = 110  # the web front end gives up at 230 s
 SUMMARY_NOTE = "chat-summary"  # the agent note older chat turns are folded into
 SUMMARY_OVERLAP = 10  # fold this many window messages too, so a summary is needed every few turns, not every turn
 SUMMARY_MESSAGES = 60
+SUMMARY_CALLS = 3  # summary calls per turn at most; a longer backlog carries on next turn
 SUMMARY_CHARS = 1500
 MEMORY_CHARS = 4000
 MEMORY_LESSONS = 8
@@ -80,7 +81,7 @@ JOBS = {
 SENT_JOBS = {"weekly", "monthly"}
 SHORT_REPLY = (
     "This message came from {where}, not the chat page. Reply in one to three short sentences of plain text. "
-    "A proposal you create shows as a card in the web app's chat; code tells the owner so, do not explain it."
+    "Here you can only read: no notes and no proposals. If the owner asks for a change, say in one line to ask in the web app's chat."
 )
 WHERE = {"telegram": "Telegram", "web": "the web app's capture bar"}
 
@@ -421,8 +422,9 @@ class Agent:
     # Telegram or in the capture bar join the same conversation, so follow-ups work everywhere.
 
     def chat(self, text, now, source="chat"):
-        """Answer one message with the recent conversation in view. Changes come back as proposals to tap.
-        From Telegram or the capture bar the reply is short, and says in one line where a proposal waits."""
+        """Answer one message with the recent conversation in view. On the chat page changes come back as proposals
+        to tap. A question from Telegram or the capture bar is read-only (CLAUDE.md rule 5) and gets a short reply;
+        it still joins the conversation, so follow-ups work everywhere."""
         self._chat_save("user", text, now, 0, source=source)
         proposals = []
         if usage.over_cap(self.store, now):
@@ -435,24 +437,31 @@ class Agent:
             guide = CHAT_PROMPT_PATH.read_text(encoding="utf-8").split("\n", 1)[1].strip()
             if source in WHERE:
                 guide += "\n\n" + SHORT_REPLY.format(where=WHERE[source])
+            tools = READ_TOOLS if source in WHERE else CHAT_TOOLS
             reply = self.run(
-                "chat", text, now, tools=CHAT_TOOLS, history=history, guide=guide, run_id=run_id, max_steps=CHAT_MAX_STEPS, seconds=CHAT_SECONDS
+                "chat", text, now, tools=tools, history=history, guide=guide, run_id=run_id, max_steps=CHAT_MAX_STEPS, seconds=CHAT_SECONDS
             ) or messages.ASK_FAILED
             proposals = [row["RowKey"] for row in self.store.rows("proposals", f"run_id eq '{run_id}'")]
         self._chat_save("assistant", reply, now, 1, proposals, source)
-        return messages.join(reply, messages.PROPOSED_IN_CHAT) if proposals and source in WHERE else reply
+        return reply
 
     def _summarize(self, rows, now):
         """Messages that fell out of the window are folded into one note, so a long chat keeps its context.
-        `through` is the newest message folded in so far; older messages have larger keys."""
-        through = (self.store.get("state", "chat-summary") or {}).get("through", "")
-        if len(rows) <= CHAT_TURNS or (through and rows[CHAT_TURNS]["RowKey"] >= through):
+        `through` is the newest message folded in so far; older messages have larger keys. A backlog is folded oldest
+        first, SUMMARY_MESSAGES per call and SUMMARY_CALLS calls per turn, so no message is ever skipped."""
+        if len(rows) <= CHAT_TURNS:
             return
-        fold = [row for row in rows[CHAT_TURNS - SUMMARY_OVERLAP :] if not through or row["RowKey"] < through][:SUMMARY_MESSAGES]
-        earlier = (self.store.get("agentnotes", SUMMARY_NOTE) or {}).get("text", "")
-        turns = [(row["role"], row["text"]) for row in reversed(fold)]
-        summary = summarize_chat(self.client, self.deployment, earlier, turns, lambda spent: usage.record(self.store, now, self.deployment, spent))
-        if summary:
+        for _ in range(SUMMARY_CALLS):
+            through = (self.store.get("state", "chat-summary") or {}).get("through", "")
+            if through and rows[CHAT_TURNS]["RowKey"] >= through:
+                return
+            waiting = [row for row in rows[CHAT_TURNS - SUMMARY_OVERLAP :] if not through or row["RowKey"] < through]
+            fold = waiting[-SUMMARY_MESSAGES:]  # the oldest of what waits
+            earlier = (self.store.get("agentnotes", SUMMARY_NOTE) or {}).get("text", "")
+            turns = [(row["role"], row["text"]) for row in reversed(fold)]
+            summary = summarize_chat(self.client, self.deployment, earlier, turns, lambda spent: usage.record(self.store, now, self.deployment, spent))
+            if not summary:
+                return
             self.store.merge("agentnotes", SUMMARY_NOTE, {"text": summary, "updated_utc": now.isoformat()})
             self.store.merge("state", "chat-summary", {"through": fold[0]["RowKey"]})
 
@@ -463,7 +472,7 @@ class Agent:
         row = self.store.get("transactions", income_key)
         if self.core.mode() != "income" or not row or row.get("deleted") or row["kind"] != "income":
             return ""
-        if self.store.get("allocations", income_key) or self._open_splits(income_key):
+        if self.core.split_of(income_key) or self._open_splits(income_key):
             return ""
         run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
         job = JOBS["income"].format(id=income_key, amount=fmt(row["amount_pt"]), date=row["date"], note=row.get("note", ""))
@@ -691,7 +700,7 @@ class Agent:
     def _tool_QueryTransactions(self, args, _run, _now):
         rows = self.store.rows("transactions", "deleted eq false") if not args.month else self.core.month_rows(args.month)
         if args.category:
-            rows = [row for row in rows if policy.in_category(row.get("category", ""), policy.category_key(args.category))]
+            rows = [row for row in rows if policy.in_category(row.get("category", ""), self._input_key(args.category))]
         if args.note_contains:
             rows = [row for row in rows if policy.normalize(args.note_contains) in policy.normalize(row.get("note", ""))]
         if args.kind:
@@ -712,7 +721,7 @@ class Agent:
     def _tool_Categories(self, _args, _run, now):
         tree = planner.by_category(self._free_rows(dates.current_month(now)), self.store.rows("categories"))
         totals = {node["key"]: node for node in planner.flat_categories(tree)}
-        rows = sorted(self.store.rows("categories"), key=lambda row: policy.category_parts(row["canonical"]))
+        rows = sorted(self.store.rows("categories"), key=lambda row: policy.stored_parts(row["canonical"]))
         empty = {"total_pt": 0}
         return {"categories": [self._category_view({**row, **totals.get(row["RowKey"], empty), "category": row["canonical"], "limit_pt": row.get("limit_pt")}) for row in rows]}
 
@@ -721,7 +730,7 @@ class Agent:
         self.core.budget(month)
         plans = self.store.rows("plans")
         plan = next((row for row in plans if row["RowKey"] == month), {})
-        splits = self.store.rows("allocations")
+        splits = self.core.splits()
         goals = [planner.goal_view(goal, plans, month, splits) for goal in self.store.rows("goals")]
         return {
             "budget_mode": self.core.mode(),
@@ -741,7 +750,7 @@ class Agent:
         plans = self.store.rows("plans")
         plan = next((row for row in plans if row["RowKey"] == month), {})
         saving = plan.get("income_pt", 0) - plan.get("free_pt", 0) - plan.get("fixed_pt", 0)
-        splits = self.store.rows("allocations")
+        splits = self.core.splits()
         goals_left = sum(view["left_pt"] for view in (planner.goal_view(goal, plans, month, splits) for goal in self.store.rows("goals", "status eq 'active'")))
         today = now.astimezone(dates.TZ).date()
         money = self._money()
@@ -867,8 +876,8 @@ class Agent:
         return {"ok": True}
 
     def _tool_MergeCategories(self, args, run_id, now):
-        source = policy.category_key(args.from_label)
-        target = policy.category_key(args.to_label)
+        source = self._input_key(args.from_label)
+        target = policy.category_key(policy.category_path(args.to_label))
         if not source or not target or policy.in_category(args.to_label, source):
             return {"error": "Those categories can't be merged."}
         write = self._writer(run_id, now)
@@ -876,13 +885,13 @@ class Agent:
         moved = 0
         for row in self.store.rows("transactions", "deleted eq false"):
             if policy.in_category(row.get("category", ""), source):
-                rest = policy.category_parts(row["category"])[len(policy.category_parts(args.from_label)):]
+                rest = policy.stored_parts(row["category"])[source.count("›") + 1 :]
                 path = self.core.category(policy.CATEGORY_SEP.join([to_path, *rest]), write)
                 self._write(run_id, "transactions", row["RowKey"], "merge", {"category": path}, now)
                 moved += 1
         for node in self.store.rows("categories"):
             if policy.in_category(node["canonical"], source):
-                rest = policy.category_parts(node["canonical"])[len(policy.category_parts(args.from_label)):]
+                rest = policy.stored_parts(node["canonical"])[source.count("›") + 1 :]
                 path = self.core.category(policy.CATEGORY_SEP.join([to_path, *rest]), write)
                 kept = self.store.get("categories", policy.category_key(path))
                 if node.get("limit_pt") and not kept.get("limit_pt"):
@@ -890,6 +899,11 @@ class Agent:
                 self.store.delete("categories", node["RowKey"])
                 self._audit(run_id, "categories", node["RowKey"], "merge", dict(node), None, now)
         return {"ok": True, "moved": moved, "into": to_path}
+
+    def _input_key(self, label):
+        """The key of a category the model named: a stored node as written, else the label cleaned into a path."""
+        key = policy.category_key(label)
+        return key if self.store.get("categories", key) else policy.category_key(policy.category_path(label))
 
     def _writer(self, run_id, now):
         """Saves through the audit log, so new category nodes are undone with the run."""
@@ -917,7 +931,7 @@ class Agent:
         income = self.store.get("transactions", args.income_id or "")
         if not income or income.get("deleted") or income["kind"] != "income" or income["amount_pt"] <= 0:
             return {"error": "income_id is not an income entry."}
-        if self.store.get("allocations", income["RowKey"]) or self._open_splits(income["RowKey"]):
+        if self.core.split_of(income["RowKey"]) or self._open_splits(income["RowKey"]):
             return {"error": "That income is already split or has a split waiting."}
         names = {row["RowKey"]: row["name"] for row in self.store.rows("goals", "status eq 'active'")}
         values = [args.free, args.fixed, args.invest, args.safety, *(goal.amount for goal in args.goals or [])]

@@ -132,12 +132,6 @@ def test_forward_metadata_sends_a_short_message_to_the_reader(world, bank, store
     assert (row["kind"], row["account"], row["to_account"], row["source"]) == ("transfer", "bank", "cash", "sms")
 
 
-def test_invalid_reader_output_is_ignored(world, bank, store, traces):  # noqa: F811
-    bank.broken = True
-    assert world.deliver({"text": DEBIT}) == "تجاهلتها: مش عملية فلوس."
-    assert not live(store)
-
-
 def test_no_sms_text_or_amount_in_logs(world, bank, caplog):  # noqa: F811
     caplog.set_level(logging.DEBUG)
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -165,3 +159,9 @@ def test_sms_date():
     assert policy.sms_date(31, 2, None, today) == "2026-01-03"  # no such day
     assert policy.sms_date(1, 6, 2025, today) == "2026-01-03"  # too old to trust
     assert policy.sms_date(5, 1, 2026, today) == "2026-01-03"  # in the future
+
+
+def test_a_failed_reader_falls_back_to_the_parser(world, bank, store):  # noqa: F811
+    bank.broken = True
+    assert world.type(TYPED_LONG).startswith("تمام. 50 ج على «قهوة»")
+    assert live(store)[0]["source"] == "text"

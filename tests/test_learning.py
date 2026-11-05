@@ -124,7 +124,8 @@ def test_old_lessons_are_pruned(store, monkeypatch):
 # Lessons and habits reach the readers
 
 
-def test_the_parser_gets_relevant_lessons_and_habits(store):
+def test_the_parser_gets_relevant_lessons_and_habits(store, monkeypatch):
+    monkeypatch.setattr(core_module, "HABITS_SECONDS", 0)  # habits are cached for minutes; here every parse reads them
     web = Client(store)
     web.bot.say("بن", add(200, "بن", category="أكل"))
     owner_edits(web, {"category": BEANS})
@@ -269,3 +270,45 @@ def test_the_chat_stops_when_its_time_is_up(store, monkeypatch):
     assert Agent(web.bot.core, model, "parse", [].append).chat("أهلا", NOW) == messages.ASK_FAILED
     assert not model.calls
     assert store.rows("agentruns")[0]["status"] == "time_limit"
+
+
+# Habits and lessons are read once and cached (review finding 9)
+
+
+def test_examples_are_cached_until_a_lesson_changes(store, monkeypatch):
+    web = Client(store)
+    core = web.bot.core
+    reads = []
+    real = store.newest_transactions
+    monkeypatch.setattr(store, "newest_transactions", lambda count: reads.append(count) or real(count))
+    core.examples("قهوة")
+    core.examples("بن")  # the SMS reader and the parser of one message share one read
+    assert reads == [core_module.HABIT_ROWS] and core_module.HABIT_ROWS <= 150
+    web.bot.say("بن", add(200, "بن", category="أكل"))
+    assert len(reads) == 1
+    owner_edits(web, {"category": BEANS})  # a new lesson refreshes the cache
+    assert core.examples("بن")[0].startswith("«بن» → category «أكل › قهوة › بن»")
+    assert len(reads) == 2
+    key = web.get("learned")["lessons"][0]["key"]
+    web.post(f"lessons/{key}", method="DELETE")  # so does forgetting one
+    assert not any(line.startswith("«بن» → category «أكل › قهوة") for line in core.examples("بن"))
+    monkeypatch.setattr(core_module, "HABITS_SECONDS", 0)
+    core.examples("بن")
+    assert len(reads) == 4
+
+
+# Long backlogs are folded oldest first (review finding 6)
+
+
+def test_a_long_backlog_is_folded_oldest_first_and_nothing_is_skipped(store):
+    web = Client(store)
+    model = Summarizer("رد", "رد تاني")
+    agent = Agent(web.bot.core, model, "parse", [].append)
+    seed_chat(agent, 250)
+    agent.chat("أهلا", NOW)
+    assert len(model.summaries) == agent_module.SUMMARY_CALLS  # bounded per run
+    assert model.summaries[0]["messages"][0]["text"] == "رسالة 0"
+    agent.chat("تاني", NOW + timedelta(minutes=1))  # the next run carries on where the last stopped
+    folded = [turn["text"] for summary in model.summaries for turn in summary["messages"]]
+    assert folded == [f"رسالة {n}" for n in range(223)]  # in order, none skipped, up to the window's overlap
+    assert model.summaries[1]["earlier_summary"] == "ملخص: الدخل على دفعات"

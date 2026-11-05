@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from helpers import NOW, Bot, add, item, result
 
+from falousi import core as core_module
 from falousi.parser import UNKNOWN
 
 
@@ -77,7 +78,8 @@ def test_named_account_is_used(bot):
     assert bot.saved()[0]["account"] == "bank"
 
 
-def test_category_is_remembered_and_passed_to_the_parser(bot, store):
+def test_category_is_remembered_and_passed_to_the_parser(bot, store, monkeypatch):
+    monkeypatch.setattr(core_module, "HABITS_SECONDS", 0)  # habits are cached for minutes; here every parse reads them
     bot.say("قهوة", add(50, category="قهوة"))
     bot.say("قهوه", add(50, category="قهوه"))
     assert [row["canonical"] for row in store.rows("categories")] == ["قهوة"]

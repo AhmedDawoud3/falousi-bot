@@ -172,9 +172,15 @@ def category_path(label):
     return CATEGORY_SEP.join(category_parts(label))
 
 
+def stored_parts(label):
+    """The parts of a saved path, split only on the separator Core.category writes, nothing cut. `category_parts`
+    cleans new input; this reads what is stored, so an old flat label with a "/" or over 30 characters stays one part."""
+    return [part.strip() for part in (label or "").split("›") if part.strip()]
+
+
 def category_key(label):
-    """The table key: each part normalized. A flat label keeps the key it always had."""
-    return "›".join(normalize(part) for part in category_parts(label))
+    """The table key of a saved path: each part normalized. A flat label keeps the key it always had."""
+    return "›".join(normalize(part) for part in stored_parts(label))
 
 
 def in_category(label, key):
@@ -209,7 +215,7 @@ def lesson_line(row):
     if row.get("was"):
         parts.append(f"note «{clean_example(row['note'])}»")
     if row.get("category"):
-        parts.append(f"category «{' › '.join(clean_example(part) for part in category_parts(row['category']))}»")
+        parts.append(f"category «{' › '.join(clean_example(part) for part in stored_parts(row['category']))}»")
     parts.append(f"kind {row['kind']}")
     return f"«{clean_example(row.get('was') or row['note'])}» → " + ", ".join(parts)
 
@@ -233,7 +239,7 @@ def habits(rows):
 
 
 def habit_line(habit):
-    path = " › ".join(clean_example(part) for part in category_parts(habit["category"]))
+    path = " › ".join(clean_example(part) for part in stored_parts(habit["category"]))
     return f"«{clean_example(habit['note'])}» → category «{path}», kind {habit['kind']} ({habit['count']} times)"
 
 

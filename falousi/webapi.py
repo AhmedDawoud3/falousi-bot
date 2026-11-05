@@ -28,6 +28,7 @@ SPENDING_KINDS = ("free", "fixed", "goal")
 FORM_KINDS = (*SPENDING_KINDS, "income", "transfer", "to_person", "from_person")
 IMPORT_KINDS = ("free", "income", "transfer")
 IMPORT_SOURCES = {"file": "import", "sms": "sms"}
+IMPORT_ID = re.compile(r"[0-9a-f]{12}")
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
@@ -670,7 +671,11 @@ class WebApi:
         accounts = {row["RowKey"] for row in self.store.rows("accounts")}
         today = date.fromisoformat(dates.local_date(now))
         checked = [self._import_row(row, source, accounts, today) for row in rows]
-        return _json(self.core.save_import(checked, source, now))
+        # The screen sends one id per preview, so pressing Import again after a failure finishes the same batch.
+        import_id = data.get("import_id")
+        if import_id is not None and not (isinstance(import_id, str) and IMPORT_ID.fullmatch(import_id)):
+            raise Invalid("import_id")
+        return _json(self.core.save_import(checked, source, now, import_id))
 
     def import_history(self, **_):
         return _json({"imports": self.core.imports()})
@@ -689,7 +694,7 @@ class WebApi:
         self.core.budget(month)
         plans = self.store.rows("plans")
         plan = next((row for row in plans if row["RowKey"] == month), {})
-        splits = self.store.rows("allocations")
+        splits = self.core.splits()
         goals = [planner.goal_view(goal, plans, month, splits) for goal in self.store.rows("goals")]
         goals.sort(key=lambda goal: (goal["status"] != "active", goal["priority"]))
         money = self._money()
@@ -881,10 +886,10 @@ class WebApi:
                         "canonical": row["canonical"],
                         "name": row.get("name") or row["canonical"],
                         "parent": row.get("parent", ""),
-                        "depth": len(policy.category_parts(row["canonical"])) - 1,
+                        "depth": len(policy.stored_parts(row["canonical"])) - 1,
                         "limit_pt": row.get("limit_pt"),
                     }
-                    for row in sorted(self.store.rows("categories"), key=lambda row: policy.category_parts(row["canonical"]))
+                    for row in sorted(self.store.rows("categories"), key=lambda row: policy.stored_parts(row["canonical"]))
                 ],
             }
         )
@@ -962,8 +967,7 @@ class WebApi:
         )
 
     def delete_lesson(self, key, **_):
-        if self.store.get("lessons", key):
-            self.store.delete("lessons", key)
+        self.core.forget_lesson(key)
         return _json({"ok": True})
 
     # People
