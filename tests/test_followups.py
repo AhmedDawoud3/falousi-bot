@@ -79,7 +79,7 @@ def test_undoing_the_run_that_booked_it_cancels_it(setup):
 
 
 def test_the_owner_sees_and_cancels_check_ins_on_the_web(setup):
-    agent, model = setup.make([book()], "تمام", [("CancelFollowUp", {"id": "nope"})], "تمام")
+    agent, model = setup.make([book()], "تمام", [("CancelFollowUp", {"id": "nope"}), ("CancelFollowUp", {"id": "a/b#c"})], "تمام")
     agent.run("daily", "job", NOW)
     call = chat_api(agent, setup.bot.core)
     [shown] = call("GET", "followups")["followups"]
@@ -87,4 +87,4 @@ def test_the_owner_sees_and_cancels_check_ins_on_the_web(setup):
     call("DELETE", f"followups/{shown['id']}")
     assert call("GET", "followups") == {"followups": []}
     agent.run("daily", "job", NOW)
-    assert tool_results(model) == [{"error": "No such waiting follow-up."}]
+    assert tool_results(model) == [{"error": "No such waiting follow-up."}, {"error": "Invalid arguments."}]

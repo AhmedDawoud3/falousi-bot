@@ -108,7 +108,7 @@ class FollowUp(BaseModel):
 class CancelFollowUp(BaseModel):
     """Cancel one of your waiting check-ins."""
 
-    id: str
+    id: str = Field(pattern=r"^[\w-]{1,40}$")
 
 
 # Write tools
