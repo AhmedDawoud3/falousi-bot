@@ -8,7 +8,7 @@ import pytest
 from helpers import NOW, Bot
 from pydantic import ValidationError
 
-from falousi import investments, planner, proposals, readers, webapi
+from falousi import auth, investments, planner, proposals, readers, webapi
 from falousi.readers import EmailResult, ReadHolding, ReadTrade, ScreenshotResult
 
 BASE = "https://app.example"
@@ -167,6 +167,32 @@ def test_screenshot_within_a_fifth_saves_directly(store, value, saved):
     bot.core.save_valuation("thndr", "COMI", 100000, "2026-10-01", "form", NOW)
     reply = bot.core.handle_screenshot(shot(holdings=[holding(value)]), "web", "s1", NOW)
     assert (reply == "تمام. سجلت اللي في الصورة.") is saved
+
+
+def test_screenshot_upload_from_the_web(store):
+    bot = Bot(store)
+    seen = []
+
+    def read(image, media_type):
+        seen.append((image, media_type))
+        return shot(holdings=[holding(1000)])
+
+    api = webapi.WebApi(bot.core, "s", BASE, None, read_screenshot=read)
+    cookie = auth.session_cookie("s", NOW).split(";")[0]
+
+    def upload(message_id, image=b"png-bytes"):
+        headers = {"origin": BASE, "cookie": cookie, "x-message-id": message_id, "content-type": "image/png"}
+        return api.handle("POST", "/api/screenshot", {}, headers, image, NOW)
+
+    first = upload("s1")
+    assert first.status == 200 and json.loads(first.body)["reply"].startswith("قريت:")
+    assert seen == [(b"png-bytes", "image/png")]
+    assert json.loads(upload("s1").body)["reply"] == ""  # a repeat is not read twice
+    assert len(seen) == 1
+    assert upload("s2", b"x" * (webapi.MAX_AUDIO_BYTES + 1)).status == 400
+    off = webapi.WebApi(bot.core, "s", BASE, None)
+    headers = {"origin": BASE, "cookie": cookie, "x-message-id": "s3"}
+    assert off.handle("POST", "/api/screenshot", {}, headers, b"i", NOW).status == 404
 
 
 def test_low_confidence_screenshot_always_asks(store):
