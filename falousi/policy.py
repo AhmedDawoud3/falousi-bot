@@ -7,6 +7,12 @@ from datetime import date
 
 from falousi.money import to_pt
 
+
+def new_item(amount_pt, note, kind, **fields):
+    """One item of an entry waiting to be saved, with every field set."""
+    defaults = {"category": "", "goal_id": "", "goal": "", "person": "", "paid_by": "", "others": []}
+    return {"amount_pt": amount_pt, "note": note, "kind": kind} | defaults | fields
+
 DIACRITICS = re.compile(r"[ً-ْٰـ]")
 ALEF_FORMS = str.maketrans("أإآٱ", "اااا")
 EASTERN_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫٬", "0123456789.,")

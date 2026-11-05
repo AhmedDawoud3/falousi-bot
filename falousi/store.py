@@ -3,10 +3,11 @@
 import os
 from itertools import islice
 
-from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
-from azure.data.tables import TableServiceClient
+from azure.core import MatchConditions
+from azure.core.exceptions import ResourceExistsError, ResourceModifiedError, ResourceNotFoundError
+from azure.data.tables import TableServiceClient, UpdateMode
 
-from falousi import trace
+from falousi import dates, trace
 
 PARTITIONS = {
     "transactions": "t",
@@ -33,6 +34,19 @@ BATCH = 100  # the most one Table Storage transaction takes
 def time_key(epoch_ms, short_id):
     """Newest rows sort first."""
     return f"{10**13 - epoch_ms:013d}-{short_id}"
+
+
+# Every transaction row has every field, so no writer can leave one out.
+TRANSACTION_DEFAULTS = {
+    "shares": "", "category": "", "note": "", "raw_text": "", "to_account": "", "goal_id": "", "estimated": False,
+    "group_id": "", "guess": "", "agent_run_id": "", "deleted": False,
+}
+
+
+def transaction_row(now, short_id, offset=0, **fields):
+    """A new transaction row: defaults, then its key and creation time, then `fields`."""
+    key = time_key(dates.epoch_ms(now) + offset, short_id)
+    return TRANSACTION_DEFAULTS | {"RowKey": key, "id": short_id, "created_utc": now.isoformat()} | fields
 
 
 def connect():
@@ -78,6 +92,30 @@ class Store:
         self.tables[table].upsert_entity(
             {"PartitionKey": PARTITIONS[table], "RowKey": row} | fields, mode="replace"
         )
+
+    def change(self, table, row, update):
+        """Read, update, write, with no lost update when another instance writes the same row in between.
+        `update` gets the current fields ({} if none) and returns fields to merge, or None to write nothing."""
+        while True:
+            try:
+                current = self.tables[table].get_entity(PARTITIONS[table], row)
+            except ResourceNotFoundError:
+                current = None
+            fields = update(dict(current) if current else {})
+            if fields is None:
+                return None
+            entity = {"PartitionKey": PARTITIONS[table], "RowKey": row} | fields
+            try:
+                if current is None:
+                    self.tables[table].create_entity(entity)
+                else:
+                    self.tables[table].update_entity(
+                        entity, mode=UpdateMode.MERGE, etag=current.metadata["etag"], match_condition=MatchConditions.IfNotModified
+                    )
+            except (ResourceExistsError, ResourceModifiedError):
+                continue  # someone else wrote first: read their value and apply ours on top
+            trace.write(table, row, "merge", fields)
+            return fields
 
     def delete(self, table, row):
         trace.write(table, row, "delete")

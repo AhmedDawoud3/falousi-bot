@@ -7,3 +7,14 @@ markers = ["live: real Foundry and Telegram calls, costs cents (run with -m live
 [tool.ruff]
 line-length = 120
 target-version = "py312"
+
+[tool.mutmut]
+# Pure money, date, policy and planner logic. The rest is copied but not mutated.
+source_paths = ["falousi"]
+do_not_mutate = [
+    "falousi/agent.py", "falousi/auth.py", "falousi/core.py", "falousi/messages.py", "falousi/net.py",
+    "falousi/parser.py", "falousi/store.py", "falousi/telegram.py", "falousi/trace.py", "falousi/transcribe.py",
+    "falousi/translate.py", "falousi/webapi.py",
+]
+also_copy = ["scripts", "prompts", "function_app.py", "host.json"]
+pytest_add_cli_args = ["--ignore=tests/test_no_leaks.py", "--deselect=tests/test_session.py::test_functions_are_registered"]

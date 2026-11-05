@@ -25,3 +25,5 @@ tests/samples/
 .playwright-mcp/
 .taste-skill/
 .impeccable/
+.coverage-out/
+.coverage

@@ -12,10 +12,22 @@ from uuid import uuid4
 
 from azure.core.exceptions import ResourceNotFoundError
 
-from falousi import auth, dates, export, imports, investments, messages, planner, policy, readers, trace, usage
+from falousi import (
+    auth,
+    dates,
+    export,
+    imports,
+    investments,
+    messages,
+    planner,
+    policy,
+    proposals,
+    readers,
+    trace,
+    usage,
+)
 from falousi import translate as tr_mod
 from falousi.money import fmt, to_pt
-from falousi.store import time_key
 
 DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
 MAX_AUDIO_BYTES = 10_000_000
@@ -262,6 +274,8 @@ class WebApi:
                     return handlers[method](*match.groups(), query=query, headers=headers, body=body, now=now)
                 except Invalid as error:
                     return _json({"error": str(error)}, 400)
+                except ResourceNotFoundError:
+                    return _empty(404)
         return _empty(404)
 
     def _routes(self):
@@ -445,10 +459,8 @@ class WebApi:
         return _empty(200)
 
     def _propose_review(self, trades, balance, reference, now):
-        key = time_key(dates.epoch_ms(now), uuid4().hex[:8])
         payload = {"trades": trades, "balance_pt": balance, "ref": reference}
-        fields = {"run_id": "", "type": "email_review", "payload": json.dumps(payload, ensure_ascii=False), "reason": messages.EMAIL_REVIEW, "status": "open", "created_utc": now.isoformat()}
-        self.store.merge("proposals", key, fields)
+        proposals.save(self.store, "email_review", payload, messages.EMAIL_REVIEW, "", now)
 
     def voice(self, *, headers, body, now, **_):
         message_id = _text(headers.get("x-message-id"), "id", 64, True)
@@ -728,7 +740,7 @@ class WebApi:
         )
 
     def _unsplit_view(self, row, now):
-        waiting = self.agent._open_splits(row["RowKey"]) if self.agent else []
+        waiting = proposals.open_splits(self.store, row["RowKey"])
         return {
             "id": row["RowKey"],
             "date": row["date"],
@@ -753,9 +765,8 @@ class WebApi:
             row = self.core.save_allocation(income_key, split, "manual", now)
         except ValueError as error:
             raise Invalid(str(error)) from error
-        if self.agent:
-            for waiting in self.agent._open_splits(income_key):
-                self.store.merge("proposals", waiting["RowKey"], {"status": "rejected"})
+        for waiting in proposals.open_splits(self.store, income_key):
+            self.store.merge("proposals", waiting["RowKey"], {"status": "rejected"})
         return _json(self._split_view(row))
 
     def add_goal(self, *, body, **_):
@@ -1124,20 +1135,14 @@ class WebApi:
 
     def trace_detail(self, trace_id, **_):
         trace_id = self._trace_id(trace_id)
-        try:
-            row = self.traces.row(trace_id)
-            root = None if row.get("status") == "outsider" else self.traces.tree(trace_id)["root"]
-        except ResourceNotFoundError:
-            return _empty(404)
+        row = self.traces.row(trace_id)
+        root = None if row.get("status") == "outsider" else self.traces.tree(trace_id)["root"]
         extra = {"writes": json.loads(row.get("writes") or "[]"), "corrections": json.loads(row.get("corrections") or "[]")}
         return _json({"trace": trace_view(row) | extra, "root": root})
 
     def flag_trace(self, trace_id, *, body, **_):
         note = _text(self._body(body).get("note", ""), "note", 1000)
-        try:
-            self.traces.mark(self._trace_id(trace_id), "bad", note=note)
-        except ResourceNotFoundError:
-            return _empty(404)
+        self.traces.mark(self._trace_id(trace_id), "bad", note=note)
         return _json({"ok": True})
 
     def save_eval_case(self, trace_id, *, body, **_):
@@ -1157,53 +1162,35 @@ class WebApi:
             if data["kind"] not in FORM_KINDS:
                 raise Invalid("kind")
             case["kind"] = data["kind"]
-        try:
-            case_id = self.traces.save_case(self._trace_id(trace_id), case)
-        except ResourceNotFoundError:
-            return _empty(404)
+        case_id = self.traces.save_case(self._trace_id(trace_id), case)
         return _json({"id": case_id})
 
     def eval_cases(self, **_):
         return _json({"cases": self.traces.list_cases() if self.traces else []})
 
     def eval_case_audio(self, case_id, **_):
-        try:
-            data, content_type = self.traces.case_audio(self._trace_id(case_id))
-        except ResourceNotFoundError:
-            return _empty(404)
+        data, content_type = self.traces.case_audio(self._trace_id(case_id))
         if not content_type.startswith("audio/"):
             content_type = "application/octet-stream"
         return Response(200, data, headers={"Content-Disposition": "attachment"}, content_type=content_type)
 
     def delete_eval_case(self, case_id, **_):
-        try:
-            self.traces.delete_case(self._trace_id(case_id))
-        except ResourceNotFoundError:
-            return _empty(404)
+        self.traces.delete_case(self._trace_id(case_id))
         return _json({"deleted": case_id})
 
     def clear_trace_flag(self, trace_id, **_):
-        try:
-            self.traces.clear(self._trace_id(trace_id))
-        except ResourceNotFoundError:
-            return _empty(404)
+        self.traces.clear(self._trace_id(trace_id))
         return _json({"ok": True})
 
     def trace_media(self, trace_id, number, **_):
-        try:
-            data, content_type = self.traces.media(self._trace_id(trace_id), number)
-        except ResourceNotFoundError:
-            return _empty(404)
+        data, content_type = self.traces.media(self._trace_id(trace_id), number)
         # Only audio and images play in the page; anything else downloads, so stored bytes can never run as a page.
         if content_type.startswith(("audio/", "image/")):
             return Response(200, data, headers={"Cache-Control": "private, max-age=86400"}, content_type=content_type)
         return Response(200, data, headers={"Content-Disposition": "attachment"}, content_type="application/octet-stream")
 
     def delete_trace(self, trace_id, **_):
-        try:
-            self.traces.delete(self._trace_id(trace_id))
-        except ResourceNotFoundError:
-            return _empty(404)
+        self.traces.delete(self._trace_id(trace_id))
         return _json({"deleted": trace_id})
 
     def _static(self, path):

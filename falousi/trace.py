@@ -243,9 +243,12 @@ class Sink:
     def list_cases(self):
         return [json.loads(row["case"]) | {"id": row["RowKey"], "audio": bool(row.get("audio"))} for row in self.cases.list_entities()]
 
+    def _download(self, name, default_type):
+        blob = self.container.download_blob(name)
+        return blob.readall(), blob.properties.content_settings.content_type or default_type
+
     def case_audio(self, case_id):
-        blob = self.container.download_blob(f"evals/{case_id}")
-        return blob.readall(), blob.properties.content_settings.content_type or "audio/ogg"
+        return self._download(f"evals/{case_id}", "audio/ogg")
 
     def delete_case(self, case_id):
         row = self.cases.get_entity("e", case_id)
@@ -286,8 +289,7 @@ class Sink:
         return json.loads(self.container.download_blob(f"{trace_id}/trace.json").readall())
 
     def media(self, trace_id, number):
-        blob = self.container.download_blob(f"{trace_id}/{number}")
-        return blob.readall(), blob.properties.content_settings.content_type or ""
+        return self._download(f"{trace_id}/{number}", "")
 
     def delete(self, trace_id):
         for name in self.container.list_blob_names(name_starts_with=f"{trace_id}/"):

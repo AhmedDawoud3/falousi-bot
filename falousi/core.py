@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from falousi import dates, export, messages, planner, policy, readers
 from falousi.money import fmt, to_pt
-from falousi.store import time_key
+from falousi.store import time_key, transaction_row
 
 MAX_SPENDING_PT = 10_000_000
 MAX_BUDGET_PT = 1_000_000_000
@@ -190,9 +190,7 @@ class Core:
 
     def handle_screenshot(self, result, channel, message_id, now):
         """Saves a read screenshot when every value is close to the last known one, and asks otherwise."""
-        lead, pending = self._live_pending(now)
-        reply = self._read_screenshot(result, channel, str(message_id), now)
-        return messages.join(lead, reply, self._reminder(pending))
+        return self._around_pending(now, lambda: self._read_screenshot(result, channel, str(message_id), now))
 
     def _read_screenshot(self, result, channel, message_id, now):
         origin = {
@@ -203,17 +201,7 @@ class Core:
             "date": dates.local_date(now),
         }
         if result.doc_type == "receipt" and result.receipt_amount and result.receipt_amount > 0:
-            item = {
-                "amount_pt": to_pt(result.receipt_amount),
-                "note": (result.receipt_note or messages.SCREENSHOT_NOTE).strip()[:80],
-                "kind": "free",
-                "category": "",
-                "goal_id": "",
-                "goal": "",
-                "person": "",
-                "paid_by": "",
-                "others": [],
-            }
+            item = policy.new_item(to_pt(result.receipt_amount), (result.receipt_note or messages.SCREENSHOT_NOTE).strip()[:80], "free")
             account = self.default_account()
             return self._ask(origin | {"action": "add", "items": [item], "account": account, "to_account": ""}, now)
         if result.doc_type == "trade" and result.trade:
@@ -239,9 +227,7 @@ class Core:
 
     def handle_sms(self, result, text, channel, message_id, now):
         """A bank or wallet SMS saves without asking, unless it may already be logged or was misread."""
-        lead, pending = self._live_pending(now)
-        reply = self._read_sms(result, text, channel, str(message_id), now)
-        return messages.join(lead, reply, self._reminder(pending))
+        return self._around_pending(now, lambda: self._read_sms(result, text, channel, str(message_id), now))
 
     def sms_fields(self, result):
         """The entry fields a read SMS means, or a reply saying why there are none."""
@@ -269,17 +255,7 @@ class Core:
         if isinstance(fields, str):
             return fields
         kind, amount, account, to_account = fields["kind"], fields["amount_pt"], fields["account"], fields["to_account"]
-        item = {
-            "amount_pt": amount,
-            "note": fields["note"],
-            "kind": kind,
-            "category": fields["category"],
-            "goal_id": "",
-            "goal": "",
-            "person": "",
-            "paid_by": "",
-            "others": [],
-        }
+        item = policy.new_item(amount, fields["note"], kind, category=fields["category"])
         today = date.fromisoformat(dates.local_date(now))
         entry = {
             "action": "add" if kind == "free" else kind,
@@ -581,30 +557,20 @@ class Core:
         name = (self.store.get("people", key) or {}).get("name", key)
         kind, mine = ("free", balance) if balance > 0 else ("income", 0)
         short_id = uuid4().hex[:8]
-        row = {
-            "RowKey": time_key(dates.epoch_ms(now), short_id),
-            "id": short_id,
-            "created_utc": now.isoformat(),
-            "date": dates.local_date(now),
-            "amount_pt": 0,
-            "my_share_pt": mine,
-            "shares": json.dumps([{"person": key, "pt": -balance}], ensure_ascii=False),
-            "kind": kind,
-            "category": "",
-            "note": name,
-            "raw_text": "",
-            "source": "form",
-            "channel": "web",
-            "account": self.default_account(),
-            "to_account": "",
-            "goal_id": "",
-            "estimated": False,
-            "group_id": "",
-            "guess": "",
-            "message_id": short_id,
-            "agent_run_id": "",
-            "deleted": False,
-        }
+        row = transaction_row(
+            now,
+            short_id,
+            date=dates.local_date(now),
+            amount_pt=0,
+            my_share_pt=mine,
+            shares=json.dumps([{"person": key, "pt": -balance}], ensure_ascii=False),
+            kind=kind,
+            note=name,
+            source="form",
+            channel="web",
+            account=self.default_account(),
+            message_id=short_id,
+        )
         self.store.add_transactions([row])
 
     # Imports (history from other apps). No alerts and no split proposals: this is the past, not new money.
@@ -643,31 +609,24 @@ class Core:
             label = row["category"]
             if label not in categories:
                 categories[label] = self.category(label)
-            saved.append({
-                "RowKey": time_key(dates.epoch_ms(now) + index, short_id),
-                "id": short_id,
-                "created_utc": now.isoformat(),
-                "date": row["date"],
-                "amount_pt": row["amount_pt"],
-                "my_share_pt": row["amount_pt"],
-                "shares": "",
-                "kind": row["kind"],
-                "category": categories[label],
-                "note": row["note"],
-                "raw_text": row["raw_text"],
-                "source": source,
-                "channel": "web",
-                "account": row["account"],
-                "to_account": row["to_account"],
-                "goal_id": "",
-                "estimated": False,
-                "group_id": "",
-                "guess": "",
-                "message_id": import_id,
-                "agent_run_id": "",
-                "import_id": import_id,
-                "deleted": False,
-            })
+            saved.append(transaction_row(
+                now,
+                short_id,
+                index,
+                date=row["date"],
+                amount_pt=row["amount_pt"],
+                my_share_pt=row["amount_pt"],
+                kind=row["kind"],
+                category=categories[label],
+                note=row["note"],
+                raw_text=row["raw_text"],
+                source=source,
+                channel="web",
+                account=row["account"],
+                to_account=row["to_account"],
+                message_id=import_id,
+                import_id=import_id,
+            ))
         self.store.add_transactions(saved, overwrite=True)
         return {"import_id": import_id, "saved": len(saved)}
 
@@ -721,6 +680,11 @@ class Core:
             self.store.delete("state", "pending")
             return messages.EXPIRED.format(what=_pending_what(entry)), None
         return "", entry
+
+    def _around_pending(self, now, reply):
+        """A reply with any expired question's note before it and a reminder of a still-open one after it."""
+        lead, pending = self._live_pending(now)
+        return messages.join(lead, reply(), self._reminder(pending))
 
     def _pending(self):
         row = self.store.get("state", "pending")
@@ -858,14 +822,7 @@ class Core:
         gap = expected - stated
         if not gap:
             return messages.BALANCE_MATCHES.format(stated=fmt(stated))
-        item = {
-            "amount_pt": abs(gap),
-            "note": messages.UNLOGGED_NOTE if gap > 0 else messages.SURPLUS_NOTE,
-            "kind": "free" if gap > 0 else "income",
-            "category": "",
-            "goal_id": "",
-            "goal": "",
-        }
+        item = policy.new_item(abs(gap), messages.UNLOGGED_NOTE if gap > 0 else messages.SURPLUS_NOTE, "free" if gap > 0 else "income")
         guess = ""
         if gap > 0 and self.guess:
             month_rows = self._month_rows(dates.current_month(now))

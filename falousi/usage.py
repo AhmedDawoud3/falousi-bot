@@ -22,14 +22,16 @@ def record(store, now, deployment, usage):
     prompt = getattr(usage, "prompt_tokens", None) or getattr(usage, "input_tokens", 0) or 0
     completion = getattr(usage, "completion_tokens", None) or getattr(usage, "output_tokens", 0) or 0
     price_in, price_out = PRICES.get(deployment, PRICES["default"])
-    row = store.get("state", _row(now)) or {}
-    tokens = json.loads(row.get("tokens") or "{}")
-    used = tokens.get(deployment, [0, 0])
-    tokens[deployment] = [used[0] + prompt, used[1] + completion]
     spent = (prompt * price_in + completion * price_out) / MILLION
     trace.cost(deployment, prompt, completion, spent)
-    usd = float(row.get("usd", 0.0)) + spent
-    store.merge("state", _row(now), {"usd": usd, "tokens": json.dumps(tokens)})
+
+    def add(row):
+        tokens = json.loads(row.get("tokens") or "{}")
+        used = tokens.get(deployment, [0, 0])
+        tokens[deployment] = [used[0] + prompt, used[1] + completion]
+        return {"usd": float(row.get("usd", 0.0)) + spent, "tokens": json.dumps(tokens)}
+
+    store.change("state", _row(now), add)
 
 
 def month_usd(store, now):
