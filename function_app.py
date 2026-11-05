@@ -20,7 +20,7 @@ from falousi.dates import local_date
 from falousi.net import quiet_http_logs
 from falousi.parser import parse_text
 from falousi.store import connect
-from falousi.telegram import Telegram, handle_update
+from falousi.telegram import Telegram, handle_update, undo_button
 from falousi.transcribe import transcribe
 
 quiet_http_logs()
@@ -213,6 +213,7 @@ def telegram_webhook(req: func.HttpRequest, work: func.Out[str]) -> func.HttpRes
                     on_ask if d.agent else None,
                     d.read_photo,
                     d.read_sms,
+                    d.agent.undo_run if d.agent else None,
                 )
             queue_work(d, work, job, income)
     except Exception as error:  # noqa: BLE001
@@ -234,8 +235,10 @@ def answer_question(message: func.QueueMessage) -> None:
         try:
             with trace.request(d.traces, "job", "question", input=question, parent=work.get("trace", "")) as traced:
                 trace.searchable(question)
-                traced.root.output = d.agent.chat(question, datetime.now(UTC), source="telegram")
-                d.telegram.call("sendMessage", chat_id=d.chat_id, text=traced.root.output)
+                turn = d.agent.chat_turn(question, datetime.now(UTC), source="telegram")
+                traced.root.output = turn["text"]
+                buttons = {"reply_markup": undo_button(turn["run_id"])} if turn["changes"] else {}
+                d.telegram.call("sendMessage", chat_id=d.chat_id, text=turn["text"], **buttons)
         except Exception as error:  # noqa: BLE001
             log.error("queued question failed: %s", type(error).__name__)
     for income in work.get("income", []):

@@ -11,6 +11,7 @@ from test_web import BASE, SECRET
 from falousi import usage, webapi
 from falousi.agent import CHAT_TOOLS, READ_TOOLS, WRITE_TOOLS, Agent, guess_unlogged
 from falousi.auth import session_cookie
+from falousi.telegram import handle_update, undo_button
 
 
 class Model:
@@ -158,38 +159,37 @@ def test_the_cost_cap_stops_the_run_but_not_logging(setup, monkeypatch):
     assert setup.bot.say("قهوة", add(50)).startswith("تمام. 50 ج")
 
 
-def test_questions_from_telegram_join_the_chat_and_cannot_edit_entries(setup):
+def test_questions_from_telegram_join_the_chat_and_can_fix_entries(setup):
     setup.bot.say("قهوة", add(50))
     entry = setup.bot.saved()[0]
-    agent, model = setup.make([edit(entry["RowKey"], amount=999)], "صرفت 50 ج", "امبارح مفيش")
-    assert agent.chat("صرفت كام النهارده", NOW, source="telegram") == "صرفت 50 ج"
-    assert {tool["name"] for tool in model.calls[0]["tools"]} == {tool.__name__ for tool in READ_TOOLS}
+    found = ("QueryTransactions", {"month": None, "category": None, "note_contains": "قهوة", "kind": None})
+    agent, model = setup.make([found], [edit(entry["RowKey"], amount=75)], "صلحتها لـ 75 ج", "امبارح مفيش")
+    turn = agent.chat_turn("القهوة كانت 75 مش 50", NOW, source="telegram")
+    assert turn["text"] == "صلحتها لـ 75 ج" and turn["changes"] == 1
+    assert {tool["name"] for tool in model.calls[0]["tools"]} == {tool.__name__ for tool in CHAT_TOOLS}
     assert "came from Telegram" in model.calls[0]["instructions"]
+    assert setup.bot.saved()[0]["amount_pt"] == 7500
+    agent.undo_run(turn["run_id"])
     assert setup.bot.saved()[0]["amount_pt"] == 5000
-    assert tool_results(model)[0] == {"error": "That tool is not available here."}
     # The follow-up on the web sees the Telegram turn, so «وامبارح؟» makes sense.
     call = chat_api(agent, setup.bot.core)
     shown = call("POST", "chat", {"text": "وامبارح؟"}, NOW + timedelta(minutes=1))["messages"]
     assert [(row["role"], row["content"]) for row in model.calls[-1]["input"]] == [
-        ("user", "صرفت كام النهارده"),
-        ("assistant", "صرفت 50 ج"),
+        ("user", "القهوة كانت 75 مش 50"),
+        ("assistant", "صلحتها لـ 75 ج"),
         ("user", "وامبارح؟"),
     ]
     assert "came from" not in model.calls[-1]["instructions"]
     assert [row["source"] for row in shown] == ["telegram", "telegram", "chat", "chat"]
 
 
-def test_questions_are_read_only_but_join_the_one_conversation(setup):
-    for source in ("telegram", "web"):
-        agent, model = setup.make([proposal(free=9000), ("WriteNote", {"id": None, "text": "ملاحظة"})], "مقدرش أغير من هنا")
-        assert agent.chat("زود المصروف", NOW, source=source) == "مقدرش أغير من هنا"
-        assert {tool["name"] for tool in model.calls[0]["tools"]} == {tool.__name__ for tool in READ_TOOLS}
-        assert [row.get("error") for row in tool_results(model)] == ["That tool is not available here."] * 2
-    assert not setup.store.rows("proposals") and not setup.store.rows("agentnotes")
-    assert sorted(row["source"] for row in setup.store.rows("chat")) == ["telegram", "telegram", "web", "web"]  # still one memory
-    agent, model = setup.make("تمام")
-    agent.chat("نجهز الحسابات", NOW)  # the chat page keeps its own tools
-    assert {tool["name"] for tool in model.calls[0]["tools"]} == {tool.__name__ for tool in CHAT_TOOLS}
+def test_every_channel_gets_the_same_chat_tools_and_one_conversation(setup):
+    for source in ("telegram", "web", "chat"):
+        agent, model = setup.make([proposal(free=9000), ("WriteNote", {"id": None, "text": "ملاحظة"})], "اقترحت")
+        agent.chat("زود المصروف", NOW, source=source)
+        assert {tool["name"] for tool in model.calls[0]["tools"]} == {tool.__name__ for tool in CHAT_TOOLS}
+    assert len(setup.store.rows("proposals")) == 3  # the free number stays a proposal everywhere
+    assert sorted(row["source"] for row in setup.store.rows("chat")) == ["chat", "chat", "telegram", "telegram", "web", "web"]
 
 
 def test_question_after_the_cap_makes_no_model_call(setup, monkeypatch):
@@ -450,15 +450,70 @@ def test_chat_accounts_and_goals_are_only_proposals_until_applied(setup):
     assert [(row["name"], row["price_pt"], row["priority"]) for row in setup.store.rows("goals")] == [("لابتوب", 3000000, 1)]
 
 
-def test_chat_cannot_log_or_edit_entries(setup):
+def query_alone(note):
+    return ("QueryTransactions", {"month": None, "category": None, "note_contains": note, "kind": None})
+
+
+def test_chat_logs_an_entry_it_is_asked_to(setup):
+    agent, model = setup.make([add_tool(350, "غدا", "free")], "سجلت 350 ج غدا")
+    turn = agent.chat_turn("دفعت 350 غدا", NOW)
+    offered = {tool["name"] for tool in model.calls[0]["tools"]}
+    assert offered == {tool.__name__ for tool in READ_TOOLS} | {"WriteNote", "DeleteNote", "CreateProposal", "AddTransaction", "EditTransaction", "DeleteTransaction", "MergeCategories"}
+    assert "SendMessage" not in offered
+    assert [(row["amount_pt"], row["note"], row["source"]) for row in setup.bot.saved()] == [(35000, "غدا", "agent")]
+    assert turn["changes"] >= 1 and turn["run_id"]
+
+
+def test_chat_asks_before_changing_an_entry_it_did_not_find_alone(setup):
+    setup.bot.say("قهوة", add(50))
+    setup.bot.say("قهوة", add(60))
+    first = setup.bot.saved()[0]
+    delete = ("DeleteTransaction", {"id": first["RowKey"], "reason": "طلب"})
+    agent, model = setup.make([query_alone("قهوة")], [delete], "فيه اتنين قهوة، أمسح أنهي؟", [delete], "مسحتها")
+    agent.chat_turn("امسح القهوة", NOW)
+    refused = tool_results(model)[-1]
+    assert refused["error"].startswith("Ask the owner first")
+    assert len(setup.bot.saved()) == 2
+    # The owner answers; only then may the same change go through.
+    agent.chat_turn("الأولى", NOW + timedelta(minutes=1))
+    assert len(setup.bot.saved()) == 1
+
+
+def test_chat_asks_before_more_than_three_changes(setup):
+    agent, model = setup.make([add_tool(10 + n, f"بند {n}", "free") for n in range(4)], "عايز أسجل 4؟", "تمام")
+    agent.chat_turn("سجل الأربعة", NOW)
+    assert len(setup.bot.saved()) == 3
+    assert tool_results(model)[-1]["error"].startswith("Ask the owner first")
+
+
+def test_a_refusal_lifts_only_for_the_next_owner_message(setup):
     setup.bot.say("قهوة", add(50))
     entry = setup.bot.saved()[0]
-    agent, model = setup.make([add_tool(), edit(entry["RowKey"], amount=999)], "خلصت")
-    agent.chat("سجل اشتراك", NOW)
-    offered = {tool["name"] for tool in model.calls[0]["tools"]}
-    assert offered == {tool.__name__ for tool in READ_TOOLS} | {"WriteNote", "DeleteNote", "CreateProposal"}
-    assert tool_results(model) == [{"error": "That tool is not available here."}] * 2
-    assert [(row["amount_pt"], row["note"]) for row in setup.bot.saved()] == [(5000, "قهوة")]
+    delete = ("DeleteTransaction", {"id": entry["RowKey"], "reason": "طلب"})
+    agent, model = setup.make([delete], "أمسحها؟", "ماشي", [delete], "مش هينفع")
+    agent.chat_turn("امسحها", NOW)
+    agent.chat_turn("لأ استنى", NOW + timedelta(minutes=1))  # the model asked, the owner said something else
+    agent.chat_turn("امسحها", NOW + timedelta(minutes=2))
+    assert tool_results(model)[-1]["error"].startswith("Ask the owner first")
+    assert len(setup.bot.saved()) == 1
+
+
+def test_chat_asks_before_a_merge_that_moves_more_than_three_entries(setup):
+    for n in range(4):
+        setup.bot.say("قهوة", add(50 + n, category="قهوة"))
+    merge = ("MergeCategories", {"from_label": "قهوة", "to_label": "أكل › قهوة", "reason": "ترتيب"})
+    agent, model = setup.make([merge], "هنقل 4، موافق؟", [merge], "نقلتهم")
+    agent.chat_turn("رتب القهوة", NOW)
+    assert tool_results(model)[-1]["error"].startswith("Ask the owner first")
+    assert {row["category"] for row in setup.bot.saved()} == {"قهوة"}
+    agent.chat_turn("أيوه", NOW + timedelta(minutes=1))
+    assert {row["category"] for row in setup.bot.saved()} == {"أكل › قهوة"}
+
+
+def test_jobs_are_not_held_by_the_chat_rules(setup):
+    agent, _ = setup.make([add_tool(10 + n, f"بند {n}", "fixed") for n in range(5)], "خلصت")
+    agent.run("daily", "job", NOW)
+    assert len(setup.bot.saved()) == 5
 
 
 def test_starting_over_keeps_the_notes(setup):
@@ -486,3 +541,47 @@ def test_chat_refuses_an_empty_message(setup):
     headers = {"origin": BASE, "cookie": session_cookie(SECRET, NOW).split(";")[0]}
     assert api.handle("POST", "/api/chat", {}, headers, b'{"text": "  "}', NOW).status == 400
     assert not model.calls
+
+
+class FakeTelegram:
+    def __init__(self):
+        self.calls = []
+
+    def call(self, method, **params):
+        self.calls.append((method, params))
+
+
+def press(data, chat_id=7):
+    return {"callback_query": {"id": "q1", "from": {"id": chat_id}, "data": data, "message": {"message_id": 5, "chat": {"id": chat_id}}}}
+
+
+def test_the_telegram_undo_button_reverts_the_run(setup):
+    telegram, undone = FakeTelegram(), []
+    handle_update(press("undo:123-abc"), setup.bot.core, telegram, None, 7, NOW, on_undo=lambda run: undone.append(run) or 2)
+    assert undone == ["123-abc"]
+    assert [method for method, _ in telegram.calls] == ["answerCallbackQuery", "editMessageReplyMarkup", "sendMessage"]
+    assert telegram.calls[-1][1]["text"] == "رجّعت 2 تغيير."
+    assert undo_button("123-abc")["inline_keyboard"][0][0]["callback_data"] == "undo:123-abc"
+
+
+@pytest.mark.parametrize("update", [press("undo:123-abc", chat_id=999), press("undo:../../x"), press("delete:all")])
+def test_a_foreign_or_odd_button_press_undoes_nothing(setup, update):
+    telegram, undone = FakeTelegram(), []
+    handle_update(update, setup.bot.core, telegram, None, 7, NOW, on_undo=undone.append)
+    assert not undone
+    assert all(method == "answerCallbackQuery" for method, _ in telegram.calls)
+
+
+def test_the_capture_bar_offers_undo_for_a_change(setup):
+    setup.bot.say("قهوة", add(50))
+    entry = setup.bot.saved()[0]
+    agent, _ = setup.make([query_alone("قهوة")], [("DeleteTransaction", {"id": entry["RowKey"], "reason": "طلب"})], "مسحتها")
+    api = webapi.WebApi(setup.bot.core, SECRET, BASE, None, agent)
+    headers = {"origin": BASE, "cookie": session_cookie(SECRET, NOW).split(";")[0]}
+    setup.bot.scripted = result(intent="ask")
+    response = api.handle("POST", "/api/message", {}, headers, json.dumps({"id": "w1", "text": "امسح القهوة"}).encode(), NOW)
+    answer = json.loads(response.body)
+    assert answer["reply"] == "مسحتها" and answer["undo"]["changes"] == 1
+    assert not setup.bot.saved()
+    api.handle("POST", f"/api/runs/{answer['undo']['run_id']}/undo", {}, headers, b"", NOW)
+    assert len(setup.bot.saved()) == 1

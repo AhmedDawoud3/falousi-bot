@@ -3,6 +3,7 @@ because Telegram URLs contain the bot token."""
 
 import logging
 import os
+import re
 
 import httpx
 
@@ -36,8 +37,18 @@ class Telegram:
         )
 
 
-def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, read_photo=None, read_sms=None):
+RUN_ID = re.compile(r"[\w-]{1,40}")
+
+
+def undo_button(run_id):
+    """An inline Undo under a chat reply that changed entries; pressing it reverts that whole run."""
+    return {"inline_keyboard": [[{"text": messages.UNDO_BUTTON, "callback_data": f"undo:{run_id}"}]]}
+
+
+def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, read_photo=None, read_sms=None, on_undo=None):
     """`listen` turns audio into a transcript. Other chats and repeats are ignored without a word."""
+    if "callback_query" in update:
+        return _handle_button(update["callback_query"], telegram, chat_id, on_undo)
     message = update.get("message")
     if not message or message.get("chat", {}).get("id") != chat_id:
         if message:
@@ -57,6 +68,21 @@ def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, rea
     if reply.text:
         telegram.call("sendMessage", chat_id=chat_id, text=reply.text)
     log.info("message %s handled", message_id)
+
+
+def _handle_button(query, telegram, chat_id, on_undo):
+    """A pressed Undo. A press from another chat, or with data we did not send, is ignored."""
+    message = query.get("message") or {}
+    if message.get("chat", {}).get("id") != chat_id:
+        trace.outsider("other_chat")
+        return
+    _, _, run_id = (query.get("data") or "").partition("undo:")
+    telegram.call("answerCallbackQuery", callback_query_id=query["id"])
+    if not on_undo or not RUN_ID.fullmatch(run_id):
+        return
+    count = on_undo(run_id)
+    telegram.call("editMessageReplyMarkup", chat_id=chat_id, message_id=message["message_id"], reply_markup={"inline_keyboard": []})
+    telegram.call("sendMessage", chat_id=chat_id, text=messages.UNDO_DONE.format(count=count) if count else messages.UNDO_NOTHING)
 
 
 def _route(message, core, telegram, listen, now, on_ask, read_photo, read_sms=None):

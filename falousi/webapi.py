@@ -72,6 +72,11 @@ def _json(data, status=200):
     return Response(status, json.dumps(data, ensure_ascii=False).encode(), content_type="application/json; charset=utf-8")
 
 
+def _undo(turn):
+    """The undo link for a chat run that changed entries."""
+    return {"undo": {"run_id": turn["run_id"], "changes": turn["changes"]}} if turn.get("changes") else {}
+
+
 def _empty(status):
     return Response(status)
 
@@ -370,13 +375,12 @@ class WebApi:
         text = _text(data.get("text"), "text", 500, True)
         if not self.store.claim("web", message_id):
             return _json({"reply": ""})
+        turn = {}
         if text.startswith("/"):
             reply = self.core.command(text, now).text
         else:
-            reply = self.core.handle_text(text, "text", "web", message_id, now, self._on_ask(now))
-
-
-        return _json({"reply": self._localize_reply(reply, data.get("lang"))})
+            reply = self.core.handle_text(text, "text", "web", message_id, now, self._on_ask(now, turn))
+        return _json({"reply": self._localize_reply(reply, data.get("lang"))} | _undo(turn))
 
     def _localize_reply(self, reply, lang):
         if not reply or lang not in ("en", "ar"):
@@ -400,8 +404,16 @@ class WebApi:
         cleaned = [str(item)[:tr_mod.MAX_TEXT_LEN] for item in raw_texts[:tr_mod.MAX_BATCH] if isinstance(item, str) and item.strip()]
         return _json({"translations": self._translate_batch(cleaned, target)})
 
-    def _on_ask(self, now):
-        return (lambda question: self.agent.chat(question, now, source="web")) if self.agent else None
+    def _on_ask(self, now, turn):
+        """The capture bar's question goes to the chat in this request; `turn` gets its run, for the undo link."""
+        if not self.agent:
+            return None
+
+        def ask(question):
+            turn.update(self.agent.chat_turn(question, now, source="web"))
+            return turn["text"]
+
+        return ask
 
     def screenshot(self, *, headers, body, now, **_):
         """Images stay in memory for the length of this call."""
@@ -475,8 +487,9 @@ class WebApi:
         heard = self.listen(body, headers.get("content-type", "audio/webm")).strip()
         if not heard:
             return _json({"reply": self.core.failure_text()})
-        reply = self.core.handle_text(heard, "voice", "web", message_id, now, self._on_ask(now))
-        return _json({"reply": self._localize_reply(reply, headers.get("x-lang")), "heard": heard})
+        turn = {}
+        reply = self.core.handle_text(heard, "voice", "web", message_id, now, self._on_ask(now, turn))
+        return _json({"reply": self._localize_reply(reply, headers.get("x-lang")), "heard": heard} | _undo(turn))
 
     # Entries
 

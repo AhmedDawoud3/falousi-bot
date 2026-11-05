@@ -171,6 +171,16 @@ export function Chat() {
     }
   }
 
+  async function undoRun(id) {
+    try {
+      await api(`runs/${id}/undo`, { method: "POST" });
+      toast.success(t.undone);
+      load();
+    } catch (err) {
+      toast.error(err?.message || "Failed");
+    }
+  }
+
   async function startOver() {
     if (!window.confirm(c.confirmStartOver)) return;
     try {
@@ -224,6 +234,17 @@ export function Chat() {
           <Bubble role={message.role}>{message.text}</Bubble>
           {c.from[message.source] && (
             <p className={clsx("text-[11px] text-faint px-1", message.role === "user" ? "text-end" : "text-start")}>{c.from[message.source]}</p>
+          )}
+          {message.run_id && (
+            <div className="flex items-center gap-2 px-1">
+              {message.undone ? (
+                <Badge tone="wait">{t.undone}</Badge>
+              ) : (
+                <Button variant="secondary" size="xs" onClick={() => undoRun(message.run_id)}>
+                  {t.undo}
+                </Button>
+              )}
+            </div>
           )}
           {message.proposals?.length > 0 && (
             <div className="max-w-[85%] md:max-w-[70%] space-y-2">

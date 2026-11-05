@@ -15,7 +15,7 @@ from falousi import dates, messages, policy, proposals, trace, usage
 from falousi.audit import Audit
 from falousi.money import fmt
 from falousi.store import time_key
-from falousi.tools import CHAT_TOOLS, INCOME_TOOLS, READ_TOOLS, WRITE_TOOLS, Toolbox
+from falousi.tools import CHAT_TOOLS, INCOME_TOOLS, READ_TOOLS, WRITE_TOOLS, Guard, Toolbox
 from falousi.webapi import Invalid, _empty, _json, _text
 
 
@@ -80,7 +80,7 @@ JOBS = {
 SENT_JOBS = {"weekly", "monthly"}
 SHORT_REPLY = (
     "This message came from {where}, not the chat page. Reply in one to three short sentences of plain text. "
-    "Here you can only read: no notes and no proposals. If the owner asks for a change, say in one line to ask in the web app's chat."
+    "You have the same tools as the chat page. A proposal shows up as a card in the web app's chat; say so in one line."
 )
 WHERE = {"telegram": "Telegram", "web": "the web app's capture bar"}
 
@@ -158,10 +158,10 @@ class Agent:
 
     # Running
 
-    def run(self, trigger, job, now, read_only=False, tools=None, history=None, guide="", run_id=None, max_steps=None, seconds=None):
+    def run(self, trigger, job, now, read_only=False, tools=None, history=None, guide="", run_id=None, max_steps=None, seconds=None, guard=None):
         """One run. Returns its final text, or "" if it was stopped by the cap, a step or time limit or an error."""
         with trace.step(f"agent {trigger}", "agent", input=job, read_only=read_only) as step:
-            step.output = self._run(trigger, job, now, read_only, tools, history, guide, run_id, max_steps, seconds)
+            step.output = self._run(trigger, job, now, read_only, tools, history, guide, run_id, max_steps, seconds, guard)
             trace.searchable(step.output)
             return step.output
 
@@ -176,7 +176,7 @@ class Agent:
             + "\n\nThe owner's latest corrections to entries:\n" + (lessons or "(none)")
         )
 
-    def _run(self, trigger, job, now, read_only, tools=None, history=None, guide="", run_id=None, max_steps=None, seconds=None):
+    def _run(self, trigger, job, now, read_only, tools=None, history=None, guide="", run_id=None, max_steps=None, seconds=None, guard=None):
         if usage.over_cap(self.store, now):
             self._tell_cap_once(now)
             return ""
@@ -228,7 +228,7 @@ class Agent:
             history += response.output
             for call in calls:
                 steps += 1
-                result = self._call(by_name, call, run_id, now)
+                result = self._call(by_name, call, run_id, now, guard)
                 history.append({"type": "function_call_output", "call_id": call.call_id, "output": json.dumps(result, ensure_ascii=False)})
         self.store.merge(
             "agentruns",
@@ -237,12 +237,12 @@ class Agent:
         )
         return final
 
-    def _call(self, by_name, call, run_id, now):
+    def _call(self, by_name, call, run_id, now, guard=None):
         with trace.step(call.name, "tool", input=call.arguments) as step:
-            step.output = self._dispatch(by_name, call, run_id, now)
+            step.output = self._dispatch(by_name, call, run_id, now, guard)
             return step.output
 
-    def _dispatch(self, by_name, call, run_id, now):
+    def _dispatch(self, by_name, call, run_id, now, guard=None):
         model = by_name.get(call.name)
         if model is None:
             return {"error": "That tool is not available here."}
@@ -251,7 +251,7 @@ class Agent:
         except ValidationError:
             return {"error": "Invalid arguments."}
         try:
-            return self.tools.call(model, args, run_id, now)
+            return self.tools.call(model, args, run_id, now, guard)
         except Invalid as error:
             return {"error": f"Invalid {error}."}
 
@@ -265,11 +265,14 @@ class Agent:
     # Telegram or in the capture bar join the same conversation, so follow-ups work everywhere.
 
     def chat(self, text, now, source="chat"):
-        """Answer one message with the recent conversation in view. On the chat page changes come back as proposals
-        to tap. A question from Telegram or the capture bar is read-only (CLAUDE.md rule 5) and gets a short reply;
-        it still joins the conversation, so follow-ups work everywhere."""
+        return self.chat_turn(text, now, source)["text"]
+
+    def chat_turn(self, text, now, source="chat"):
+        """Answer one message with the recent conversation in view, from any channel. The chat may log, fix and delete
+        entries, keep notes and propose; code makes it ask first when a change may not be what the owner meant
+        (tools.Guard). Returns the reply, the run id, and how many entries it changed, so the reply can offer undo."""
         self._chat_save("user", text, now, 0, source=source)
-        proposals = []
+        proposals, run_id, guard = [], None, None
         if usage.over_cap(self.store, now):
             reply = messages.AI_CAP
         else:
@@ -280,13 +283,14 @@ class Agent:
             guide = CHAT_PROMPT_PATH.read_text(encoding="utf-8").split("\n", 1)[1].strip()
             if source in WHERE:
                 guide += "\n\n" + SHORT_REPLY.format(where=WHERE[source])
-            tools = READ_TOOLS if source in WHERE else CHAT_TOOLS
+            guard = Guard(self.store, "chat")
             reply = self.run(
-                "chat", text, now, tools=tools, history=history, guide=guide, run_id=run_id, max_steps=CHAT_MAX_STEPS, seconds=CHAT_SECONDS
+                "chat", text, now, tools=CHAT_TOOLS, history=history, guide=guide, run_id=run_id, max_steps=CHAT_MAX_STEPS, seconds=CHAT_SECONDS, guard=guard
             ) or messages.ASK_FAILED
             proposals = [row["RowKey"] for row in self.store.rows("proposals", f"run_id eq '{run_id}'")]
-        self._chat_save("assistant", reply, now, 1, proposals, source)
-        return reply
+        changes = guard.changes if guard else 0
+        self._chat_save("assistant", reply, now, 1, proposals, source, run_id if changes else "", changes)
+        return {"text": reply, "run_id": run_id if changes else "", "changes": changes}
 
     def _summarize(self, rows, now):
         """Messages that fell out of the window are folded into one note, so a long chat keeps its context.
@@ -340,14 +344,15 @@ class Agent:
             lines.append(f"• {messages.SPLIT_UNASSIGNED}: {fmt(payload['unassigned'])} ج")
         return messages.SPLIT_PROPOSED.format(amount=fmt(payload["income"]), lines="\n".join(lines), reason=proposal["reason"])
 
-    def _chat_save(self, role, text, now, order, proposals=(), source="chat"):
+    def _chat_save(self, role, text, now, order, proposals=(), source="chat", run_id="", changes=0):
         key = time_key(dates.epoch_ms(now) + order, uuid4().hex[:8])  # the reply sorts after its question
-        fields = {"role": role, "text": text[:4000], "proposals": json.dumps(list(proposals)), "source": source, "created_utc": now.isoformat()}
+        fields = {"role": role, "text": text[:4000], "proposals": json.dumps(list(proposals)), "source": source, "run_id": run_id, "changes": changes, "created_utc": now.isoformat()}
         self.store.merge("chat", key, fields)
 
     def web_chat(self, *, now, **_):
         rows = list(reversed(self.store.rows("chat")[:CHAT_SHOWN]))
         proposals = {row["RowKey"]: row for row in self.store.rows("proposals")}
+        still_done = {row["run_id"] for row in self.store.rows("audit", "undone eq false")}
         through = (self.store.get("state", "chat-summary") or {}).get("through", "")
         shown = {"summarized_through": through} if any(row["RowKey"] == through for row in rows) else {}
         return _json(
@@ -360,6 +365,9 @@ class Agent:
                         "text": row["text"],
                         "source": row.get("source", "chat"),
                         "created_utc": row.get("created_utc", ""),
+                        "run_id": row.get("run_id", ""),
+                        "changes": row.get("changes", 0),
+                        "undone": bool(row.get("run_id")) and row["run_id"] not in still_done,
                         "proposals": [
                             {"id": key, "type": proposals[key]["type"], "payload": json.loads(proposals[key]["payload"]), "reason": proposals[key]["reason"], "status": proposals[key]["status"]}
                             for key in json.loads(row.get("proposals") or "[]")
