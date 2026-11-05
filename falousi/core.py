@@ -190,9 +190,7 @@ class Core:
 
     def handle_screenshot(self, result, channel, message_id, now):
         """Saves a read screenshot when every value is close to the last known one, and asks otherwise."""
-        lead, pending = self._live_pending(now)
-        reply = self._read_screenshot(result, channel, str(message_id), now)
-        return messages.join(lead, reply, self._reminder(pending))
+        return self._around_pending(now, lambda: self._read_screenshot(result, channel, str(message_id), now))
 
     def _read_screenshot(self, result, channel, message_id, now):
         origin = {
@@ -229,9 +227,7 @@ class Core:
 
     def handle_sms(self, result, text, channel, message_id, now):
         """A bank or wallet SMS saves without asking, unless it may already be logged or was misread."""
-        lead, pending = self._live_pending(now)
-        reply = self._read_sms(result, text, channel, str(message_id), now)
-        return messages.join(lead, reply, self._reminder(pending))
+        return self._around_pending(now, lambda: self._read_sms(result, text, channel, str(message_id), now))
 
     def sms_fields(self, result):
         """The entry fields a read SMS means, or a reply saying why there are none."""
@@ -684,6 +680,11 @@ class Core:
             self.store.delete("state", "pending")
             return messages.EXPIRED.format(what=_pending_what(entry)), None
         return "", entry
+
+    def _around_pending(self, now, reply):
+        """A reply with any expired question's note before it and a reminder of a still-open one after it."""
+        lead, pending = self._live_pending(now)
+        return messages.join(lead, reply(), self._reminder(pending))
 
     def _pending(self):
         row = self.store.get("state", "pending")
