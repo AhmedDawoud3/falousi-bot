@@ -459,7 +459,7 @@ def test_chat_logs_an_entry_it_is_asked_to(setup):
     agent, model = setup.make([add_tool(350, "غدا", "free")], "سجلت 350 ج غدا")
     turn = agent.chat_turn("دفعت 350 غدا", NOW)
     offered = {tool["name"] for tool in model.calls[0]["tools"]}
-    assert offered == {tool.__name__ for tool in READ_TOOLS} | {"WriteNote", "DeleteNote", "CreateProposal", "AddTransaction", "EditTransaction", "DeleteTransaction", "MergeCategories", "FollowUp", "CancelFollowUp"}
+    assert offered == {tool.__name__ for tool in READ_TOOLS} | {"WriteNote", "DeleteNote", "CreateProposal", "AddTransaction", "EditTransaction", "DeleteTransaction", "MergeCategories", "SplitBill", "FollowUp", "CancelFollowUp"}
     assert "SendMessage" not in offered
     assert [(row["amount_pt"], row["note"], row["source"]) for row in setup.bot.saved()] == [(35000, "غدا", "agent")]
     assert turn["changes"] >= 1 and turn["run_id"]
@@ -612,3 +612,16 @@ def test_what_if_gives_the_model_code_computed_figures(setup):
     assert {"monthly_saving", "in_12_months", "runway_months", "goals"} <= set(view["after"])
     assert negative == {"error": "That amount can't be negative."}
     assert too_much == {"error": "That is more than is invested."}
+
+
+def test_a_request_from_telegram_or_the_capture_bar_reaches_the_chat(setup):
+    setup.bot.say("قهوة", add(50))
+    entry = setup.bot.saved()[0]
+    agent, _ = setup.make([query_alone("قهوة")], [edit(entry["RowKey"], amount=75)], "صلحتها")
+    asked = []
+    setup.bot.scripted = result(intent="request")
+    reply = setup.bot.core.handle_text("القهوة بتاعة امبارح كانت 75", "text", "telegram", 99, NOW, lambda text: asked.append(text) or agent.chat(text, NOW, source="telegram"))
+    assert asked == ["القهوة بتاعة امبارح كانت 75"] and reply == "صلحتها"
+    assert setup.bot.saved()[0]["amount_pt"] == 7500
+    setup.bot.scripted = result(intent="request")
+    assert "ابعت" in setup.bot.core.handle_text("غير الفئة", "text", "telegram", 100, NOW, None)  # no agent: the help text

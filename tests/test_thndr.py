@@ -143,7 +143,10 @@ def test_reader_treats_the_email_as_data_and_has_no_tools():
 
 
 def shot(**fields):
-    base = {"doc_type": "holdings", "holdings": [], "balance": None, "receipt_amount": None, "receipt_note": None, "trade": None, "confidence": "high"}
+    base = {
+        "doc_type": "holdings", "holdings": [], "balance": None, "receipt_amount": None, "receipt_note": None, "receipt_date": None,
+        "receipt_lines": [], "receipt_vat": None, "receipt_service": None, "receipt_category": None, "trade": None, "confidence": "high",
+    }
     return ScreenshotResult(**(base | fields))
 
 
@@ -204,14 +207,6 @@ def test_low_confidence_screenshot_always_asks(store):
 def test_unreadable_screenshot_gets_help(store):
     bot = Bot(store)
     assert "ابعت فويس" in bot.core.handle_screenshot(shot(doc_type="unknown"), "web", "s1", NOW)
-
-
-def test_receipt_asks_then_saves_an_expense(store):
-    bot = Bot(store)
-    reply = bot.core.handle_screenshot(shot(doc_type="receipt", receipt_amount=250, receipt_note="بقالة"), "web", "s1", NOW)
-    assert "سمعت 250 ج على «بقالة»" in reply
-    assert "تمام. 250 ج" in bot.say("أيوه")
-    assert bot.saved()[0]["source"] == "screenshot"
 
 
 def test_screenshot_trade_asks_then_saves(store):

@@ -89,3 +89,9 @@
 {"id":89,"text":"سلفت أحمد عشرة دولار","intent":"person","amounts":[],"low_confidence":true,"date_offset_days":0}
 {"id":90,"text":"حولت لأحمد ألف جنيه","intent":"person","amounts":[1000],"kinds":["to_person"],"person":"أحمد","date_offset_days":0}
 {"id":91,"text":"سلفني أحمد تلتمية وجبت بيهم دوا","intent":"person","amounts":[300,300],"kinds":["from_person","free"],"others":[],"date_offset_days":0}
+{"id":92,"text":"القهوة بتاعة امبارح كانت خمسة وسبعين مش خمسين","intent":"request","amounts":[],"date_offset_days":-1}
+{"id":93,"text":"الفاتورة دي أنا دفعتها كلها وعمر عليه ربعمية وحولهم إنستاباي","intent":"request","amounts":[],"date_offset_days":0}
+{"id":94,"text":"غير فئة الغدا بتاع الحد لأكل برا","intent":"request","amounts":[],"date_offset_days":0}
+{"id":95,"text":"امسح البنزين بتاع يوم الخميس","intent":"request","amounts":[],"date_offset_days":0}
+{"id":96,"text":"نص عشا امبارح كان على سارة","intent":"request","amounts":[],"date_offset_days":-1}
+{"id":97,"text":"فكرني الجمعة أشوف الفلوس رجعت ولا لأ","intent":"request","amounts":[],"date_offset_days":0}

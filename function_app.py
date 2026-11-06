@@ -88,7 +88,7 @@ def build(http):
     if vision:
 
         def read_photo(image, media_type):
-            call = lambda: readers.read_screenshot(foundry, vision, image, media_type, counted(vision))
+            call = lambda: readers.read_screenshot(foundry, vision, image, media_type, counted(vision), core.category_tree(), core.examples(""))
             return model_step("read_screenshot", vision, trace.Media(image, media_type), call, lambda out: out.doc_type == "unknown")
 
     def read_sms(text):

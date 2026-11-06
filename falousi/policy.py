@@ -3,7 +3,7 @@
 import json
 import re
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from falousi.money import to_pt
 
@@ -288,3 +288,78 @@ def entry_flags(row, nearby, same_note):
         if usual > 0 and amount >= UNUSUAL_TIMES * usual:
             flags.append({"kind": "unusual", "usual_pt": usual})
     return flags
+
+
+RECEIPT_DAYS_BACK = 60
+
+
+def receipt_date(printed, today):
+    """The receipt's own date when it is a real date within RECEIPT_DAYS_BACK days and not in the future; else today."""
+    try:
+        when = date.fromisoformat(printed or "")
+    except ValueError:
+        return today.isoformat()
+    return when.isoformat() if today - timedelta(days=RECEIPT_DAYS_BACK) <= when <= today else today.isoformat()
+
+
+def receipt_fields(result, merchant):
+    """What a read receipt keeps on its entry, in piasters, so a split can use it later."""
+    return {
+        "merchant": merchant,
+        "lines": [{"name": line.name.strip()[:60], "pt": to_pt(line.amount)} for line in result.receipt_lines],
+        "vat_pt": to_pt(result.receipt_vat or 0),
+        "service_pt": to_pt(result.receipt_service or 0),
+        "total_pt": to_pt(result.receipt_amount),
+    }
+
+
+ME = ""  # the owner, in a split's parts and payments
+
+
+def split_parts(total_pt, receipt, method, shares, include_extras=True):
+    """Each person's part of a bill in piasters, the owner's under ME; the parts always make the total.
+    items: each person's receipt lines; with `include_extras`, VAT, service and any rounding are shared in proportion to
+    the lines, else the owner carries them; lines nobody claimed are the owner's. amounts: stated parts, the rest is the
+    owner's. equal: everyone listed plus the owner, the odd piasters on the owner. Raises ValueError on a wrong split."""
+    others = {}
+    if method == "equal":
+        each = total_pt // (len(shares) + 1)
+        others = {share["person"]: each for share in shares}
+    elif method == "amounts":
+        others = {share["person"]: share["amount_pt"] for share in shares}
+    elif method == "items":
+        others = _parts_by_items(total_pt, receipt, shares, include_extras)
+    else:
+        raise ValueError("method")
+    if len(others) != len(shares) or ME in others or any(pt < 0 for pt in others.values()):
+        raise ValueError("people")
+    mine = total_pt - sum(others.values())
+    if mine < 0:
+        raise ValueError("more than the total")
+    return others | {ME: mine}
+
+
+def _parts_by_items(total_pt, receipt, shares, include_extras):
+    lines = (receipt or {}).get("lines") or []
+    if not lines:
+        raise ValueError("no lines")
+    claimed = [index for share in shares for index in share.get("lines") or []]
+    if len(set(claimed)) != len(claimed) or any(not 0 <= index < len(lines) for index in claimed):
+        raise ValueError("lines")
+    subtotals = {share["person"]: sum(lines[index]["pt"] for index in share.get("lines") or []) for share in shares}
+    items_pt = sum(line["pt"] for line in lines)
+    extras = total_pt - items_pt if include_extras else 0  # VAT, service and the receipt's own rounding
+    if items_pt <= 0:
+        raise ValueError("lines")
+    return {person: subtotal + extras * subtotal // items_pt for person, subtotal in subtotals.items()}
+
+
+def split_balances(parts, paid):
+    """From each person's part and what each paid at the counter: what left the owner's account, the owner's own part,
+    and per other person what they owe the owner (positive) or the owner owes them (negative). Payments must make the
+    parts' total."""
+    if sum(paid.values()) != sum(parts.values()) or any(pt < 0 for pt in paid.values()):
+        raise ValueError("payments")
+    people = (set(parts) | set(paid)) - {ME}
+    owed = {person: parts.get(person, 0) - paid.get(person, 0) for person in sorted(people)}
+    return paid.get(ME, 0), parts[ME], {person: pt for person, pt in owed.items() if pt}
