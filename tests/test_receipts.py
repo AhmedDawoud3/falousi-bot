@@ -101,3 +101,69 @@ def test_the_chat_knows_the_latest_receipt_for_ten_minutes(store):
     assert f"entry id {key}" in model.calls[0]["instructions"]
     agent.chat("وسارة؟", NOW + timedelta(minutes=11), source="telegram")
     assert "entry id" not in model.calls[1]["instructions"]
+
+
+# Splitting through the chat: the agent picks the method, code works out every part
+
+
+DINNER = [ReceiptLine(name="برجر", amount=300), ReceiptLine(name="بيتزا", amount=500), ReceiptLine(name="سلطة", amount=200)]
+
+
+def dinner(bot):
+    bot.core.handle_screenshot(receipt(receipt_amount=1280, receipt_lines=DINNER, receipt_vat=140, receipt_service=140), "telegram", "p1", NOW)
+    return bot.saved()[0]
+
+
+def split(entry_id, **fields):
+    base = {"id": entry_id, "method": "items", "shares": [{"person": "عمر", "lines": [0], "amount": None}], "include_extras": True,
+            "paid": None, "repaid": None, "reason": "طلب"}
+    return ("SplitBill", base | fields)
+
+
+def test_omar_had_the_burger_and_paid_me_back_on_instapay(store):
+    bot = Bot(store)
+    row = dinner(bot)
+    model = Model([split(row["RowKey"], repaid=[{"person": "عمر", "account": "InstaPay"}])], "عمر عليه 384 ورجعهم، وإنت عليك 896")
+    agent = Agent(bot.core, model, "parse", [].append)
+    turn = agent.chat_turn("عمر عليه البرجر وحولهم إنستاباي", NOW + timedelta(minutes=2), source="telegram")
+    result = json.loads(model.calls[-1]["input"][-1]["output"])
+    assert result["your_part"] == "896" and result["people"][0] == {"name": "عمر", "part": "384", "paid_at_counter": "0", "owes_you": "384", "settled_through": "كاش"}
+    by_kind = {item["kind"]: item for item in bot.saved()}
+    entry, back = by_kind["free"], by_kind["from_person"]
+    assert (entry["amount_pt"], entry["my_share_pt"]) == (128000, 89600)
+    assert (back["kind"], back["amount_pt"], back["group_id"]) == ("from_person", 38400, entry["group_id"])
+    assert policy.person_balances(bot.saved())["عمر"] == 0  # he owed 384 and paid it
+    assert turn["changes"] == 1 and turn["run_id"]
+    agent.undo_run(turn["run_id"])
+    [restored] = bot.saved()
+    assert (restored["amount_pt"], restored["my_share_pt"], restored.get("shares", "")) == (128000, 128000, "")
+
+
+def test_omar_paid_the_whole_bill_so_i_owe_him_my_part(store):
+    bot = Bot(store)
+    row = dinner(bot)
+    paid = [{"person": "عمر", "amount": 1280}]
+    model = Model([split(row["RowKey"], paid=paid)], "عمر دفع، وإنت عليك له 896")
+    Agent(bot.core, model, "parse", [].append).chat("عمر اللي دفع، وأنا عليا غير البرجر", NOW + timedelta(minutes=1))
+    [entry] = bot.saved()
+    assert (entry["amount_pt"], entry["my_share_pt"]) == (0, 89600)
+    assert policy.person_balances([entry])["عمر"] == -89600
+
+
+def test_a_wrong_or_repeated_split_changes_nothing(store):
+    bot = Bot(store)
+    row = dinner(bot)
+    model = Model([split(row["RowKey"], shares=[{"person": "عمر", "lines": [9], "amount": None}])], [split(row["RowKey"])], [split(row["RowKey"])], "تمام")
+    Agent(bot.core, model, "parse", [].append).chat("قسمها", NOW + timedelta(minutes=1))
+    bad, good, again = [json.loads(item["output"]) for item in model.calls[-1]["input"] if isinstance(item, dict) and item.get("type") == "function_call_output"]
+    assert bad["error"].startswith("That split doesn't fit") and good["ok"]
+    assert again["error"].startswith("That entry is already shared")
+
+
+def test_an_old_receipt_is_split_only_once_found_or_confirmed(store):
+    bot = Bot(store)
+    row = dinner(bot)
+    model = Model([split(row["RowKey"])], "أنهي فاتورة؟")
+    Agent(bot.core, model, "parse", [].append).chat("عمر عليه البرجر بتاع الحد", NOW + timedelta(days=3))
+    assert json.loads(model.calls[-1]["input"][-1]["output"])["error"].startswith("Ask the owner first")
+    assert not bot.saved()[0].get("shares")

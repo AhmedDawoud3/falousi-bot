@@ -459,7 +459,7 @@ def test_chat_logs_an_entry_it_is_asked_to(setup):
     agent, model = setup.make([add_tool(350, "غدا", "free")], "سجلت 350 ج غدا")
     turn = agent.chat_turn("دفعت 350 غدا", NOW)
     offered = {tool["name"] for tool in model.calls[0]["tools"]}
-    assert offered == {tool.__name__ for tool in READ_TOOLS} | {"WriteNote", "DeleteNote", "CreateProposal", "AddTransaction", "EditTransaction", "DeleteTransaction", "MergeCategories", "FollowUp", "CancelFollowUp"}
+    assert offered == {tool.__name__ for tool in READ_TOOLS} | {"WriteNote", "DeleteNote", "CreateProposal", "AddTransaction", "EditTransaction", "DeleteTransaction", "MergeCategories", "SplitBill", "FollowUp", "CancelFollowUp"}
     assert "SendMessage" not in offered
     assert [(row["amount_pt"], row["note"], row["source"]) for row in setup.bot.saved()] == [(35000, "غدا", "agent")]
     assert turn["changes"] >= 1 and turn["run_id"]

@@ -1,6 +1,7 @@
 """The agent's tools: argument models the model sees, grouped by access level, and the code that runs them.
 Raw text never leaves here: only validated fields reach the model. Every write goes through the audit log."""
 
+import json
 from typing import Literal
 from uuid import uuid4
 
@@ -152,6 +153,39 @@ class MergeCategories(BaseModel):
     reason: str
 
 
+class BillShare(BaseModel):
+    person: str = Field(max_length=40, description="Another person's name, never the owner")
+    lines: list[int] | None = Field(default=None, description="For items: indexes into the entry's receipt lines")
+    amount: float | None = Field(default=None, ge=0, le=100000, description="For amounts: this person's part")
+
+
+class BillPayment(BaseModel):
+    person: str | None = Field(max_length=40, description="Who paid at the counter; null for the owner")
+    amount: float = Field(gt=0, le=100000)
+
+
+class Repaid(BaseModel):
+    person: str = Field(max_length=40)
+    account: str | None = Field(description="The owner's account the money went into or came from, as named; null for the default")
+
+
+class SplitBill(BaseModel):
+    """Split one spending entry, usually a receipt, between the owner and others. You choose how; code works out every
+    part. items: each person's receipt lines (by index, as QueryTransactions shows them), with VAT and service shared in
+    proportion when include_extras, else the owner carries them; lines nobody claims are the owner's. amounts: each
+    person's stated part, the rest is the owner's. equal: everyone listed plus the owner. `paid` is who paid at the
+    counter (null: the owner paid it all). `repaid` lists people who already settled their part, and the account it went
+    through; anyone not listed owes it."""
+
+    id: str
+    method: Literal["items", "amounts", "equal"]
+    shares: list[BillShare] = Field(min_length=1, max_length=10)
+    include_extras: bool
+    paid: list[BillPayment] | None
+    repaid: list[Repaid] | None
+    reason: str = Field(max_length=200)
+
+
 class WriteNote(BaseModel):
     """Save or replace one of your own notes."""
 
@@ -200,7 +234,7 @@ class CreateProposal(BaseModel):
 # What each kind of run may do is a set of access levels, never a hand-built list of tools.
 ACCESS = {
     "read": (MonthSummary, QueryTransactions, SpendingBy, Categories, GoalsAndPlan, IncomePaths, WhatIf, Holdings, People, Accounts, Profile, AgentNotes, Lessons, FollowUps),
-    "entries": (AddTransaction, EditTransaction, DeleteTransaction, MergeCategories),
+    "entries": (AddTransaction, EditTransaction, DeleteTransaction, MergeCategories, SplitBill),
     "notes": (WriteNote, DeleteNote),
     "message": (SendMessage,),
     "propose": (CreateProposal,),
@@ -229,13 +263,14 @@ class Guard:
     found on its own (two coffees yesterday: which one?), or more than MAX_UNASKED_CHANGES entry changes in one run.
     A refusal is recorded, and the next chat run, which always starts from a new owner message, may go ahead."""
 
-    def __init__(self, store, scope):
+    def __init__(self, store, scope, known=()):
+        """`known`: entries the owner just pointed at, such as the receipt they sent minutes ago."""
         self.store = store
         self.row = f"ask-first-{scope}"
         self.lifted = bool(store.get("state", self.row))
         if self.lifted:
             store.delete("state", self.row)
-        self.alone = set()
+        self.alone = set(known)
         self.changes = 0
 
     def seen(self, rows):
@@ -268,6 +303,17 @@ class _NoGuard:
 
     def done(self, count=1, entry_id=None):
         pass
+
+
+def _receipt_view(text):
+    receipt = json.loads(text)
+    return {
+        "merchant": receipt.get("merchant", ""),
+        "lines": [{"index": index, "name": line["name"], "amount": fmt(line["pt"])} for index, line in enumerate(receipt.get("lines") or [])],
+        "vat": fmt(receipt.get("vat_pt", 0)),
+        "service": fmt(receipt.get("service_pt", 0)),
+        "total": fmt(receipt.get("total_pt", 0)),
+    }
 
 
 def _shown(figures):
@@ -315,7 +361,7 @@ class Toolbox:
             "source": row.get("source", ""),
             "estimated": row.get("estimated", False),
             "people": {names.get(share["person"], share["person"]): fmt(share["pt"]) for share in policy.shares_of(row)},
-        }
+        } | ({"receipt": _receipt_view(row["receipt"])} if row.get("receipt") else {})
 
     def _names(self):
         return {row["RowKey"]: row["name"] for row in self.store.rows("people")}
@@ -577,6 +623,70 @@ class Toolbox:
                 self.audit.record(run_id, "categories", node["RowKey"], "merge", dict(node), None, now)
         self._guard(run_id).done(moved)
         return {"ok": True, "moved": moved, "into": to_path}
+
+    def _tool_SplitBill(self, args, run_id, now):
+        row = self.store.get("transactions", args.id)
+        if not row or row.get("deleted") or row["kind"] not in ("free", "fixed") or not row["amount_pt"]:
+            return {"error": "No such spending entry, or nobody paid it from the owner's money."}
+        if policy.shares_of(row):
+            return {"error": "That entry is already shared. Undo that change first, or edit it."}
+        refused = self._guard(run_id).refuse(entry_id=args.id)
+        if refused:
+            return refused
+        person = self.core._person
+        shares = [{"person": person(share.person), "lines": share.lines, "amount_pt": to_pt(share.amount or 0)} for share in args.shares]
+        paid = {policy.ME: row["amount_pt"]}
+        if args.paid:
+            paid = {}
+            for payment in args.paid:
+                key = person(payment.person) if payment.person else policy.ME
+                paid[key] = paid.get(key, 0) + to_pt(payment.amount)
+        receipt = json.loads(row["receipt"]) if row.get("receipt") else None
+        try:
+            parts = policy.split_parts(row["amount_pt"], receipt, args.method, shares, args.include_extras)
+            cash_out, mine, owed = policy.split_balances(parts, paid)
+        except ValueError as error:
+            return {"error": f"That split doesn't fit the entry ({error}). Check the lines, amounts and payments."}
+        group = row.get("group_id") or uuid4().hex[:8]
+        fields = {"amount_pt": cash_out, "my_share_pt": mine, "shares": json.dumps([{"person": key, "pt": pt} for key, pt in owed.items()], ensure_ascii=False), "group_id": group}
+        self.audit.write(run_id, "transactions", args.id, "split", fields, now)
+        settled = self._settle(args.repaid or [], owed, row, group, run_id, now)
+        self._guard(run_id).done()
+        names = self._names()
+        return {
+            "ok": True,
+            "your_part": fmt(mine),
+            "left_your_account": fmt(cash_out),
+            "people": [
+                {"name": names.get(key, key), "part": fmt(parts.get(key, 0)), "paid_at_counter": fmt(paid.get(key, 0))}
+                | ({"owes_you": fmt(pt)} if pt > 0 else {"you_owe": fmt(-pt)})
+                | ({"settled_through": settled[key]} if key in settled else {})
+                for key, pt in owed.items()
+            ],
+        }
+
+    def _settle(self, repaid, owed, row, group, run_id, now):
+        """Each listed person's part settled now: their money in (from_person), or the owner's money out to them
+        (to_person), through the account named, else the default one. Returns the account name per person."""
+        accounts = {account["name"]: account for account in self.store.rows("accounts")}
+        settled = {}
+        for entry in repaid:
+            key = self.core._person(entry.person)
+            pt = owed.get(key, 0)
+            if not pt:
+                continue
+            account = accounts.get(entry.account or "") or next(item for item in accounts.values() if item.get("is_default"))
+            kind = "from_person" if pt > 0 else "to_person"
+            fields = {"PartitionKey": "t"} | transaction_row(
+                now, uuid4().hex[:8], offset=len(settled) + 1, date=row["date"], amount_pt=abs(pt), my_share_pt=0,
+                shares=json.dumps([{"person": key, "pt": -pt}], ensure_ascii=False), kind=kind,
+                note=row.get("note", ""), source="agent", channel="system", account=account["RowKey"],
+                message_id=run_id, agent_run_id=run_id, group_id=group,
+            )
+            self.store.add_transactions([{name: value for name, value in fields.items() if name != "PartitionKey"}])
+            self.audit.record(run_id, "transactions", fields["RowKey"], "add", None, fields, now)
+            settled[key] = account["name"]
+        return settled
 
     def _input_key(self, label):
         """The key of a category the model named: a stored node as written, else the label cleaned into a path."""
