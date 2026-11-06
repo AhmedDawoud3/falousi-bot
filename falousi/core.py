@@ -148,6 +148,7 @@ def _holding_fields(row):
 
 
 _new_income = ContextVar("new_income", default=None)  # the income keys one request saved, see Core.collecting_income
+_new_spending = ContextVar("new_spending", default=None)  # the free-spending keys one request saved, for the entry check
 
 
 class Core:
@@ -426,6 +427,27 @@ class Core:
             yield keys
         finally:
             _new_income.reset(token)
+
+    @contextmanager
+    def collecting_spending(self):
+        """Free spending the owner saved inside this block, to be checked off the request (Agent.check_entries)."""
+        keys = []
+        token = _new_spending.set(keys)
+        try:
+            yield keys
+        finally:
+            _new_spending.reset(token)
+
+    def delete_entry(self, row_key):
+        """Soft-delete an entry and the rows logged with it (a shared expense). Returns how many went, 0 if none."""
+        row = self.store.get("transactions", row_key)
+        if not row or row.get("deleted"):
+            return 0
+        group = row.get("group_id")
+        together = self.store.rows("transactions", f"group_id eq '{group}'") if group else [row]
+        for each in together:
+            self.store.merge("transactions", each["RowKey"], {"deleted": True})
+        return len(together)
 
     def splits(self):
         """Applied splits that still count: their income is live, still income, and has the amount it was split at.
@@ -931,6 +953,9 @@ class Core:
         collected = _new_income.get()
         if collected is not None and self.mode() == "income":
             collected += [row["RowKey"] for row in rows if row["kind"] == "income" and row["amount_pt"] > 0]
+        spending = _new_spending.get()
+        if spending is not None:
+            spending += [row["RowKey"] for row in rows if row["kind"] == "free" and row["amount_pt"] > 0]
         return rows, balances if people else None
 
     def _person(self, name):

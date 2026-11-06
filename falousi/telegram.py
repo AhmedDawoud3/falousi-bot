@@ -3,6 +3,7 @@ because Telegram URLs contain the bot token."""
 
 import logging
 import os
+import re
 
 import httpx
 
@@ -36,8 +37,26 @@ class Telegram:
         )
 
 
-def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, read_photo=None, read_sms=None):
+BUTTON = re.compile(r"(undo|del|keep):([\w-]{1,40})")
+
+
+def undo_button(run_id):
+    """An inline Undo under a chat reply that changed entries; pressing it reverts that whole run."""
+    return {"inline_keyboard": [[{"text": messages.UNDO_BUTTON, "callback_data": f"undo:{run_id}"}]]}
+
+
+def duplicate_buttons(row_key):
+    """Under an alert about a likely duplicate: delete the new entry, or keep it."""
+    return {"inline_keyboard": [[
+        {"text": messages.DELETE_BUTTON, "callback_data": f"del:{row_key}"},
+        {"text": messages.KEEP_BUTTON, "callback_data": f"keep:{row_key}"},
+    ]]}
+
+
+def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, read_photo=None, read_sms=None, on_button=None):
     """`listen` turns audio into a transcript. Other chats and repeats are ignored without a word."""
+    if "callback_query" in update:
+        return _handle_button(update["callback_query"], telegram, chat_id, on_button)
     message = update.get("message")
     if not message or message.get("chat", {}).get("id") != chat_id:
         if message:
@@ -57,6 +76,23 @@ def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, rea
     if reply.text:
         telegram.call("sendMessage", chat_id=chat_id, text=reply.text)
     log.info("message %s handled", message_id)
+
+
+def _handle_button(query, telegram, chat_id, on_button):
+    """A pressed button (Undo, Delete, Keep). A press from another chat, or with data we did not send, is ignored.
+    `on_button(action, id)` does it and returns the reply, or "" for none."""
+    message = query.get("message") or {}
+    if message.get("chat", {}).get("id") != chat_id:
+        trace.outsider("other_chat")
+        return
+    telegram.call("answerCallbackQuery", callback_query_id=query["id"])
+    pressed = BUTTON.fullmatch(query.get("data") or "")
+    if not on_button or not pressed:
+        return
+    reply = on_button(*pressed.groups())
+    telegram.call("editMessageReplyMarkup", chat_id=chat_id, message_id=message["message_id"], reply_markup={"inline_keyboard": []})
+    if reply:
+        telegram.call("sendMessage", chat_id=chat_id, text=reply)
 
 
 def _route(message, core, telegram, listen, now, on_ask, read_photo, read_sms=None):

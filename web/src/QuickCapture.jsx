@@ -17,6 +17,7 @@ export function QuickCapture({
   const { lang, t, tr } = useLanguage();
   const [text, setText] = useState("");
   const [reply, setReply] = useState("");
+  const [undoRun, setUndoRun] = useState(null); // a chat answer that changed entries can be undone from here
   const [busy, setBusy] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
@@ -57,6 +58,7 @@ export function QuickCapture({
         body: { id: shortId(), text: clean, lang },
       });
       setText("");
+      setUndoRun(answer.undo?.run_id || null);
       if (answer.reply) {
         setReply(answer.reply);
         toast.success(answer.reply);
@@ -70,6 +72,19 @@ export function QuickCapture({
     }
   }
 
+  async function undoChange() {
+    const id = undoRun;
+    setUndoRun(null);
+    try {
+      await api(`runs/${id}/undo`, { method: "POST" });
+      toast.success(t.undone);
+      notifyDataChanged();
+      onRefresh?.();
+    } catch (err) {
+      toast.error(err?.message || "Failed");
+    }
+  }
+
   async function toggleRecord() {
     if (recording && recorderRef.current) {
       setRecording(false);
@@ -78,6 +93,7 @@ export function QuickCapture({
       try {
         const { blob, seconds } = await recorderRef.current.stop();
         const answer = await sendAudio(blob, seconds);
+        setUndoRun(answer.undo?.run_id || null);
         if (answer.reply) {
           setReply(answer.reply);
           toast.success(answer.reply);
@@ -135,6 +151,7 @@ export function QuickCapture({
     setBusy(true);
     try {
       const answer = await sendImage(file);
+      setUndoRun(null);
       if (answer.reply) {
         setReply(answer.reply);
         toast.success(answer.reply);
@@ -252,9 +269,17 @@ export function QuickCapture({
       {reply && !pending && (
         <div className="mt-2 px-3 py-1.5 rounded bg-raised border border-rule flex items-center justify-between gap-2 text-xs text-ink">
           <p className="whitespace-pre-line leading-relaxed">{tr(reply)}</p>
+          {undoRun && (
+            <Button variant="secondary" size="xs" onClick={undoChange} className="shrink-0">
+              {t.undo}
+            </Button>
+          )}
           <button
             type="button"
-            onClick={() => setReply("")}
+            onClick={() => {
+              setReply("");
+              setUndoRun(null);
+            }}
             aria-label={t.close}
             className="text-faint hover:text-ink p-0.5 shrink-0"
           >

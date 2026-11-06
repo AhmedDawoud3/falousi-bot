@@ -14,7 +14,7 @@ from test_web import Client
 
 from falousi import agent as agent_module
 from falousi import core as core_module
-from falousi import messages, policy, readers
+from falousi import messages, policy, readers, threads
 from falousi.agent import Agent
 from falousi.parser import UNKNOWN, parse_text
 
@@ -230,7 +230,8 @@ def test_overflowing_the_window_folds_older_turns_into_a_note(store):
     [summary] = model.summaries
     assert [turn["text"] for turn in summary["messages"]] == [f"رسالة {n}" for n in range(12)]
     assert summary["earlier_summary"] == ""
-    assert store.get("agentnotes", agent_module.SUMMARY_NOTE)["text"] == "ملخص: الدخل على دفعات"
+    assert threads.get(store, threads.QUICK)["summary"] == "ملخص: الدخل على دفعات"
+    assert not store.rows("agentnotes")  # the summary is the thread's, not a shared note
     assert "ملخص: الدخل على دفعات" in model.calls[-1]["instructions"]
     chat = chat_api(agent, web.bot.core)("GET", "chat")
     assert chat["summarized_through"] == chat["messages"][11]["id"]
@@ -245,10 +246,10 @@ def test_a_failed_summary_changes_nothing_and_start_over_clears_the_marker(store
     agent = Agent(web.bot.core, model, "parse", [].append)
     seed_chat(agent, 45)
     assert agent.chat("أهلا", NOW) == "رد"
-    assert not store.get("state", "chat-summary") and not store.get("agentnotes", agent_module.SUMMARY_NOTE)
-    store.merge("state", "chat-summary", {"through": "x"})
+    assert not threads.get(store, threads.QUICK)["summary"] and not threads.get(store, threads.QUICK)["through"]
+    threads.update(store, threads.QUICK, summary="s", through="x")
     chat_api(agent, web.bot.core)("DELETE", "chat")
-    assert not store.get("state", "chat-summary")
+    assert threads.get(store, threads.QUICK)["through"] == "" and not threads.messages(store, threads.QUICK)
 
 
 # The chat stays well under the front end's 230 s

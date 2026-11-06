@@ -20,7 +20,7 @@ from falousi.dates import local_date
 from falousi.net import quiet_http_logs
 from falousi.parser import parse_text
 from falousi.store import connect
-from falousi.telegram import Telegram, handle_update
+from falousi.telegram import Telegram, handle_update, undo_button
 from falousi.transcribe import transcribe
 
 quiet_http_logs()
@@ -115,8 +115,8 @@ def build(http):
     telegram = Telegram(os.environ["TELEGRAM_BOT_TOKEN"], http)
     core = Core(store, parse, settings, guess)
 
-    def send(text):
-        telegram.call("sendMessage", chat_id=chat_id, text=text)
+    def send(text, reply_markup=None):
+        telegram.call("sendMessage", chat_id=chat_id, text=text, **({"reply_markup": reply_markup} if reply_markup else {}))
 
     agent = None
     if analysis:
@@ -176,10 +176,13 @@ def secret_matches(given, expected):
     return bool(expected) and hmac.compare_digest(given.encode(), expected.encode())
 
 
-def queue_work(d, work, job, income):
-    """One queue message per request: a question and any income saved in income mode, so logging stays fast."""
+def queue_work(d, work, job, income, spending=()):
+    """One queue message per request: a question, any income saved in income mode and the new spending to check, so
+    logging stays fast."""
     if income and d.agent:
         job["income"] = income
+    if spending and d.agent:
+        job["entries"] = list(spending)
     if job:
         work.set(json.dumps(job | {"trace": trace.current_id()}, ensure_ascii=False))
 
@@ -202,7 +205,7 @@ def telegram_webhook(req: func.HttpRequest, work: func.Out[str]) -> func.HttpRes
                 return messages.ASK_QUEUED
 
             traced.root.input = update = json.loads(req.get_body())
-            with d.core.collecting_income() as income:
+            with d.core.collecting_income() as income, d.core.collecting_spending() as spending:
                 handle_update(
                     update,
                     d.core,
@@ -213,8 +216,9 @@ def telegram_webhook(req: func.HttpRequest, work: func.Out[str]) -> func.HttpRes
                     on_ask if d.agent else None,
                     d.read_photo,
                     d.read_sms,
+                    d.agent.on_button if d.agent else None,
                 )
-            queue_work(d, work, job, income)
+            queue_work(d, work, job, income, spending)
     except Exception as error:  # noqa: BLE001
         log.error("webhook failed: %s", type(error).__name__)
     return func.HttpResponse(status_code=200)
@@ -234,10 +238,18 @@ def answer_question(message: func.QueueMessage) -> None:
         try:
             with trace.request(d.traces, "job", "question", input=question, parent=work.get("trace", "")) as traced:
                 trace.searchable(question)
-                traced.root.output = d.agent.chat(question, datetime.now(UTC), source="telegram")
-                d.telegram.call("sendMessage", chat_id=d.chat_id, text=traced.root.output)
+                turn = d.agent.chat_turn(question, datetime.now(UTC), source="telegram")
+                traced.root.output = turn["text"]
+                buttons = {"reply_markup": undo_button(turn["run_id"])} if turn["changes"] else {}
+                d.telegram.call("sendMessage", chat_id=d.chat_id, text=turn["text"], **buttons)
         except Exception as error:  # noqa: BLE001
             log.error("queued question failed: %s", type(error).__name__)
+    if work.get("entries"):
+        try:
+            with trace.request(d.traces, "job", "entry check", input=work["entries"], parent=work.get("trace", "")) as traced:
+                traced.root.output = d.agent.check_entries(work["entries"], datetime.now(UTC))
+        except Exception as error:  # noqa: BLE001
+            log.error("queued entry check failed: %s", type(error).__name__)
     for income in work.get("income", []):
         try:
             with trace.request(d.traces, "job", "income", input=income, parent=work.get("trace", "")) as traced:
@@ -274,7 +286,11 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
         # The login form carries the password, so its body is never kept.
         kept = None if path.strip("/") == "login" else trace.body(headers.get("content-type"), body)
         sent = {"query": dict(req.params), "headers": trace.headers(headers), "body": kept}
-        with trace.request(d.traces, "web", f"{req.method} /{path}", input=sent) as traced, d.core.collecting_income() as income:
+        with (
+            trace.request(d.traces, "web", f"{req.method} /{path}", input=sent) as traced,
+            d.core.collecting_income() as income,
+            d.core.collecting_spending() as spending,
+        ):
             answer = d.web.handle(req.method, path, dict(req.params), headers, body, datetime.now(UTC))
             shown = trace.body(answer.content_type, answer.body)
             traced.root.output = {"status": answer.status, "body": shown}
@@ -282,7 +298,7 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
                 trace.searchable(shown.get("reply"))
             if answer.status in (401, 403):
                 trace.outsider(f"http {answer.status}")
-            queue_work(d, work, {}, income)
+            queue_work(d, work, {}, income, spending)
     except Exception as error:  # noqa: BLE001
         log.error("web request failed: %s", type(error).__name__)
         return func.HttpResponse(status_code=500)

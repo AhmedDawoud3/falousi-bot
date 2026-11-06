@@ -64,6 +64,17 @@ export function Inbox({ onProposalsCount }) {
   const proposals = data.proposals || [];
   const runs = data.runs || [];
   const notes = data.notes || [];
+  const checkIns = data.followups || [];
+
+  async function cancelCheckIn(id) {
+    try {
+      await api(`followups/${id}`, { method: "DELETE" });
+      toast.success(t.checkInCancelled);
+      load();
+    } catch (err) {
+      toast.error(err?.message || "Failed");
+    }
+  }
   const usage = data.usage;
   const usagePct = usage?.cap_usd
     ? Math.min(100, Math.round(((usage.spent_usd || 0) / usage.cap_usd) * 100))
@@ -110,6 +121,26 @@ export function Inbox({ onProposalsCount }) {
                       {t.reject}
                     </Button>
                   </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Section>
+
+        <Section title={t.checkIns} description={t.checkInsDesc}>
+          {checkIns.length === 0 ? (
+            <EmptyState message={t.noCheckIns} />
+          ) : (
+            <div className="divide-y divide-rule">
+              {checkIns.map((item) => (
+                <div key={item.id} className="py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-3 text-xs">
+                  <Badge tone="neutral" className="num shrink-0">
+                    {item.date} {String(item.hour).padStart(2, "0")}:00
+                  </Badge>
+                  <span className="text-ink flex-1">{tr(item.task)}</span>
+                  <Button variant="ghost" size="xs" onClick={() => cancelCheckIn(item.id)}>
+                    {t.cancel}
+                  </Button>
                 </div>
               ))}
             </div>

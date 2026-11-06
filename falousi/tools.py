@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
-from falousi import dates, investments, planner, policy, proposals
+from falousi import dates, followups, investments, planner, policy, proposals
 from falousi.money import fmt, to_pt
 from falousi.store import transaction_row
 
@@ -78,11 +78,45 @@ class Lessons(BaseModel):
 
 
 
+class WhatIf(BaseModel):
+    """What one change would do, worked out by code: cash now, the monthly saving, money in 12 months, runway in months
+    and each goal's ready month, before and after. Quote these figures; never work out your own."""
+
+    kind: Literal["purchase", "recurring_cost", "income_change", "sell_investments"]
+    amount: float = Field(
+        ge=-10_000_000,
+        le=100_000_000,
+        description="purchase: its price; recurring_cost: per month, negative for a saving; income_change: per month, "
+        "negative for less; sell_investments: the value sold",
+    )
+
+
+class FollowUps(BaseModel):
+    """The check-ins you booked for yourself that are still waiting, soonest first."""
+
+
+class FollowUp(BaseModel):
+    """Book a check-in for yourself: on that Cairo date and hour, a job runs with `task` as its instructions and the job
+    tools. Use it for something to look at later, like whether a refund arrived or how a habit is going. At most 10 wait
+    at once, at most 90 days ahead."""
+
+    date: str = Field(description="YYYY-MM-DD, from today to 90 days ahead")
+    hour: int | None = Field(default=None, description="Cairo hour 0-23, or null for 9")
+    task: str = Field(max_length=300, description="What to do then, written to yourself, in English")
+
+
+class CancelFollowUp(BaseModel):
+    """Cancel one of your waiting check-ins."""
+
+    id: str = Field(pattern=r"^[\w-]{1,40}$")
+
+
 # Write tools
 
 
 class AddTransaction(BaseModel):
-    """Log a clearly missing repeating item. It is marked as coming from you."""
+    """Log an entry: one the owner asked for in the chat, or in a job a clearly missing repeating item. It is marked as
+    coming from you."""
 
     amount: float = Field(gt=0, le=100000)
     note: str = Field(max_length=80)
@@ -165,11 +199,12 @@ class CreateProposal(BaseModel):
 
 # What each kind of run may do is a set of access levels, never a hand-built list of tools.
 ACCESS = {
-    "read": (MonthSummary, QueryTransactions, SpendingBy, Categories, GoalsAndPlan, IncomePaths, Holdings, People, Accounts, Profile, AgentNotes, Lessons),
+    "read": (MonthSummary, QueryTransactions, SpendingBy, Categories, GoalsAndPlan, IncomePaths, WhatIf, Holdings, People, Accounts, Profile, AgentNotes, Lessons, FollowUps),
     "entries": (AddTransaction, EditTransaction, DeleteTransaction, MergeCategories),
     "notes": (WriteNote, DeleteNote),
     "message": (SendMessage,),
     "propose": (CreateProposal,),
+    "followups": (FollowUp, CancelFollowUp),
 }
 
 
@@ -178,10 +213,74 @@ def tools_for(*levels):
 
 
 READ_TOOLS = tools_for("read")
-WRITE_TOOLS = tools_for("entries", "notes", "message", "propose")
-# The chat reads everything and keeps its own notes; every other change is a proposal the owner taps.
-CHAT_TOOLS = tools_for("read", "notes", "propose")
+WRITE_TOOLS = tools_for("entries", "notes", "message", "propose", "followups")
+# The chat, from any channel, may change entries when the owner asks (tools.Guard makes it ask first when unsure).
+# Accounts, goals, the free number, the split and the profile stay proposals the owner taps.
+CHAT_TOOLS = tools_for("read", "notes", "propose", "entries", "followups")
 INCOME_TOOLS = tools_for("read", "propose")
+
+
+ASK_FIRST = "Ask the owner first: say exactly what you will change, and change it after they agree."
+MAX_UNASKED_CHANGES = 3
+
+
+class Guard:
+    """Chat runs only: code holds back a change the owner may not have meant. That is an entry no search in this run
+    found on its own (two coffees yesterday: which one?), or more than MAX_UNASKED_CHANGES entry changes in one run.
+    A refusal is recorded, and the next chat run, which always starts from a new owner message, may go ahead."""
+
+    def __init__(self, store, scope):
+        self.store = store
+        self.row = f"ask-first-{scope}"
+        self.lifted = bool(store.get("state", self.row))
+        if self.lifted:
+            store.delete("state", self.row)
+        self.alone = set()
+        self.changes = 0
+
+    def seen(self, rows):
+        if len(rows) == 1:
+            self.alone.add(rows[0]["RowKey"])
+
+    def refuse(self, entry_id=None, count=1):
+        """A refusal for the model, or None when the change may go ahead."""
+        if self.lifted or ((entry_id is None or entry_id in self.alone) and self.changes + count <= MAX_UNASKED_CHANGES):
+            return None
+        self.store.merge("state", self.row, {"asked": True})
+        return {"error": ASK_FIRST}
+
+    def done(self, count=1, entry_id=None):
+        self.changes += count
+        if entry_id:
+            self.alone.add(entry_id)
+
+
+class _NoGuard:
+    """Jobs: the owner is not there to ask, and every change can be undone from the inbox."""
+
+    changes = 0
+
+    def seen(self, rows):
+        pass
+
+    def refuse(self, entry_id=None, count=1):
+        return None
+
+    def done(self, count=1, entry_id=None):
+        pass
+
+
+def _shown(figures):
+    """Piaster figures as the model reads them; everything else as is."""
+    shown = {}
+    for key, value in figures.items():
+        if key.endswith("_pt"):
+            shown[key[:-3]] = fmt(value)
+        elif key == "goals":
+            shown[key] = [_shown(goal) for goal in value]
+        else:
+            shown[key] = value
+    return shown
 
 
 class Toolbox:
@@ -190,9 +289,17 @@ class Toolbox:
         self.store = core.store
         self.audit = audit
         self.send_limited = send_limited
+        self._guards = {}  # by run id: one Toolbox serves concurrent runs
 
-    def call(self, model, args, run_id, now):
-        return getattr(self, f"_tool_{model.__name__}")(args, run_id, now)
+    def call(self, model, args, run_id, now, guard=None):
+        self._guards[run_id] = guard or _NoGuard()
+        try:
+            return getattr(self, f"_tool_{model.__name__}")(args, run_id, now)
+        finally:
+            self._guards.pop(run_id, None)
+
+    def _guard(self, run_id):
+        return self._guards[run_id]
 
     # Read tools. Raw text never leaves here: only validated fields reach the model.
 
@@ -254,6 +361,7 @@ class Toolbox:
             rows = [row for row in rows if policy.normalize(args.note_contains) in policy.normalize(row.get("note", ""))]
         if args.kind:
             rows = [row for row in rows if row["kind"] == args.kind]
+        self._guard(_run).seen(rows)
         names = self._names()
         return {"count": len(rows), "total_my_share": fmt(sum(policy.my_share(row) for row in rows)), "entries": [self._entry(row, names) for row in rows[:QUERY_LIMIT]]}
 
@@ -318,6 +426,22 @@ class Toolbox:
             )
         return {"paths": paths}
 
+    def _tool_WhatIf(self, args, _run, now):
+        if args.kind in ("purchase", "sell_investments") and args.amount < 0:
+            return {"error": "That amount can't be negative."}
+        month = dates.current_month(now)
+        self.core.budget(month)
+        plans = self.store.rows("plans")
+        plan = next((row for row in plans if row["RowKey"] == month), {})
+        splits = self.core.splits()
+        goals = [planner.goal_view(goal, plans, month, splits) for goal in self.store.rows("goals", "status eq 'active'")]
+        goals.sort(key=lambda goal: goal["priority"] or 999)
+        try:
+            view = planner.what_if(args.kind, to_pt(args.amount), self._money(), plan, goals, month)
+        except ValueError:
+            return {"error": "That is more than is invested."}
+        return {side: _shown(figures) for side, figures in view.items()}
+
     def _tool_Holdings(self, _args, _run, _now):
         trades = [row for row in self.store.rows("trades") if not row.get("deleted")]
         valuations = self.store.rows("valuations")
@@ -369,6 +493,10 @@ class Toolbox:
     # Write tools
 
     def _tool_AddTransaction(self, args, run_id, now):
+        guard = self._guard(run_id)
+        refused = guard.refuse()
+        if refused:
+            return refused
         date = args.date or dates.local_date(now)
         fields = {"PartitionKey": "t"} | transaction_row(
             now,
@@ -388,12 +516,16 @@ class Toolbox:
         key = fields["RowKey"]
         self.store.add_transactions([{key_: value for key_, value in fields.items() if key_ != "PartitionKey"}])
         self.audit.record(run_id, "transactions", key, "add", None, fields, now)
+        guard.done(entry_id=key)
         return {"ok": True, "id": key}
 
     def _tool_EditTransaction(self, args, run_id, now):
         row = self.store.get("transactions", args.id)
         if not row or row.get("deleted"):
             return {"error": "No such entry."}
+        refused = self._guard(run_id).refuse(entry_id=args.id)
+        if refused:
+            return refused
         fields = {}
         if args.amount is not None:
             fields = policy.corrected_fields(row, to_pt(args.amount))
@@ -404,13 +536,18 @@ class Toolbox:
         if args.category is not None:
             fields["category"] = self.core.category(args.category, self._writer(run_id, now))
         self.audit.write(run_id, "transactions", args.id, "edit", fields, now)
+        self._guard(run_id).done()
         return {"ok": True}
 
     def _tool_DeleteTransaction(self, args, run_id, now):
         row = self.store.get("transactions", args.id)
         if not row:
             return {"error": "No such entry."}
+        refused = self._guard(run_id).refuse(entry_id=args.id)
+        if refused:
+            return refused
         self.audit.write(run_id, "transactions", args.id, "delete", {"deleted": True}, now)
+        self._guard(run_id).done()
         return {"ok": True}
 
     def _tool_MergeCategories(self, args, run_id, now):
@@ -418,15 +555,17 @@ class Toolbox:
         target = policy.category_key(policy.category_path(args.to_label))
         if not source or not target or policy.in_category(args.to_label, source):
             return {"error": "Those categories can't be merged."}
+        moving = [row for row in self.store.rows("transactions", "deleted eq false") if policy.in_category(row.get("category", ""), source)]
+        refused = self._guard(run_id).refuse(count=len(moving))
+        if refused:
+            return refused
         write = self._writer(run_id, now)
         to_path = self.core.category(args.to_label, write)
-        moved = 0
-        for row in self.store.rows("transactions", "deleted eq false"):
-            if policy.in_category(row.get("category", ""), source):
-                rest = policy.stored_parts(row["category"])[source.count("›") + 1 :]
-                path = self.core.category(policy.CATEGORY_SEP.join([to_path, *rest]), write)
-                self.audit.write(run_id, "transactions", row["RowKey"], "merge", {"category": path}, now)
-                moved += 1
+        for row in moving:
+            rest = policy.stored_parts(row["category"])[source.count("›") + 1 :]
+            path = self.core.category(policy.CATEGORY_SEP.join([to_path, *rest]), write)
+            self.audit.write(run_id, "transactions", row["RowKey"], "merge", {"category": path}, now)
+        moved = len(moving)
         for node in self.store.rows("categories"):
             if policy.in_category(node["canonical"], source):
                 rest = policy.stored_parts(node["canonical"])[source.count("›") + 1 :]
@@ -436,6 +575,7 @@ class Toolbox:
                     self.audit.write(run_id, "categories", kept["RowKey"], "merge", {"limit_pt": node["limit_pt"]}, now)
                 self.store.delete("categories", node["RowKey"])
                 self.audit.record(run_id, "categories", node["RowKey"], "merge", dict(node), None, now)
+        self._guard(run_id).done(moved)
         return {"ok": True, "moved": moved, "into": to_path}
 
     def _input_key(self, label):
@@ -458,6 +598,26 @@ class Toolbox:
             return {"error": "No such note."}
         self.store.delete("agentnotes", args.id)
         self.audit.record(run_id, "agentnotes", args.id, "note", dict(before), None, now)
+        return {"ok": True}
+
+    def _tool_FollowUps(self, _args, _run, _now):
+        return {"waiting": [followups.view(row) for row in followups.waiting(self.store)]}
+
+    def _tool_FollowUp(self, args, run_id, now):
+        hour = followups.DEFAULT_HOUR if args.hour is None else args.hour
+        refused = followups.check(self.store, args.date, hour, now.astimezone(dates.TZ).date())
+        if refused:
+            return {"error": refused}
+        followup_id = uuid4().hex[:8]
+        fields = {"due_date": args.date, "hour": hour, "task": args.task.strip(), "status": "pending", "booked_run": run_id, "booked_utc": now.isoformat()}
+        self.audit.write(run_id, "state", followups.key(followup_id), "followup", fields, now)  # undoing the run cancels it
+        return {"ok": True, "id": followup_id}
+
+    def _tool_CancelFollowUp(self, args, run_id, now):
+        row = self.store.get("state", followups.key(args.id))
+        if not row or row.get("status") != "pending":
+            return {"error": "No such waiting follow-up."}
+        self.audit.write(run_id, "state", followups.key(args.id), "followup", {"status": "cancelled"}, now)
         return {"ok": True}
 
     def _tool_SendMessage(self, args, _run, now):
