@@ -202,9 +202,7 @@ class Core:
             "date": dates.local_date(now),
         }
         if result.doc_type == "receipt" and result.receipt_amount and result.receipt_amount > 0:
-            item = policy.new_item(to_pt(result.receipt_amount), (result.receipt_note or messages.SCREENSHOT_NOTE).strip()[:80], "free")
-            account = self.default_account()
-            return self._ask(origin | {"action": "add", "items": [item], "account": account, "to_account": ""}, now)
+            return self._read_receipt(result, origin, now)
         if result.doc_type == "trade" and result.trade:
             trade = result.trade
             fields = {
@@ -225,6 +223,33 @@ class Core:
         adds_up = all(readers.holding_adds_up(row) for row in result.holdings)
         entry = origin | {"action": "screenshot", "values": values}
         return self._commit(entry, now) if close and adds_up and result.confidence != "low" else self._ask(entry, now)
+
+    def _read_receipt(self, result, origin, now):
+        """A clear receipt saves as the owner's own spending; who shared it can be said after (the chat's SplitReceipt).
+        One that is unclear, or whose lines don't make its total, asks first. A receipt for a payment a bank SMS already
+        logged goes onto that entry instead of making a second one."""
+        total = to_pt(result.receipt_amount)
+        merchant = (result.receipt_note or messages.SCREENSHOT_NOTE).strip()[:80]
+        day = policy.receipt_date(result.receipt_date, date.fromisoformat(dates.local_date(now)))
+        receipt = json.dumps(policy.receipt_fields(result, merchant), ensure_ascii=False)
+        logged = [row for row in self._same_amount(total, day) if row.get("source") == "sms" and not row.get("receipt")]
+        if logged:
+            row = logged[0]
+            fields = {"receipt": receipt, "note": merchant}
+            if result.receipt_category:
+                fields["category"] = self.category(result.receipt_category)
+            self.store.merge("transactions", row["RowKey"], fields)
+            self._remember_receipt(row["RowKey"], now)
+            return messages.RECEIPT_ATTACHED.format(what=messages.what(total, merchant))
+        item = policy.new_item(total, merchant, "free", category=result.receipt_category or "")
+        entry = origin | {"action": "add", "items": [item], "account": self.default_account(), "to_account": "", "date": day, "receipt": receipt}
+        if result.confidence == "high" and readers.receipt_adds_up(result):
+            return messages.join(self._commit(entry, now), messages.RECEIPT_HINT)
+        return self._ask(entry, now)
+
+    def _remember_receipt(self, row_key, now):
+        """The chat reads this for a few minutes, so "Omar's part was 400" right after a receipt means that receipt."""
+        self.store.merge("state", "last-receipt", {"row": row_key, "at": now.isoformat()})
 
     def handle_sms(self, result, text, channel, message_id, now):
         """A bank or wallet SMS saves without asking, unless it may already be logged or was misread."""
@@ -907,6 +932,8 @@ class Core:
             "agent_run_id": "",
             "deleted": False,
         }
+        if entry.get("receipt"):
+            base["receipt"] = entry["receipt"]
         rows = []
 
         def add(item, kind, amount_pt, my_share_pt, shares, note=None):
@@ -953,6 +980,8 @@ class Core:
         collected = _new_income.get()
         if collected is not None and self.mode() == "income":
             collected += [row["RowKey"] for row in rows if row["kind"] == "income" and row["amount_pt"] > 0]
+        if entry.get("receipt") and rows:
+            self._remember_receipt(rows[0]["RowKey"], now)
         spending = _new_spending.get()
         if spending is not None:
             spending += [row["RowKey"] for row in rows if row["kind"] == "free" and row["amount_pt"] > 0]

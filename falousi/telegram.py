@@ -118,7 +118,13 @@ def _route(message, core, telegram, listen, now, on_ask, read_photo, read_sms=No
         trace.label("screenshot")
         largest = max(photos, key=lambda photo: photo.get("file_size", 0))
         result = read_photo(telegram.download(largest["file_id"]), "image/jpeg")
-        return Reply(core.handle_screenshot(result, "telegram", message_id, now))
+        reply = core.handle_screenshot(result, "telegram", message_id, now)
+        caption = (message.get("caption") or "").strip()
+        if caption and on_ask and result.doc_type == "receipt":
+            trace.searchable(caption)
+            # The caption says who paid or shared it; the chat reads it with the receipt just saved in view.
+            reply = messages.join(reply, on_ask(caption))
+        return Reply(reply)
     voice = message.get("voice")
     if not voice:
         return Reply(messages.HELP)

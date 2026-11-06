@@ -3,7 +3,7 @@
 import json
 import re
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from falousi.money import to_pt
 
@@ -288,3 +288,26 @@ def entry_flags(row, nearby, same_note):
         if usual > 0 and amount >= UNUSUAL_TIMES * usual:
             flags.append({"kind": "unusual", "usual_pt": usual})
     return flags
+
+
+RECEIPT_DAYS_BACK = 60
+
+
+def receipt_date(printed, today):
+    """The receipt's own date when it is a real date within RECEIPT_DAYS_BACK days and not in the future; else today."""
+    try:
+        when = date.fromisoformat(printed or "")
+    except ValueError:
+        return today.isoformat()
+    return when.isoformat() if today - timedelta(days=RECEIPT_DAYS_BACK) <= when <= today else today.isoformat()
+
+
+def receipt_fields(result, merchant):
+    """What a read receipt keeps on its entry, in piasters, so a split can use it later."""
+    return {
+        "merchant": merchant,
+        "lines": [{"name": line.name.strip()[:60], "pt": to_pt(line.amount)} for line in result.receipt_lines],
+        "vat_pt": to_pt(result.receipt_vat or 0),
+        "service_pt": to_pt(result.receipt_service or 0),
+        "total_pt": to_pt(result.receipt_amount),
+    }
