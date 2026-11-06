@@ -58,6 +58,7 @@ def test_valid_add_passes_through():
         {"intent": "undo"},
         {"intent": "remaining"},
         {"intent": "ask"},
+        {"intent": "request"},  # a request carries no items: the agent finds the entries itself
         {"intent": "unknown"},
         {"intent": "trade", "items": []},
         {"trade": {"side": "buy", "ticker": "X", "quantity": 1, "price": 1}},

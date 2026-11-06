@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 from falousi import policy
 
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "parse_system.md"
-ITEMLESS_INTENTS = {"undo", "remaining", "ask", "unknown", "trade"}
+ITEMLESS_INTENTS = {"undo", "remaining", "ask", "request", "unknown", "trade"}
 
 
 def _is_money(value):
@@ -87,6 +87,7 @@ class ParseResult(BaseModel):
         "undo",
         "remaining",
         "ask",
+        "request",
         "unknown",
     ]
     items: list[Item]

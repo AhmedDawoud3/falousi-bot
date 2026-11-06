@@ -126,7 +126,7 @@ def trace_view(row, snippet=None):
     }
 
 
-EVAL_INTENTS = ("add", "income", "transfer", "person", "balance_check", "trade", "correct_last", "undo", "remaining", "ask", "unknown")
+EVAL_INTENTS = ("add", "income", "transfer", "person", "balance_check", "trade", "correct_last", "undo", "remaining", "ask", "request", "unknown")
 TRACE_SOURCES = ("telegram", "web", "email", "job")
 TRACE_STATUSES = ("ok", "error", "outsider")
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")

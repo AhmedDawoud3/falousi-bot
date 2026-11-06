@@ -770,7 +770,7 @@ class Core:
                 return self._undo()
             case "remaining":
                 return self._month_summary(now)
-            case "ask" if on_ask:
+            case "ask" | "request" if on_ask:
                 return on_ask(origin["raw_text"])
             case _:
                 return messages.HELP
