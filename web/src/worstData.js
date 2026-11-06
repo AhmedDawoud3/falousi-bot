@@ -540,7 +540,26 @@ export function mockApiResponse(mode, path, options = {}) {
   if (clean === "dashboard") return dataset.dashboard;
   if (clean === "investments") return dataset.investments;
   if (clean === "people") return dataset.people;
-  if (clean === "inbox") return dataset.inbox;
+  if (clean === "inbox") {
+    return {
+      ...dataset.inbox,
+      followups: mode === "empty" ? [] : [{ id: "f1", date: "2026-11-14", hour: 9, task: "Check whether the 500 refund from the shop was logged" }],
+    };
+  }
+  if (clean === "threads" && method === "GET") {
+    return { quick: "quick", threads: mode === "empty" ? [] : [{ id: "quick", title: "" }, { id: "t1", title: "خطة صيانة العربية" }] };
+  }
+  if (clean === "threads" && method === "POST") return { id: "t2" };
+  if (clean === "chat" && mode !== "empty") {
+    return {
+      thread: "quick",
+      title: "",
+      messages: [
+        { id: "m1", role: "user", text: "دفعت 350 غدا امبارح", source: "telegram", proposals: [] },
+        { id: "m2", role: "assistant", text: "سجلت 350 ج غدا امبارح.", source: "telegram", run_id: "r1", changes: 1, undone: false, proposals: [] },
+      ],
+    };
+  }
   if (clean === "settings") return dataset.settings;
   return {};
 }
