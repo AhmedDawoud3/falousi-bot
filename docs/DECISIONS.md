@@ -435,3 +435,15 @@ The owner is paid on no fixed day, and decided: "each payment, the AI decides ho
   - The runbook's table list lacked `shares`, which `store.PARTITIONS` uses; added.
   - The budget PUT on the group returned `RBACAccessDenied`; this subscription tier may not support Cost Management budgets. The code's USD 75 cap still holds.
   - This subscription has 0 quota for `gpt-6.1-sol` (Global and DataZone) in every region checked. Quota exists for `gpt-5.4-mini` DataZoneStandard (1000) and `gpt-5-mini` GlobalStandard (500).
+- **OpenAI models are blocked, not just short of quota.** Deploying `gpt-6.1-sol` and even `gpt-5.4-mini` returns `QUOTA_BLOCKED` ("unusual activity"). Partner models deploy. The owner opened a support request.
+- **Owner decision: Kimi K3.1 Pro on `parse` until 6.1 Sol is cleared.** Parser eval, 97 cases, same day:
+
+  | Model | Score | Wrong amounts | Median / slowest | Images | Responses API + tools |
+  |---|---|---|---|---|---|
+  | Kimi K3.1 Pro (Global) | 94/97 | 0 | 4.2 s / 8.7 s | yes | yes |
+  | DeepSeek V4 Pro (Global) | 93/97 | 3 (570 read as 575) | 3.5 s / 24 s | no, text only | yes |
+  | Mistral Large 4 (DataZone EU) | 90/97 | 3 (830 read as 230) | 3.7 s / 37 s | wrong answer | no (500) |
+
+  Kimi's misses: a person's share field (91) and "yesterday" on two requests (92, 96), which the chat re-reads anyway. `DeepSeek-V4-Pro-0813` deployed but answered "Unknown model". Costs: about twice as slow as 6.1 Sol, data processed outside the EU, and the cap counts Kimi at the default price, since K3.1 Pro is not yet in the retail price API.
+- **`AGENT_REASONING_EFFORT=off`** leaves `reasoning` and `include` out of the agent's Responses call, since partner models refuse `reasoning.effort`. The parser and readers' `reasoning_effort` on chat completions is accepted. Back to 6.1 Sol: deploy it as `parse`, set the setting to `medium`.
+- **Live:** smoke test 28/28 on `func-falousi-<suffix>`; webhook set; deploy identity `id-falousi-deploy` recreated and the repository variables updated.
