@@ -128,6 +128,7 @@ def build(http):
             max_steps=int(os.environ.get("AGENT_MAX_STEPS", "20")),
             every_n_entries=int(os.environ.get("AGENT_EVERY_N_ENTRIES", "20")),
             max_messages=int(os.environ.get("AGENT_MAX_MESSAGES_PER_DAY", "3")),
+            reasoning_effort=os.environ.get("AGENT_REASONING_EFFORT", "medium"),
         )
     def translate(texts, target):
         with trace.step("translate", "model", input={"texts": texts, "target": target}, deployment=translator) as step:

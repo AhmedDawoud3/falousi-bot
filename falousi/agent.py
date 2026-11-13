@@ -251,10 +251,9 @@ class Agent:
                     instructions=instructions,
                     input=history,
                     tools=schemas,
-                    reasoning={"effort": self.reasoning_effort},
                     store=False,
-                    include=["reasoning.encrypted_content"],
                     timeout=min(MODEL_TIMEOUT_SECONDS, left),
+                    **self._reasoning(),
                 )
             except openai.OpenAIError as error:
                 log.error("agent run failed: %s", type(error).__name__)
@@ -276,6 +275,12 @@ class Agent:
             {"trigger": trigger, "status": status, "steps": steps, "usd": usage.month_usd(self.store, now), "summary": final[:1000], "created_utc": now.isoformat(), "trace": trace.current_id()},
         )
         return final
+
+    def _reasoning(self):
+        """Partner models (Kimi, DeepSeek) refuse the reasoning settings; "off" leaves them out."""
+        if self.reasoning_effort == "off":
+            return {}
+        return {"reasoning": {"effort": self.reasoning_effort}, "include": ["reasoning.encrypted_content"]}
 
     def _call(self, by_name, call, run_id, now, guard=None):
         with trace.step(call.name, "tool", input=call.arguments) as step:

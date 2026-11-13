@@ -625,3 +625,12 @@ def test_a_request_from_telegram_or_the_capture_bar_reaches_the_chat(setup):
     assert setup.bot.saved()[0]["amount_pt"] == 7500
     setup.bot.scripted = result(intent="request")
     assert "ابعت" in setup.bot.core.handle_text("غير الفئة", "text", "telegram", 100, NOW, None)  # no agent: the help text
+
+
+def test_a_model_without_reasoning_settings_gets_none(store):
+    bot = Bot(store)
+    model = Model("تمام", "تمام")
+    Agent(bot.core, model, "parse", [].append).chat("إزيك", NOW)
+    assert model.calls[0]["reasoning"] == {"effort": "medium"}
+    Agent(bot.core, model, "parse", [].append, reasoning_effort="off").chat("إزيك", NOW)
+    assert "reasoning" not in model.calls[1] and "include" not in model.calls[1]
