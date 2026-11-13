@@ -296,6 +296,24 @@ class Sink:
             self.container.delete_blob(name)
         self.table.delete_entity(PARTITION, trace_id)
 
+    def wipe(self):
+        """Erase all trace index rows, eval cases, and stored trace/eval blobs."""
+        from azure.core.exceptions import ResourceNotFoundError
+
+        from falousi.store import delete_all_entities
+
+        delete_all_entities(self.table)
+        delete_all_entities(self.cases)
+        try:
+            names = list(self.container.list_blob_names())
+        except ResourceNotFoundError:
+            return
+        for name in names:
+            try:
+                self.container.delete_blob(name)
+            except ResourceNotFoundError:
+                pass
+
 
 def connect():
     from azure.data.tables import TableClient

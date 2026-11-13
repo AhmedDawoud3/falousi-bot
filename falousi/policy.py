@@ -302,15 +302,88 @@ def receipt_date(printed, today):
     return when.isoformat() if today - timedelta(days=RECEIPT_DAYS_BACK) <= when <= today else today.isoformat()
 
 
+def receipt_note(result):
+    """Best Arabic summary note for a receipt: recognized items + store, or store type fallback when items are opaque."""
+    note = (getattr(result, "receipt_note", None) or "").strip()
+    merchant = (getattr(result, "receipt_merchant", None) or "").strip()
+    store_type = (getattr(result, "receipt_store_type", None) or "").strip()
+    lines = getattr(result, "receipt_lines", None) or []
+
+    known_items = []
+    seen = set()
+    unknown_count = 0
+    for line in lines:
+        if getattr(line, "amount", 0) < 0:
+            continue
+        label = (getattr(line, "item", None) or "").strip()
+        if label:
+            key = normalize(label) or label
+            if key not in seen:
+                seen.add(key)
+                known_items.append(label)
+        else:
+            unknown_count += 1
+
+    if (
+        note
+        and (not merchant or normalize(note) != normalize(merchant))
+        and (not known_items or any(normalize(item) in normalize(note) for item in known_items))
+    ):
+        return note[:80]
+
+    place = merchant or note
+    summary = ""
+    if known_items:
+        shown = " و".join(known_items[:2])
+        summary = f"{shown} ومشتريات" if (len(known_items) > 2 or unknown_count > 0) else shown
+    elif store_type:
+        summary = store_type if store_type.startswith("مشتريات") else f"مشتريات {store_type}"
+
+    if summary and place:
+        if normalize(summary) in normalize(place):
+            return place[:80]
+        return f"{summary} - {place}"[:80]
+    return (place or summary)[:80]
+
+
 def receipt_fields(result, merchant):
-    """What a read receipt keeps on its entry, in piasters, so a split can use it later."""
-    return {
+    """What a read receipt keeps on its entry, in piasters, so a split and chat can use every extracted detail."""
+    lines = []
+    for line in result.receipt_lines:
+        row = {"name": line.name.strip()[:60], "pt": to_pt(line.amount)}
+        item = (getattr(line, "item", None) or "").strip()
+        if item:
+            row["item"] = item[:60]
+        qty = getattr(line, "quantity", None)
+        if qty is not None:
+            row["qty"] = qty
+        lines.append(row)
+    data = {
         "merchant": merchant,
-        "lines": [{"name": line.name.strip()[:60], "pt": to_pt(line.amount)} for line in result.receipt_lines],
+        "lines": lines,
         "vat_pt": to_pt(result.receipt_vat or 0),
         "service_pt": to_pt(result.receipt_service or 0),
         "total_pt": to_pt(result.receipt_amount),
     }
+    store_type = (getattr(result, "receipt_store_type", None) or "").strip()
+    if store_type:
+        data["store_type"] = store_type[:40]
+    printed_date = (getattr(result, "receipt_date", None) or "").strip()
+    if printed_date:
+        data["date"] = printed_date[:16]
+    printed_time = (getattr(result, "receipt_time", None) or "").strip()
+    if printed_time:
+        data["time"] = printed_time[:16]
+    payment = (getattr(result, "receipt_payment", None) or "").strip()
+    if payment:
+        data["payment"] = payment[:40]
+    delivery = getattr(result, "receipt_delivery", None)
+    if delivery:
+        data["delivery_pt"] = to_pt(delivery)
+    discount = getattr(result, "receipt_discount", None)
+    if discount:
+        data["discount_pt"] = to_pt(discount)
+    return data
 
 
 ME = ""  # the owner, in a split's parts and payments

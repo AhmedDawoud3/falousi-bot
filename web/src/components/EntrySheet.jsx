@@ -504,6 +504,60 @@ export function EditEntrySheet({
             ))}
           </div>
         )}
+
+        {entry.receipt && (
+          <div className="border-t border-rule pt-3 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-muted font-medium">{t.receiptUi.title}</span>
+              <span className="text-faint truncate">
+                {[entry.receipt.merchant, entry.receipt.store_type, entry.receipt.time, entry.receipt.payment]
+                  .filter(Boolean)
+                  .map((v) => tr(v))
+                  .join(" · ")}
+              </span>
+            </div>
+            {Array.isArray(entry.receipt.lines) && entry.receipt.lines.length > 0 && (
+              <div className="space-y-1 bg-surface-2/60 border border-rule rounded-md px-3 py-2">
+                {entry.receipt.lines.map((line, idx) => (
+                  <div key={idx} className="flex items-center justify-between gap-3 text-ink">
+                    <span className="truncate">
+                      {line.item ? tr(line.item) : tr(line.name)}
+                      {line.item && line.name && line.item !== line.name ? (
+                        <span className="text-faint ms-1">({line.name})</span>
+                      ) : null}
+                      {line.qty != null ? <span className="text-faint num ms-1">×{line.qty}</span> : null}
+                    </span>
+                    <span className="num shrink-0" dir="ltr">
+                      {egp(line.pt)} {t.egp}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-faint">
+              {entry.receipt.vat_pt > 0 && (
+                <span>
+                  {t.receiptUi.vat}: <strong className="num text-muted">{egp(entry.receipt.vat_pt)}</strong>
+                </span>
+              )}
+              {entry.receipt.service_pt > 0 && (
+                <span>
+                  {t.receiptUi.service}: <strong className="num text-muted">{egp(entry.receipt.service_pt)}</strong>
+                </span>
+              )}
+              {entry.receipt.delivery_pt > 0 && (
+                <span>
+                  {t.receiptUi.delivery}: <strong className="num text-muted">{egp(entry.receipt.delivery_pt)}</strong>
+                </span>
+              )}
+              {entry.receipt.discount_pt > 0 && (
+                <span>
+                  {t.receiptUi.discount}: <strong className="num text-positive">-{egp(entry.receipt.discount_pt)}</strong>
+                </span>
+              )}
+            </div>
+          </div>
+        )}
       </form>
     </Sheet>
   );

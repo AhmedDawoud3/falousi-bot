@@ -49,6 +49,25 @@ def transaction_row(now, short_id, offset=0, **fields):
     return TRANSACTION_DEFAULTS | {"RowKey": key, "id": short_id, "created_utc": now.isoformat()} | fields
 
 
+def delete_all_entities(table_client):
+    """Delete every entity in a TableClient in batches of up to BATCH per partition."""
+    by_partition = {}
+    for row in table_client.list_entities(select=["PartitionKey", "RowKey"]):
+        by_partition.setdefault(row["PartitionKey"], []).append(row["RowKey"])
+    for partition, keys in by_partition.items():
+        batch = [("delete", {"PartitionKey": partition, "RowKey": key}) for key in keys]
+        for start in range(0, len(batch), BATCH):
+            chunk = batch[start : start + BATCH]
+            try:
+                table_client.submit_transaction(chunk)
+            except ResourceNotFoundError:
+                for _, entity in chunk:
+                    try:
+                        table_client.delete_entity(entity["PartitionKey"], entity["RowKey"])
+                    except ResourceNotFoundError:
+                        pass
+
+
 def connect():
     connection = os.environ.get("TABLES_CONNECTION")
     if connection:
@@ -159,3 +178,8 @@ class Store:
     def transactions_since(self, epoch_ms):
         """Rows created at or after a moment. An entry's date is never later than its creation."""
         return self.rows("transactions", f"RowKey lt '{10**13 - epoch_ms + 1:013d}' and deleted eq false")
+
+    def wipe(self):
+        """Delete every row across all tables without writing trace events."""
+        for client in self.tables.values():
+            delete_all_entities(client)

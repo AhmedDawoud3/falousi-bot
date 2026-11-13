@@ -1,116 +1,289 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import clsx from "clsx";
 import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ComposedChart,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import { AXIS_PROPS, ChartLegend, ChartTableDisclosure, ChartTooltipBox, GRID_PROPS } from "../components/ChartWidgets.jsx";
+  AccountsWidget,
+  AnalyticsCustomizeSheet,
+  CashFlowWidget,
+  CategoriesWidget,
+  NetWorthWidget,
+  SpendPaceWidget,
+  TopNotesWidget,
+  WeekdayWidget,
+} from "../components/AnalyticsWidgets.jsx";
+import { IconDownload, IconRotateCcw, IconSliders } from "../components/Icons.jsx";
 import {
+  Badge,
+  Button,
   DividedStrip,
-  EmptyState,
   ErrorBlock,
-  MoneyValue,
+  Input,
   PageHeader,
   Panel,
-  PanelHeader,
-  ProgressBar,
   Select,
   SkeletonRows,
 } from "../components/ui.jsx";
 import { api, onDataChanged } from "../lib/api.js";
+import {
+  applyPreset,
+  defaultChartPrefs,
+  loadLocalChartPrefs,
+  mergeChartPrefs,
+  saveLocalChartPrefs,
+} from "../lib/chartsPrefs.js";
 import { useLanguage } from "../lib/i18n.jsx";
-import { compactEgp, egp, egpNumber } from "../lib/money.js";
+import { egp } from "../lib/money.js";
 
-function findCategoryNode(nodes, path) {
-  for (const node of nodes || []) {
-    if ((node.category || node.key) === path) return node;
-    const hit = findCategoryNode(node.children, path);
-    if (hit) return hit;
-  }
-  return null;
+const RANGE_OPTIONS = ["month", "last_month", "30d", "90d", "ytd", "12m", "all", "custom"];
+const WINDOW_OPTIONS = [3, 6, 12, 24];
+const KIND_OPTIONS = ["free", "fixed", "goal"];
+
+function DeltaBadge({ pct, invertGood = false }) {
+  if (pct == null || Number.isNaN(pct)) return null;
+  const zero = Math.abs(pct) < 0.05;
+  const good = zero ? null : invertGood ? pct < 0 : pct > 0;
+  const tone = good === null ? "neutral" : good ? "positive" : "negative";
+  const sign = pct > 0 ? "+" : "";
+  return (
+    <Badge tone={tone} className="num px-1.5 py-0 text-[10px] leading-4">
+      <bdi dir="ltr">{`${sign}${pct}%`}</bdi>
+    </Badge>
+  );
 }
 
 export function ChartsScreen() {
   const { t, tr } = useLanguage();
-  const [month, setMonth] = useState("");
+  const [prefs, setPrefs] = useState(() => loadLocalChartPrefs() || defaultChartPrefs());
   const [dash, setDash] = useState(null);
   const [catPath, setCatPath] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+
+  const dirtyRef = useRef(false);
+  const hydratedServerRef = useRef(false);
+  const saveTimerRef = useRef(null);
+
+  const syncToServer = useCallback((nextPrefs) => {
+    saveLocalChartPrefs(nextPrefs);
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      api("dashboard/prefs", { method: "PUT", body: nextPrefs }).catch(() => {});
+    }, 450);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, []);
+
+  const updatePrefs = useCallback(
+    (updater, markDirty = true) => {
+      if (markDirty) dirtyRef.current = true;
+      setPrefs((prev) => {
+        const next = typeof updater === "function" ? updater(prev) : updater;
+        syncToServer(next);
+        return next;
+      });
+    },
+    [syncToServer]
+  );
+
+  const updateFilters = useCallback(
+    (patch) => {
+      if ("category" in patch || "month" in patch || "range" in patch || "kinds" in patch) {
+        setCatPath([]);
+      }
+      updatePrefs((prev) => ({
+        ...prev,
+        filters: { ...prev.filters, ...patch },
+      }));
+    },
+    [updatePrefs]
+  );
+
+  const updateModes = useCallback(
+    (patch) => {
+      updatePrefs((prev) => ({
+        ...prev,
+        chartModes: { ...prev.chartModes, ...patch },
+      }));
+    },
+    [updatePrefs]
+  );
+
+  const queryString = useMemo(() => {
+    const f = prefs.filters;
+    const params = new URLSearchParams();
+    params.set("range", f.range || "month");
+    if (f.range === "month" && f.month) params.set("month", f.month);
+    if (f.range === "custom") {
+      if (!f.from || !f.to || f.from > f.to) return null;
+      params.set("from", f.from);
+      params.set("to", f.to);
+    }
+    if (f.window && Number(f.window) !== 12) params.set("window", String(f.window));
+    if (f.kinds?.length && (f.kinds.length !== 1 || f.kinds[0] !== "free")) {
+      params.set("kinds", f.kinds.join(","));
+    }
+    if (f.account) params.set("account", f.account);
+    if (f.category) params.set("category", f.category);
+    if (f.basis && f.basis !== "mine") params.set("basis", f.basis);
+    if (prefs.chartModes.notesLimit && prefs.chartModes.notesLimit !== 8) {
+      params.set("limit", String(prefs.chartModes.notesLimit));
+    }
+    if (prefs.chartModes.notesSort && prefs.chartModes.notesSort !== "amount") {
+      params.set("sort", prefs.chartModes.notesSort);
+    }
+    return params.toString();
+  }, [prefs.filters, prefs.chartModes.notesLimit, prefs.chartModes.notesSort]);
 
   const load = useCallback(async () => {
+    if (queryString === null) return;
     try {
       setError("");
-      const q = month ? `?month=${encodeURIComponent(month)}` : "";
+      const q = queryString ? `?${queryString}` : "";
       const res = await api(`dashboard${q}`);
       setDash(res);
-      if (!month && res?.month) setMonth(res.month);
+      if (!hydratedServerRef.current && !dirtyRef.current && res?.prefs) {
+        hydratedServerRef.current = true;
+        const merged = mergeChartPrefs(res.prefs);
+        saveLocalChartPrefs(merged);
+        setPrefs(merged);
+        return;
+      }
+      hydratedServerRef.current = true;
+      if (prefs.filters.account && res?.filter_options?.accounts) {
+        const exists = res.filter_options.accounts.some((a) => a.id === prefs.filters.account);
+        if (!exists) {
+          setPrefs((prev) => ({ ...prev, filters: { ...prev.filters, account: "" } }));
+        }
+      }
     } catch {
-      setError(t.loadFailed);
+      if (prefs.filters.account || prefs.filters.category || prefs.filters.range === "custom") {
+        setPrefs(defaultChartPrefs());
+      } else {
+        setError(t.loadFailed);
+      }
     } finally {
       setLoading(false);
     }
-  }, [month, t.loadFailed]);
+  }, [queryString, prefs.filters.account, prefs.filters.category, prefs.filters.range, t.loadFailed]);
 
   useEffect(() => {
     load();
     return onDataChanged(load);
   }, [load]);
 
-  const burnData = useMemo(
-    () =>
-      (dash?.on_track?.days || []).map((d) => ({
-        day: d.day,
-        actual: egpNumber(d.used_pt),
-        pace: egpNumber(d.pace_pt),
-      })),
-    [dash]
-  );
+  const activeFilterCount = useMemo(() => {
+    const f = prefs.filters;
+    let count = 0;
+    if (f.range !== "month") count += 1;
+    if (Number(f.window) !== 12) count += 1;
+    if (f.kinds.length !== 1 || f.kinds[0] !== "free") count += 1;
+    if (f.account) count += 1;
+    if (f.category) count += 1;
+    if (f.basis !== "mine") count += 1;
+    if (f.comparePrev) count += 1;
+    return count;
+  }, [prefs.filters]);
 
-  const historyData = useMemo(
-    () =>
-      (dash?.history || []).map((h) => ({
-        month: h.month,
-        used: egpNumber(h.used_pt),
-        fixed: egpNumber(h.fixed_pt),
-        goal: egpNumber(h.goal_pt),
-        income: egpNumber(h.income_pt),
-      })),
-    [dash]
-  );
+  const kpiItems = useMemo(() => {
+    if (!dash) return [];
+    const money = dash.money || {};
+    const summary = dash.summary || {};
+    const prev = summary.prev || {};
+    const showDelta = prefs.filters.comparePrev;
+    const periodSpendPt = summary.spend_pt != null ? summary.spend_pt : dash.used_pt || 0;
+    const isSingleFreeMonth =
+      prefs.filters.range === "month" &&
+      prefs.filters.kinds.length === 1 &&
+      prefs.filters.kinds[0] === "free" &&
+      !prefs.filters.account &&
+      !prefs.filters.category;
 
-  const netWorthData = useMemo(
-    () =>
-      (dash?.net_worth || []).map((w) => ({
-        month: w.month,
-        investments: egpNumber(w.investments_pt),
-        cash: egpNumber(w.cash_pt),
-        people: egpNumber(w.people_pt),
-        total: egpNumber(w.total_pt),
-      })),
-    [dash]
-  );
+    const builders = {
+      netWorth: {
+        key: "netWorth",
+        label: t.netWorth,
+        value: egp(money.total_pt || 0),
+        unit: t.egp,
+      },
+      periodSpend: {
+        key: "periodSpend",
+        label: isSingleFreeMonth ? t.freeBudget : t.chartsUi.kpis.periodSpend,
+        value: egp(periodSpendPt),
+        unit: t.egp,
+        sub: (
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            {isSingleFreeMonth ? (
+              <span>{`${t.target}: ${egp(dash.budget_pt || 0)}`}</span>
+            ) : (
+              <span>{t.chartsUi.entriesCountSub(summary.entry_count || 0, summary.days || dash.period?.days || 30)}</span>
+            )}
+            {showDelta && <DeltaBadge pct={prev.spend_delta_pct} invertGood />}
+          </span>
+        ),
+      },
+      fixed: {
+        key: "fixed",
+        label: t.fixedBills,
+        value: egp(summary.fixed_pt != null ? summary.fixed_pt : dash.fixed_pt || 0),
+        unit: t.egp,
+      },
+      goals: {
+        key: "goals",
+        label: t.kinds.goal,
+        value: egp(summary.goal_pt != null ? summary.goal_pt : dash.goal_pt || 0),
+        unit: t.egp,
+      },
+      savingsRate: {
+        key: "savingsRate",
+        label: t.chartsUi.kpis.savingsRate,
+        value: summary.savings_rate_pct != null ? `${summary.savings_rate_pct}%` : "—",
+        toneClass:
+          summary.savings_rate_pct == null
+            ? "text-muted"
+            : summary.savings_rate_pct >= 0
+              ? "text-positive"
+              : "text-negative",
+        sub: (
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            <span>{t.chartsUi.savingsNet(`${egp(summary.net_saved_pt || 0)} ${t.egp}`)}</span>
+            {showDelta && <DeltaBadge pct={prev.income_delta_pct} />}
+          </span>
+        ),
+      },
+      dailyAvg: {
+        key: "dailyAvg",
+        label: t.chartsUi.kpis.dailyAvg,
+        value: egp(summary.daily_avg_pt || 0),
+        unit: t.egp,
+        sub: t.chartsUi.entriesCountSub(summary.entry_count || 0, summary.days || 30),
+      },
+    };
 
-  const activeCategories = useMemo(() => {
-    const roots = dash?.categories || [];
-    if (catPath.length === 0) return roots;
-    const current = findCategoryNode(roots, catPath[catPath.length - 1]);
-    return current?.children?.length ? current.children : roots;
-  }, [dash, catPath]);
+    return (prefs.kpis || [])
+      .map((id) => builders[id])
+      .filter(Boolean);
+  }, [dash, prefs.kpis, prefs.filters, t]);
 
-  const topCatMax = useMemo(
-    () => Math.max(1, ...activeCategories.map((c) => c.total_pt || 0)),
-    [activeCategories]
-  );
+  function toggleKind(kind) {
+    const current = prefs.filters.kinds || ["free"];
+    const has = current.includes(kind);
+    if (has && current.length <= 1) return;
+    const next = has ? current.filter((k) => k !== kind) : [...current, kind];
+    updateFilters({ kinds: next });
+  }
+
+  function resetAllFilters() {
+    setCatPath([]);
+    updatePrefs((prev) => ({
+      ...prev,
+      filters: defaultChartPrefs().filters,
+    }));
+  }
 
   if (loading && !dash) {
     return (
@@ -133,335 +306,273 @@ export function ChartsScreen() {
   }
 
   const data = dash || {};
-  const money = data.money || {};
+  const accountsList = data.filter_options?.accounts || [];
+  const categoriesList = data.filter_options?.categories || [];
+  const exportMonth = data.period?.range === "month" ? data.month : "all";
+  const periodSubtitle = data.period?.from && data.period?.to ? `${data.period.from} → ${data.period.to}` : t.navDesc.charts;
+
+  const widgetContent = {
+    pace: (
+      <SpendPaceWidget
+        data={data}
+        modes={prefs.chartModes}
+        comparePrev={prefs.filters.comparePrev}
+        onModeChange={updateModes}
+      />
+    ),
+    net_worth: <NetWorthWidget data={data} modes={prefs.chartModes} onModeChange={updateModes} />,
+    cashflow: <CashFlowWidget data={data} modes={prefs.chartModes} onModeChange={updateModes} />,
+    categories: (
+      <CategoriesWidget
+        data={data}
+        modes={prefs.chartModes}
+        filters={prefs.filters}
+        catPath={catPath}
+        setCatPath={setCatPath}
+        onFilterChange={updateFilters}
+        onModeChange={updateModes}
+      />
+    ),
+    accounts: <AccountsWidget data={data} modes={prefs.chartModes} onModeChange={updateModes} />,
+    weekday: <WeekdayWidget data={data} modes={prefs.chartModes} onModeChange={updateModes} />,
+    top_notes: <TopNotesWidget data={data} modes={prefs.chartModes} onModeChange={updateModes} />,
+  };
 
   return (
     <div className="space-y-5">
       <PageHeader
         title={t.nav.charts}
-        subtitle={t.navDesc.charts}
+        subtitle={periodSubtitle}
         actions={
-          <Select
-            compact
-            value={month}
-            onChange={(e) => {
-              setCatPath([]);
-              setMonth(e.target.value);
-            }}
-            className="w-36"
-          >
-            {(data.months || [data.month]).filter(Boolean).map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </Select>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={`/api/export?month=${encodeURIComponent(exportMonth || "all")}`}
+              download
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-control border border-control bg-surface text-[13px] font-medium text-ink hover:bg-raised pressable"
+            >
+              <IconDownload className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{t.exportCsv}</span>
+            </a>
+            <Button size="sm" variant="secondary" onClick={() => setCustomizeOpen(true)}>
+              <IconSliders className="w-3.5 h-3.5" />
+              <span>{t.chartsUi.customize}</span>
+            </Button>
+          </div>
         }
       />
 
-      <DividedStrip
-        items={[
-          {
-            key: "nw",
-            label: t.netWorth,
-            value: egp(money.total_pt || 0),
-            unit: t.egp,
-          },
-          {
-            key: "free",
-            label: t.freeBudget,
-            value: egp(data.used_pt || 0),
-            unit: t.egp,
-            sub: `${t.target}: ${egp(data.budget_pt || 0)}`,
-          },
-          {
-            key: "fixed",
-            label: t.fixedBills,
-            value: egp(data.fixed_pt || 0),
-            unit: t.egp,
-          },
-          {
-            key: "goals",
-            label: t.kinds.goal,
-            value: egp(data.goal_pt || 0),
-            unit: t.egp,
-          },
-        ]}
-      />
+      {/* Global Filter Toolbar */}
+      <Panel padding="p-3.5 sm:p-4" className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
+            compact
+            aria-label={t.chartsUi.filtersTitle}
+            value={prefs.filters.range}
+            onChange={(e) => {
+              const range = e.target.value;
+              const patch = { range };
+              if (range === "custom" && (!prefs.filters.from || !prefs.filters.to)) {
+                patch.from = data.period?.from || `${data.month || "2026-11"}-01`;
+                patch.to = data.period?.to || `${data.month || "2026-11"}-28`;
+              }
+              updateFilters(patch);
+            }}
+            className="w-36 sm:w-40"
+          >
+            {RANGE_OPTIONS.map((r) => (
+              <option key={r} value={r}>
+                {t.chartsUi.ranges[r]}
+              </option>
+            ))}
+          </Select>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
-        <Panel className="flex flex-col">
-          <PanelHeader
-            title={t.onTrack}
-            action={
-              <ChartLegend
-                items={[
-                  { label: t.actualCumulative, color: "var(--chart-1)" },
-                  { label: t.budgetPaceLine, color: "var(--faint)", dashed: true },
-                ]}
-              />
-            }
-          />
-          {burnData.length > 0 ? (
-            <>
-              <div className="h-[220px] w-full" dir="ltr">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={burnData} margin={{ top: 6, right: 8, left: 4, bottom: 0 }}>
-                    <CartesianGrid {...GRID_PROPS} />
-                    <XAxis dataKey="day" {...AXIS_PROPS} minTickGap={16} />
-                    <YAxis {...AXIS_PROPS} tickFormatter={(v) => compactEgp(v * 100)} width={58} />
-                    <Tooltip
-                      content={
-                        <ChartTooltipBox
-                          formatter={(val) => `${Number(val).toLocaleString("en-US")} ${t.egp}`}
-                        />
-                      }
-                    />
-                    <Line
-                      type="linear"
-                      dataKey="pace"
-                      name={t.budgetPaceLine}
-                      stroke="var(--faint)"
-                      strokeDasharray="4 4"
-                      strokeWidth={1.5}
-                      dot={false}
-                    />
-                    <Line
-                      type="linear"
-                      dataKey="actual"
-                      name={t.actualCumulative}
-                      stroke="var(--chart-1)"
-                      strokeWidth={2}
-                      dot={false}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-              <ChartTableDisclosure
-                rows={burnData}
-                columns={[
-                  { key: "day", label: t.date },
-                  { key: "actual", label: t.actualCumulative, align: "right", render: (r) => r.actual.toLocaleString("en-US") },
-                  { key: "pace", label: t.budgetPaceLine, align: "right", render: (r) => r.pace.toLocaleString("en-US") },
-                ]}
-              />
-            </>
-          ) : (
-            <EmptyState message={t.noEntries} />
+          {prefs.filters.range === "month" && (
+            <Select
+              compact
+              aria-label={t.chartsUi.ranges.month}
+              value={prefs.filters.month || data.month || ""}
+              onChange={(e) => updateFilters({ month: e.target.value })}
+              className="w-32 num"
+            >
+              {(data.months || [data.month]).filter(Boolean).map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </Select>
           )}
-        </Panel>
 
-        <Panel className="flex flex-col">
-          <PanelHeader
-            title={t.netWorthHistory}
-            action={
-              <ChartLegend
-                items={[
-                  { label: t.investmentsPart, color: "var(--chart-1)" },
-                  { label: t.cashAndBank, color: "var(--chart-2)" },
-                  { label: t.withPeople, color: "var(--chart-3)" },
-                ]}
+          {prefs.filters.range === "custom" && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Input
+                compact
+                type="date"
+                aria-label={t.chartsUi.fromDate}
+                value={prefs.filters.from}
+                onChange={(e) => updateFilters({ from: e.target.value })}
+                className="w-36 num text-base sm:text-xs"
               />
-            }
-          />
-          {netWorthData.length > 0 ? (
-            <>
-              <div className="h-[220px] w-full" dir="ltr">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={netWorthData} margin={{ top: 6, right: 8, left: 4, bottom: 0 }}>
-                    <CartesianGrid {...GRID_PROPS} />
-                    <XAxis dataKey="month" {...AXIS_PROPS} tickFormatter={(m) => String(m).slice(5)} />
-                    <YAxis {...AXIS_PROPS} tickFormatter={(v) => compactEgp(v * 100)} width={58} />
-                    <Tooltip
-                      content={
-                        <ChartTooltipBox
-                          formatter={(val) => `${Number(val).toLocaleString("en-US")} ${t.egp}`}
-                        />
-                      }
-                    />
-                    <Area
-                      type="linear"
-                      dataKey="investments"
-                      stackId="nw"
-                      name={t.investmentsPart}
-                      stroke="var(--chart-1)"
-                      fill="var(--chart-1)"
-                      fillOpacity={0.14}
-                      strokeWidth={2}
-                    />
-                    <Area
-                      type="linear"
-                      dataKey="cash"
-                      stackId="nw"
-                      name={t.cashAndBank}
-                      stroke="var(--chart-2)"
-                      fill="var(--chart-2)"
-                      fillOpacity={0.1}
-                      strokeWidth={1.5}
-                    />
-                    <Area
-                      type="linear"
-                      dataKey="people"
-                      stackId="nw"
-                      name={t.withPeople}
-                      stroke="var(--chart-3)"
-                      fill="var(--chart-3)"
-                      fillOpacity={0.1}
-                      strokeWidth={1.5}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-              <ChartTableDisclosure
-                rows={netWorthData}
-                columns={[
-                  { key: "month", label: t.date },
-                  { key: "investments", label: t.investmentsPart, align: "right", render: (r) => r.investments.toLocaleString("en-US") },
-                  { key: "cash", label: t.cashAndBank, align: "right", render: (r) => r.cash.toLocaleString("en-US") },
-                  { key: "total", label: t.netWorth, align: "right", render: (r) => r.total.toLocaleString("en-US") },
-                ]}
+              <span className="text-faint text-xs">→</span>
+              <Input
+                compact
+                type="date"
+                aria-label={t.chartsUi.toDate}
+                value={prefs.filters.to}
+                onChange={(e) => updateFilters({ to: e.target.value })}
+                className="w-36 num text-base sm:text-xs"
               />
-            </>
-          ) : (
-            <EmptyState message={t.noEntries} />
-          )}
-        </Panel>
-      </div>
-
-      <Panel>
-        <PanelHeader
-          title={t.monthHistory}
-          action={
-            <ChartLegend
-              items={[
-                { label: t.kinds.free, color: "var(--chart-1)" },
-                { label: t.kinds.fixed, color: "var(--chart-2)" },
-                { label: t.kinds.goal, color: "var(--chart-3)" },
-                { label: t.kinds.income, color: "var(--faint)", dashed: true },
-              ]}
-            />
-          }
-        />
-        {historyData.length > 0 ? (
-          <>
-            <div className="h-[240px] w-full" dir="ltr">
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={historyData} margin={{ top: 8, right: 8, left: 4, bottom: 0 }}>
-                  <CartesianGrid {...GRID_PROPS} />
-                  <XAxis dataKey="month" {...AXIS_PROPS} tickFormatter={(m) => String(m).slice(5)} />
-                  <YAxis {...AXIS_PROPS} tickFormatter={(v) => compactEgp(v * 100)} width={58} />
-                  <Tooltip
-                    content={
-                      <ChartTooltipBox
-                        formatter={(val) => `${Number(val).toLocaleString("en-US")} ${t.egp}`}
-                      />
-                    }
-                  />
-                  <Bar dataKey="used" stackId="flow" name={t.kinds.free} fill="var(--chart-1)" maxBarSize={28} radius={[0, 0, 0, 0]} />
-                  <Bar dataKey="fixed" stackId="flow" name={t.kinds.fixed} fill="var(--chart-2)" maxBarSize={28} />
-                  <Bar dataKey="goal" stackId="flow" name={t.kinds.goal} fill="var(--chart-3)" maxBarSize={28} radius={[3, 3, 0, 0]} />
-                  <Line type="linear" dataKey="income" name={t.kinds.income} stroke="var(--faint)" strokeDasharray="4 4" strokeWidth={1.5} dot={false} />
-                </ComposedChart>
-              </ResponsiveContainer>
             </div>
-            <ChartTableDisclosure
-              rows={historyData}
-              columns={[
-                { key: "month", label: t.date },
-                { key: "income", label: t.kinds.income, align: "right", render: (r) => r.income.toLocaleString("en-US") },
-                { key: "used", label: t.kinds.free, align: "right", render: (r) => r.used.toLocaleString("en-US") },
-                { key: "fixed", label: t.kinds.fixed, align: "right", render: (r) => r.fixed.toLocaleString("en-US") },
-                { key: "goal", label: t.kinds.goal, align: "right", render: (r) => r.goal.toLocaleString("en-US") },
-              ]}
-            />
-          </>
-        ) : (
-          <EmptyState message={t.noEntries} />
-        )}
+          )}
+
+          <Select
+            compact
+            aria-label={t.chartsUi.windowLabel}
+            value={prefs.filters.window}
+            onChange={(e) => updateFilters({ window: Number(e.target.value) })}
+            className="w-24 sm:w-28"
+          >
+            {WINDOW_OPTIONS.map((w) => (
+              <option key={w} value={w}>
+                {t.chartsUi.windowOpt(w)}
+              </option>
+            ))}
+          </Select>
+
+          <Button
+            size="sm"
+            variant={filtersOpen ? "primary" : "secondary"}
+            onClick={() => setFiltersOpen((o) => !o)}
+            className="sm:hidden ms-auto"
+          >
+            <span>{t.chartsUi.toggleFilters}</span>
+            {activeFilterCount > 0 && <Badge tone="brand">{activeFilterCount}</Badge>}
+          </Button>
+
+          {activeFilterCount > 0 && (
+            <Button size="sm" variant="ghost" onClick={resetAllFilters} className="hidden sm:inline-flex ms-auto">
+              <IconRotateCcw className="w-3.5 h-3.5" />
+              <span>{t.chartsUi.resetFilters}</span>
+            </Button>
+          )}
+        </div>
+
+        <div
+          className={clsx(
+            "flex-wrap items-center gap-2.5 pt-2.5 border-t border-rule",
+            filtersOpen ? "flex" : "hidden sm:flex"
+          )}
+        >
+          <div className="inline-flex items-center gap-1">
+            {KIND_OPTIONS.map((k) => {
+              const active = prefs.filters.kinds.includes(k);
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => toggleKind(k)}
+                  className={clsx(
+                    "h-8 px-2.5 rounded-control border text-xs font-medium whitespace-nowrap transition-colors pressable cursor-pointer",
+                    active
+                      ? "bg-brand-soft text-brand-ink border-brand/35"
+                      : "bg-surface text-muted border-control hover:text-ink"
+                  )}
+                >
+                  {t.chartsUi.kindShort[k]}
+                </button>
+              );
+            })}
+          </div>
+
+          <Select
+            compact
+            aria-label={t.chartsUi.accountLabel}
+            value={prefs.filters.account}
+            onChange={(e) => updateFilters({ account: e.target.value })}
+            className="w-36 sm:w-40"
+          >
+            <option value="">{t.allAccounts}</option>
+            {accountsList.map((a) => (
+              <option key={a.id} value={a.id}>
+                {tr(a.name)}
+              </option>
+            ))}
+          </Select>
+
+          <Select
+            compact
+            aria-label={t.chartsUi.categoryLabel}
+            value={prefs.filters.category}
+            onChange={(e) => updateFilters({ category: e.target.value })}
+            className="w-36 sm:w-44"
+          >
+            <option value="">{t.allCategories}</option>
+            {categoriesList.map((c) => (
+              <option key={c} value={c}>
+                {tr(c)}
+              </option>
+            ))}
+          </Select>
+
+          <div className="inline-flex items-center gap-1 bg-raised border border-border rounded-control p-0.5">
+            {["mine", "gross"].map((b) => (
+              <button
+                key={b}
+                type="button"
+                onClick={() => updateFilters({ basis: b })}
+                className={clsx(
+                  "h-7 px-2.5 rounded-[4px] text-xs font-medium whitespace-nowrap transition-colors pressable cursor-pointer",
+                  prefs.filters.basis === b
+                    ? "bg-surface text-ink border border-border"
+                    : "text-muted hover:text-ink border border-transparent"
+                )}
+              >
+                {t.chartsUi.basis[b]}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => updateFilters({ comparePrev: !prefs.filters.comparePrev })}
+            className={clsx(
+              "h-8 px-2.5 rounded-control border text-xs font-medium whitespace-nowrap transition-colors pressable cursor-pointer",
+              prefs.filters.comparePrev
+                ? "bg-brand-soft text-brand-ink border-brand/35"
+                : "bg-surface text-muted border-control hover:text-ink"
+            )}
+          >
+            {t.chartsUi.comparePrev}
+          </button>
+
+          {activeFilterCount > 0 && (
+            <Button size="xs" variant="ghost" onClick={resetAllFilters} className="sm:hidden">
+              <IconRotateCcw className="w-3.5 h-3.5" />
+              <span>{t.chartsUi.resetFilters}</span>
+            </Button>
+          )}
+        </div>
       </Panel>
 
-      {/* Categories Breakdown + Top Notes */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-        <Panel className="lg:col-span-7 flex flex-col">
-          <PanelHeader
-            title={t.topCategories}
-            subtitle={
-              catPath.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setCatPath((prev) => prev.slice(0, -1))}
-                  className="text-brand hover:underline font-medium"
-                >
-                  ← {tr(catPath[catPath.length - 1])}
-                </button>
-              )
-            }
-          />
-          {activeCategories.length > 0 ? (
-            <div className="space-y-3.5 flex-1">
-              {activeCategories.map((cat) => {
-                const limit = cat.limit_pt || 0;
-                const used = cat.total_pt || 0;
-                const over = limit > 0 && used > limit;
-                const hasChildren = Array.isArray(cat.children) && cat.children.length > 0;
-                return (
-                  <div key={cat.key} className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-3 text-sm">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-medium text-ink truncate">{tr(cat.name)}</span>
-                        {hasChildren && (
-                          <button
-                            type="button"
-                            onClick={() => setCatPath((prev) => [...prev, cat.category || cat.key])}
-                            className="text-xs text-brand hover:underline shrink-0"
-                          >
-                            {t.openCategory}
-                          </button>
-                        )}
-                      </div>
-                      <div className="text-end shrink-0 num">
-                        <MoneyValue
-                          pt={used}
-                          className={`text-sm font-semibold ${over ? "text-negative" : "text-ink"}`}
-                        />
-                        {limit > 0 && (
-                          <span className="text-xs text-faint ms-1.5">/ {egp(limit)}</span>
-                        )}
-                      </div>
-                    </div>
-                    <ProgressBar
-                      value={used}
-                      max={limit > 0 ? limit : topCatMax}
-                      tone={over ? "negative" : limit > 0 && used / limit > 0.85 ? "warning" : "brand"}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <EmptyState message={t.noEntries} />
-          )}
-        </Panel>
+      {kpiItems.length > 0 && <DividedStrip items={kpiItems} />}
 
-        <Panel className="lg:col-span-5 flex flex-col">
-          <PanelHeader title={t.topNotes} />
-          {(data.top_notes || []).length > 0 ? (
-            <div className="divide-y divide-rule flex-1">
-              {data.top_notes.map((item, idx) => (
-                <div key={idx} className="py-2.5 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-ink truncate">{tr(item.note)}</div>
-                    <div className="text-xs text-faint num">×{item.count}</div>
-                  </div>
-                  <MoneyValue pt={item.total_pt || 0} className="text-sm font-semibold text-ink shrink-0" />
-                </div>
-              ))}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+        {prefs.widgets
+          .filter((w) => w.visible && widgetContent[w.id])
+          .map((w) => (
+            <div key={w.id} className={w.span === "full" ? "lg:col-span-2 min-w-0" : "lg:col-span-1 min-w-0"}>
+              {widgetContent[w.id]}
             </div>
-          ) : (
-            <EmptyState message={t.noEntries} />
-          )}
-        </Panel>
+          ))}
       </div>
+
+      <AnalyticsCustomizeSheet
+        open={customizeOpen}
+        onClose={() => setCustomizeOpen(false)}
+        prefs={prefs}
+        onUpdatePrefs={updatePrefs}
+        onApplyPreset={(presetKey) => updatePrefs(applyPreset(prefs, presetKey))}
+        onReset={() => updatePrefs(defaultChartPrefs())}
+      />
     </div>
   );
 }

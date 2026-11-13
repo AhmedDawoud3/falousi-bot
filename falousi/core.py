@@ -224,25 +224,45 @@ class Core:
         entry = origin | {"action": "screenshot", "values": values}
         return self._commit(entry, now) if close and adds_up and result.confidence != "low" else self._ask(entry, now)
 
+    def _receipt_account(self, result):
+        accounts = [row for row in self.store.rows("accounts") if not row.get("archived")]
+        stated = policy.normalize(getattr(result, "receipt_account", None) or "")
+        if stated:
+            for row in accounts:
+                if policy.normalize(row["name"]) == stated or policy.normalize(row["RowKey"]) == stated:
+                    return row["RowKey"]
+        payment = (getattr(result, "receipt_payment", None) or "").lower()
+        if any(word in payment for word in ("نقد", "كاش", "cash")):
+            cash = [row["RowKey"] for row in accounts if row.get("type") == "cash"]
+            if len(cash) == 1:
+                return cash[0]
+        if any(word in payment for word in ("visa", "master", "meeza", "card", "فيزا", "ماستر", "بطاق", "كارت")):
+            banks = [row["RowKey"] for row in accounts if row.get("type") == "bank"]
+            if len(banks) == 1:
+                return banks[0]
+        return self.default_account()
+
     def _read_receipt(self, result, origin, now):
         """A clear receipt saves as the owner's own spending; who shared it can be said after (the chat's SplitReceipt).
         One that is unclear, or whose lines don't make its total, asks first. A receipt for a payment a bank SMS already
         logged goes onto that entry instead of making a second one."""
         total = to_pt(result.receipt_amount)
-        merchant = (result.receipt_note or messages.SCREENSHOT_NOTE).strip()[:80]
+        note = (policy.receipt_note(result) or messages.SCREENSHOT_NOTE).strip()[:80]
+        merchant = (getattr(result, "receipt_merchant", None) or note).strip()[:80]
         day = policy.receipt_date(result.receipt_date, date.fromisoformat(dates.local_date(now)))
         receipt = json.dumps(policy.receipt_fields(result, merchant), ensure_ascii=False)
         logged = [row for row in self._same_amount(total, day) if row.get("source") == "sms" and not row.get("receipt")]
+        category = result.receipt_category or (getattr(result, "receipt_store_type", None) or "")
         if logged:
             row = logged[0]
-            fields = {"receipt": receipt, "note": merchant}
-            if result.receipt_category:
-                fields["category"] = self.category(result.receipt_category)
+            fields = {"receipt": receipt, "note": note}
+            if category:
+                fields["category"] = self.category(category)
             self.store.merge("transactions", row["RowKey"], fields)
             self._remember_receipt(row["RowKey"], now)
-            return messages.RECEIPT_ATTACHED.format(what=messages.what(total, merchant))
-        item = policy.new_item(total, merchant, "free", category=result.receipt_category or "")
-        entry = origin | {"action": "add", "items": [item], "account": self.default_account(), "to_account": "", "date": day, "receipt": receipt}
+            return messages.RECEIPT_ATTACHED.format(what=messages.what(total, note))
+        item = policy.new_item(total, note, "free", category=category)
+        entry = origin | {"action": "add", "items": [item], "account": self._receipt_account(result), "to_account": "", "date": day, "receipt": receipt}
         if result.confidence == "high" and readers.receipt_adds_up(result):
             return messages.join(self._commit(entry, now), messages.RECEIPT_HINT)
         return self._ask(entry, now)
@@ -1220,6 +1240,11 @@ class Core:
     def forget_lesson(self, key):
         if self.store.get("lessons", key):
             self.store.delete("lessons", key)
+        self._learned = None
+
+    def wipe(self):
+        """Clear all stored tables and reset in-memory caches to start fresh."""
+        self.store.wipe()
         self._learned = None
 
     def learn(self, before, fields, now):

@@ -307,13 +307,29 @@ class _NoGuard:
 
 def _receipt_view(text):
     receipt = json.loads(text)
-    return {
+    lines = []
+    for index, line in enumerate(receipt.get("lines") or []):
+        row = {"index": index, "name": line["name"], "amount": fmt(line["pt"])}
+        if line.get("item"):
+            row["item"] = line["item"]
+        if line.get("qty") is not None:
+            row["qty"] = line["qty"]
+        lines.append(row)
+    view = {
         "merchant": receipt.get("merchant", ""),
-        "lines": [{"index": index, "name": line["name"], "amount": fmt(line["pt"])} for index, line in enumerate(receipt.get("lines") or [])],
+        "lines": lines,
         "vat": fmt(receipt.get("vat_pt", 0)),
         "service": fmt(receipt.get("service_pt", 0)),
         "total": fmt(receipt.get("total_pt", 0)),
     }
+    for key in ("store_type", "date", "time", "payment"):
+        if receipt.get(key):
+            view[key] = receipt[key]
+    if receipt.get("delivery_pt"):
+        view["delivery"] = fmt(receipt["delivery_pt"])
+    if receipt.get("discount_pt"):
+        view["discount"] = fmt(receipt["discount_pt"])
+    return view
 
 
 def _shown(figures):

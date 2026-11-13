@@ -84,15 +84,18 @@ def build(http):
         return model_step("guess_unlogged", analysis, {"notes": notes, "gap": gap}, call)
 
     # Both readers stay off until Gate G1b measures them on real samples.
+    active_accounts = lambda: [f"{row['name']}: {row['type']}" for row in store.rows("accounts") if not row.get("archived")]
     read_photo = None
     if vision:
 
         def read_photo(image, media_type):
-            call = lambda: readers.read_screenshot(foundry, vision, image, media_type, counted(vision), core.category_tree(), core.examples(""))
+            call = lambda: readers.read_screenshot(
+                foundry, vision, image, media_type, counted(vision), core.category_tree(), core.examples(""), active_accounts()
+            )
             return model_step("read_screenshot", vision, trace.Media(image, media_type), call, lambda out: out.doc_type == "unknown")
 
     def read_sms(text):
-        accounts = [f"{row['name']}: {row['type']}" for row in store.rows("accounts") if not row.get("archived")]
+        accounts = active_accounts()
         categories = core.category_tree()
         examples = core.examples(text)
         call = lambda: readers.read_sms(foundry, deployment, text, accounts, counted(deployment), categories, examples)

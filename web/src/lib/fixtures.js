@@ -444,6 +444,169 @@ const STATE = {
   empty: structuredClone(EMPTY),
 };
 
+const WEEKDAY_ORDER = ["sat", "sun", "mon", "tue", "wed", "thu", "fri"];
+
+function buildMockDashboard(dataset, path) {
+  const q = new URLSearchParams((path.split("?")[1] || ""));
+  const base = dataset.dashboard || EMPTY.dashboard;
+  const entries = dataset.home?.recent || [];
+  const accounts = dataset.settings?.accounts || dataset.home?.accounts || [];
+  const categoriesList = dataset.home?.categories || [];
+
+  const range = q.get("range") || "month";
+  const win = Number(q.get("window") || 12);
+  const kinds = (q.get("kinds") || "free").split(",").filter(Boolean);
+  const account = q.get("account") || "";
+  const category = q.get("category") || "";
+  const basis = q.get("basis") || "mine";
+  const limit = Number(q.get("limit") || 8);
+  const sort = q.get("sort") || "amount";
+  const fromParam = q.get("from") || "";
+  const toParam = q.get("to") || "";
+
+  const valOf = (e) => (basis === "gross" ? e.amount_pt || e.my_share_pt || 0 : e.my_share_pt ?? e.amount_pt ?? 0);
+  const periodFiltered = entries.filter((e) => {
+    if (account && e.account !== account) return false;
+    if (range === "custom" && fromParam && toParam && (e.date < fromParam || e.date > toParam)) return false;
+    return true;
+  });
+  const spendRows = periodFiltered.filter((e) => {
+    if (!kinds.includes(e.kind)) return false;
+    if (category && !(e.category || "").startsWith(category)) return false;
+    return true;
+  });
+
+  const histRaw = base.history || [];
+  const nwRaw = base.net_worth || [];
+  const history = histRaw.slice(-Math.min(win, histRaw.length || 1));
+  const net_worth = nwRaw.slice(-Math.min(win, nwRaw.length || 1));
+
+  // Build daily/interval series from base on_track + filtered entries
+  const dayTotals = new Map();
+  for (const e of spendRows) {
+    const day = Number(String(e.date).slice(8, 10)) || 1;
+    dayTotals.set(day, (dayTotals.get(day) || 0) + valOf(e));
+  }
+  const baseDays = base.on_track?.days || [];
+  let running = 0;
+  const points = baseDays.map((d, idx) => {
+    const prevUsed = idx > 0 ? baseDays[idx - 1].used_pt : 0;
+    const rawSpent = Math.max(0, (d.used_pt || 0) - prevUsed);
+    const spent_pt = entries.length > 0 && spendRows.length !== entries.filter((x) => x.kind === "free").length
+      ? dayTotals.get(d.day) || 0
+      : rawSpent;
+    running += spent_pt;
+    const prevSpent = Math.round(spent_pt * 1.12);
+    return {
+      date: `2026-11-${String(d.day).padStart(2, "0")}`,
+      label: String(d.day),
+      spent_pt,
+      cumulative_pt: running,
+      pace_pt: range === "month" ? d.pace_pt : null,
+      prev_spent_pt: prevSpent,
+      prev_cumulative_pt: Math.round(running * 1.09),
+    };
+  });
+
+  const noteMap = new Map();
+  for (const e of spendRows) {
+    const k = e.note || e.category || "-";
+    const cur = noteMap.get(k) || { note: k, total_pt: 0, count: 0 };
+    cur.total_pt += valOf(e);
+    cur.count += 1;
+    noteMap.set(k, cur);
+  }
+  const computedNotes = Array.from(noteMap.values())
+    .sort((a, b) => (sort === "count" ? b.count - a.count || b.total_pt - a.total_pt : b.total_pt - a.total_pt))
+    .slice(0, limit);
+  const top_notes = computedNotes.length > 0 ? computedNotes : (base.top_notes || []).slice(0, limit);
+
+  const by_account = accounts.map((acc) => {
+    const spend_pt = spendRows.filter((e) => e.account === acc.id).reduce((s, e) => s + valOf(e), 0);
+    const income_pt = entries.filter((e) => e.account === acc.id && e.kind === "income").reduce((s, e) => s + e.amount_pt, 0);
+    const count = spendRows.filter((e) => e.account === acc.id).length;
+    return {
+      id: acc.id,
+      name: acc.name,
+      type: acc.type,
+      archived: Boolean(acc.archived),
+      balance_pt: acc.balance_pt ?? acc.opening_balance_pt ?? 0,
+      spend_pt,
+      income_pt,
+      count,
+    };
+  });
+
+  const wdTotals = new Map(WEEKDAY_ORDER.map((k) => [k, { day: k, total_pt: 0, avg_pt: 0, count: 0, occurrences: 3 }]));
+  for (const e of spendRows) {
+    const dt = new Date(`${e.date}T12:00:00Z`);
+    const jsDay = dt.getUTCDay(); // 0=Sun..6=Sat
+    const key = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][jsDay] || "sat";
+    const row = wdTotals.get(key);
+    row.total_pt += valOf(e);
+    row.count += 1;
+    row.avg_pt = Math.round(row.total_pt / row.occurrences);
+  }
+  const by_weekday = WEEKDAY_ORDER.map((d) => wdTotals.get(d));
+
+  const spendPt = spendRows.reduce((s, e) => s + valOf(e), 0) || (spendRows.length === 0 && entries.length === 0 ? 0 : base.used_pt || 0);
+  const freePt = periodFiltered.filter((e) => e.kind === "free").reduce((s, e) => s + valOf(e), 0) || base.used_pt || 0;
+  const fixedPt = periodFiltered.filter((e) => e.kind === "fixed").reduce((s, e) => s + valOf(e), 0) || base.fixed_pt || 0;
+  const goalPt = periodFiltered.filter((e) => e.kind === "goal").reduce((s, e) => s + valOf(e), 0) || base.goal_pt || 0;
+  const incomePt = periodFiltered.filter((e) => e.kind === "income").reduce((s, e) => s + e.amount_pt, 0) || base.income_pt || 0;
+  const outflowPt = freePt + fixedPt + goalPt;
+  const netSavedPt = incomePt - outflowPt;
+  const days = Math.max(1, baseDays.length || 18);
+
+  const rawCats = (base.categories || []).map((c) => ({
+    ...c,
+    count: c.count || 3,
+    children: (c.children || []).map((ch) => ({ ...ch, count: ch.count || 2 })),
+  }));
+  const categories = category
+    ? rawCats.filter((c) => c.key === category || c.category === category || category.startsWith(`${c.key} ›`))
+    : rawCats;
+
+  return {
+    ...base,
+    history,
+    net_worth,
+    top_notes,
+    categories,
+    period: {
+      range,
+      from: fromParam || "2026-11-01",
+      to: toParam || "2026-11-18",
+      days,
+      anchor_month: base.month || "2026-11",
+    },
+    summary: {
+      spend_pt: spendPt,
+      free_pt: freePt,
+      fixed_pt: fixedPt,
+      goal_pt: goalPt,
+      income_pt: incomePt,
+      outflow_pt: outflowPt,
+      net_saved_pt: netSavedPt,
+      savings_rate_pct: incomePt > 0 ? Math.round((netSavedPt / incomePt) * 1000) / 10 : null,
+      daily_avg_pt: Math.round(spendPt / days),
+      entry_count: spendRows.length,
+      days,
+      prev: {
+        spend_pt: Math.round(spendPt * 1.12),
+        income_pt: incomePt,
+        spend_delta_pct: spendPt > 0 ? -10.7 : null,
+        income_delta_pct: 0,
+      },
+    },
+    series: { granularity: range === "all" || range === "12m" ? "month" : range === "90d" ? "week" : "day", points },
+    by_account,
+    by_weekday,
+    filter_options: { accounts, categories: categoriesList },
+    prefs: dataset.dashboardPrefs || null,
+  };
+}
+
 export function mockApiResponse(mode, path, options = {}) {
   const dataset = STATE[mode] || STATE.demo;
   const clean = path.split("?")[0];
@@ -451,6 +614,14 @@ export function mockApiResponse(mode, path, options = {}) {
   const body = options.body || {};
 
   if (method !== "GET") {
+    if (clean === "reset" && method === "POST") {
+      STATE[mode] = structuredClone(EMPTY);
+      return { ok: true };
+    }
+    if (clean === "dashboard/prefs" && method === "PUT") {
+      dataset.dashboardPrefs = body;
+      return { ok: true, prefs: body };
+    }
     if (clean === "entries" && method === "POST") {
       const pt = Math.round((Number(body.amount) || 0) * 100);
       const entry = {
@@ -531,7 +702,8 @@ export function mockApiResponse(mode, path, options = {}) {
   if (clean === "home") return dataset.home;
   if (clean === "entries") return { month: "2026-11", entries: dataset.home.recent };
   if (clean === "planner") return dataset.planner;
-  if (clean === "dashboard") return dataset.dashboard;
+  if (clean === "dashboard") return buildMockDashboard(dataset, path);
+  if (clean === "backup") return { mode, exported_at: new Date().toISOString(), data: dataset };
   if (clean === "investments") return dataset.investments;
   if (clean === "people") return dataset.people;
   if (clean === "inbox") return dataset.inbox;

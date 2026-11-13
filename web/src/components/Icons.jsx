@@ -230,6 +230,51 @@ export function IconTrash({ className = "w-4 h-4" }) {
   );
 }
 
+export function IconSliders({ className = "w-4 h-4" }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} {...BASE}>
+      <path d="M4 6h10m4 0h2M4 12h4m4 0h8M4 18h8m4 0h4" />
+      <circle cx="16" cy="6" r="2" />
+      <circle cx="10" cy="12" r="2" />
+      <circle cx="14" cy="18" r="2" />
+    </svg>
+  );
+}
+
+export function IconArrowUp({ className = "w-3.5 h-3.5" }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} {...BASE}>
+      <path d="M12 19V5m0 0l-5 5m5-5l5 5" />
+    </svg>
+  );
+}
+
+export function IconArrowDown({ className = "w-3.5 h-3.5" }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} {...BASE}>
+      <path d="M12 5v14m0 0l-5-5m5 5l5-5" />
+    </svg>
+  );
+}
+
+export function IconRotateCcw({ className = "w-4 h-4" }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} {...BASE}>
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5" />
+    </svg>
+  );
+}
+
+export function IconAlertTriangle({ className = "w-4 h-4" }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} {...BASE}>
+      <path d="M10.3 3.9L2.2 18a2 2 0 0 0 1.7 3h16.2a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+      <path d="M12 9v4.5M12 17h.01" />
+    </svg>
+  );
+}
+
 export const NAV_ICONS = {
   home: IconHome,
   entries: IconEntries,

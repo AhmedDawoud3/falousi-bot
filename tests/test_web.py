@@ -7,7 +7,7 @@ from urllib.parse import urlencode
 import pytest
 from helpers import NOW, Bot, add, item, result
 
-from falousi import auth, webapi
+from falousi import auth, export, webapi
 
 SECRET = "test-session-secret"
 BASE = "https://app.example"
@@ -626,3 +626,179 @@ def test_entries_show_when_they_were_logged_in_cairo_time():
     assert logged_cairo("2026-11-04T19:40:00+00:00") == "2026-11-04 21:40"  # Cairo is UTC+2 in winter
     assert logged_cairo("2026-07-01T22:30:00+00:00") == "2026-07-02 01:30"  # UTC+3 in summer, past midnight
     assert logged_cairo("") == ""
+
+
+def test_backup_json_downloads_restorable_binary_snapshot(web, store):
+    web.post("settings", {"budget": 9000}, method="PATCH")
+    web.post("entries", {"amount": 75, "note": "فطور", "category": "أكل وشرب"})
+
+    response = web.call("GET", "/api/backup")
+    assert response.status == 200
+    assert response.content_type == "application/octet-stream"
+    assert response.headers["Content-Disposition"] == 'attachment; filename="falousi-backup-2026-10-15.json"'
+
+    payload = json.loads(response.body)
+    assert "transactions" in payload and len(payload["transactions"]) == 1
+    assert "state" in payload
+
+    web.post("reset", {"confirm": "RESET"})
+    assert export.is_empty(store)
+
+    export.restore(store, response.body)
+    assert web.get("settings")["budget_pt"] == 900000
+    assert [row["note"] for row in web.get("entries")["entries"]] == ["فطور"]
+
+
+def test_reset_all_requires_confirmation_and_wipes_everything_cleanly(web, store):
+    web.post("settings", {"budget": 7500}, method="PATCH")
+    web.post("entries", {"amount": 120, "note": "قهوة", "category": "أكل وشرب"})
+    web.post("dashboard/prefs", {"activePreset": "deep"}, method="PUT")
+    web.bot.core.examples("قهوة")  # prime cached _learned snapshot
+    assert web.bot.core._learned is not None
+
+    assert web.call("POST", "/api/reset", {}).status == 400
+    assert web.call("POST", "/api/reset", {"confirm": "no"}).status == 400
+    assert not export.is_empty(store)
+
+    wiped = web.post("reset", {"confirm": "reset"})
+    assert wiped == {"ok": True}
+    assert export.is_empty(store)
+    assert web.bot.core._learned is None
+
+    home = web.get("home")
+    assert home["recent"] == []
+    assert home["used_pt"] == 0
+    settings = web.get("settings")
+    assert {(row["id"], row["name"]) for row in settings["accounts"]} == {
+        ("cash", "كاش"),
+        ("bank", "بنك"),
+        ("thndr", "ثاندر"),
+    }
+
+    # Immediate entry after reset also re-seeds starter accounts without requiring settings/home first.
+    web.post("reset", {"confirm": "RESET"})
+    assert export.is_empty(store)
+    created = web.post("entries", {"amount": 40, "note": "مياه"})
+    assert "remaining_pt" in created
+    assert [row["note"] for row in web.get("entries")["entries"]] == ["مياه"]
+
+
+def test_dashboard_ranges_filters_basis_and_analytics_breakdowns(web):
+    web.post("settings", {"budget": 10000}, method="PATCH")
+    # Default month is 2026-10 (NOW = 2026-10-15 Cairo)
+    web.post(
+        "entries",
+        {"amount": 300, "note": "غدا شير", "category": "أكل وشرب › عشاء", "account": "cash", "date": "2026-10-10", "others": [{"person": "أحمد", "amount": 200}]},
+    )
+    web.post("entries", {"amount": 80, "note": "قهوة الصبح", "category": "أكل وشرب › قهوة", "account": "cash", "date": "2026-10-11"})
+    web.post("entries", {"amount": 80, "note": "قهوة الصبح", "category": "أكل وشرب › قهوة", "account": "cash", "date": "2026-10-12"})
+    web.post("entries", {"amount": 2000, "note": "إيجار", "kind": "fixed", "account": "bank", "date": "2026-10-01"})
+    web.post("entries", {"amount": 500, "note": "صندوق سفر", "kind": "goal", "account": "bank", "date": "2026-10-05"})
+    web.post("entries", {"amount": 15000, "note": "مرتب", "kind": "income", "account": "bank", "date": "2026-10-01"})
+    # Prior month, ~45d ago, and earlier in YTD
+    web.post("entries", {"amount": 450, "note": "بقالة سبتمبر", "category": "تسوق", "account": "cash", "date": "2026-09-20"})
+    web.post("entries", {"amount": 600, "note": "صيانة أغسطس", "category": "مواصلات", "account": "bank", "date": "2026-08-25"})
+    web.post("entries", {"amount": 1200, "note": "سفر فبراير", "category": "تسوق", "account": "bank", "date": "2026-02-14"})
+
+    default_dash = web.get("dashboard")
+    assert default_dash["period"]["range"] == "month"
+    assert (default_dash["period"]["from"], default_dash["period"]["to"]) == ("2026-10-01", "2026-10-15")
+    # Default kind=free, basis=mine => 100 (my_share of 300) + 80 + 80 = 260 EGP (26000 pt)
+    assert default_dash["summary"]["spend_pt"] == 26000
+    assert default_dash["summary"]["fixed_pt"] == 200000
+    assert default_dash["summary"]["goal_pt"] == 50000
+    assert default_dash["summary"]["income_pt"] == 1500000
+    assert default_dash["summary"]["outflow_pt"] == 276000
+    assert default_dash["summary"]["net_saved_pt"] == 1224000
+    assert default_dash["summary"]["savings_rate_pct"] == 81.6
+    assert default_dash["summary"]["entry_count"] == 3
+    assert default_dash["summary"]["prev"]["spend_pt"] == 45000
+    assert default_dash["series"]["granularity"] == "day"
+    assert [d["day"] for d in default_dash["by_weekday"]] == ["sat", "sun", "mon", "tue", "wed", "thu", "fri"]
+    assert len(default_dash["filter_options"]["accounts"]) == 3
+
+    # gross basis includes friend's 200 EGP share (300 + 80 + 80 = 460 EGP)
+    gross = web.get("dashboard", query={"basis": "gross"})
+    assert gross["summary"]["spend_pt"] == 46000
+
+    # multi-kind + account + sort=count + limit=5 + window=3
+    multi = web.get(
+        "dashboard",
+        query={"kinds": "free,fixed,goal", "sort": "count", "limit": "5", "window": "3"},
+    )
+    assert multi["summary"]["spend_pt"] == 276000
+    assert len(multi["history"]) == 3
+    assert len(multi["net_worth"]) == 3
+    assert multi["top_notes"][0]["note"] == "قهوة الصبح"
+    assert multi["top_notes"][0]["count"] == 2
+
+    # parent category filter matches nested subcategory rows
+    cat_filtered = web.get("dashboard", query={"category": "أكل وشرب", "account": "cash"})
+    assert cat_filtered["summary"]["spend_pt"] == 26000
+    assert cat_filtered["categories"][0]["name"] == "أكل وشرب"
+
+    # other accounts + range presets
+    bank_fixed = web.get("dashboard", query={"kinds": "fixed,goal", "account": "bank"})
+    assert bank_fixed["summary"]["spend_pt"] == 250000
+    assert [row["id"] for row in bank_fixed["by_account"] if row["spend_pt"] > 0] == ["bank"]
+
+    last_m = web.get("dashboard", query={"range": "last_month"})
+    assert (last_m["period"]["from"], last_m["period"]["to"]) == ("2026-09-01", "2026-09-30")
+    assert last_m["summary"]["spend_pt"] == 45000
+
+    r30 = web.get("dashboard", query={"range": "30d"})
+    assert r30["summary"]["spend_pt"] == 26000 + 45000
+
+    r90 = web.get("dashboard", query={"range": "90d"})
+    assert r90["summary"]["spend_pt"] == 26000 + 45000 + 60000
+    assert r90["series"]["granularity"] == "day"
+
+    ytd = web.get("dashboard", query={"range": "ytd"})
+    assert ytd["period"]["from"] == "2026-01-01"
+    assert ytd["summary"]["spend_pt"] == 26000 + 45000 + 60000 + 120000
+
+    all_range = web.get("dashboard", query={"range": "all"})
+    assert all_range["series"]["granularity"] == "week"
+    assert all_range["summary"]["spend_pt"] == 251000
+
+    multi_year = web.get("dashboard", query={"range": "custom", "from": "2025-05-01", "to": "2026-10-15"})
+    assert multi_year["series"]["granularity"] == "month"
+
+    custom = web.get("dashboard", query={"range": "custom", "from": "2026-09-01", "to": "2026-10-11"})
+    assert custom["summary"]["spend_pt"] == 45000 + 10000 + 8000
+
+    # Validation checks
+    for bad_query in (
+        {"range": "weekly"},
+        {"range": "custom", "from": "2026-10-12", "to": "2026-10-01"},
+        {"range": "custom", "from": "2026-10-01"},
+        {"window": "7"},
+        {"kinds": "bogus"},
+        {"basis": "net"},
+        {"limit": "99"},
+        {"sort": "date"},
+        {"account": "missing"},
+    ):
+        assert web.call("GET", "/api/dashboard", query=bad_query).status == 400, bad_query
+
+
+def test_dashboard_prefs_round_trip_and_validation(web):
+    assert web.get("dashboard")["prefs"] is None
+
+    payload = {
+        "version": 1,
+        "activePreset": "deep",
+        "filters": {"range": "90d", "kinds": ["free", "fixed"]},
+        "chartModes": {"pace": "daily", "categories": "donut"},
+        "widgets": [{"id": "pace", "visible": True, "width": "full"}],
+        "kpis": ["netWorth", "periodSpend"],
+        "unknownField": "should-be-dropped",
+    }
+    saved = web.post("dashboard/prefs", payload, method="PUT")
+    assert saved["ok"] is True
+    assert "unknownField" not in saved["prefs"]
+    assert saved["prefs"]["activePreset"] == "deep"
+    assert web.get("dashboard")["prefs"]["chartModes"]["categories"] == "donut"
+
+    assert web.call("PUT", "/api/dashboard/prefs", raw=b"[]").status == 400
+    assert web.call("PUT", "/api/dashboard/prefs", {"filters": {"pad": "x" * 16500}}).status == 400

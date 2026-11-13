@@ -3,10 +3,19 @@
 import calendar
 import json
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 
 from falousi.dates import TZ
-from falousi.policy import CATEGORY_SEP, account_balances, category_key, my_share, person_balances, stored_parts
+from falousi.policy import (
+    CATEGORY_SEP,
+    account_balances,
+    category_key,
+    display_amount,
+    in_category,
+    my_share,
+    person_balances,
+    stored_parts,
+)
 
 INVESTMENT_DROP_PERCENT = 20
 TOP_NOTES = 8
@@ -212,14 +221,18 @@ def on_track(free_rows, budget_pt, month, today):
     return {"days_in_month": days_in_month, "budget_pt": budget_pt, "days": days}
 
 
-def month_history(rows, plans, months, default_budget_pt):
+def month_history(rows, plans, months, default_budget_pt, account="", cat_key="", basis="mine"):
     budgets = {plan["RowKey"]: plan.get("free_pt", default_budget_pt) for plan in plans}
     spent = {kind: defaultdict(int) for kind in ("free", "fixed", "goal")}
     income = defaultdict(int)
     for row in rows:
+        if account and row.get("account") != account:
+            continue
         if row["kind"] in spent:
-            spent[row["kind"]][row["date"][:7]] += my_share(row)
-        elif row["kind"] == "income":
+            if cat_key and not in_category(row.get("category", ""), cat_key):
+                continue
+            spent[row["kind"]][row["date"][:7]] += _row_value(row, basis)
+        elif row["kind"] == "income" and not cat_key:
             income[row["date"][:7]] += row["amount_pt"]
     return [
         {
@@ -234,17 +247,22 @@ def month_history(rows, plans, months, default_budget_pt):
     ]
 
 
-def top_notes(free_rows):
+def _row_value(row, basis="mine"):
+    return display_amount(row) if basis == "gross" else my_share(row)
+
+
+def top_notes(free_rows, basis="mine", limit=TOP_NOTES, sort="amount"):
     totals = defaultdict(lambda: [0, 0])
     for row in free_rows:
         label = row["note"] or row.get("category") or "-"
-        totals[label][0] += my_share(row)
+        totals[label][0] += _row_value(row, basis)
         totals[label][1] += 1
-    ranked = sorted(totals.items(), key=lambda pair: -pair[1][0])[:TOP_NOTES]
+    sort_key = (lambda pair: (-pair[1][1], -pair[1][0])) if sort == "count" else (lambda pair: (-pair[1][0], -pair[1][1]))
+    ranked = sorted(totals.items(), key=sort_key)[:limit]
     return [{"note": note, "total_pt": total, "count": count} for note, (total, count) in ranked]
 
 
-def by_category(free_rows, categories=()):
+def by_category(free_rows, categories=(), basis="mine", limit=None, sort="amount"):
     """Top-level categories, largest first, each with its `children`. A node's total includes everything under it."""
     known = {row["RowKey"]: row for row in categories}
     nodes = {}
@@ -252,23 +270,25 @@ def by_category(free_rows, categories=()):
     for row in free_rows:
         parts = stored_parts(row.get("category")) or [""]
         parent = roots
+        value = _row_value(row, basis)
         for depth in range(1, len(parts) + 1):
             key = category_key(CATEGORY_SEP.join(parts[:depth]))
             if key not in nodes:
                 stored = known.get(key, {})
                 path = stored.get("canonical") or CATEGORY_SEP.join(parts[:depth])
-                nodes[key] = {"category": path, "name": stored_parts(path)[-1] if path else "", "key": key, "total_pt": 0, "limit_pt": stored.get("limit_pt") or None, "children": []}
+                nodes[key] = {"category": path, "name": stored_parts(path)[-1] if path else "", "key": key, "total_pt": 0, "count": 0, "limit_pt": stored.get("limit_pt") or None, "children": []}
                 parent.append(nodes[key])
-            nodes[key]["total_pt"] += my_share(row)
+            nodes[key]["total_pt"] += value
+            nodes[key]["count"] += 1
             parent = nodes[key]["children"]
 
-    def ranked(level):
-        level.sort(key=lambda node: -node["total_pt"])
+    def ranked(level, is_root=False):
+        level.sort(key=(lambda node: (-node["count"], -node["total_pt"])) if sort == "count" else (lambda node: -node["total_pt"]))
         for node in level:
-            ranked(node["children"])
-        return level
+            ranked(node["children"], False)
+        return level[:limit] if (is_root and limit) else level
 
-    return ranked(roots)
+    return ranked(roots, True)
 
 
 def flat_categories(tree):
@@ -333,4 +353,312 @@ def _scenario(cash, investments, saving, spend, goals, month):
         "runway_months": max(0, cash) // spend if spend > 0 else None,
         "goals_fit": fits,
         "goals": views,
+    }
+
+
+ANALYTICS_RANGES = ("month", "last_month", "30d", "90d", "ytd", "12m", "all", "custom")
+WEEKDAYS_EGYPT = ((5, "sat"), (6, "sun"), (0, "mon"), (1, "tue"), (2, "wed"), (3, "thu"), (4, "fri"))
+
+
+def _month_bounds(month):
+    year, number = map(int, month.split("-"))
+    last_day = calendar.monthrange(year, number)[1]
+    return date(year, number, 1), date(year, number, last_day)
+
+
+def resolve_range(range_kind, month, start_str, end_str, rows, today):
+    """Resolve an analytics time selector into current and equal-length comparison bounds."""
+    kind = range_kind or "month"
+    if kind == "month":
+        start, end = _month_bounds(month)
+        effective_end = min(end, today) if month == today.strftime("%Y-%m") else end
+        prev_start, prev_end = _month_bounds(add_months(month, -1))
+        return {"range": kind, "start": start, "end": effective_end, "full_end": end, "anchor_month": month, "prev_start": prev_start, "prev_end": prev_end}
+    if kind == "last_month":
+        prev_month = add_months(today.strftime("%Y-%m"), -1)
+        start, end = _month_bounds(prev_month)
+        prev_start, prev_end = _month_bounds(add_months(prev_month, -1))
+        return {"range": kind, "start": start, "end": end, "full_end": end, "anchor_month": prev_month, "prev_start": prev_start, "prev_end": prev_end}
+    if kind in ("30d", "90d"):
+        days = 30 if kind == "30d" else 90
+        start = today - timedelta(days=days - 1)
+        prev_end = start - timedelta(days=1)
+        prev_start = prev_end - timedelta(days=days - 1)
+        return {"range": kind, "start": start, "end": today, "full_end": today, "anchor_month": today.strftime("%Y-%m"), "prev_start": prev_start, "prev_end": prev_end}
+    if kind == "ytd":
+        start = date(today.year, 1, 1)
+        prev_start = date(today.year - 1, 1, 1)
+        prev_end = date(today.year - 1, today.month, min(today.day, calendar.monthrange(today.year - 1, today.month)[1]))
+        return {"range": kind, "start": start, "end": today, "full_end": today, "anchor_month": today.strftime("%Y-%m"), "prev_start": prev_start, "prev_end": prev_end}
+    if kind == "12m":
+        anchor = today.strftime("%Y-%m")
+        first_month = add_months(anchor, -11)
+        start, _ = _month_bounds(first_month)
+        prev_first, _ = _month_bounds(add_months(anchor, -23))
+        _, prev_end = _month_bounds(add_months(anchor, -12))
+        return {"range": kind, "start": start, "end": today, "full_end": today, "anchor_month": anchor, "prev_start": prev_first, "prev_end": prev_end}
+    if kind == "all":
+        dated = [date.fromisoformat(row["date"]) for row in rows if row.get("date")]
+        start = min(dated) if dated else today
+        end = max(today, max(dated)) if dated else today
+        return {"range": kind, "start": start, "end": end, "full_end": end, "anchor_month": end.strftime("%Y-%m"), "prev_start": None, "prev_end": None}
+    if kind == "custom":
+        start = date.fromisoformat(start_str)
+        end = date.fromisoformat(end_str)
+        if start > end:
+            raise ValueError("from")
+        span_days = (end - start).days + 1
+        prev_end = start - timedelta(days=1)
+        prev_start = prev_end - timedelta(days=span_days - 1)
+        return {"range": kind, "start": start, "end": end, "full_end": end, "anchor_month": end.strftime("%Y-%m"), "prev_start": prev_start, "prev_end": prev_end}
+    raise ValueError("range")
+
+
+def _in_period(day_str, start_iso, end_iso):
+    return bool(day_str) and start_iso <= day_str <= end_iso
+
+
+def filter_rows(rows, start_date, end_date, kinds=(), account="", cat_key=""):
+    """Rows in [start_date, end_date] matching optional account, kind set, and category prefix."""
+    start_iso, end_iso = start_date.isoformat(), end_date.isoformat()
+    out = []
+    for row in rows:
+        if not _in_period(row.get("date", ""), start_iso, end_iso):
+            continue
+        if kinds and row.get("kind") not in kinds:
+            continue
+        if account and row.get("account") != account:
+            continue
+        if cat_key and not in_category(row.get("category", ""), cat_key):
+            continue
+        out.append(row)
+    return out
+
+
+def _delta_pct(current, previous):
+    if previous <= 0:
+        return None
+    return round(((current - previous) / previous) * 100, 1)
+
+
+def period_series(spend_rows, prev_rows, bounds, budget_pt, basis="mine"):
+    """Spending series over time (daily/weekly/monthly depending on horizon) plus optional pace & prev overlay."""
+    start, end = bounds["start"], bounds["end"]
+    span_days = max(1, (end - start).days + 1)
+    prev_start = bounds.get("prev_start")
+    show_pace = bounds["range"] in ("month", "last_month") and budget_pt > 0
+    full_days = max(1, (bounds["full_end"] - start).days + 1)
+
+    if span_days <= 92:
+        granularity = "day"
+        cur_by = defaultdict(int)
+        for row in spend_rows:
+            cur_by[date.fromisoformat(row["date"])] += _row_value(row, basis)
+        prev_by = defaultdict(int)
+        if prev_start:
+            for row in prev_rows:
+                idx = (date.fromisoformat(row["date"]) - prev_start).days
+                if idx >= 0:
+                    prev_by[idx] += _row_value(row, basis)
+        points = []
+        running, prev_running = 0, 0
+        for idx in range(span_days):
+            day = start + timedelta(days=idx)
+            spent = cur_by[day]
+            running += spent
+            p_spent = prev_by[idx] if prev_start else 0
+            prev_running += p_spent
+            points.append(
+                {
+                    "date": day.isoformat(),
+                    "label": str(day.day) if bounds["range"] in ("month", "last_month") else day.isoformat()[5:],
+                    "spent_pt": spent,
+                    "cumulative_pt": running,
+                    "pace_pt": (budget_pt * (idx + 1) // full_days) if show_pace else None,
+                    "prev_spent_pt": p_spent if prev_start else None,
+                    "prev_cumulative_pt": prev_running if prev_start else None,
+                }
+            )
+        return {"granularity": granularity, "points": points}
+
+    if span_days <= 400:
+        granularity = "week"
+        buckets = (span_days + 6) // 7
+        cur_by = defaultdict(int)
+        for row in spend_rows:
+            cur_by[(date.fromisoformat(row["date"]) - start).days // 7] += _row_value(row, basis)
+        prev_by = defaultdict(int)
+        if prev_start:
+            for row in prev_rows:
+                idx = (date.fromisoformat(row["date"]) - prev_start).days // 7
+                if idx >= 0:
+                    prev_by[idx] += _row_value(row, basis)
+        points = []
+        running, prev_running = 0, 0
+        for idx in range(buckets):
+            bucket_day = start + timedelta(days=idx * 7)
+            spent = cur_by[idx]
+            running += spent
+            p_spent = prev_by[idx] if prev_start else 0
+            prev_running += p_spent
+            points.append(
+                {
+                    "date": bucket_day.isoformat(),
+                    "label": bucket_day.isoformat()[5:],
+                    "spent_pt": spent,
+                    "cumulative_pt": running,
+                    "pace_pt": None,
+                    "prev_spent_pt": p_spent if prev_start else None,
+                    "prev_cumulative_pt": prev_running if prev_start else None,
+                }
+            )
+        return {"granularity": granularity, "points": points}
+
+    granularity = "month"
+    months = []
+    cur = start.strftime("%Y-%m")
+    last_m = end.strftime("%Y-%m")
+    while cur <= last_m:
+        months.append(cur)
+        cur = add_months(cur, 1)
+    cur_by = defaultdict(int)
+    for row in spend_rows:
+        cur_by[row["date"][:7]] += _row_value(row, basis)
+    prev_by = defaultdict(int)
+    if prev_start:
+        p_first = prev_start.strftime("%Y-%m")
+        for row in prev_rows:
+            idx = _month_index(row["date"][:7]) - _month_index(p_first)
+            if idx >= 0:
+                prev_by[idx] += _row_value(row, basis)
+    points = []
+    running, prev_running = 0, 0
+    for idx, m in enumerate(months):
+        spent = cur_by[m]
+        running += spent
+        p_spent = prev_by[idx] if prev_start else 0
+        prev_running += p_spent
+        points.append(
+            {
+                "date": f"{m}-01",
+                "label": m,
+                "spent_pt": spent,
+                "cumulative_pt": running,
+                "pace_pt": None,
+                "prev_spent_pt": p_spent if prev_start else None,
+                "prev_cumulative_pt": prev_running if prev_start else None,
+            }
+        )
+    return {"granularity": granularity, "points": points}
+
+
+def spending_by_account(accounts, period_rows, all_rows, kinds=("free",), cat_key="", basis="mine"):
+    """Account spend & income inside the active period alongside current liquid balance."""
+    balances = account_balances(accounts, all_rows)
+    spend = defaultdict(int)
+    income = defaultdict(int)
+    counts = defaultdict(int)
+    for row in period_rows:
+        acc = row.get("account", "")
+        if row["kind"] in kinds:
+            if cat_key and not in_category(row.get("category", ""), cat_key):
+                continue
+            spend[acc] += _row_value(row, basis)
+            counts[acc] += 1
+        elif row["kind"] == "income" and not cat_key:
+            income[acc] += row["amount_pt"]
+    out = [
+        {
+            "id": row["RowKey"],
+            "name": row["name"],
+            "type": row["type"],
+            "archived": bool(row.get("archived")),
+            "balance_pt": balances[row["RowKey"]],
+            "spend_pt": spend[row["RowKey"]],
+            "income_pt": income[row["RowKey"]],
+            "count": counts[row["RowKey"]],
+        }
+        for row in accounts
+    ]
+    out.sort(key=lambda item: (-item["spend_pt"], -item["balance_pt"]))
+    return out
+
+
+def spending_by_weekday(spend_rows, start_date, end_date, basis="mine"):
+    """Spending totals and daily averages per weekday in Saturday->Friday order."""
+    totals = defaultdict(int)
+    counts = defaultdict(int)
+    occurrences = defaultdict(int)
+    span_days = max(1, (end_date - start_date).days + 1)
+    full_weeks, extra = divmod(span_days, 7)
+    start_wd = start_date.weekday()
+    for wd, _ in WEEKDAYS_EGYPT:
+        occurrences[wd] = full_weeks
+    for offset in range(extra):
+        occurrences[(start_wd + offset) % 7] += 1
+    for row in spend_rows:
+        wd = date.fromisoformat(row["date"]).weekday()
+        totals[wd] += _row_value(row, basis)
+        counts[wd] += 1
+    return [
+        {
+            "day": key,
+            "total_pt": totals[wd],
+            "avg_pt": totals[wd] // occurrences[wd] if occurrences[wd] else 0,
+            "count": counts[wd],
+            "occurrences": occurrences[wd],
+        }
+        for wd, key in WEEKDAYS_EGYPT
+    ]
+
+
+def period_summary(period_rows, prev_rows, bounds, kinds, basis="mine"):
+    """Summary metrics and previous-period deltas for the active analytics filter slice."""
+    days = max(1, (bounds["end"] - bounds["start"]).days + 1)
+    by_kind = defaultdict(int)
+    spend_pt = 0
+    income_pt = 0
+    count = 0
+    for row in period_rows:
+        kind = row.get("kind")
+        if kind in ("free", "fixed", "goal"):
+            val = _row_value(row, basis)
+            by_kind[kind] += val
+            if kind in kinds:
+                spend_pt += val
+                count += 1
+        elif kind == "income":
+            income_pt += row["amount_pt"]
+
+    prev_spend = 0
+    prev_income = 0
+    if bounds.get("prev_start"):
+        for row in prev_rows:
+            if row.get("kind") in kinds:
+                prev_spend += _row_value(row, basis)
+            elif row.get("kind") == "income":
+                prev_income += row["amount_pt"]
+
+    outflow_pt = by_kind["free"] + by_kind["fixed"] + by_kind["goal"]
+    net_saved_pt = income_pt - outflow_pt
+    savings_rate_pct = round((net_saved_pt / income_pt) * 100, 1) if income_pt > 0 else None
+    has_prev = bounds.get("prev_start") is not None
+    return {
+        "spend_pt": spend_pt,
+        "free_pt": by_kind["free"],
+        "fixed_pt": by_kind["fixed"],
+        "goal_pt": by_kind["goal"],
+        "income_pt": income_pt,
+        "outflow_pt": outflow_pt,
+        "net_saved_pt": net_saved_pt,
+        "savings_rate_pct": savings_rate_pct,
+        "daily_avg_pt": spend_pt // days,
+        "entry_count": count,
+        "days": days,
+        "prev": {
+            "spend_pt": prev_spend if has_prev else None,
+            "income_pt": prev_income if has_prev else None,
+            "spend_delta_pct": _delta_pct(spend_pt, prev_spend) if has_prev else None,
+            "income_delta_pct": _delta_pct(income_pt, prev_income) if has_prev else None,
+        },
     }

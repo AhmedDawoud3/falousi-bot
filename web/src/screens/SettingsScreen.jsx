@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { IconPlus } from "../components/Icons.jsx";
+import { IconAlertTriangle, IconDownload, IconPlus, IconTrash } from "../components/Icons.jsx";
 import {
   Badge,
   Button,
@@ -13,14 +13,16 @@ import {
   Panel,
   Segmented,
   Select,
+  Sheet,
   SkeletonRows,
   Textarea,
 } from "../components/ui.jsx";
 import { api, onDataChanged } from "../lib/api.js";
+import { getDataMode, mockApiResponse } from "../lib/fixtures.js";
 import { useLanguage } from "../lib/i18n.jsx";
 import { fromEgpInput } from "../lib/money.js";
 
-function SettingsRow({ title, description, children }) {
+function SettingsRow({ title, description, panelClassName = "", children }) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 py-6 border-b border-rule last:border-b-0 items-start">
       <div className="lg:col-span-5 space-y-1">
@@ -28,7 +30,7 @@ function SettingsRow({ title, description, children }) {
         {description && <p className="text-[13px] text-muted leading-relaxed">{description}</p>}
       </div>
       <div className="lg:col-span-7 min-w-0">
-        <Panel>{children}</Panel>
+        <Panel className={panelClassName}>{children}</Panel>
       </div>
     </div>
   );
@@ -46,6 +48,9 @@ export function SettingsScreen() {
   const [newAccount, setNewAccount] = useState({ name: "", type: "bank", balance: "" });
   const [catLimits, setCatLimits] = useState({});
   const [savingBudget, setSavingBudget] = useState(false);
+  const [nukeOpen, setNukeOpen] = useState(false);
+  const [nukeConfirm, setNukeConfirm] = useState("");
+  const [nuking, setNuking] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -146,6 +151,44 @@ export function SettingsScreen() {
       load();
     } catch {
       toast.error(t.chatUi.failed);
+    }
+  }
+
+  function handleBackupClick(e) {
+    const mode = getDataMode();
+    if (!mode) return;
+    e.preventDefault();
+    const snapshot = mockApiResponse(mode, "backup");
+    const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `falousi-backup-demo.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  async function executeNuke(e) {
+    e.preventDefault();
+    if (nukeConfirm.trim().toUpperCase() !== "RESET" || nuking) return;
+    setNuking(true);
+    try {
+      await api("reset", { method: "POST", body: { confirm: "RESET" } });
+      if (typeof localStorage !== "undefined") {
+        localStorage.removeItem("falousi.tr.ar");
+        localStorage.removeItem("falousi.tr.en");
+        localStorage.removeItem("falousi.charts.prefs");
+      }
+      setNukeOpen(false);
+      setNukeConfirm("");
+      toast.success(t.nukeUi.done);
+      await load();
+    } catch {
+      toast.error(t.nukeUi.failed);
+    } finally {
+      setNuking(false);
     }
   }
 
@@ -430,6 +473,96 @@ export function SettingsScreen() {
           </div>
         </div>
       </SettingsRow>
+
+      <SettingsRow
+        title={t.nukeUi.title}
+        description={t.nukeUi.desc}
+        panelClassName="border-negative/35"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <IconAlertTriangle className="w-4 h-4 text-negative shrink-0 mt-0.5" />
+            <p className="text-xs text-muted leading-relaxed">{t.nukeUi.warning}</p>
+          </div>
+          <Button
+            variant="danger"
+            onClick={() => {
+              setNukeConfirm("");
+              setNukeOpen(true);
+            }}
+            className="w-full sm:w-auto shrink-0"
+          >
+            <IconTrash className="w-4 h-4" />
+            <span>{t.nukeUi.button}</span>
+          </Button>
+        </div>
+      </SettingsRow>
+
+      <Sheet
+        open={nukeOpen}
+        onClose={() => !nuking && setNukeOpen(false)}
+        title={t.nukeUi.modalTitle}
+        subtitle={t.nukeUi.modalSubtitle}
+        footer={
+          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+            <Button variant="secondary" onClick={() => setNukeOpen(false)} disabled={nuking} className="w-full sm:w-auto">
+              {t.cancel}
+            </Button>
+            <Button
+              type="submit"
+              form="nuke-reset-form"
+              variant="danger"
+              disabled={nuking || nukeConfirm.trim().toUpperCase() !== "RESET"}
+              className="w-full sm:w-auto"
+            >
+              <IconTrash className="w-4 h-4" />
+              <span>{nuking ? t.nukeUi.wiping : t.nukeUi.execute}</span>
+            </Button>
+          </div>
+        }
+      >
+        <form id="nuke-reset-form" onSubmit={executeNuke} className="space-y-4">
+          <div className="rounded-control border border-negative/30 bg-negative-soft/60 p-3.5 flex items-start gap-2.5">
+            <IconAlertTriangle className="w-4 h-4 text-negative-ink shrink-0 mt-0.5" />
+            <p className="text-xs text-negative-ink leading-relaxed">{t.nukeUi.warning}</p>
+          </div>
+
+          <div className="rounded-control border border-border bg-raised/50 p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs text-muted">{t.nukeUi.backupHint}</span>
+            <a
+              href="/api/backup"
+              download
+              onClick={handleBackupClick}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-control border border-control bg-surface text-xs font-medium text-ink hover:bg-raised pressable"
+            >
+              <IconDownload className="w-3.5 h-3.5" />
+              <span>{t.nukeUi.downloadBackup}</span>
+            </a>
+          </div>
+
+          <Field
+            label={
+              <span>
+                {t.nukeUi.confirmLabel}{" "}
+                <code dir="ltr" className="font-mono text-xs px-1.5 py-0.5 rounded bg-raised border border-border text-ink">
+                  RESET
+                </code>
+              </span>
+            }
+          >
+            <Input
+              dir="ltr"
+              autoComplete="off"
+              autoCapitalize="characters"
+              spellCheck={false}
+              value={nukeConfirm}
+              onChange={(e) => setNukeConfirm(e.target.value)}
+              placeholder={t.nukeUi.confirmPlaceholder}
+              className="font-mono tracking-wider uppercase text-base sm:text-sm"
+            />
+          </Field>
+        </form>
+      </Sheet>
     </div>
   );
 }

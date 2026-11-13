@@ -423,3 +423,21 @@ def test_private_results_name_fields_never_values():
 
     assert private_line("abc", []) == "abc pass"
     assert private_line("abc", ["amounts", "intent"]) == "abc FAIL amounts,intent"
+
+
+def test_reset_wipes_traces_and_eval_cases_without_leaving_a_reset_trace(app, traces):
+    app.say("قهوة بخمسين")
+    assert save_case(listed()[0]["id"]).status_code == 200
+    rows, blobs = saved(traces)
+    assert len(rows) == 1
+    assert blobs
+    assert len(list(traces.cases.list_entities())) == 1
+
+    answer = web("POST", "api/reset", json.dumps({"confirm": "RESET"}).encode())
+    assert answer.status_code == 200
+    assert json.loads(answer.get_body()) == {"ok": True}
+
+    rows_after, blobs_after = saved(traces)
+    assert rows_after == []
+    assert blobs_after == {}
+    assert list(traces.cases.list_entities()) == []

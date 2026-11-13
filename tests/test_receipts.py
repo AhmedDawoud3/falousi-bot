@@ -8,9 +8,9 @@ from helpers import NOW, Bot
 from test_agent import Model
 from test_thndr import shot
 
-from falousi import policy, telegram
+from falousi import policy, readers, telegram, tools, webapi
 from falousi.agent import Agent
-from falousi.readers import ReceiptLine, SmsResult
+from falousi.readers import ReceiptLine, ScreenshotResult, SmsResult
 
 LINES = [ReceiptLine(name="برجر", amount=300), ReceiptLine(name="بيتزا", amount=500), ReceiptLine(name="خصم", amount=-100)]
 
@@ -167,3 +167,112 @@ def test_an_old_receipt_is_split_only_once_found_or_confirmed(store):
     Agent(bot.core, model, "parse", [].append).chat("عمر عليه البرجر بتاع الحد", NOW + timedelta(days=3))
     assert json.loads(model.calls[-1]["input"][-1]["output"])["error"].startswith("Ask the owner first")
     assert not bot.saved()[0].get("shares")
+
+
+def test_receipt_recognizes_known_item_and_falls_back_to_store_when_items_are_obscure(store):
+    bot = Bot(store)
+    # Coffee + unknown code X from a grocery store -> recognizes coffee in note & line metadata
+    mixed = receipt(
+        receipt_amount=200,
+        receipt_note="سعودي",  # even when model only copies merchant name, policy lifts recognized item
+        receipt_merchant="سعودي",
+        receipt_store_type="بقالة وسوبرماركت",
+        receipt_date="2026-10-13",
+        receipt_time="21:15",
+        receipt_payment="نقدي",
+        receipt_lines=[
+            ReceiptLine(name="NSCDF GLD 200G", amount=120, item="قهوة", quantity=1),
+            ReceiptLine(name="X-88412", amount=80, item=None),
+        ],
+        receipt_vat=0,
+        receipt_service=0,
+        receipt_category="أكل › بقالة",
+    )
+    reply = bot.core.handle_screenshot(mixed, "telegram", "r-mix", NOW)
+    assert "قهوة ومشتريات - سعودي" in reply
+    row = bot.saved()[0]
+    assert row["note"] == "قهوة ومشتريات - سعودي"
+    assert row["date"] == "2026-10-13"
+    assert row["account"] == "cash"
+    kept = json.loads(row["receipt"])
+    assert kept["merchant"] == "سعودي"
+    assert kept["store_type"] == "بقالة وسوبرماركت"
+    assert kept["time"] == "21:15"
+    assert kept["payment"] == "نقدي"
+    assert kept["lines"][0]["item"] == "قهوة" and kept["lines"][0]["qty"] == 1
+    assert tools._receipt_view(row["receipt"])["store_type"] == "بقالة وسوبرماركت"
+    assert webapi.entry_view(row)["receipt"]["merchant"] == "سعودي"
+
+    # Unknown X & Y from a grocery store -> refers to grocery store context
+    obscure = receipt(
+        receipt_amount=150,
+        receipt_note="سعودي",
+        receipt_merchant="سعودي",
+        receipt_store_type="بقالة",
+        receipt_lines=[
+            ReceiptLine(name="SKU-X11", amount=70),
+            ReceiptLine(name="SKU-Y22", amount=80),
+        ],
+        receipt_vat=0,
+        receipt_service=0,
+        receipt_category="أكل › بقالة",
+    )
+    bot2 = Bot(store)
+    reply2 = bot2.core.handle_screenshot(obscure, "telegram", "r-unk", NOW)
+    assert "مشتريات بقالة - سعودي" in reply2
+
+
+def test_read_screenshot_normalizes_egyptian_dates_arabic_numerals_and_delivery_math():
+    from types import SimpleNamespace
+
+    captured = {}
+
+    class FakeCompletions:
+        def parse(self, **kwargs):
+            captured["kwargs"] = kwargs
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(parsed=captured["parsed"]))],
+                usage=None,
+            )
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+
+    # Delivery receipt with Eastern Arabic numerals in DD/MM/YY date, PM time, delivery fee & promo discount
+    captured["parsed"] = ScreenshotResult(
+        doc_type="receipt",
+        holdings=[],
+        balance=None,
+        receipt_amount=225,
+        receipt_note="قهوة ومشتريات - بريدفاست",
+        receipt_merchant="بريدفاست",
+        receipt_store_type="بقالة وسوبرماركت",
+        receipt_date="١٣/١٠/٢٦ ٢١:٣٠",
+        receipt_time="٩:٣٠ م",
+        receipt_lines=[
+            ReceiptLine(name="LATTE", amount=120, item="قهوة"),
+            ReceiptLine(name="ITEM X", amount=100, item=None),
+        ],
+        receipt_delivery=35,
+        receipt_discount=30,
+        receipt_payment="Visa ****4411",
+        receipt_account="بنك",
+        receipt_category="أكل › بقالة",
+        confidence="high",
+    )
+    res = readers.read_screenshot(
+        client, "vision", b"img", "image/jpeg", categories=["أكل › بقالة"], accounts=["كاش: cash", "بنك: bank"]
+    )
+    assert res.receipt_date == "2026-10-13"
+    assert res.receipt_time == "21:30"
+    assert readers.receipt_adds_up(res) is True
+    assert "بنك: bank" in captured["kwargs"]["messages"][0]["content"]
+
+    # English month format
+    assert readers._clean_receipt_date("13 Oct 2026") == "2026-10-13"
+    assert readers._clean_receipt_date("Oct 13, 2026") == "2026-10-13"
+
+    # OpenAI structured-outputs JSON schema generation accepts ScreenshotResult cleanly
+    import openai.lib._parsing._completions as parsing
+
+    schema_param = parsing.type_to_response_format_param(ScreenshotResult)
+    assert schema_param["json_schema"]["strict"] is True

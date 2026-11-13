@@ -180,9 +180,19 @@ def logged_cairo(created_utc):
     return f"{dates.local_date(datetime.fromisoformat(created_utc))} {dates.local_time(created_utc)}"
 
 
+def _parse_receipt(raw):
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else None
+    except ValueError:
+        return None
+
+
 def entry_view(row, names=None):
     names = names or {}
-    return {
+    view = {
         "id": row["RowKey"],
         "date": row["date"],
         "logged": logged_cairo(row.get("created_utc", "")),
@@ -202,6 +212,10 @@ def entry_view(row, names=None):
             for share in policy.shares_of(row)
         ],
     }
+    receipt = _parse_receipt(row.get("receipt"))
+    if receipt:
+        view["receipt"] = receipt
+    return view
 
 
 class WebApi:
@@ -306,6 +320,8 @@ class WebApi:
             (r"paths", {"POST": self.add_path}),
             (r"paths/([\w-]+)", {"PATCH": self.edit_path, "DELETE": self.delete_path}),
             (r"settings", {"GET": self.settings, "PATCH": self.save_settings}),
+            (r"backup", {"GET": self.backup_json}),
+            (r"reset", {"POST": self.reset_all}),
             (r"accounts", {"POST": self.add_account}),
             (r"accounts/([\w-]+)", {"PATCH": self.edit_account}),
             (r"categories/(.+)", {"PATCH": self.edit_category}),
@@ -314,6 +330,7 @@ class WebApi:
             (r"people", {"GET": self.people}),
             (r"people/(.+)/settle", {"POST": self.settle_person}),
             (r"dashboard", {"GET": self.dashboard}),
+            (r"dashboard/prefs", {"PUT": self.save_dashboard_prefs}),
             (r"investments", {"GET": self.investments_view}),
             (r"trades", {"POST": self.add_trade}),
             (r"trades/([\w-]+)", {"DELETE": self.delete_trade}),
@@ -535,7 +552,8 @@ class WebApi:
             "paid_by": _text(data.get("paid_by", ""), "paid_by", 40),
             "others": others,
         }
-        date = _date(data.get("date") or dates.local_date(now))
+        self.core._config()
+        entry_date = _date(data.get("date") or dates.local_date(now))
         account = _text(data.get("account", ""), "account", 40) or self.core.default_account()
         to_account = _text(data.get("to_account", ""), "to_account", 40)
         if kind == "transfer" and (not to_account or to_account == account):
@@ -543,7 +561,7 @@ class WebApi:
         known = {row["RowKey"] for row in self.store.rows("accounts")}
         if account not in known or (to_account and to_account not in known):
             raise Invalid("account")
-        return _json(self.core.save_form_entry(item, account, to_account, date, _text(data.get("id", ""), "id", 64), now))
+        return _json(self.core.save_form_entry(item, account, to_account, entry_date, _text(data.get("id", ""), "id", 64), now))
 
     def edit_entry(self, row_key, *, body, now, **_):
         data = self._body(body)
@@ -891,7 +909,7 @@ class WebApi:
         ]
 
     def settings(self, *, now, **_):
-        config = self.store.get("state", "config") or {}
+        config = self.core._config()
         return _json(
             {
                 "budget_pt": self.core.budget(dates.current_month(now)),
@@ -926,6 +944,25 @@ class WebApi:
             if data["budget_mode"] not in ("monthly", "income"):
                 raise Invalid("budget_mode")
             self.core.set_mode(data["budget_mode"], now)
+        return _json({"ok": True})
+
+    def backup_json(self, *, now, **_):
+        filename = f"falousi-backup-{dates.local_date(now)}.json"
+        # Sent as binary attachment so trace output records size only, never financial backup rows.
+        return Response(
+            200,
+            export.dump(self.store),
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            content_type="application/octet-stream",
+        )
+
+    def reset_all(self, *, body, **_):
+        data = self._body(body)
+        if str(data.get("confirm") or "").strip().upper() != "RESET":
+            raise Invalid("confirm")
+        self.core.wipe()
+        if self.traces:
+            self.traces.wipe()
         return _json({"ok": True})
 
     def add_account(self, *, body, **_):
@@ -1013,34 +1050,150 @@ class WebApi:
 
     # Dashboards
 
+    DASHBOARD_WINDOWS = (3, 6, 12, 24)
+    DASHBOARD_LIMITS = (5, 8, 10, 20)
+    DASHBOARD_PREF_KEYS = ("version", "filters", "chartModes", "widgets", "kpis", "activePreset")
+    MAX_PREFS_CHARS = 16_000
+
+    def _dashboard_prefs(self):
+        row = self.store.get("state", "dashboard-prefs")
+        if not row or not row.get("data"):
+            return None
+        try:
+            loaded = json.loads(row["data"])
+            return loaded if isinstance(loaded, dict) else None
+        except ValueError:
+            return None
+
+    def save_dashboard_prefs(self, *, body, **_):
+        data = self._body(body)
+        if not isinstance(data, dict):
+            raise Invalid("prefs")
+        prefs = {key: data[key] for key in self.DASHBOARD_PREF_KEYS if key in data}
+        encoded = json.dumps(prefs, ensure_ascii=False)
+        if len(encoded) > self.MAX_PREFS_CHARS:
+            raise Invalid("prefs")
+        self.store.put("state", "dashboard-prefs", {"data": encoded})
+        return _json({"ok": True, "prefs": prefs})
+
     def dashboard(self, *, query, now, **_):
-        key = _month(query.get("month") or dates.current_month(now))
+        self.core._config()
+        range_kind = query.get("range") or "month"
+        if range_kind not in planner.ANALYTICS_RANGES:
+            raise Invalid("range")
+        month_param = query.get("month") or dates.current_month(now)
+        key = _month(month_param)
+        try:
+            window = int(query.get("window") or HISTORY_MONTHS)
+        except ValueError as error:
+            raise Invalid("window") from error
+        if window not in self.DASHBOARD_WINDOWS:
+            raise Invalid("window")
+        raw_kinds = query.get("kinds") or "free"
+        requested_kinds = [part.strip() for part in raw_kinds.split(",") if part.strip()]
+        if not requested_kinds or any(kind not in ("free", "fixed", "goal") for kind in requested_kinds):
+            raise Invalid("kinds")
+        kinds = tuple(kind for kind in ("free", "fixed", "goal") if kind in requested_kinds)
+        basis = query.get("basis") or "mine"
+        if basis not in ("mine", "gross"):
+            raise Invalid("basis")
+        try:
+            limit = int(query.get("limit") or planner.TOP_NOTES)
+        except ValueError as error:
+            raise Invalid("limit") from error
+        if limit not in self.DASHBOARD_LIMITS:
+            raise Invalid("limit")
+        sort = query.get("sort") or "amount"
+        if sort not in ("amount", "count"):
+            raise Invalid("sort")
+
         rows = self.store.rows("transactions", "deleted eq false")
         accounts = self.store.rows("accounts")
+        categories_rows = self.store.rows("categories")
         valuations = self.store.rows("valuations")
         plans = self.store.rows("plans")
-        budget = self.core.budget(key)
-        free = [row for row in rows if row["kind"] == "free" and row["date"].startswith(key)]
-        months = planner.recent_months(key, HISTORY_MONTHS)
+
+        account = _text(query.get("account", ""), "account", 40)
+        if account and account not in {row["RowKey"] for row in accounts}:
+            raise Invalid("account")
+        category = _text(query.get("category", ""), "category", policy.CATEGORY_MAX)
+        cat_key = policy.category_key(category) if category else ""
+
         today = now.astimezone(dates.TZ).date()
-        history = planner.month_history(rows, plans, months, budget)
+        try:
+            bounds = planner.resolve_range(range_kind, key, query.get("from", ""), query.get("to", ""), rows, today)
+        except ValueError as error:
+            raise Invalid(str(error) if str(error) in ("range", "from", "to") else "date") from error
+
+        anchor = bounds["anchor_month"]
+        dropdown_anchor = max(anchor, dates.current_month(now))
+        budget = self.core.budget(anchor)
+        trend_months = planner.recent_months(anchor, window)
+        select_months = planner.recent_months(dropdown_anchor, max(HISTORY_MONTHS, window))
+        history = planner.month_history(rows, plans, trend_months, budget, account=account, cat_key=cat_key, basis=basis)
         this_month = history[-1]
+
+        period_all = planner.filter_rows(rows, bounds["start"], bounds["end"], account=account)
+        period_spend = planner.filter_rows(rows, bounds["start"], bounds["end"], kinds=kinds, account=account, cat_key=cat_key)
+        prev_rows = (
+            planner.filter_rows(rows, bounds["prev_start"], bounds["prev_end"], account=account)
+            if bounds["prev_start"]
+            else []
+        )
+        prev_spend = (
+            planner.filter_rows(rows, bounds["prev_start"], bounds["prev_end"], kinds=kinds, account=account, cat_key=cat_key)
+            if bounds["prev_start"]
+            else []
+        )
+        free_anchor = [
+            row
+            for row in rows
+            if row["kind"] == "free"
+            and row["date"].startswith(anchor)
+            and (not account or row.get("account") == account)
+            and (not cat_key or policy.in_category(row.get("category", ""), cat_key))
+        ]
+        summary = planner.period_summary(
+            [row for row in period_all if not cat_key or row["kind"] == "income" or policy.in_category(row.get("category", ""), cat_key)],
+            [row for row in prev_rows if not cat_key or row["kind"] == "income" or policy.in_category(row.get("category", ""), cat_key)],
+            bounds,
+            kinds,
+            basis=basis,
+        )
+        series = planner.period_series(period_spend, prev_spend, bounds, budget, basis=basis)
+
         return _json(
             {
-                "month": key,
-                "months": months[::-1],
+                "month": anchor,
+                "months": select_months[::-1],
                 "budget_pt": this_month["budget_pt"],
                 "used_pt": this_month["used_pt"],
                 "remaining_pt": this_month["budget_pt"] - this_month["used_pt"],
                 "fixed_pt": this_month["fixed_pt"],
                 "goal_pt": this_month["goal_pt"],
                 "income_pt": this_month["income_pt"],
-                "on_track": planner.on_track(free, budget, key, today),
+                "on_track": planner.on_track(free_anchor, budget, anchor, today),
                 "history": history,
-                "top_notes": planner.top_notes(free),
-                "categories": planner.by_category(free, self.store.rows("categories")),
-                "net_worth": planner.net_worth_history(accounts, rows, valuations, months),
+                "top_notes": planner.top_notes(period_spend, basis=basis, limit=limit, sort=sort),
+                "categories": planner.by_category(period_spend, categories_rows, basis=basis, limit=limit if limit != planner.TOP_NOTES else None, sort=sort),
+                "net_worth": planner.net_worth_history(accounts, rows, valuations, trend_months),
                 "money": planner.money_now(accounts, rows, valuations),
+                "period": {
+                    "range": bounds["range"],
+                    "from": bounds["start"].isoformat(),
+                    "to": bounds["end"].isoformat(),
+                    "days": summary["days"],
+                    "anchor_month": anchor,
+                },
+                "summary": summary,
+                "series": series,
+                "by_account": planner.spending_by_account(accounts, period_all, rows, kinds=kinds, cat_key=cat_key, basis=basis),
+                "by_weekday": planner.spending_by_weekday(period_spend, bounds["start"], bounds["end"], basis=basis),
+                "filter_options": {
+                    "accounts": [{"id": row["RowKey"], "name": row["name"], "type": row["type"], "archived": bool(row.get("archived"))} for row in accounts],
+                    "categories": sorted({row["canonical"] for row in categories_rows}),
+                },
+                "prefs": self._dashboard_prefs(),
             }
         )
 

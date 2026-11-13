@@ -46,12 +46,22 @@ export function PageHeader({ title, subtitle, meta, actions }) {
   );
 }
 
-export function DividedStrip({ items, colsClass = "grid-cols-2 lg:grid-cols-4", className = "" }) {
+const STRIP_COLS = {
+  1: "grid-cols-1",
+  2: "grid-cols-2",
+  3: "grid-cols-2 lg:grid-cols-3",
+  4: "grid-cols-2 lg:grid-cols-4",
+  5: "grid-cols-2 md:grid-cols-3 lg:grid-cols-5",
+  6: "grid-cols-2 md:grid-cols-3 lg:grid-cols-6",
+};
+
+export function DividedStrip({ items, colsClass, className = "" }) {
+  const cols = colsClass || STRIP_COLS[items?.length] || "grid-cols-2 lg:grid-cols-4";
   return (
     <div
       className={clsx(
         "bg-surface border border-border rounded-panel grid divide-y lg:divide-y-0 lg:divide-x rtl:lg:divide-x-reverse divide-rule",
-        colsClass,
+        cols,
         className
       )}
     >
@@ -68,7 +78,7 @@ export function DividedStrip({ items, colsClass = "grid-cols-2 lg:grid-cols-4", 
             <bdi dir="ltr">{item.value}</bdi>
             {item.unit && <span className="text-xs font-normal text-faint ms-1">{item.unit}</span>}
           </div>
-          {item.sub && <div className="text-xs text-faint mt-1 truncate">{item.sub}</div>}
+          {item.sub && <div className="text-xs text-faint mt-1 leading-snug">{item.sub}</div>}
         </div>
       ))}
     </div>
