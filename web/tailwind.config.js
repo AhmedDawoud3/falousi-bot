@@ -1,6 +1,9 @@
 /** @type {import('tailwindcss').Config} */
 export default {
-  content: ["./index.html", "./src/**/*.{js,jsx}"],
+  content: ["./index.html", "./src/**/*.{js,jsx,ts,tsx}"],
+  future: {
+    hoverOnlyWhenSupported: true,
+  },
   theme: {
     extend: {
       colors: {
@@ -8,7 +11,7 @@ export default {
         surface: "var(--surface)",
         raised: "var(--raised)",
         active: "var(--active)",
-        line: "var(--border)",
+        border: "var(--border)",
         rule: "var(--rule)",
         control: "var(--control)",
         ink: "var(--ink)",
@@ -19,35 +22,23 @@ export default {
         brand: "var(--brand)",
         "brand-soft": "var(--brand-soft)",
         "brand-ink": "var(--brand-ink)",
-        wait: "var(--wait)",
-        "wait-soft": "var(--wait-soft)",
-        stop: "var(--stop)",
-        "stop-soft": "var(--stop-soft)",
+        positive: "var(--positive)",
+        "positive-soft": "var(--positive-soft)",
+        "positive-ink": "var(--positive-ink)",
+        warning: "var(--warning)",
+        "warning-soft": "var(--warning-soft)",
+        "warning-ink": "var(--warning-ink)",
+        negative: "var(--negative)",
+        "negative-soft": "var(--negative-soft)",
+        "negative-ink": "var(--negative-ink)",
       },
       fontFamily: {
-        sans: [
-          '"Geist"',
-          '"IBM Plex Sans Arabic"',
-          '"Inter"',
-          "system-ui",
-          "-apple-system",
-          '"Segoe UI"',
-          "sans-serif",
-        ],
-        mono: [
-          '"Geist Mono"',
-          '"IBM Plex Mono"',
-          "ui-monospace",
-          "SFMono-Regular",
-          "Menlo",
-          "monospace",
-        ],
+        sans: ['"IBM Plex Sans Arabic"', '"IBM Plex Sans"', "system-ui", "-apple-system", "sans-serif"],
+        mono: ['"IBM Plex Mono"', "ui-monospace", "SFMono-Regular", "monospace"],
       },
       borderRadius: {
-        DEFAULT: "6px",
-        md: "8px",
-        lg: "10px",
-        xl: "12px",
+        panel: "var(--radius-panel)",
+        control: "var(--radius-control)",
       },
     },
   },

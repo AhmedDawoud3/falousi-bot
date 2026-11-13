@@ -1,0 +1,486 @@
+import { useCallback, useEffect, useState } from "react";
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { AXIS_PROPS, ChartLegend, ChartTooltipBox, GRID_PROPS } from "../components/ChartWidgets.jsx";
+import { EditEntrySheet } from "../components/EntrySheet.jsx";
+import { IconPlus } from "../components/Icons.jsx";
+import { QuickCapture } from "../components/QuickCapture.jsx";
+import {
+  Badge,
+  Button,
+  CategoryPath,
+  EmptyState,
+  ErrorBlock,
+  MoneyValue,
+  PageHeader,
+  Panel,
+  PanelHeader,
+  ProgressBar,
+  SkeletonRows,
+} from "../components/ui.jsx";
+import { api, onDataChanged } from "../lib/api.js";
+import { useLanguage } from "../lib/i18n.jsx";
+import { compactEgp, egp, egpNumber, entryWhen, kindTone } from "../lib/money.js";
+
+export function HomeScreen({ onNavigate, onOpenNewEntry }) {
+  const { t, tr } = useLanguage();
+  const [home, setHome] = useState(null);
+  const [dash, setDash] = useState(null);
+  const [planner, setPlanner] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [editingEntry, setEditingEntry] = useState(null);
+
+  const load = useCallback(async () => {
+    try {
+      setError("");
+      const [h, d, p] = await Promise.all([
+        api("home"),
+        api("dashboard").catch(() => null),
+        api("planner").catch(() => null),
+      ]);
+      setHome(h);
+      setDash(d);
+      setPlanner(p);
+    } catch {
+      setError(t.loadFailed);
+    } finally {
+      setLoading(false);
+    }
+  }, [t.loadFailed]);
+
+  useEffect(() => {
+    load();
+    return onDataChanged(load);
+  }, [load]);
+
+  if (loading && !home) {
+    return (
+      <div className="space-y-5">
+        <PageHeader title={t.nav.home} />
+        <Panel>
+          <SkeletonRows rows={4} />
+        </Panel>
+      </div>
+    );
+  }
+
+  if (error && !home) {
+    return (
+      <div className="space-y-5">
+        <PageHeader title={t.nav.home} />
+        <ErrorBlock message={error} onRetry={load} />
+      </div>
+    );
+  }
+
+  const data = home || {};
+  const isIncomeMode = data.mode === "income";
+  const guidance = data.guidance || {};
+  const budgetPt = data.budget_pt || 0;
+  const usedPt = data.used_pt || 0;
+  const remainingPt = data.remaining_pt || 0;
+  const overBudget = remainingPt < 0;
+  const overProjected = !isIncomeMode && budgetPt > 0 && (guidance.projected_pt || 0) > budgetPt;
+
+  const accounts = (data.accounts || []).filter((a) => !a.archived);
+  const totalLiquidPt = accounts.reduce((sum, a) => sum + (a.balance_pt || 0), 0);
+
+  const activeGoals = (planner?.goals || []).filter((g) => g.status === "active").slice(0, 4);
+  const recent = (data.recent || []).slice(0, 5);
+  const burnSeries = (dash?.on_track?.days || []).map((d) => ({
+    day: d.day,
+    actual: egpNumber(d.used_pt),
+    pace: egpNumber(d.pace_pt),
+  }));
+
+  const ratioTone = overBudget ? "negative" : budgetPt > 0 && usedPt / budgetPt > 0.85 ? "warning" : "brand";
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title={t.nav.home}
+        subtitle={t.navDesc.home}
+        meta={data.month}
+        actions={
+          <Button variant="primary" size="sm" onClick={onOpenNewEntry} className="hidden sm:inline-flex">
+            <IconPlus className="w-4 h-4" />
+            <span>{t.addEntry}</span>
+          </Button>
+        }
+      />
+
+      <QuickCapture
+        pending={data.pending || ""}
+        readsScreenshots={Boolean(data.reads_screenshots)}
+        onOpenForm={onOpenNewEntry}
+        onAfterAction={load}
+      />
+
+      {isIncomeMode && (data.unsplit_count || 0) > 0 && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-panel border bg-warning-soft text-warning-ink text-sm"
+          style={{ borderColor: "var(--warning-border)" }}
+        >
+          <span>{t.incomeUi.unsplitBanner(`${egp(data.unsplit_pt)} ${t.egp}`, data.unsplit_count)}</span>
+          <Button size="xs" variant="secondary" onClick={() => onNavigate("planner")}>
+            {t.incomeUi.split}
+          </Button>
+        </div>
+      )}
+
+      {/* Primary Free-to-Spend Position Hero */}
+      <Panel>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div className="lg:col-span-7 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[13px] font-medium text-muted">
+                {isIncomeMode ? t.incomeUi.freeLeft : t.freeLeft}
+              </span>
+              {isIncomeMode ? (
+                data.pool_start && <Badge tone="neutral">{t.incomeUi.poolSince(data.pool_start)}</Badge>
+              ) : (
+                <Badge tone={overBudget ? "negative" : overProjected ? "warning" : "positive"}>
+                  {overBudget || overProjected ? t.overPace : t.onPace}
+                </Badge>
+              )}
+            </div>
+
+            <div className="flex items-baseline gap-2.5 flex-wrap">
+              <span
+                className={`text-[32px] font-bold num leading-none tracking-tight ${
+                  overBudget ? "text-negative" : "text-ink"
+                }`}
+                dir="ltr"
+              >
+                {egp(remainingPt)}
+              </span>
+              <span className="text-sm text-muted">{t.egp}</span>
+            </div>
+
+            <ProgressBar value={usedPt} max={Math.max(1, budgetPt)} tone={ratioTone} />
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+              <span>
+                {(isIncomeMode ? t.incomeUi.usedOf : t.usedOf)(
+                  `${egp(usedPt)} ${t.egp}`,
+                  `${egp(budgetPt)} ${t.egp}`
+                )}
+              </span>
+              <span className="num">
+                {budgetPt > 0 ? `${Math.round((usedPt / budgetPt) * 100)}%` : "0%"}
+              </span>
+            </div>
+
+            <p className="text-[13px] text-ink pt-1">
+              {isIncomeMode
+                ? (guidance.pace_per_day_pt || 0) > 0
+                  ? t.incomeUi.lastsLine(
+                      guidance.runway_days ?? "—",
+                      `${egp(guidance.pace_per_day_pt)} ${t.egp}`
+                    )
+                  : t.incomeUi.noPace
+                : overBudget
+                  ? t.overBudgetBy(`${egp(Math.abs(remainingPt))} ${t.egp}`)
+                  : t.safePerDay(
+                      `${egp(guidance.safe_per_day_pt || 0)} ${t.egp}`,
+                      guidance.days_left ?? 0
+                    )}
+            </p>
+          </div>
+
+          <div className="lg:col-span-5 grid grid-cols-1 divide-y divide-rule border border-rule rounded-control overflow-hidden bg-surface">
+            {isIncomeMode ? (
+              <>
+                <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <span className="text-xs text-muted">{t.incomeUi.lasts}</span>
+                  <span className="num text-sm font-semibold text-ink whitespace-nowrap">
+                    {guidance.runway_days != null ? t.incomeUi.lastsDays(guidance.runway_days) : "—"}
+                  </span>
+                </div>
+                <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <span className="text-xs text-muted">{t.incomeUi.pace}</span>
+                  <MoneyValue pt={guidance.pace_per_day_pt || 0} className="text-sm font-semibold text-ink whitespace-nowrap" />
+                </div>
+                <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <span className="text-xs text-muted">{t.incomeUi.until}</span>
+                  <span className="num text-sm font-semibold text-ink whitespace-nowrap" dir="ltr">
+                    {guidance.until || "—"}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <span className="text-xs text-muted">{t.safePerDayShort}</span>
+                  <MoneyValue pt={guidance.safe_per_day_pt || 0} className="text-sm font-semibold text-ink whitespace-nowrap" />
+                </div>
+                <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <span className="text-xs text-muted">{t.projectedEnd}</span>
+                  <MoneyValue
+                    pt={guidance.projected_pt || 0}
+                    className={`text-sm font-semibold whitespace-nowrap ${overProjected ? "text-warning" : "text-ink"}`}
+                  />
+                </div>
+                <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <span className="text-xs text-muted">{guidance.run_out_date ? t.runOutOn : t.daysLeft}</span>
+                  <span className="num text-sm font-semibold text-ink whitespace-nowrap" dir="ltr">
+                    {guidance.run_out_date || `${guidance.days_left ?? 0}d`}
+                  </span>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+
+        {data.insight && (
+          <div className="mt-4 pt-3.5 border-t border-rule flex items-start justify-between gap-3 text-[13px]">
+            <div className="min-w-0">
+              <span className="font-medium text-brand me-2">{t.insight}:</span>
+              <span className="text-muted">{tr(data.insight)}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate("inbox")}
+              className="text-xs text-muted hover:text-ink shrink-0 pressable"
+            >
+              {t.nav.inbox} ↗
+            </button>
+          </div>
+        )}
+      </Panel>
+
+      {/* Burn Pace Plot + Accounts */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        <Panel className="lg:col-span-7 flex flex-col">
+          <PanelHeader
+            title={t.onTrack}
+            action={
+              <div className="flex items-center gap-3">
+                <ChartLegend
+                  items={[
+                    { label: t.actualCumulative, color: "var(--chart-1)" },
+                    { label: t.budgetPaceLine, color: "var(--faint)", dashed: true },
+                  ]}
+                />
+                <button
+                  type="button"
+                  onClick={() => onNavigate("charts")}
+                  className="text-xs text-muted hover:text-ink shrink-0"
+                >
+                  {t.nav.charts}
+                </button>
+              </div>
+            }
+          />
+          {burnSeries.length > 0 ? (
+            <div className="h-[220px] w-full" dir="ltr">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={burnSeries} margin={{ top: 6, right: 8, left: 4, bottom: 0 }}>
+                  <CartesianGrid {...GRID_PROPS} />
+                  <XAxis dataKey="day" {...AXIS_PROPS} minTickGap={16} />
+                  <YAxis
+                    {...AXIS_PROPS}
+                    tickFormatter={(v) => compactEgp(v * 100)}
+                    width={58}
+                  />
+                  <Tooltip
+                    content={
+                      <ChartTooltipBox
+                        formatter={(val) => `${Number(val).toLocaleString("en-US")} ${t.egp}`}
+                      />
+                    }
+                  />
+                  <Line
+                    type="linear"
+                    dataKey="pace"
+                    name={t.budgetPaceLine}
+                    stroke="var(--faint)"
+                    strokeDasharray="4 4"
+                    strokeWidth={1.5}
+                    dot={false}
+                  />
+                  <Line
+                    type="linear"
+                    dataKey="actual"
+                    name={t.actualCumulative}
+                    stroke="var(--chart-1)"
+                    strokeWidth={2}
+                    dot={false}
+                    activeDot={{ r: 4, fill: "var(--chart-1)" }}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <EmptyState message={t.noEntries} />
+          )}
+        </Panel>
+
+        <Panel className="lg:col-span-5 flex flex-col">
+          <PanelHeader
+            title={t.accounts}
+            action={
+              <MoneyValue pt={totalLiquidPt} className="text-sm font-semibold text-ink" />
+            }
+          />
+          {accounts.length > 0 ? (
+            <div className="divide-y divide-rule flex-1">
+              {accounts.map((acc) => (
+                <div key={acc.id} className="py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0 flex items-center gap-2">
+                    <span className="text-sm font-medium text-ink truncate">{tr(acc.name)}</span>
+                    {acc.is_default && <Badge tone="neutral">{t.defaultAccount}</Badge>}
+                  </div>
+                  <MoneyValue pt={acc.balance_pt || 0} className="text-sm font-semibold text-ink shrink-0" />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <EmptyState message={t.noEntries} />
+          )}
+          <div className="mt-auto pt-3 border-t border-rule flex justify-end">
+            <button
+              type="button"
+              onClick={() => onNavigate("settings")}
+              className="text-xs text-muted hover:text-ink"
+            >
+              {t.nav.settings}
+            </button>
+          </div>
+        </Panel>
+      </div>
+
+      {/* Recent Ledger + Active Goals */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <Panel className="lg:col-span-7 flex flex-col">
+          <PanelHeader
+            title={t.recentEntries}
+            action={
+              <button
+                type="button"
+                onClick={() => onNavigate("entries")}
+                className="text-xs font-medium text-brand hover:underline"
+              >
+                {t.viewAllEntries} ({data.count ?? recent.length})
+              </button>
+            }
+          />
+          {recent.length > 0 ? (
+            <div className="divide-y divide-rule flex-1">
+              {recent.map((entry) => {
+                const isInflow = entry.kind === "income" || entry.kind === "from_person";
+                const myPt = entry.my_share_pt ?? entry.amount_pt;
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => setEditingEntry(entry)}
+                    className="w-full py-2.5 px-1 -mx-1 rounded-control hover:bg-raised/70 text-start flex items-center justify-between gap-3 transition-colors pressable"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium text-ink truncate">
+                          {entry.note ? tr(entry.note) : t.kinds[entry.kind] || entry.kind}
+                        </span>
+                        {entry.kind !== "free" && (
+                          <Badge tone={kindTone(entry.kind)}>{t.kinds[entry.kind]}</Badge>
+                        )}
+                      </div>
+                      <div className="text-xs text-faint mt-0.5 flex flex-wrap items-center gap-x-2">
+                        <span>{entryWhen(entry, t.loggedOn)}</span>
+                        {entry.category && (
+                          <>
+                            <span>·</span>
+                            <CategoryPath value={entry.category} translate={tr} />
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-end shrink-0">
+                      <div
+                        className={`text-sm font-semibold num ${
+                          isInflow ? "text-positive" : "text-ink"
+                        }`}
+                        dir="ltr"
+                      >
+                        {isInflow ? `+${egp(myPt)}` : egp(myPt)}
+                      </div>
+                      {myPt !== entry.amount_pt && (
+                        <div className="text-[11px] text-faint num whitespace-nowrap" dir="ltr">
+                          / {egp(entry.amount_pt)}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <EmptyState
+              message={t.noEntries}
+              action={
+                <Button size="sm" variant="primary" onClick={onOpenNewEntry}>
+                  {t.addEntry}
+                </Button>
+              }
+            />
+          )}
+        </Panel>
+
+        <Panel className="lg:col-span-5 flex flex-col">
+          <PanelHeader
+            title={t.goals}
+            action={
+              <button
+                type="button"
+                onClick={() => onNavigate("planner")}
+                className="text-xs text-muted hover:text-ink"
+              >
+                {t.nav.planner}
+              </button>
+            }
+          />
+          {activeGoals.length > 0 ? (
+            <div className="space-y-4 flex-1">
+              {activeGoals.map((goal) => {
+                const price = goal.price_pt || 0;
+                const saved = goal.saved_pt || 0;
+                const pct = price > 0 ? Math.min(100, Math.round((saved / price) * 100)) : 0;
+                return (
+                  <div key={goal.id} className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-sm">
+                      <span className="font-medium text-ink truncate">{tr(goal.name)}</span>
+                      <span className="num text-xs text-muted shrink-0">{pct}%</span>
+                    </div>
+                    <ProgressBar value={saved} max={Math.max(1, price)} tone={goal.ready ? "positive" : "brand"} />
+                    <div className="flex items-center justify-between text-xs text-faint num">
+                      <span>{egp(saved)} / {egp(price)} {t.egp}</span>
+                      {goal.ready_month && <span dir="ltr">{goal.ready_month}</span>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <EmptyState
+              message={t.noGoals}
+              action={
+                <Button size="sm" onClick={() => onNavigate("planner")}>
+                  {t.addGoal}
+                </Button>
+              }
+            />
+          )}
+        </Panel>
+      </div>
+
+      <EditEntrySheet
+        entry={editingEntry}
+        accounts={data.accounts || []}
+        categories={data.categories || []}
+        onClose={() => setEditingEntry(null)}
+        onSaved={load}
+      />
+    </div>
+  );
+}

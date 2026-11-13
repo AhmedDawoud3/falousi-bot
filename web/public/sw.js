@@ -1,32 +1,41 @@
-// Keeps the app shell on the phone, so screens appear at once while the backend wakes up. API answers are never cached.
-const CACHE = "falousi-shell-v1";
+const SHELL = "falousi-shell-v2";
+const SHELL_URLS = ["/", "/manifest.webmanifest", "/icon.svg", "/icon-180.png", "/icon-512.png"];
 
-self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches.open(SHELL).then((cache) => cache.addAll(SHELL_URLS).catch(() => {})),
+  );
+  self.skipWaiting();
+});
+
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
-      .then(() => self.clients.claim()),
+      .then((names) => Promise.all(names.filter((n) => n !== SHELL).map((n) => caches.delete(n)))),
   );
+  self.clients.claim();
 });
 
 self.addEventListener("fetch", (event) => {
-  const url = new URL(event.request.url);
-  const skip = event.request.method !== "GET" || url.origin !== location.origin;
-  if (skip || url.pathname.startsWith("/api/") || url.pathname === "/login") return;
+  const { request } = event;
+  if (request.method !== "GET") return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/api/") || url.pathname === "/login" || url.pathname === "/logout") return;
 
   event.respondWith(
-    caches.open(CACHE).then(async (cache) => {
-      const key = event.request.mode === "navigate" ? "/" : event.request;
-      const cached = await cache.match(key);
-      const fresh = fetch(event.request).then((response) => {
-        if (response.ok) cache.put(key, response.clone());
-        return response;
-      });
-      if (!cached) return fresh;
-      fresh.catch(() => {});
-      return cached;
+    caches.open(SHELL).then(async (cache) => {
+      const cached = await cache.match(request);
+      const network = fetch(request)
+        .then((response) => {
+          if (response && response.ok && response.type === "basic") {
+            cache.put(request, response.clone()).catch(() => {});
+          }
+          return response;
+        })
+        .catch(() => cached);
+      return cached || network;
     }),
   );
 });

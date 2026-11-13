@@ -1,0 +1,105 @@
+/**
+ * Piaster-first formatting and Cairo time helpers.
+ * All monetary figures in Falousi arrive from the backend in integer piasters (`_pt`).
+ */
+
+export function egp(pt = 0) {
+  const num = Number(pt) || 0;
+  const negative = num < 0;
+  const pounds = Math.abs(num) / 100;
+  const formatted = Number.isInteger(pounds)
+    ? pounds.toLocaleString("en-US")
+    : pounds.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return negative ? `-${formatted}` : formatted;
+}
+
+export function egpFixed(pt = 0) {
+  const num = Number(pt) || 0;
+  const negative = num < 0;
+  const pounds = Math.abs(num) / 100;
+  const formatted = pounds.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return negative ? `-${formatted}` : formatted;
+}
+
+export function signedEgp(pt = 0) {
+  const num = Number(pt) || 0;
+  if (num > 0) return `+${egp(num)}`;
+  if (num < 0) return `-${egp(Math.abs(num))}`;
+  return "0";
+}
+
+export function egpNumber(pt = 0) {
+  return (Number(pt) || 0) / 100;
+}
+
+export function fromEgpInput(pt = 0) {
+  const n = Number(pt) || 0;
+  return n ? String(n / 100) : "";
+}
+
+export function compactEgp(pt = 0) {
+  const pounds = (Number(pt) || 0) / 100;
+  const abs = Math.abs(pounds);
+  const sign = pounds < 0 ? "-" : "";
+  if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(1)}M`;
+  if (abs >= 1_000) return `${sign}${(abs / 1_000).toFixed(1)}k`;
+  return `${sign}${Math.round(abs)}`;
+}
+
+export function formatNumber(val = 0, maxDecimals = 2) {
+  const n = Number(val) || 0;
+  return Number.isInteger(n)
+    ? n.toLocaleString("en-US")
+    : n.toLocaleString("en-US", { maximumFractionDigits: maxDecimals });
+}
+
+export function entryWhen(entry, loggedLabel = "logged") {
+  const ltr = (s) => `\u2066${s}\u2069`;
+  if (!entry?.logged) return entry?.date ? ltr(entry.date) : "—";
+  const [day, time] = String(entry.logged).split(" ");
+  if (day === entry.date) return ltr(`${entry.date} · ${time || ""}`.trim());
+  return `${ltr(entry.date)} · ${loggedLabel} ${ltr(`${day} ${time || ""}`.trim())}`;
+}
+
+export function isoTodayCairo() {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Africa/Cairo",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+export function shortId() {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function randomHex12() {
+  const bytes = new Uint8Array(6);
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 6; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function splitCategoryParts(cat = "") {
+  if (!cat) return [];
+  return String(cat)
+    .split(" › ")
+    .map((p) => p.trim())
+    .filter(Boolean);
+}
+
+export function kindTone(kind) {
+  if (kind === "income" || kind === "from_person") return "positive";
+  if (kind === "goal") return "brand";
+  if (kind === "fixed") return "warning";
+  if (kind === "to_person") return "negative";
+  return "neutral";
+}

@@ -1,233 +1,387 @@
-import { useEffect, useState } from "react";
-import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { useLanguage } from "../i18n.jsx";
-import { api } from "../lib.js";
-import { EmptyState, KpiStrip, Panel, Section, Select, Skeleton } from "../ui.jsx";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { api } from "../lib/api.js";
+import { useLanguage } from "../lib/i18n.jsx";
+import { formatNumber } from "../lib/money.js";
+import {
+  AXIS_PROPS,
+  ChartLegend,
+  ChartTableDisclosure,
+  ChartTooltipBox,
+  GRID_PROPS,
+} from "../components/ChartWidgets.jsx";
+import {
+  DividedStrip,
+  EmptyState,
+  ErrorBlock,
+  Panel,
+  PanelHeader,
+  Segmented,
+  SkeletonRows,
+} from "../components/ui.jsx";
 
-// Every number comes from GET /api/traces/stats; this screen only draws. Colors are the validated --viz slots,
-// fixed per entity, so a series keeps its color whatever else is shown.
-
-const COST_SITES = [
-  ["parse", "var(--viz-1)"],
-  ["agent", "var(--viz-2)"],
-  ["speech_to_text", "var(--viz-3)"],
-  ["translate", "var(--viz-4)"],
-  ["other", "var(--viz-5)"],
-];
-const QUALITY = [
-  ["errors", "var(--viz-1)"],
-  ["unknown", "var(--viz-2)"],
-  ["corrected", "var(--viz-3)"],
-  ["bad", "var(--viz-4)"],
-];
-const VOLUME = [
-  ["telegram", "var(--viz-1)"],
-  ["web", "var(--viz-2)"],
-  ["email", "var(--viz-3)"],
-  ["job", "var(--viz-4)"],
-  ["outsider", "var(--viz-5)"],
-];
-const LIMIT_MS = 5000;
-
-const tooltipStyle = {
-  contentStyle: { background: "var(--surface)", border: "1px solid var(--border)", borderRadius: "8px", fontSize: "12px", color: "var(--ink)" },
-  labelStyle: { color: "var(--muted)" },
-};
-const axis = { tick: { fill: "var(--muted)", fontSize: 11 }, axisLine: { stroke: "var(--border)" }, tickLine: false };
+const RANGE_OPTIONS = ["7", "30", "90"];
 
 function shortDay(day) {
+  if (!day || day.length < 10) return day || "";
   return day.slice(5);
-}
-
-function Legend({ series, labels }) {
-  return (
-    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted" dir="ltr">
-      {series.map(([key, color]) => (
-        <span key={key} className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-sm" style={{ background: color }} />
-          {labels?.[key] || key}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-function DataTable({ rows, columns, title }) {
-  return (
-    <details className="text-xs">
-      <summary className="cursor-pointer text-muted select-none">{title}</summary>
-      <div className="overflow-x-auto mt-2" dir="ltr">
-        <table className="w-full num">
-          <thead>
-            <tr className="text-muted">
-              {columns.map((column) => (
-                <th key={column} className="text-start font-medium py-1 pe-3">{column}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row, index) => (
-              <tr key={index} className="border-t border-rule text-ink">
-                {columns.map((column) => (
-                  <td key={column} className="py-1 pe-3">{row[column] ?? 0}</td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </details>
-  );
-}
-
-function Stacked({ data, series, format }) {
-  return (
-    <div className="h-56 w-full" dir="ltr">
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-          <CartesianGrid stroke="var(--rule)" strokeDasharray="3 3" vertical={false} />
-          <XAxis dataKey="day" tickFormatter={shortDay} {...axis} minTickGap={12} />
-          <YAxis {...axis} width={48} tickFormatter={format} allowDecimals={false} />
-          <Tooltip {...tooltipStyle} formatter={(value, name) => [format ? format(value) : value, name]} cursor={{ fill: "var(--rule)", opacity: 0.4 }} />
-          {series.map(([key, color], index) => (
-            <Bar
-              key={key}
-              dataKey={key}
-              stackId="one"
-              fill={color}
-              stroke="var(--surface)"
-              strokeWidth={1}
-              maxBarSize={28}
-              radius={index === series.length - 1 ? [4, 4, 0, 0] : 0}
-            />
-          ))}
-        </BarChart>
-      </ResponsiveContainer>
-    </div>
-  );
 }
 
 export function TraceDashboards() {
   const { t } = useLanguage();
-  const d = t.tracesUi.dash;
   const [days, setDays] = useState("30");
-  const [data, setData] = useState(null);
+  const [stats, setStats] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async (d) => {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await api(`traces/stats?days=${d}`);
+      setStats(res);
+    } catch (err) {
+      setError(err.message || t.loadFailed);
+    } finally {
+      setLoading(false);
+    }
+  }, [t.loadFailed]);
 
   useEffect(() => {
-    setData(null);
-    api(`traces/stats?days=${days}`)
-      .then(setData)
-      .catch(() => setData({ failed: true }));
-  }, [days]);
+    load(days);
+  }, [days, load]);
 
-  const picker = (
-    <div className="w-40">
-      <Select value={days} onChange={(e) => setDays(e.target.value)} aria-label={d.range}>
-        {["7", "30", "90"].map((value) => (
-          <option key={value} value={value}>{d.lastDays(value)}</option>
-        ))}
-      </Select>
-    </div>
-  );
+  const summary = useMemo(() => {
+    const cost = stats?.cost || [];
+    const quality = stats?.quality || [];
+    const volume = stats?.volume || [];
 
-  if (!data) return <div className="space-y-3">{picker}<Panel><Skeleton rows={8} /></Panel></div>;
-  if (data.failed) return <div className="space-y-3">{picker}<Panel><EmptyState message={t.tracesUi.none} /></Panel></div>;
+    const rangeUsd = cost.reduce((s, r) => s + (Number(r.total) || 0), 0);
+    const totalFromQuality = quality.reduce((s, r) => s + (Number(r.traces) || 0), 0);
+    const totalFromVolume = volume.reduce(
+      (s, r) =>
+        s +
+        (Number(r.telegram) || 0) +
+        (Number(r.web) || 0) +
+        (Number(r.email) || 0) +
+        (Number(r.job) || 0) +
+        (Number(r.outsider) || 0),
+      0
+    );
+    const totalTraces = totalFromQuality || totalFromVolume;
+    const totalErrors = quality.reduce((s, r) => s + (Number(r.errors) || 0), 0);
+    const errRate = totalTraces > 0 ? (totalErrors / totalTraces) * 100 : 0;
 
-  // Fold call sites beyond the four named ones into "other", so no series ever needs a ninth generated color.
-  const named = new Set(COST_SITES.map(([key]) => key));
-  const cost = data.cost.map((row) => {
-    const folded = { day: row.day, other: 0 };
-    for (const [key, value] of Object.entries(row)) {
-      if (key === "day" || key === "total") continue;
-      if (named.has(key) && key !== "other") folded[key] = value;
-      else folded.other += value;
-    }
-    return folded;
-  });
-  const totals = data.quality.reduce((sum, row) => ({ traces: sum.traces + row.traces, errors: sum.errors + row.errors }), { traces: 0, errors: 0 });
-  const rangeUsd = data.cost.reduce((sum, row) => sum + row.total, 0);
-  const slowest = Math.max(LIMIT_MS, ...data.speed.map((item) => item.p95));
-  const money = (value) => `$${Number(value).toFixed(value && value < 0.1 ? 3 : 2)}`;
+    return {
+      monthUsd: Number(stats?.month_usd) || 0,
+      capUsd: Number(stats?.cap_usd) || 0,
+      rangeUsd,
+      totalTraces,
+      totalErrors,
+      errRate,
+    };
+  }, [stats]);
+
+  if (loading && !stats) {
+    return (
+      <Panel>
+        <SkeletonRows rows={6} />
+      </Panel>
+    );
+  }
+
+  if (error) {
+    return <ErrorBlock message={error} onRetry={() => load(days)} />;
+  }
+
+  const speedRows = stats?.speed || [];
+  const costRows = stats?.cost || [];
+  const volumeRows = stats?.volume || [];
+  const qualityRows = stats?.quality || [];
+  const hasAny =
+    speedRows.length > 0 || costRows.length > 0 || volumeRows.length > 0 || qualityRows.length > 0;
+
+  const capRatio = summary.capUsd > 0 ? summary.monthUsd / summary.capUsd : 0;
+  const monthTone =
+    capRatio >= 1 ? "text-negative" : capRatio >= 0.85 ? "text-warning" : "text-ink";
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">{picker}</div>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs text-muted">{t.tracesUi.dash.range}</div>
+        <Segmented
+          value={days}
+          onChange={setDays}
+          items={RANGE_OPTIONS.map((v) => ({
+            value: v,
+            label: t.tracesUi.dash.lastDays(v),
+          }))}
+        />
+      </div>
 
-      <KpiStrip
+      <DividedStrip
         items={[
-          { label: d.monthSpend, value: <span className="num" dir="ltr">{money(data.month_usd)} / {money(data.cap_usd)}</span> },
-          { label: d.rangeSpend, value: <span className="num" dir="ltr">{money(rangeUsd)}</span> },
-          { label: d.traceCount, value: <span className="num">{totals.traces}</span> },
-          { label: d.errorRate, value: <span className="num">{totals.traces ? Math.round((totals.errors / totals.traces) * 100) : 0}%</span> },
+          {
+            key: "monthSpend",
+            label: t.tracesUi.dash.monthSpend,
+            value: `$${summary.monthUsd.toFixed(2)}`,
+            toneClass: monthTone,
+            sub: summary.capUsd > 0 ? `/ $${summary.capUsd.toFixed(0)}` : undefined,
+          },
+          {
+            key: "rangeSpend",
+            label: t.tracesUi.dash.rangeSpend,
+            value: `$${summary.rangeUsd.toFixed(3)}`,
+          },
+          {
+            key: "traceCount",
+            label: t.tracesUi.dash.traceCount,
+            value: formatNumber(summary.totalTraces),
+            sub: t.tracesUi.dash.lastDays(days),
+          },
+          {
+            key: "errorRate",
+            label: t.tracesUi.dash.errorRate,
+            value: `${summary.errRate.toFixed(1)}%`,
+            toneClass: summary.errRate >= 5 ? "text-negative" : "text-ink",
+            sub: `${formatNumber(summary.totalErrors)} ${t.tracesUi.dash.errors}`,
+          },
         ]}
       />
 
-      <Section title={d.speed} description={d.speedDesc}>
-        {data.speed.length === 0 ? (
+      {!hasAny ? (
+        <Panel>
           <EmptyState message={t.tracesUi.none} />
-        ) : (
-          <div className="space-y-3" dir="ltr">
-            <Legend series={[["p50", "var(--viz-1)"], ["p95", "var(--viz-2)"]]} />
-            {data.speed.map((item) => {
-              const isRequest = item.step.startsWith("request");
-              return (
-                <div key={item.step} className="grid grid-cols-[9rem_minmax(0,1fr)_7.5rem] items-center gap-3 text-xs">
-                  <span className="num text-ink truncate" title={item.step}>{item.step}</span>
-                  <div className="relative h-4" title={`p50 ${item.p50} ms · p95 ${item.p95} ms · ${item.count}`}>
-                    <div className="absolute inset-y-[5px] inset-x-0 rounded bg-raised" />
-                    <div className="absolute top-[3px] h-[10px] left-0 rounded-e-[4px]" style={{ width: `${(item.p95 / slowest) * 100}%`, background: "var(--viz-2)" }} />
-                    <div className="absolute top-[3px] h-[10px] left-0 rounded-e-[4px] border-e-2 border-[var(--surface)]" style={{ width: `${(item.p50 / slowest) * 100}%`, background: "var(--viz-1)" }} />
-                    {isRequest && <div className="absolute inset-y-0 border-s border-dashed border-ink/60" style={{ left: `${(LIMIT_MS / slowest) * 100}%` }} title={d.limit} />}
-                  </div>
-                  <span className="num text-muted text-end">
-                    {item.p50} / <span className="text-ink">{item.p95}</span> ms
-                  </span>
+        </Panel>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          {/* Step latency */}
+          <Panel>
+            <PanelHeader
+              title={t.tracesUi.dash.speed}
+              subtitle={t.tracesUi.dash.speedDesc}
+            />
+            {speedRows.length === 0 ? (
+              <EmptyState message={t.noData} />
+            ) : (
+              <>
+                <div className="h-[240px]" dir="ltr">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={speedRows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                      <CartesianGrid {...GRID_PROPS} />
+                      <XAxis dataKey="step" {...AXIS_PROPS} />
+                      <YAxis {...AXIS_PROPS} width={48} tickFormatter={(v) => `${v}`} />
+                      <Tooltip
+                        content={
+                          <ChartTooltipBox
+                            formatter={(val) => `${formatNumber(val)} ms`}
+                          />
+                        }
+                      />
+                      <ReferenceLine
+                        y={5000}
+                        stroke="var(--negative)"
+                        strokeDasharray="4 4"
+                        strokeWidth={1.5}
+                      />
+                      <Bar dataKey="p50" name="p50 (ms)" fill="var(--chart-1)" radius={[3, 3, 0, 0]} />
+                      <Bar dataKey="p95" name="p95 (ms)" fill="var(--chart-4)" radius={[3, 3, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
                 </div>
-              );
-            })}
-            <p className="text-xs text-muted">{d.limitNote}</p>
-            <DataTable title={d.table} rows={data.speed} columns={["step", "count", "p50", "p95"]} />
-          </div>
-        )}
-      </Section>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                  <ChartLegend
+                    items={[
+                      { label: "p50", color: "var(--chart-1)" },
+                      { label: "p95", color: "var(--chart-4)" },
+                      { label: t.tracesUi.dash.limit, color: "var(--negative)", dashed: true },
+                    ]}
+                  />
+                  <span className="text-[11px] text-faint">{t.tracesUi.dash.limitNote}</span>
+                </div>
+                <ChartTableDisclosure
+                  rows={speedRows}
+                  columns={[
+                    { key: "step", label: "Step" },
+                    { key: "count", label: "Count", align: "right", render: (r) => formatNumber(r.count) },
+                    { key: "p50", label: "p50 (ms)", align: "right", render: (r) => formatNumber(r.p50) },
+                    { key: "p95", label: "p95 (ms)", align: "right", render: (r) => formatNumber(r.p95) },
+                  ]}
+                />
+              </>
+            )}
+          </Panel>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Section title={d.cost} description={d.costDesc}>
-          <div className="space-y-2">
-            <Legend series={COST_SITES} />
-            <Stacked data={cost} series={COST_SITES} format={(value) => `$${Number(value).toFixed(2)}`} />
-            <DataTable title={d.table} rows={cost} columns={["day", ...COST_SITES.map(([key]) => key)]} />
-          </div>
-        </Section>
+          {/* Daily USD cost */}
+          <Panel>
+            <PanelHeader
+              title={t.tracesUi.dash.cost}
+              subtitle={t.tracesUi.dash.costDesc}
+            />
+            {costRows.length === 0 ? (
+              <EmptyState message={t.noData} />
+            ) : (
+              <>
+                <div className="h-[240px]" dir="ltr">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={costRows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                      <CartesianGrid {...GRID_PROPS} />
+                      <XAxis dataKey="day" {...AXIS_PROPS} tickFormatter={shortDay} />
+                      <YAxis {...AXIS_PROPS} width={48} tickFormatter={(v) => `$${v}`} />
+                      <Tooltip
+                        content={
+                          <ChartTooltipBox
+                            formatter={(val) => `$${Number(val || 0).toFixed(4)}`}
+                          />
+                        }
+                      />
+                      <Bar dataKey="parse" stackId="c" name="parse" fill="var(--chart-1)" />
+                      <Bar dataKey="agent" stackId="c" name="agent" fill="var(--chart-2)" />
+                      <Bar dataKey="speech_to_text" stackId="c" name="speech_to_text" fill="var(--chart-3)" />
+                      <Bar dataKey="translate" stackId="c" name="translate" fill="var(--chart-4)" />
+                      <Bar dataKey="other" stackId="c" name="other" fill="var(--chart-5)" radius={[3, 3, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="mt-3">
+                  <ChartLegend
+                    items={[
+                      { label: "parse", color: "var(--chart-1)" },
+                      { label: "agent", color: "var(--chart-2)" },
+                      { label: "speech_to_text", color: "var(--chart-3)" },
+                      { label: "translate", color: "var(--chart-4)" },
+                      { label: "other", color: "var(--chart-5)" },
+                    ]}
+                  />
+                </div>
+                <ChartTableDisclosure
+                  rows={costRows}
+                  columns={[
+                    { key: "day", label: "Day" },
+                    { key: "total", label: "Total", align: "right", render: (r) => `$${Number(r.total || 0).toFixed(4)}` },
+                    { key: "parse", label: "parse", align: "right", render: (r) => `$${Number(r.parse || 0).toFixed(4)}` },
+                    { key: "agent", label: "agent", align: "right", render: (r) => `$${Number(r.agent || 0).toFixed(4)}` },
+                    { key: "speech_to_text", label: "STT", align: "right", render: (r) => `$${Number(r.speech_to_text || 0).toFixed(4)}` },
+                  ]}
+                />
+              </>
+            )}
+          </Panel>
 
-        <Section title={d.volume} description={d.volumeDesc}>
-          <div className="space-y-2">
-            <Legend series={VOLUME} />
-            <Stacked data={data.volume} series={VOLUME} />
-            <DataTable title={d.table} rows={data.volume} columns={["day", ...VOLUME.map(([key]) => key)]} />
-          </div>
-        </Section>
-      </div>
+          {/* Daily request volume */}
+          <Panel>
+            <PanelHeader
+              title={t.tracesUi.dash.volume}
+              subtitle={t.tracesUi.dash.volumeDesc}
+            />
+            {volumeRows.length === 0 ? (
+              <EmptyState message={t.noData} />
+            ) : (
+              <>
+                <div className="h-[240px]" dir="ltr">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={volumeRows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                      <CartesianGrid {...GRID_PROPS} />
+                      <XAxis dataKey="day" {...AXIS_PROPS} tickFormatter={shortDay} />
+                      <YAxis {...AXIS_PROPS} width={36} allowDecimals={false} />
+                      <Tooltip
+                        content={<ChartTooltipBox formatter={(val) => formatNumber(val)} />}
+                      />
+                      <Bar dataKey="telegram" stackId="v" name="telegram" fill="var(--chart-1)" />
+                      <Bar dataKey="web" stackId="v" name="web" fill="var(--chart-2)" />
+                      <Bar dataKey="email" stackId="v" name="email" fill="var(--chart-3)" />
+                      <Bar dataKey="job" stackId="v" name="job" fill="var(--chart-4)" />
+                      <Bar dataKey="outsider" stackId="v" name="outsider" fill="var(--negative)" radius={[3, 3, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="mt-3">
+                  <ChartLegend
+                    items={[
+                      { label: "telegram", color: "var(--chart-1)" },
+                      { label: "web", color: "var(--chart-2)" },
+                      { label: "email", color: "var(--chart-3)" },
+                      { label: "job", color: "var(--chart-4)" },
+                      { label: "outsider", color: "var(--negative)" },
+                    ]}
+                  />
+                </div>
+                <ChartTableDisclosure
+                  rows={volumeRows}
+                  columns={[
+                    { key: "day", label: "Day" },
+                    { key: "telegram", label: "telegram", align: "right" },
+                    { key: "web", label: "web", align: "right" },
+                    { key: "email", label: "email", align: "right" },
+                    { key: "job", label: "job", align: "right" },
+                    { key: "outsider", label: "outsider", align: "right" },
+                  ]}
+                />
+              </>
+            )}
+          </Panel>
 
-      <Section title={d.quality} description={d.qualityDesc}>
-        <div className="space-y-2">
-          <Legend series={QUALITY} labels={{ errors: d.errors, unknown: t.tracesUi.flags.unknown, corrected: t.tracesUi.flags.corrected, bad: t.tracesUi.flags.bad }} />
-          <div className="h-56 w-full" dir="ltr">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={data.quality} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                <CartesianGrid stroke="var(--rule)" strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="day" tickFormatter={shortDay} {...axis} minTickGap={12} />
-                <YAxis {...axis} width={36} allowDecimals={false} />
-                <Tooltip {...tooltipStyle} />
-                {QUALITY.map(([key, color]) => (
-                  <Line key={key} type="monotone" dataKey={key} stroke={color} strokeWidth={2} dot={false} activeDot={{ r: 4 }} />
-                ))}
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-          <DataTable title={d.table} rows={data.quality} columns={["day", "traces", ...QUALITY.map(([key]) => key)]} />
+          {/* Daily quality signals */}
+          <Panel>
+            <PanelHeader
+              title={t.tracesUi.dash.quality}
+              subtitle={t.tracesUi.dash.qualityDesc}
+            />
+            {qualityRows.length === 0 ? (
+              <EmptyState message={t.noData} />
+            ) : (
+              <>
+                <div className="h-[240px]" dir="ltr">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={qualityRows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                      <CartesianGrid {...GRID_PROPS} />
+                      <XAxis dataKey="day" {...AXIS_PROPS} tickFormatter={shortDay} />
+                      <YAxis {...AXIS_PROPS} width={36} allowDecimals={false} />
+                      <Tooltip
+                        content={<ChartTooltipBox formatter={(val) => formatNumber(val)} />}
+                      />
+                      <Bar dataKey="errors" stackId="q" name={t.tracesUi.dash.errors} fill="var(--negative)" />
+                      <Bar dataKey="unknown" stackId="q" name={t.tracesUi.flags.unknown} fill="var(--warning)" />
+                      <Bar dataKey="corrected" stackId="q" name={t.tracesUi.flags.corrected} fill="var(--chart-2)" />
+                      <Bar dataKey="bad" stackId="q" name={t.tracesUi.flags.bad} fill="var(--chart-4)" radius={[3, 3, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="mt-3">
+                  <ChartLegend
+                    items={[
+                      { label: t.tracesUi.dash.errors, color: "var(--negative)" },
+                      { label: t.tracesUi.flags.unknown, color: "var(--warning)" },
+                      { label: t.tracesUi.flags.corrected, color: "var(--chart-2)" },
+                      { label: t.tracesUi.flags.bad, color: "var(--chart-4)" },
+                    ]}
+                  />
+                </div>
+                <ChartTableDisclosure
+                  rows={qualityRows}
+                  columns={[
+                    { key: "day", label: "Day" },
+                    { key: "traces", label: "Traces", align: "right" },
+                    { key: "errors", label: "Errors", align: "right" },
+                    { key: "unknown", label: "Unknown", align: "right" },
+                    { key: "corrected", label: "Corrected", align: "right" },
+                    { key: "bad", label: "Flagged", align: "right" },
+                  ]}
+                />
+              </>
+            )}
+          </Panel>
         </div>
-      </Section>
+      )}
     </div>
   );
 }
