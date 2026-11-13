@@ -48,6 +48,7 @@ def app_settings():
     settings["AzureWebJobsStorage__accountName"] = STORAGE
     settings["WEB_BASE_URL"] = f"https://{FUNCTION_APP}.azurewebsites.net"
     settings["ANALYSIS_DEPLOYMENT"] = os.environ["PARSE_DEPLOYMENT"]
+    settings["AGENT_REASONING_EFFORT"] = os.environ.get("AGENT_REASONING_EFFORT", "medium")  # "off" for Kimi, DeepSeek
     settings["VISION_DEPLOYMENT"] = os.environ["PARSE_DEPLOYMENT"]  # screenshots passed Gate G1b; emails have not
     return settings
 
