@@ -777,6 +777,29 @@ class Core:
             return []
         return [c["name"] for c in (entry.get("merchant_choices") or []) if c.get("name")]
 
+    def pending_question_meta(self, now, reply="", text=""):
+        """Return structured metadata for an active pending prompt or NO_AMOUNT reply."""
+        entry = self._pending()
+        if entry and datetime.fromisoformat(entry["expires_at"]) > now:
+            if entry.get("action") == "merchant":
+                return {
+                    "type": "merchant",
+                    "choices": [c["name"] for c in (entry.get("merchant_choices") or []) if c.get("name")],
+                    "has_pending": True,
+                }
+            items = entry.get("items") or []
+            if entry.get("action") not in ("trade", "screenshot") and any(item.get("amount_pt") is None for item in items):
+                return {
+                    "type": "amount",
+                    "choices": [],
+                    "has_pending": True,
+                    "note": items[0].get("note", "") if items else "",
+                }
+            return {"type": "confirm", "choices": [], "has_pending": True}
+        if reply and messages.NO_AMOUNT in reply:
+            return {"type": "amount", "choices": [], "has_pending": False, "seed": text}
+        return None
+
     def note_pending_message(self, message_id):
         """Record a Telegram message id that displayed the current confirmation prompt."""
         pending = self._pending() if message_id else None

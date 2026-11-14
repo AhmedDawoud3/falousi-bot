@@ -13,6 +13,45 @@ export function onDataChanged(handler) {
   return () => window.removeEventListener("falousi:data-changed", handler);
 }
 
+export function emitEntrySaved(entry) {
+  if (typeof window !== "undefined" && entry) {
+    window.dispatchEvent(new CustomEvent("falousi:entry-saved", { detail: entry }));
+  }
+}
+
+export function onEntrySaved(handler) {
+  if (typeof window === "undefined") return () => {};
+  const wrapped = (e) => handler(e.detail);
+  window.addEventListener("falousi:entry-saved", wrapped);
+  return () => window.removeEventListener("falousi:entry-saved", wrapped);
+}
+
+export function emitEntryEnriched(entry) {
+  if (typeof window !== "undefined" && entry) {
+    window.dispatchEvent(new CustomEvent("falousi:entry-enriched", { detail: entry }));
+  }
+}
+
+export function onEntryEnriched(handler) {
+  if (typeof window === "undefined") return () => {};
+  const wrapped = (e) => handler(e.detail);
+  window.addEventListener("falousi:entry-enriched", wrapped);
+  return () => window.removeEventListener("falousi:entry-enriched", wrapped);
+}
+
+export function emitEntryRemoved(id) {
+  if (typeof window !== "undefined" && id) {
+    window.dispatchEvent(new CustomEvent("falousi:entry-removed", { detail: id }));
+  }
+}
+
+export function onEntryRemoved(handler) {
+  if (typeof window === "undefined") return () => {};
+  const wrapped = (e) => handler(e.detail);
+  window.addEventListener("falousi:entry-removed", wrapped);
+  return () => window.removeEventListener("falousi:entry-removed", wrapped);
+}
+
 export function openTrace(id) {
   if (typeof window === "undefined" || !id) return;
   window.dispatchEvent(new CustomEvent("falousi:open-trace", { detail: id }));

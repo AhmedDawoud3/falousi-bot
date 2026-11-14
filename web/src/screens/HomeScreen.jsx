@@ -19,7 +19,7 @@ import {
   ProgressBar,
   SkeletonRows,
 } from "../components/ui.jsx";
-import { api, onDataChanged, uploadRestore } from "../lib/api.js";
+import { api, onDataChanged, onEntryEnriched, onEntryRemoved, onEntrySaved, uploadRestore } from "../lib/api.js";
 import { useLanguage } from "../lib/i18n.jsx";
 import { compactEgp, egp, egpNumber, entryWhen, kindTone } from "../lib/money.js";
 
@@ -67,6 +67,8 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [editingEntry, setEditingEntry] = useState(null);
+  const [editFocus, setEditFocus] = useState("");
+  const [enrichedIds, setEnrichedIds] = useState({});
   const [restoring, setRestoring] = useState(false);
   const [restoreResult, setRestoreResult] = useState(null);
   const [openingInput, setOpeningInput] = useState("");
@@ -90,6 +92,48 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
     load();
     return onDataChanged(load);
   }, [load]);
+
+  useEffect(() => {
+    const unsubSave = onEntrySaved((entry) => {
+      setHome((prev) =>
+        prev
+          ? {
+              ...prev,
+              count: (prev.count || 0) + ((prev.recent || []).some((e) => e.id === entry.id) ? 0 : 1),
+              recent: [entry, ...(prev.recent || []).filter((e) => e.id !== entry.id)],
+            }
+          : prev
+      );
+    });
+    const unsubEnrich = onEntryEnriched((entry) => {
+      setHome((prev) =>
+        prev
+          ? {
+              ...prev,
+              recent: (prev.recent || []).map((e) => (e.id === entry.id ? { ...e, ...entry } : e)),
+            }
+          : prev
+      );
+      setEnrichedIds((prev) => ({ ...prev, [entry.id]: true }));
+      window.setTimeout(() => {
+        setEnrichedIds((prev) => {
+          const next = { ...prev };
+          delete next[entry.id];
+          return next;
+        });
+      }, 1800);
+    });
+    const unsubRemove = onEntryRemoved((id) => {
+      setHome((prev) =>
+        prev ? { ...prev, recent: (prev.recent || []).filter((e) => e.id !== id) } : prev
+      );
+    });
+    return () => {
+      unsubSave();
+      unsubEnrich();
+      unsubRemove();
+    };
+  }, []);
 
   async function handleRestoreFile(e) {
     const file = e.target.files?.[0];
@@ -227,9 +271,13 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
       <QuickCapture
         pending={data.pending || ""}
         pendingChoices={data.pending_choices || []}
+        pendingType={data.pending_type || ""}
         readsScreenshots={Boolean(data.reads_screenshots)}
         onOpenForm={onOpenNewEntry}
-        onEditEntry={setEditingEntry}
+        onEditEntry={(entry, field) => {
+          setEditingEntry(entry);
+          setEditFocus(field || "");
+        }}
       />
 
       {(data.empty || restoreResult) && (
@@ -694,7 +742,11 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
                         {entry.category && (
                           <>
                             <span>·</span>
-                            <CategoryPath value={entry.category} translate={tr} />
+                            <CategoryPath
+                              value={entry.category}
+                              translate={tr}
+                              className={enrichedIds[entry.id] ? "fade-in" : ""}
+                            />
                           </>
                         )}
                       </div>
@@ -779,10 +831,14 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
 
       <EditEntrySheet
         entry={editingEntry}
+        focusField={editFocus}
         accounts={data.accounts || []}
         categories={data.categories || []}
         merchants={Array.from(new Set([...(data.merchants || []), ...(data.recent || []).map((e) => e.receipt?.merchant || e.merchant)].filter(Boolean)))}
-        onClose={() => setEditingEntry(null)}
+        onClose={() => {
+          setEditingEntry(null);
+          setEditFocus("");
+        }}
       />
     </div>
   );

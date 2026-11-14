@@ -525,6 +525,7 @@ class WebApi:
                 "goals": goals,
                 "pending": pending,
                 "pending_choices": self.core.pending_choices(now),
+                "pending_type": (self.core.pending_question_meta(now) or {}).get("type", ""),
                 "recent": [entry_view(row, names) for row in rows],
                 "accounts": account_views,
                 "liquid_pt": liquid_pt,
@@ -552,11 +553,19 @@ class WebApi:
             else:
                 reply = self.core.handle_text(text, "text", "web", message_id, now, self._on_ask(now, turn))
         meta = (self._audit_saved(saved, now) if saved else {}) | _undo(turn)
-        if not saved and not meta:
-            choices = self.core.pending_choices(now)
-            if choices:
-                meta["choices"] = choices
+        meta |= self._question_meta(reply, saved, meta, now, text=text)
         return _json({"reply": self._localize_reply(reply, data.get("lang"))} | meta)
+
+    def _question_meta(self, reply, saved, meta, now, text=""):
+        if saved or meta:
+            return {}
+        info = self.core.pending_question_meta(now, reply=reply, text=text)
+        if not info:
+            return {}
+        out = {"question": info}
+        if info.get("choices"):
+            out["choices"] = info["choices"]
+        return out
 
     def _localize_reply(self, reply, lang):
         if not reply or lang not in ("en", "ar"):
@@ -612,7 +621,11 @@ class WebApi:
         raw_type = (headers.get("content-type") or "image/jpeg").split(";", 1)[0].strip().lower()
         media_type = "image/jpeg" if raw_type in ("", "image/jpg") or not raw_type.startswith("image/") else raw_type
         result = self.read_screenshot(body, media_type)
-        return _json({"reply": self.core.handle_screenshot(result, "web", message_id, now)})
+        with self.core.collecting_saved() as saved:
+            reply = self.core.handle_screenshot(result, "web", message_id, now)
+        meta = self._audit_saved(saved, now) if saved else {}
+        meta |= self._question_meta(reply, saved, meta, now)
+        return _json({"reply": reply} | meta)
 
     def _inbound(self, headers, body, now):
         """Forged mail changes nothing: every check answers the same empty 200, and only then is the mail read."""
@@ -680,10 +693,7 @@ class WebApi:
         with self.core.collecting_saved() as saved:
             reply = self.core.handle_text(heard, "voice", "web", message_id, now, self._on_ask(now, turn))
         meta = (self._audit_saved(saved, now) if saved else {}) | _undo(turn)
-        if not saved and not meta:
-            choices = self.core.pending_choices(now)
-            if choices:
-                meta["choices"] = choices
+        meta |= self._question_meta(reply, saved, meta, now, text=heard)
         return _json({"reply": self._localize_reply(reply, headers.get("x-lang")), "heard": heard} | meta)
 
     # Entries
@@ -813,6 +823,23 @@ class WebApi:
             result = self.core.save_form_entry(item, account, to_account, entry_date, _text(data.get("id", ""), "id", 64), now, time=entry_time)
         return _json(result | (self._audit_saved(saved, now) if saved else {}))
 
+    def _understood_view(self, view, rows):
+        accounts = {row["RowKey"]: row["name"] for row in self.core.read_accounts()}
+        receipt = view.get("receipt") or {}
+        items = [line.get("name", "") for line in (receipt.get("lines") or []) if line.get("name")]
+        if not items and len(rows) > 1:
+            items = [row.get("note", "") for row in rows if row.get("note")]
+        account_id = view.get("account") or ""
+        return {
+            "amount_pt": view["amount_pt"],
+            "merchant": view.get("merchant") or "",
+            "items": items,
+            "time": view.get("time") or "",
+            "account": account_id,
+            "account_name": accounts.get(account_id, account_id),
+            "note": view.get("note") or "",
+        }
+
     def _audit_saved(self, rows, now):
         from falousi.audit import Audit
 
@@ -821,7 +848,12 @@ class WebApi:
         for row in rows:
             audit.record(run_id, "transactions", row["RowKey"], "add", None, row, now)
         names = self._names()
-        return {"entry": entry_view(rows[0], names), "undo": {"run_id": run_id, "changes": len(rows)}}
+        view = entry_view(rows[0], names)
+        return {
+            "entry": view,
+            "undo": {"run_id": run_id, "changes": len(rows)},
+            "understood": self._understood_view(view, rows),
+        }
 
     def undo_run(self, run_id, **_):
         from falousi.audit import Audit

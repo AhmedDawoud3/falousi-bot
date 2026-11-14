@@ -15,7 +15,7 @@ import {
   Select,
   SkeletonRows,
 } from "../components/ui.jsx";
-import { api, onDataChanged } from "../lib/api.js";
+import { api, onDataChanged, onEntryEnriched, onEntryRemoved, onEntrySaved } from "../lib/api.js";
 import { useLanguage } from "../lib/i18n.jsx";
 import { egp, entryWhen, kindTone } from "../lib/money.js";
 
@@ -33,6 +33,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [editingEntry, setEditingEntry] = useState(null);
+  const [enrichedIds, setEnrichedIds] = useState({});
   const [categorizing, setCategorizing] = useState(false);
 
   const uncategorizedCount = useMemo(
@@ -65,6 +66,32 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
     load();
     return onDataChanged(load);
   }, [load]);
+
+  useEffect(() => {
+    const unsubSave = onEntrySaved((entry) => {
+      if (month && entry.date && !entry.date.startsWith(month)) return;
+      setEntries((prev) => [entry, ...prev.filter((e) => e.id !== entry.id)]);
+    });
+    const unsubEnrich = onEntryEnriched((entry) => {
+      setEntries((prev) => prev.map((e) => (e.id === entry.id ? { ...e, ...entry } : e)));
+      setEnrichedIds((prev) => ({ ...prev, [entry.id]: true }));
+      window.setTimeout(() => {
+        setEnrichedIds((prev) => {
+          const next = { ...prev };
+          delete next[entry.id];
+          return next;
+        });
+      }, 1800);
+    });
+    const unsubRemove = onEntryRemoved((id) => {
+      setEntries((prev) => prev.filter((e) => e.id !== id));
+    });
+    return () => {
+      unsubSave();
+      unsubEnrich();
+      unsubRemove();
+    };
+  }, [month]);
 
   const accountMap = useMemo(
     () => Object.fromEntries(accounts.map((a) => [a.id, a.name])),
@@ -350,7 +377,11 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
                         )}
                       </td>
                       <td className="py-3 px-3 text-muted text-[13px]">
-                        <CategoryPath value={entry.category} translate={tr} />
+                        <CategoryPath
+                          value={entry.category}
+                          translate={tr}
+                          className={enrichedIds[entry.id] ? "fade-in" : ""}
+                        />
                       </td>
                       <td className="py-3 px-3 text-muted text-[13px] whitespace-nowrap">
                         {tr(accountMap[entry.account] || entry.account || "—")}
@@ -408,7 +439,11 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
                       {entry.category && (
                         <>
                           <span>·</span>
-                          <CategoryPath value={entry.category} translate={tr} />
+                          <CategoryPath
+                            value={entry.category}
+                            translate={tr}
+                            className={enrichedIds[entry.id] ? "fade-in" : ""}
+                          />
                         </>
                       )}
                       <span>·</span>

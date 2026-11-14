@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
 import { toast } from "sonner";
-import { api, sendAudio, sendImage } from "../lib/api.js";
+import { api, emitEntryRemoved, sendAudio, sendImage } from "../lib/api.js";
 import { useLanguage } from "../lib/i18n.jsx";
-import { shortId } from "../lib/money.js";
+import { egp, shortId } from "../lib/money.js";
+import { announceSavedEntry } from "../lib/saveFeedback.js";
 import { startWavRecording, supportsMicRecording } from "../lib/wav.js";
 import { IconCamera, IconClose, IconMic, IconPlus, IconSend } from "./Icons.jsx";
 import { Button } from "./ui.jsx";
@@ -10,6 +11,7 @@ import { Button } from "./ui.jsx";
 export function QuickCapture({
   pending = "",
   pendingChoices = [],
+  pendingType = "",
   readsScreenshots = false,
   onOpenForm,
   onEditEntry,
@@ -22,30 +24,57 @@ export function QuickCapture({
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
   const [replyBox, setReplyBox] = useState(null);
+  const [missingAmount, setMissingAmount] = useState("");
 
   const recorderRef = useRef(null);
   const fileRef = useRef(null);
   const canMic = supportsMicRecording();
 
+  function applyResponse(res) {
+    if (res?.entry) {
+      announceSavedEntry(res, t, tr);
+    }
+    if (res?.reply || res?.entry || res?.question) {
+      setReplyBox({
+        text: res.reply || "",
+        heard: res.heard || "",
+        undo: res.undo || null,
+        entry: res.entry || null,
+        understood: res.understood || null,
+        question: res.question || null,
+        choices: res.choices || res.question?.choices || [],
+      });
+      setMissingAmount("");
+    }
+    onAfterAction?.(res);
+  }
+
   async function submitText(rawText) {
     const clean = String(rawText || "").trim();
     if (!clean || busy) return;
-    setBusyMode("sending");
+    setBusyMode("understanding");
     try {
       const res = await api("message", {
         method: "POST",
         body: { id: shortId(), text: clean, lang },
       });
       setText("");
-      if (res?.reply) {
-        setReplyBox({ text: res.reply, undo: res.undo || null, entry: res.entry || null, choices: res.choices || [] });
-      }
-      onAfterAction?.(res);
+      applyResponse(res);
     } catch {
       toast.error(t.chatUi.failed);
     } finally {
       setBusyMode("");
     }
+  }
+
+  async function submitMissingAmount(questionInfo) {
+    const clean = String(missingAmount || "").trim();
+    if (!clean || busy) return;
+    const payload =
+      questionInfo && questionInfo.has_pending === false && questionInfo.seed
+        ? `${questionInfo.seed} ${clean}`
+        : clean;
+    await submitText(payload);
   }
 
   async function toggleRecord() {
@@ -58,16 +87,7 @@ export function QuickCapture({
         setRecording(false);
         setRecSeconds(0);
         const res = await sendAudio(blob, seconds);
-        if (res?.reply) {
-          setReplyBox({
-            text: res.reply,
-            heard: res.heard || "",
-            undo: res.undo || null,
-            entry: res.entry || null,
-            choices: res.choices || [],
-          });
-        }
-        onAfterAction?.(res);
+        applyResponse(res);
       } catch {
         toast.error(t.chatUi.failed);
       } finally {
@@ -102,10 +122,7 @@ export function QuickCapture({
     setBusyMode("reading");
     try {
       const res = await sendImage(file);
-      if (res?.reply) {
-        setReplyBox({ text: res.reply, undo: res.undo || null, entry: res.entry || null, choices: res.choices || [] });
-      }
-      onAfterAction?.(res);
+      applyResponse(res);
     } catch (err) {
       toast.error(err?.message === "image" ? t.chatUi.imageInvalid : t.chatUi.imageFailed);
     } finally {
@@ -114,16 +131,125 @@ export function QuickCapture({
     }
   }
 
-  async function handleUndo(runId) {
+  async function handleUndo(runId, entryId) {
     if (!runId) return;
     try {
       await api(`runs/${encodeURIComponent(runId)}/undo`, { method: "POST" });
+      if (entryId) emitEntryRemoved(entryId);
       toast.success(t.undone);
       setReplyBox((prev) => (prev ? { ...prev, undo: null, undone: true } : null));
       onAfterAction?.();
     } catch {
       toast.error(t.chatUi.failed);
     }
+  }
+
+  const understood = replyBox?.understood || (replyBox?.entry ? {
+    amount_pt: replyBox.entry.amount_pt,
+    merchant: replyBox.entry.merchant || "",
+    items: (replyBox.entry.receipt?.lines || []).map((l) => l.name).filter(Boolean),
+    time: replyBox.entry.time || "",
+    account: replyBox.entry.account || "",
+    account_name: replyBox.entry.account || "",
+    note: replyBox.entry.note || "",
+  } : null);
+
+  const suppressDuplicateReply = Boolean(replyBox && !replyBox.entry && pending && replyBox.question?.has_pending);
+
+  function renderQuestionControls(questionType, choices, questionInfo) {
+    if (questionType === "merchant" || choices.length > 0) {
+      return (
+        <>
+          {choices.map((choice) => (
+            <Button
+              key={choice}
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={() => submitText(choice)}
+            >
+              {choice}
+            </Button>
+          ))}
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() => submitText(lang === "en" ? "no" : "لأ")}
+          >
+            {t.no}
+          </Button>
+        </>
+      );
+    }
+    if (questionType === "amount") {
+      return (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            submitMissingAmount(questionInfo);
+          }}
+          className="flex flex-wrap items-center gap-2"
+        >
+          <input
+            type="number"
+            step="0.01"
+            min="0.01"
+            inputMode="decimal"
+            value={missingAmount}
+            onChange={(e) => setMissingAmount(e.target.value)}
+            placeholder={t.enterAmountPlaceholder}
+            disabled={busy}
+            className="w-28 h-8 px-2.5 rounded-control border border-control bg-surface text-sm text-ink num"
+            dir="ltr"
+          />
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            disabled={busy || !(Number(missingAmount) > 0)}
+          >
+            {t.saveAmount}
+          </Button>
+          {questionInfo?.has_pending !== false ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => submitText(lang === "en" ? "no" : "لأ")}
+            >
+              {t.no}
+            </Button>
+          ) : (
+            onOpenForm && (
+              <Button variant="secondary" size="sm" onClick={onOpenForm}>
+                {t.addEntry}
+              </Button>
+            )
+          )}
+        </form>
+      );
+    }
+    return (
+      <>
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={busy}
+          onClick={() => submitText(lang === "en" ? "yes" : "أيوه")}
+        >
+          {t.yes}
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={busy}
+          onClick={() => submitText(lang === "en" ? "no" : "لأ")}
+        >
+          {t.no}
+        </Button>
+      </>
+    );
   }
 
   return (
@@ -138,48 +264,7 @@ export function QuickCapture({
             <p className="text-sm mt-0.5 text-ink">{tr(pending)}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {pendingChoices.length > 0 ? (
-              <>
-                {pendingChoices.map((choice) => (
-                  <Button
-                    key={choice}
-                    variant="secondary"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => submitText(choice)}
-                  >
-                    {choice}
-                  </Button>
-                ))}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => submitText(lang === "en" ? "no" : "لأ")}
-                >
-                  {t.no}
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => submitText(lang === "en" ? "yes" : "أيوه")}
-                >
-                  {t.yes}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => submitText(lang === "en" ? "no" : "لأ")}
-                >
-                  {t.no}
-                </Button>
-              </>
-            )}
+            {renderQuestionControls(pendingType, pendingChoices, { has_pending: true })}
           </div>
         </div>
       )}
@@ -295,29 +380,95 @@ export function QuickCapture({
             )}
           </div>
         </form>
+        {busy && (
+          <div className="flex items-center gap-2 mt-1.5 px-1 text-xs font-medium text-brand" role="status">
+            <span className="w-1.5 h-1.5 rounded-full bg-brand animate-pulse" />
+            <span>{busyMode === "reading" ? t.statusReading : t.statusUnderstanding}</span>
+          </div>
+        )}
         <div className="hidden sm:flex items-center justify-between mt-1.5 px-1 text-[11px] text-faint">
           <span>{t.quickHint}</span>
         </div>
       </div>
 
-      {replyBox && (
+      {replyBox && !suppressDuplicateReply && (
         <div className="flex items-start justify-between gap-3 px-4 py-2.5 rounded-panel border border-border bg-surface text-sm">
-          <div className="min-w-0 space-y-0.5">
+          <div className="min-w-0 flex-1 space-y-2">
             {replyBox.heard && (
               <div className="text-xs text-faint">
                 «{replyBox.heard}»
               </div>
             )}
-            <p className="text-ink whitespace-pre-line">{replyBox.text}</p>
+            {replyBox.entry && understood && !replyBox.undone ? (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                  <span className="font-medium text-ink">{t.understoodLabel}</span>
+                  <span>·</span>
+                  <span>{t.tapToEdit}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onEditEntry?.(replyBox.entry, "amount")}
+                    className="inline-flex items-center h-7 px-2.5 rounded-control border border-border bg-raised hover:bg-active text-xs font-semibold text-ink num pressable"
+                    dir="ltr"
+                  >
+                    {egp(understood.amount_pt)} {t.egp}
+                  </button>
+                  {(understood.merchant || understood.note) && (
+                    <button
+                      type="button"
+                      onClick={() => onEditEntry?.(replyBox.entry, understood.merchant ? "merchant" : "amount")}
+                      className="inline-flex items-center h-7 px-2.5 rounded-control border border-border bg-surface hover:bg-raised text-xs font-medium text-ink pressable"
+                    >
+                      {tr(understood.merchant || understood.note)}
+                    </button>
+                  )}
+                  {(understood.items || []).map((itemName, idx) => (
+                    <button
+                      key={`${itemName}-${idx}`}
+                      type="button"
+                      onClick={() => onEditEntry?.(replyBox.entry, "receipt")}
+                      className="inline-flex items-center h-7 px-2.5 rounded-control border border-rule bg-ground hover:bg-raised text-xs text-muted pressable"
+                    >
+                      {tr(itemName)}
+                    </button>
+                  ))}
+                  {understood.time && (
+                    <button
+                      type="button"
+                      onClick={() => onEditEntry?.(replyBox.entry, "time")}
+                      className="inline-flex items-center h-7 px-2.5 rounded-control border border-rule bg-ground hover:bg-raised text-xs text-muted num pressable"
+                      dir="ltr"
+                    >
+                      {understood.time}
+                    </button>
+                  )}
+                  {(understood.account_name || understood.account) && (
+                    <button
+                      type="button"
+                      onClick={() => onEditEntry?.(replyBox.entry, "account")}
+                      className="inline-flex items-center h-7 px-2.5 rounded-control border border-rule bg-ground hover:bg-raised text-xs text-muted pressable"
+                    >
+                      {tr(understood.account_name || understood.account)}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {replyBox.text && <p className="text-ink whitespace-pre-line">{replyBox.text}</p>}
+                {replyBox.question && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {renderQuestionControls(replyBox.question.type, replyBox.choices || [], replyBox.question)}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {replyBox.entry && onEditEntry && (
-              <Button variant="secondary" size="xs" onClick={() => onEditEntry(replyBox.entry)}>
-                {t.edit}
-              </Button>
-            )}
             {replyBox.undo?.run_id && (
-              <Button variant="secondary" size="xs" onClick={() => handleUndo(replyBox.undo.run_id)}>
+              <Button variant="secondary" size="xs" onClick={() => handleUndo(replyBox.undo.run_id, replyBox.entry?.id)}>
                 {t.undo}
               </Button>
             )}
