@@ -611,6 +611,54 @@ def receipt_v2(old):
     return upgraded
 
 
+def reconcile_spoken_lines(lines, stated_total_pt):
+    """Compute final line prices and receipt total in integer piasters.
+    - Stated total given: keep stated total; keep real ('owner'/'printed') line prices; scale guessed lines
+      proportionally (last takes remainder). If real lines exceed stated total, clear guessed lines and flag mismatch.
+    - No stated total: require every line to have a price (else return total_pt=None to ask); sum lines in code.
+    Returns (lines, total_pt | None, mismatch: bool).
+    """
+    real_sources = {"owner", "printed"}
+    if stated_total_pt is None:
+        if not lines or any(line.get("pt") is None for line in lines):
+            return lines, None, False
+        return lines, sum(int(line["pt"]) for line in lines), False
+
+    stated = int(stated_total_pt)
+    real_lines = [line for line in lines if line.get("price_source") in real_sources and line.get("pt") is not None]
+    guessed_lines = [line for line in lines if line.get("price_source") not in real_sources]
+    real_sum = sum(int(line["pt"]) for line in real_lines)
+    if real_sum > stated:
+        for line in guessed_lines:
+            line["unit_pt"] = None
+            line["pt"] = None
+            line["price_source"] = "none"
+        return lines, stated, True
+
+    remaining = max(0, stated - real_sum)
+    scalable = [line for line in guessed_lines if line.get("pt") is not None and int(line["pt"]) > 0]
+    if scalable:
+        weights = [int(line["pt"]) for line in scalable]
+        total_w = sum(weights)
+        used = 0
+        for idx, line in enumerate(scalable):
+            if idx < len(scalable) - 1:
+                scaled = min(
+                    remaining - used,
+                    int((Decimal(remaining) * Decimal(weights[idx]) / Decimal(total_w)).quantize(Decimal(1), rounding=ROUND_HALF_UP)),
+                )
+                used += scaled
+            else:
+                scaled = max(0, remaining - used)
+            qty = line.get("qty") or 1
+            line["pt"] = scaled
+            line["unit_pt"] = int((Decimal(scaled) / Decimal(str(qty))).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+        return lines, stated, False
+
+    mismatch = bool(lines) and not guessed_lines and real_sum != stated
+    return lines, stated, mismatch
+
+
 ME = ""  # the owner, in a split's parts and payments
 
 

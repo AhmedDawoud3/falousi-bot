@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from falousi import dates, policy
+from falousi.money import to_pt
 
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "parse_system.md"
 ITEMLESS_INTENTS = {"undo", "remaining", "ask", "request", "unknown", "trade"}
@@ -39,8 +40,35 @@ class Other(BaseModel):
         return value.strip()[:40]
 
 
+class SpokenLine(BaseModel):
+    """One item mentioned inside a spoken/typed shopping purchase. No totals added here."""
+
+    name: str
+    qty: float | None = None
+    amount: float | None = None
+
+    @field_validator("name")
+    @classmethod
+    def line_name_fits(cls, value):
+        if not value.strip():
+            raise ValueError("line name must be non-empty")
+        return value.strip()[:80]
+
+    @field_validator("qty")
+    @classmethod
+    def qty_positive(cls, value):
+        if value is not None and value <= 0:
+            raise ValueError("qty must be positive")
+        return value
+
+    @field_validator("amount")
+    @classmethod
+    def line_amount_is_money(cls, value):
+        return _is_money(value) if value is not None else None
+
+
 class Item(BaseModel):
-    amount: float
+    amount: float | None
     note: str
     kind: Literal["free", "fixed", "goal", "income", "transfer", "to_person", "from_person"]
     category: str
@@ -48,16 +76,32 @@ class Item(BaseModel):
     person: str | None = None
     paid_by: str | None = None
     others: list[Other] = Field(default_factory=list)
+    merchant: str | None = None
+    lines: list[SpokenLine] = Field(default_factory=list)
 
     @field_validator("amount")
     @classmethod
     def amount_is_money(cls, value):
-        return _is_money(value)
+        return _is_money(value) if value is not None else None
 
     @field_validator("note")
     @classmethod
     def note_fits(cls, value):
         return value.strip()[:80]
+
+    @field_validator("merchant")
+    @classmethod
+    def merchant_fits(cls, value):
+        if value is None:
+            return None
+        stripped = value.strip()[:80]
+        return stripped or None
+
+    @model_validator(mode="after")
+    def amount_or_lines(self):
+        if self.amount is None and not self.lines:
+            raise ValueError("amount required unless lines are provided")
+        return self
 
 
 class Trade(BaseModel):
@@ -237,3 +281,38 @@ def categorize_receipt_lines(client, deployment, lines, categories=(), examples=
         on_usage(completion.usage)
     parsed = completion.choices[0].message.parsed
     return {item.id: (item.category or "").strip() for item in parsed.lines} if parsed else {}
+
+
+class UnitPriceEstimate(BaseModel):
+    unit_price: float | None
+
+
+def estimate_unit_price(client, deployment, item_name, city="Cairo", on_usage=None):
+    """One closed guess for a single unit price (in piasters) in `city`, or None."""
+    import openai
+
+    if not item_name:
+        return None
+    prompt = (
+        f"Give a rough typical retail unit price in EGP in {city} for one unit of this item. "
+        "Respond with null if unknown. Never sum multiple items."
+    )
+    try:
+        completion = client.chat.completions.parse(
+            model=deployment,
+            messages=[{"role": "system", "content": prompt}, {"role": "user", "content": str(item_name)[:80]}],
+            response_format=UnitPriceEstimate,
+            timeout=15,
+        )
+    except (ValidationError, openai.LengthFinishReasonError, openai.ContentFilterFinishReasonError):
+        return None
+    except openai.BadRequestError as error:
+        if error.code == "content_filter":
+            return None
+        raise
+    if on_usage:
+        on_usage(completion.usage)
+    parsed = completion.choices[0].message.parsed
+    if not parsed or parsed.unit_price is None or parsed.unit_price <= 0:
+        return None
+    return to_pt(round(parsed.unit_price, 2))

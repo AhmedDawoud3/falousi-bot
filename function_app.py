@@ -117,6 +117,18 @@ def build(http):
         )
         return model_step("categorize_lines", deployment, {"count": len(lines), "merchant": merchant}, call, lambda out: not out)
 
+    def estimate_price(item_name, city="Cairo"):
+        from falousi.parser import estimate_unit_price
+
+        call = lambda: estimate_unit_price(
+            foundry(),
+            deployment,
+            item_name,
+            city=city,
+            on_usage=counted(deployment),
+        )
+        return model_step("estimate_price", deployment, {"item": item_name, "city": city}, call, lambda out: out is None)
+
     def listen(audio, content_type="audio/ogg"):
         from falousi.transcribe import transcribe
 
@@ -190,6 +202,7 @@ def build(http):
         send_text=send,
         categorize=categorize,
         categorize_lines=categorize_lines,
+        estimate_price=estimate_price,
     )
 
     agent = None

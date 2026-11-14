@@ -44,11 +44,12 @@ PARTITIONS = {
     "allocations": "al",
     "lessons": "le",
     "merchants": "m",
+    "prices": "px",
 }
 BATCH = 100  # the most one Table Storage transaction takes
 # ponytail: cached per instance like HABITS_SECONDS; busted on same-instance writes.
 TABLE_CACHE_SECONDS = 600
-CACHED_TABLES = frozenset({"accounts", "categories", "merchants", "valuations"})
+CACHED_TABLES = frozenset({"accounts", "categories", "merchants", "prices", "valuations"})
 
 
 def time_key(epoch_ms, short_id):

@@ -154,6 +154,9 @@ def join(*parts):
 
 ASK_MERCHANT = "قصدك {first} ولا {second}؟"
 SAVED_MERCHANT = "سجلت {amount} – {merchant}.\nفاضل {remaining} ج من {budget} ج."
+SAVED_MERCHANT_ESTIMATED = "سجلت حوالي {amount} – {merchant}.\nفاضل {remaining} ج من {budget} ج."
+SAVED_ESTIMATED = "تمام. حوالي {what}.\nفاضل {remaining} ج من {budget} ج."
+RECEIPT_MISMATCH = "(ملحوظة: مجموع الأسعار المكتوبة أكبر من الإجمالي المذكور.)"
 
 
 def merchant_label(name, detail="", note="", spoken=""):

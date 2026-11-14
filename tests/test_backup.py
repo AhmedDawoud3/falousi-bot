@@ -86,6 +86,18 @@ def _seed_all_partitions(store):
             "count": 3,
             "last_date": "2026-10-15",
         },
+        "prices": {
+            "RowKey": "لبن|دلتا",
+            "item": "لبن",
+            "item_key": "لبن",
+            "merchant": "سوبر ماركت دلتا",
+            "merchant_key": "دلتا",
+            "unit_pt": 4500,
+            "median_pt": 4500,
+            "count": 1,
+            "last_date": "2026-10-15",
+            "source": "printed",
+        },
     }
     assert set(rows_by_table) == set(PARTITIONS)
     for table, row in rows_by_table.items():

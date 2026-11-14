@@ -11,9 +11,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from uuid import uuid4
 
-from falousi import dates, messages, planner, policy
+from falousi import dates, messages, planner, policy, prices
 from falousi.money import fmt, to_pt
 from falousi.store import PARTITIONS, time_key, transaction_row
 
@@ -94,6 +95,8 @@ def _pending_what(entry):
         return messages.what(amount, f"{messages.SIDES[trade['side']]} {trade['quantity']:g} {trade['ticker']}")
     items = entry["items"]
     notes = "، ".join(item["note"] or item.get("person") or "" for item in items if item["note"] or item.get("person"))
+    if any(item.get("amount_pt") is None for item in items):
+        return notes or "؟"
     return messages.what(sum(item["amount_pt"] for item in items), notes)
 
 
@@ -127,6 +130,8 @@ def _question(entry):
     if len(items) > 1:
         lines = "\n".join(messages.item_line(item["amount_pt"], item["note"]) for item in items)
         return messages.ASK_MANY.format(n=len(items), lines=lines)
+    if len(items) == 1 and items[0].get("amount_pt") is None:
+        return messages.ASK_ONE.format(what=items[0].get("note") or "المشتريات")
     return messages.ASK_ONE.format(what=messages.what(items[0]["amount_pt"], items[0]["note"]))
 
 
@@ -162,7 +167,19 @@ _saved_rows = ContextVar("saved_rows", default=None)  # stored transaction rows 
 
 
 class Core:
-    def __init__(self, store, parse, settings, guess=None, seed=True, send_document=None, send_text=None, categorize=None, categorize_lines=None):
+    def __init__(
+        self,
+        store,
+        parse,
+        settings,
+        guess=None,
+        seed=True,
+        send_document=None,
+        send_text=None,
+        categorize=None,
+        categorize_lines=None,
+        estimate_price=None,
+    ):
         self.store = store
         self.parse = parse
         self.settings = settings
@@ -171,6 +188,7 @@ class Core:
         self._send_text = send_text
         self._categorize = categorize
         self._categorize_lines = categorize_lines
+        self._estimate_price = estimate_price
         self._pending_restore = None
         self._learned = None  # (monotonic time, lessons, habits), see examples()
         if seed:
@@ -190,13 +208,19 @@ class Core:
                 if chosen:
                     return messages.join(lead, self._resolve_merchant_choice(pending, chosen, now))
             elif word:
+                if word == "yes" and pending.get("action") not in ("trade", "screenshot") and any(item.get("amount_pt") is None for item in pending.get("items", [])):
+                    return messages.join(lead, _question(pending))
                 self.store.delete("state", "pending")
                 if word == "yes":
                     return messages.join(lead, self._commit(pending, now))
                 return messages.join(lead, messages.CANCELLED.format(what=_pending_what(pending)))
 
         parsed = self.parse(text, **self._labels(text))
-        said = [item.amount for item in parsed.items] + [other.amount for item in parsed.items for other in item.others]
+        said = (
+            [item.amount for item in parsed.items if item.amount is not None]
+            + [other.amount for item in parsed.items for other in item.others]
+            + [line.amount for item in parsed.items for line in getattr(item, "lines", None) or () if line.amount is not None]
+        )
         suspect = not policy.amounts_match_digits(text, [to_pt(amount) for amount in said])
         if pending:
             answer = self._answer_with_amount(pending, parsed, suspect, now)
@@ -943,7 +967,7 @@ class Core:
     def _answer_with_amount(self, pending, parsed, suspect, now):
         """A bare amount or a spoken correction answers the question. It never edits a saved entry."""
         said = parsed.items[0] if len(parsed.items) == 1 else None
-        if not said or not (parsed.intent == "correct_last" or (parsed.intent == "add" and not said.note)):
+        if not said or said.amount is None or not (parsed.intent == "correct_last" or (parsed.intent == "add" and not said.note)):
             return None
         items = pending.get("items", [])
         amount = to_pt(said.amount)
@@ -951,7 +975,34 @@ class Core:
         if suspect or not replaceable or (items[0]["kind"] in SPENDING_KINDS and amount > MAX_SPENDING_PT):
             return _question(pending)
         items[0]["amount_pt"] = amount
+        items[0]["estimated"] = False
         items[0]["note"] = said.note or items[0]["note"]
+        if pending.get("receipt"):
+            try:
+                rec = json.loads(pending["receipt"])
+            except (TypeError, ValueError):
+                rec = None
+            if isinstance(rec, dict) and rec.get("v") == 2:
+                rec["stated_total_pt"] = amount
+                lines = rec.get("lines") or []
+                if len(lines) == 1 and lines[0].get("pt") is None:
+                    qty = lines[0].get("qty") or 1
+                    lines[0]["pt"] = amount
+                    lines[0]["unit_pt"] = int((Decimal(amount) / Decimal(str(qty))).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+                    lines[0]["price_source"] = "owner"
+                    rec["total_pt"] = amount
+                    rec["mismatch"] = False
+                    items[0]["mismatch"] = False
+                elif lines:
+                    reconciled, total_pt, mismatch = policy.reconcile_spoken_lines(lines, amount)
+                    rec["lines"] = reconciled
+                    rec["total_pt"] = amount if total_pt is None else total_pt
+                    rec["mismatch"] = mismatch
+                    items[0]["mismatch"] = mismatch
+                else:
+                    rec["total_pt"] = amount
+                    rec["mismatch"] = False
+                pending["receipt"] = json.dumps(rec, ensure_ascii=False)
         self.store.delete("state", "pending")
         return self._commit(pending, now)
 
@@ -996,7 +1047,7 @@ class Core:
         items = self._items(parsed)
         if items is None:
             return messages.SPLIT_CONFUSED
-        if any(item["kind"] in SPENDING_KINDS and item["amount_pt"] > MAX_SPENDING_PT for item in items):
+        if any(item["kind"] in SPENDING_KINDS and item["amount_pt"] is not None and item["amount_pt"] > MAX_SPENDING_PT for item in items):
             return messages.HELP
         accounts = {account["name"]: account for account in self.read_accounts()}
         account = self._account_key(accounts, parsed.account)
@@ -1005,9 +1056,11 @@ class Core:
             to_account = accounts[parsed.to_account]["RowKey"] if parsed.to_account in accounts else ""
             if not to_account or to_account == account:
                 return messages.HELP
+        if len(parsed.items) == 1 and items[0]["kind"] in SPENDING_KINDS and (items[0].get("merchant") or items[0].get("lines")):
+            return self._spoken_receipt(items[0], parsed, suspect, account, to_account, origin, now)
         entry = origin | {"action": parsed.intent, "items": items, "account": account, "to_account": to_account}
         threshold = self.settings.confirm_threshold_pt
-        big = any(item["amount_pt"] >= threshold for item in items)
+        big = any(item["amount_pt"] is not None and item["amount_pt"] >= threshold for item in items)
         needs_confirm = parsed.confidence == "low" or suspect or big or _involves_people(items)
         for idx, (parsed_item, item) in enumerate(zip(parsed.items, items, strict=True)):
             if item["kind"] not in SPENDING_KINDS:
@@ -1031,6 +1084,128 @@ class Core:
                 item["merchant"] = explicit
                 item["merchant_key"] = policy.merchant_key(explicit)
                 item["merchant_matched"] = False
+        if needs_confirm:
+            return self._ask(entry, now)
+        return self._commit(entry, now)
+
+    def _assemble_spoken_receipt(self, item, origin, canonical_merchant, merchant_key, detail):
+        """Build a v2 receipt dict from spoken lines, looking up and reconciling unit prices in code."""
+        stated_total_pt = item["amount_pt"]
+        spoken_lines = item.get("lines") or []
+        built_lines = []
+        for index, sl in enumerate(spoken_lines, 1):
+            name = (sl.get("name") or "").strip()[:80]
+            qty_raw = sl.get("qty")
+            qty = 1 if qty_raw is None else (int(qty_raw) if float(qty_raw).is_integer() else float(qty_raw))
+            ik = policy.table_key(policy.normalize(name))
+            raw_amount = sl.get("amount")
+            if raw_amount is not None:
+                pt = to_pt(raw_amount)
+                unit_pt = int((Decimal(pt) / Decimal(str(qty or 1))).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+                price_source = "owner"
+            else:
+                unit_pt, price_source = prices.lookup(
+                    self.store,
+                    ik or name,
+                    merchant_key=merchant_key,
+                    display_name=name,
+                    estimate=self._estimate_price,
+                )
+                pt = (
+                    int((Decimal(unit_pt) * Decimal(str(qty or 1))).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+                    if unit_pt is not None
+                    else None
+                )
+            built_lines.append(
+                {
+                    "id": f"l{index}",
+                    "name": name,
+                    "original": name,
+                    "item_key": ik,
+                    "qty": qty,
+                    "unit_pt": unit_pt,
+                    "pt": pt,
+                    "category": "",
+                    "category_source": "",
+                    "price_source": price_source,
+                }
+            )
+        mismatch = False
+        final_total_pt = stated_total_pt
+        estimated = False
+        if built_lines:
+            built_lines, final_total_pt, mismatch = policy.reconcile_spoken_lines(built_lines, stated_total_pt)
+            if stated_total_pt is None and final_total_pt is not None:
+                estimated = any(line.get("price_source") not in ("owner", "printed") for line in built_lines)
+        item["amount_pt"] = final_total_pt
+        item["estimated"] = estimated
+        item["mismatch"] = mismatch
+        raw_merchant = (item.get("merchant") or "").strip()[:80]
+        if not built_lines:
+            prefix = (detail or "مشتريات").strip()
+            note_mk = policy.merchant_key(item["note"])
+            if not item["note"] or note_mk in (policy.merchant_key(canonical_merchant), policy.merchant_key(raw_merchant)):
+                item["note"] = f"{prefix} - {canonical_merchant}"[:80] if canonical_merchant else item["note"]
+        elif not item["note"]:
+            item["note"] = "، ".join(line["name"] for line in built_lines if line.get("name"))[:80]
+        return {
+            "v": 2,
+            "merchant": canonical_merchant,
+            "store_type": detail,
+            "time": origin.get("time") or "",
+            "payment": "",
+            "source": origin.get("source") or "text",
+            "lines": built_lines,
+            "vat_pt": 0,
+            "service_pt": 0,
+            "delivery_pt": 0,
+            "discount_pt": 0,
+            "stated_total_pt": stated_total_pt,
+            "total_pt": final_total_pt,
+            "mismatch": mismatch,
+        }
+
+    def _spoken_receipt(self, item, parsed, suspect, account, to_account, origin, now):
+        raw_merchant = (item.get("merchant") or "").strip()[:80]
+        match, cands = self._match_merchant(raw_merchant) if raw_merchant else (None, [])
+        if match:
+            self._apply_merchant_to_item(item, match, raw_merchant, explicit_merchant=True)
+        elif raw_merchant:
+            item["merchant"] = raw_merchant
+            item["merchant_key"] = policy.merchant_key(raw_merchant)
+            item["merchant_spoken"] = raw_merchant
+            item["merchant_matched"] = False
+        canonical_merchant = item.get("merchant") or ""
+        merchant_key = item.get("merchant_key") or ""
+        detail = item.get("merchant_detail") or ""
+        receipt = self._assemble_spoken_receipt(item, origin, canonical_merchant, merchant_key, detail)
+        amount_pt = item["amount_pt"]
+        if amount_pt is not None and amount_pt > MAX_SPENDING_PT:
+            return messages.HELP
+        threshold = self.settings.confirm_threshold_pt
+        big = amount_pt is not None and amount_pt >= threshold
+        needs_confirm = (
+            amount_pt is None
+            or parsed.confidence == "low"
+            or suspect
+            or big
+            or _involves_people([item])
+        )
+        entry = origin | {
+            "action": parsed.intent,
+            "items": [item],
+            "account": account,
+            "to_account": to_account,
+            "receipt": json.dumps(receipt, ensure_ascii=False),
+        }
+        if cands:
+            entry["action"] = "merchant"
+            entry["merchant_prev_action"] = parsed.intent
+            entry["merchant_choices"] = self._choice_dicts(cands)
+            entry["merchant_item"] = 0
+            entry["merchant_spoken"] = raw_merchant
+            entry["needs_confirm"] = needs_confirm
+            return self._ask(entry, now)
         if needs_confirm:
             return self._ask(entry, now)
         return self._commit(entry, now)
@@ -1098,12 +1273,26 @@ class Core:
                 parsed_receipt["merchant"] = chosen["name"]
                 if chosen.get("store_type") and not parsed_receipt.get("store_type"):
                     parsed_receipt["store_type"] = chosen["store_type"]
-                pending["receipt"] = json.dumps(parsed_receipt, ensure_ascii=False)
+                if items and "lines" in items[idx] and parsed_receipt.get("v") == 2 and parsed_receipt.get("source") != "screenshot":
+                    items[idx]["amount_pt"] = parsed_receipt.get("stated_total_pt")
+                    rebuilt = self._assemble_spoken_receipt(
+                        items[idx],
+                        pending,
+                        chosen["name"],
+                        chosen["RowKey"],
+                        items[idx].get("merchant_detail") or parsed_receipt.get("store_type") or "",
+                    )
+                    pending["receipt"] = json.dumps(rebuilt, ensure_ascii=False)
+                else:
+                    pending["receipt"] = json.dumps(parsed_receipt, ensure_ascii=False)
             except ValueError:
                 pass
         pending["action"] = pending.pop("merchant_prev_action", "add")
         pending.pop("merchant_choices", None)
-        needs_confirm = pending.pop("needs_confirm", False) or _involves_people(items)
+        threshold = self.settings.confirm_threshold_pt
+        needs_amount = any(item.get("amount_pt") is None for item in items)
+        big = any(item.get("amount_pt") is not None and item["amount_pt"] >= threshold for item in items)
+        needs_confirm = pending.pop("needs_confirm", False) or needs_amount or big or _involves_people(items)
         if needs_confirm:
             return self._ask(pending, now)
         self.store.delete("state", "pending")
@@ -1117,9 +1306,9 @@ class Core:
             if parsed.intent in ("add", "person") and kind not in SPENDING_KINDS | PERSON_KINDS:
                 kind = "free"
             goal = goals.get(item.goal) if kind == "goal" else None
-            amount = to_pt(item.amount)
+            amount = to_pt(item.amount) if item.amount is not None else None
             others = [{"person": other.person, "pt": to_pt(other.amount), "paid": other.paid} for other in item.others]
-            if (kind in PERSON_KINDS and not item.person) or sum(other["pt"] for other in others) > amount:
+            if (kind in PERSON_KINDS and not item.person) or (amount is not None and sum(other["pt"] for other in others) > amount):
                 return None
             items.append(
                 {
@@ -1132,6 +1321,11 @@ class Core:
                     "person": (item.person or "") if kind in PERSON_KINDS else "",
                     "paid_by": item.paid_by or "",
                     "others": others,
+                    "merchant": getattr(item, "merchant", None) or "",
+                    "lines": [
+                        {"name": ln.name, "qty": ln.qty, "amount": ln.amount}
+                        for ln in (getattr(item, "lines", None) or ())
+                    ],
                 }
             )
         return items
@@ -1239,6 +1433,7 @@ class Core:
                     "category_source": item.get("category_source") if cat and item.get("category_source") in ("owner", "rule") else "",
                     "merchant": item.get("merchant", ""),
                     "merchant_key": item.get("merchant_key", ""),
+                    "estimated": bool(base["estimated"] or item.get("estimated")),
                     "note": item["note"] if note is None else note,
                     "to_account": entry["to_account"],
                     "goal_id": item["goal_id"],
@@ -1284,14 +1479,23 @@ class Core:
         for row, src_item in zip(stored_rows, row_items, strict=True):
             if src_item is None or row["kind"] not in SPENDING_KINDS:
                 continue
-            if receipt_dict and receipt_dict.get("merchant"):
-                self.record_merchant(receipt_dict, row["date"], category=row["category"], spoken=src_item.get("merchant_spoken", ""))
+            if receipt_dict:
+                if receipt_dict.get("merchant"):
+                    self.record_merchant(
+                        receipt_dict,
+                        row["date"],
+                        category=row["category"],
+                        spoken=src_item.get("merchant_spoken", ""),
+                        row_key=row["RowKey"],
+                    )
+                self.learn_prices(receipt_dict, row["date"], row_key=row["RowKey"])
             elif row.get("merchant"):
                 self.record_merchant(
                     {"merchant": row["merchant"], "store_type": src_item.get("merchant_detail", "")},
                     row["date"],
                     category=row["category"],
                     spoken=src_item.get("merchant_spoken", ""),
+                    row_key=row["RowKey"],
                 )
         saved_out = _saved_rows.get()
         if saved_out is not None:
@@ -1379,11 +1583,13 @@ class Core:
             count += 1
         return {"count": count, "undo": {"run_id": run_id, "changes": count} if count else None}
 
-    def learn_prices(self, receipt, day):
-        """Record real printed/owner line prices in the prices table (populated in slice 9)."""
-        return 0
+    def learn_prices(self, receipt, day, row_key=""):
+        """Record real printed/owner line prices in the prices table."""
+        if "prices" not in PARTITIONS:
+            return 0
+        return prices.record(self.store, receipt, day, row_key=row_key)
 
-    def record_merchant(self, receipt, day, category="", spoken=""):
+    def record_merchant(self, receipt, day, category="", spoken="", row_key=""):
         """Create or update canonical merchant memory when a merchant entry or receipt is saved or edited."""
         if "merchants" not in PARTITIONS or not isinstance(receipt, dict):
             return ""
@@ -1399,6 +1605,16 @@ class Core:
         store_type = (receipt.get("store_type") or "").strip()[:80]
         if match:
             key = match["RowKey"]
+            try:
+                seen_ids = json.loads(match.get("seen_ids") or "[]")
+                if not isinstance(seen_ids, list):
+                    seen_ids = []
+            except (TypeError, ValueError):
+                seen_ids = []
+            if row_key and row_key in seen_ids:
+                return key
+            if row_key:
+                seen_ids = (seen_ids + [row_key])[-100:]
             aliases = policy.merchant_aliases(match)
             for variant in (raw_name, spoken):
                 vk = policy.merchant_key(variant)
@@ -1415,19 +1631,18 @@ class Core:
             if cat:
                 cat_counts[cat] = int(cat_counts.get(cat) or 0) + 1
             best_cat = max(cat_counts, key=lambda k: (int(cat_counts[k]), k == cat)) if cat_counts else (match.get("category") or "")
-            self.store.merge(
-                "merchants",
-                key,
-                {
-                    "name": match.get("name") or raw_name,
-                    "aliases": json.dumps(aliases, ensure_ascii=False),
-                    "store_type": match.get("store_type") or store_type,
-                    "category": best_cat,
-                    "category_counts": json.dumps(cat_counts, ensure_ascii=False),
-                    "count": int(match.get("count") or 0) + 1,
-                    "last_date": max(match.get("last_date") or "", day),
-                },
-            )
+            patch = {
+                "name": match.get("name") or raw_name,
+                "aliases": json.dumps(aliases, ensure_ascii=False),
+                "store_type": match.get("store_type") or store_type,
+                "category": best_cat,
+                "category_counts": json.dumps(cat_counts, ensure_ascii=False),
+                "count": int(match.get("count") or 0) + 1,
+                "last_date": max(match.get("last_date") or "", day),
+            }
+            if seen_ids:
+                patch["seen_ids"] = json.dumps(seen_ids, ensure_ascii=False)
+            self.store.merge("merchants", key, patch)
             return key
         key = policy.merchant_key(raw_name)
         if not key:
@@ -1438,20 +1653,56 @@ class Core:
             if sk and sk not in aliases:
                 aliases.append(sk)
         cat_counts = {cat: 1} if cat else {}
-        self.store.merge(
-            "merchants",
-            key,
-            {
-                "name": raw_name,
-                "aliases": json.dumps(aliases, ensure_ascii=False),
-                "store_type": store_type,
-                "category": cat,
-                "category_counts": json.dumps(cat_counts, ensure_ascii=False),
-                "count": 1,
-                "last_date": day,
-            },
-        )
+        new_row = {
+            "name": raw_name,
+            "aliases": json.dumps(aliases, ensure_ascii=False),
+            "store_type": store_type,
+            "category": cat,
+            "category_counts": json.dumps(cat_counts, ensure_ascii=False),
+            "count": 1,
+            "last_date": day,
+        }
+        if row_key:
+            new_row["seen_ids"] = json.dumps([row_key], ensure_ascii=False)
+        self.store.merge("merchants", key, new_row)
         return key
+
+    def backfill_prices_and_merchants(self):
+        """Idempotently backfill prices and merchants from existing non-deleted spending rows."""
+        rows = self.store.rows("transactions", "deleted eq false")
+        price_count = 0
+        merchant_keys = set()
+        for row in rows:
+            if row.get("kind") not in SPENDING_KINDS:
+                continue
+            rk = row.get("RowKey") or ""
+            rec = None
+            if row.get("receipt"):
+                try:
+                    rec = json.loads(row["receipt"])
+                except (TypeError, ValueError):
+                    rec = None
+            if isinstance(rec, dict):
+                price_count += self.learn_prices(rec, row.get("date") or "", row_key=rk)
+                if rec.get("merchant"):
+                    mk = self.record_merchant(
+                        rec,
+                        row.get("date") or "",
+                        category=row.get("category") or "",
+                        row_key=rk,
+                    )
+                    if mk:
+                        merchant_keys.add(mk)
+            elif row.get("merchant"):
+                mk = self.record_merchant(
+                    {"merchant": row["merchant"]},
+                    row.get("date") or "",
+                    category=row.get("category") or "",
+                    row_key=rk,
+                )
+                if mk:
+                    merchant_keys.add(mk)
+        return {"rows": len(rows), "prices": price_count, "merchants": len(merchant_keys)}
 
     def enrich_entry(self, row_key, now):
         """Background enrichment: fill missing AI fields once without touching owner-chosen categories."""
@@ -1561,6 +1812,18 @@ class Core:
             main = messages.SAVED_GOAL.format(what=messages.what(first["amount_pt"], first["note"]), goal=first["goal"])
         elif action == "balance":
             main = messages.BALANCE_SAVED.format(gap=fmt(first["amount_pt"]), **amounts)
+        elif first.get("estimated") and first["kind"] == "free":
+            if first_item.get("merchant_matched") and first.get("merchant"):
+                detail = first_item.get("merchant_detail") or (first["category"].split(policy.CATEGORY_SEP)[-1] if first["category"] else "")
+                label = messages.merchant_label(
+                    first["merchant"],
+                    detail=detail,
+                    note=first.get("note", ""),
+                    spoken=first_item.get("merchant_spoken", ""),
+                )
+                main = messages.SAVED_MERCHANT_ESTIMATED.format(amount=fmt(first["amount_pt"]), merchant=label, **amounts)
+            else:
+                main = messages.SAVED_ESTIMATED.format(what=messages.what(first["amount_pt"], first["note"]), **amounts)
         elif first_item.get("merchant_matched") and first.get("merchant") and first["kind"] == "free":
             detail = first_item.get("merchant_detail") or (first["category"].split(policy.CATEGORY_SEP)[-1] if first["category"] else "")
             label = messages.merchant_label(
@@ -1573,11 +1836,19 @@ class Core:
         else:
             main = messages.SAVED_ONE.format(what=messages.what(first["amount_pt"], first["note"]), **amounts)
 
+        mismatch = bool(first_item.get("mismatch"))
+        if not mismatch and first.get("receipt"):
+            try:
+                rec = json.loads(first["receipt"])
+                mismatch = bool(isinstance(rec, dict) and rec.get("mismatch"))
+            except (TypeError, ValueError):
+                mismatch = False
+        mismatch_note = messages.RECEIPT_MISMATCH if mismatch else ""
         fixed = messages.SAVED_FIXED if "fixed" in kinds else ""
         earlier = "" if month.counts(first["date"]) else messages.SAVED_BEFORE_POOL if month.start else messages.SAVED_PREVIOUS_MONTH
         counted = [row["category"] for row in rows if row["kind"] == "free" and not earlier]
         alerts = self._alerts(month, counted, now) if counted else ""
-        return messages.join(main, fixed, earlier, alerts)
+        return messages.join(main, mismatch_note, fixed, earlier, alerts)
 
     # Month numbers
 

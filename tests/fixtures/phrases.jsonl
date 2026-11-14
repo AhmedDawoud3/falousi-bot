@@ -97,3 +97,6 @@
 {"id":97,"text":"فكرني الجمعة أشوف الفلوس رجعت ولا لأ","intent":"request","amounts":[],"date_offset_days":0}
 {"id":98,"text":"قهوة بخمسين جنيه الساعة تلاتة العصر","intent":"add","amounts":[50],"note_hint":["قهوة"],"date_offset_days":0,"time":"15:00"}
 {"id":99,"text":"جبت سندوتش بعشرين جنيه بالليل الساعة حداشر وربع","intent":"add","amounts":[20],"note_hint":["سندوتش"],"date_offset_days":0,"time":"23:15"}
+{"id":100,"text":"اشتريت لبن وعيش وبيض من دلتا ب٤٠٠","intent":"add","amounts":[400],"note_hint":["لبن","دلتا"],"date_offset_days":0,"merchant":"دلتا","lines":["لبن","عيش","بيض"]}
+{"id":101,"text":"اشتريت من عماد الدين ب٤٠٠","intent":"add","amounts":[400],"note_hint":["عماد الدين"],"date_offset_days":0,"merchant":"عماد الدين"}
+{"id":102,"text":"عيش ٢٠ ولبن ٤٥ من دلتا","intent":"add","amounts":[20,45],"note_hint":["عيش","دلتا"],"date_offset_days":0,"merchant":"دلتا","lines":["عيش","لبن"]}

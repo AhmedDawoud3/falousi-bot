@@ -856,8 +856,8 @@ class WebApi:
             fields["time"] = patch.time
         run_id = store_mod.time_key(dates.epoch_ms(now), uuid4().hex[:8])
         Audit(self.store).write(run_id, "transactions", row_key, "edit", fields, now)
-        self.core.learn_prices(v2, row["date"])
-        self.core.record_merchant(v2, row["date"], row.get("category", ""))
+        self.core.learn_prices(v2, row["date"], row_key=row_key)
+        self.core.record_merchant(v2, row["date"], row.get("category", ""), row_key=row_key)
         updated = self.store.get("transactions", row_key)
         stated = v2["stated_total_pt"]
         mismatch_pt = total_pt - stated if stated is not None and total_pt != stated else 0

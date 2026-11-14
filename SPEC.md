@@ -48,12 +48,13 @@ Single user and low volume. Small tables, one partition each, aggregation in Pyt
 
 `RowKey` for time-ordered tables: `{inverted_epoch_ms:013d}-{short_id}` where `inverted_epoch_ms = 10**13 - created_epoch_ms`, so newest rows sort first. Items from one message use `created_epoch_ms + index`, so "last" is the last item said.
 
-`receipt` JSON v2 stores editable receipt headers (`v`, `merchant`, `store_type`, `time`, `payment`, `source`), per-line items (`id`, `name`, `original`, `item_key`, `qty`, `unit_pt`, computed `pt`, `category`, `category_source`, `price_source`), extras (`vat_pt`, `service_pt`, `delivery_pt`, `discount_pt`), computed `total_pt`, and `stated_total_pt`.
+`receipt` JSON v2 stores editable receipt headers (`v`, `merchant`, `store_type`, `time`, `payment`, `source`, `mismatch`), per-line items (`id`, `name`, `original`, `item_key`, `qty`, `unit_pt`, computed `pt`, `category`, `category_source`, `price_source`), extras (`vat_pt`, `service_pt`, `delivery_pt`, `discount_pt`), computed `total_pt`, and `stated_total_pt`. Spoken purchases with a merchant or itemized lines save as v2 receipts (`source`: `"text"`/`"voice"`, with `estimated=true` when the total was inferred from unit prices without an explicit stated total).
 
 | Table | Key | Properties |
 |---|---|---|
 | `transactions` (PK `t`) | time-ordered | `id`, `created_utc`, `date` (Cairo `YYYY-MM-DD`), `time` (Cairo `HH:MM`, `""` on older rows), `amount_pt` (integer piasters, never floats), `kind`, `category`, `category_source` (`"owner"`, `"ai"`, `"rule"`, `""`), `merchant` (canonical merchant display name), `merchant_key` (`policy.merchant_key`), `note` (<= 80 chars), `raw_text`, `source` (`voice`, `text`, `form`, `screenshot`, `email`, `agent`, `reconcile`, `sms`, `import`), `import_id` (batch of an import; see section 12), `channel` (`telegram`, `web`, `system`), `account`, `to_account` (transfers), `goal_id`, `estimated` (bool), `guess` (AI suggestion for estimated entries), `message_id`, `agent_run_id`, `deleted` (soft delete) |
-| `merchants` (PK `m`) | `merchant_key` | `name` (canonical), `aliases` (JSON list of normalized keys heard), `store_type`, `category` (most common), `category_counts` (JSON), `count`, `last_date` |
+| `merchants` (PK `m`) | `merchant_key` | `name` (canonical), `aliases` (JSON list of normalized keys heard), `store_type`, `category` (most common), `category_counts` (JSON), `count`, `last_date`, `seen_ids` |
+| `prices` (PK `px`) | `item_key\|merchant_key` | `item`, `item_key`, `merchant`, `merchant_key` (`_` when unknown), `unit_pt`, `median_pt`, `count`, `last_date`, `source` (`printed`/`owner`), `history` (JSON map of up to 30 real samples) |
 | `people` (PK `pe`) | normalized name | `name`. Balances are never stored; code sums them from `shares`. |
 | `accounts` (PK `a`) | slug | `name`, `type` (`cash`, `bank`, `wallet`, `investment`), `is_default`, `opening_balance_pt`, `opened_date`, `archived` |
 | `trades` (PK `tr`) | time-ordered | `ticker`, `side` (`buy`, `sell`), `quantity`, `price_pt`, `fees_pt`, `trade_date`, `source`, `source_ref`, `deleted` |
