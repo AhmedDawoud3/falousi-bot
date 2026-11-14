@@ -2,6 +2,7 @@
 
 import json
 import re
+import unicodedata
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
@@ -39,9 +40,30 @@ def normalize(text):
     return " ".join(re.sub(r"ة\b", "ه", text).split())
 
 
+def _is_emoji_only(text):
+    """True when text contains at least one emoji and no letters, standalone numbers, or non-emoji symbols."""
+    stripped = text.strip()
+    if not stripped:
+        return False
+    has_emoji = False
+    for idx, ch in enumerate(stripped):
+        if ch.isspace():
+            continue
+        cat = unicodedata.category(ch)
+        if cat == "So" or ch == "\u20e3":
+            has_emoji = True
+        elif not (cat in ("Mn", "Sk", "Cf") or cat.startswith("P") or (ch in "0123456789#*" and "\u20e3" in stripped[idx + 1 : idx + 3])):
+            return False
+    return has_emoji
+
+
 def confirmation_word(text):
     word = normalize(text)
-    return "yes" if word in CONFIRM_WORDS else "no" if word in CANCEL_WORDS else None
+    if word in CONFIRM_WORDS:
+        return "yes"
+    if word in CANCEL_WORDS:
+        return "no"
+    return "yes" if _is_emoji_only(text) else None
 
 
 def parse_amount(text):

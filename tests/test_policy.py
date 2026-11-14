@@ -11,17 +11,17 @@ from falousi.policy import (
 )
 
 
-@pytest.mark.parametrize("word", ["أيوه", "ايوه", "أيوة", "أيوه.", "آه", "اه", "أه", "صح", "صح!", "تمام", "تمام.", "OK", "ok"])
+@pytest.mark.parametrize("word", ["أيوه", "ايوه", "أيوة", "أيوه.", "آه", "اه", "أه", "صح", "صح!", "تمام", "تمام.", "OK", "ok", "❤️", "❤", "👍", "👍🏽", "🔥", "✅", "🎉", "🫶", "❤️🔥", "1️⃣", "❤️!", "أيوه ❤️"])
 def test_confirm_words(word):
     assert confirmation_word(word) == "yes"
 
 
-@pytest.mark.parametrize("word", ["لا", "لأ", "لأ.", "لا!"])
+@pytest.mark.parametrize("word", ["لا", "لأ", "لأ.", "لا!", "لا ❤️"])
 def test_cancel_words(word):
     assert confirmation_word(word) == "no"
 
 
-@pytest.mark.parametrize("text", ["أيوه قهوة بخمسين", "لا غلط خمسة وسبعين", "لا ألفين", "قهوة", "", "صح كده"])
+@pytest.mark.parametrize("text", ["أيوه قهوة بخمسين", "لا غلط خمسة وسبعين", "لا ألفين", "قهوة", "", "   ", "صح كده", "?", "...", "-", "$", "+", "50", "قهوة ☕", "2300 👍"])
 def test_longer_messages_are_not_answers(text):
     assert confirmation_word(text) is None
 

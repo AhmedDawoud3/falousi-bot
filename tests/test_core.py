@@ -137,7 +137,7 @@ def test_income_and_transfer_follow_the_same_rules(bot):
     assert bot.say("أيوه") == "تمام. دخل 30,000 ج."
 
 
-@pytest.mark.parametrize("word", ["أيوه", "ايوة", "آه", "صح", "تمام", "OK", "أيوه."])
+@pytest.mark.parametrize("word", ["أيوه", "ايوة", "آه", "صح", "تمام", "OK", "أيوه.", "❤️", "👍", "🔥"])
 def test_confirm_words_need_no_model_call(bot, word):
     bot.say("شحن", add(2200, "شحن"))
     calls = bot.model_calls

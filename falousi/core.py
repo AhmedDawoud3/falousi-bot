@@ -596,6 +596,30 @@ class Core:
             return ""
         return _question(entry)
 
+    def note_pending_message(self, message_id):
+        """Record a Telegram message id that displayed the current confirmation prompt."""
+        pending = self._pending() if message_id else None
+        if not pending:
+            return
+        ids = pending.setdefault("ask_message_ids", [])
+        if message_id not in ids:
+            ids.append(message_id)
+            pending["ask_message_ids"] = ids[-20:]
+            self.store.put("state", "pending", {"data": json.dumps(pending, ensure_ascii=False)})
+
+    def confirm_pending_reaction(self, message_id, now):
+        """Confirm a waiting entry when the owner adds an emoji reaction to its prompt message."""
+        pending = self._pending()
+        if not pending or message_id not in pending.get("ask_message_ids", []):
+            return ""
+        if not self.store.claim("react", message_id):
+            return ""
+        lead, live = self._live_pending(now)
+        if not live:
+            return lead
+        self.store.delete("state", "pending")
+        return messages.join(lead, self._commit(live, now))
+
     def save_form_entry(self, item, account, to_account, date, message_id, now):
         """Form entries are typed, so they save without confirmation."""
         entry = {

@@ -83,6 +83,7 @@ class World:
             return httpx.Response(401, json={"ok": False})
         if path.endswith("/sendMessage"):
             self.sent.append(json.loads(request.content)["text"])
+            return httpx.Response(200, json={"result": {"message_id": 1000 + len(self.sent)}})
         elif path.endswith("/sendDocument"):
             self.documents.append(request.read())
         elif path.endswith("/getFile"):
@@ -105,9 +106,9 @@ class World:
         self.next_id += 1
         return self.post(message, secret)
 
-    def post(self, message, secret=SECRET):
+    def post_update(self, payload, secret=SECRET):
         before = len(self.sent)
-        body = json.dumps({"update_id": 1, "message": message}).encode()
+        body = json.dumps({"update_id": 1} | payload).encode()
         headers = {"X-Telegram-Bot-Api-Secret-Token": secret} if secret else {}
         request = func.HttpRequest("POST", "/api/telegram", headers=headers, body=body)
         response = function_app.telegram_webhook.build().get_user_function()(request, self.work)
@@ -115,6 +116,22 @@ class World:
         assert response.get_body() == b""
         replies = self.sent[before:]
         return replies[0] if replies else None
+
+    def post(self, message, secret=SECRET):
+        return self.post_update({"message": message}, secret=secret)
+
+    def react(self, message_id, new_reaction, old_reaction=(), chat_id=CHAT_ID, secret=SECRET):
+        return self.post_update(
+            {
+                "message_reaction": {
+                    "chat": {"id": chat_id},
+                    "message_id": message_id,
+                    "old_reaction": list(old_reaction),
+                    "new_reaction": list(new_reaction),
+                }
+            },
+            secret=secret,
+        )
 
     def say(self, words, seconds=3):
         """Owner sends a voice note. The file id carries the words, and the fake MAI returns them."""
@@ -277,3 +294,44 @@ def test_core_imports_no_port():
     port_import = re.compile(r"^\s*(from|import)\s+(falousi\.telegram|function_app|azure\.functions)", re.MULTILINE)
     for name in ("core", "policy", "store", "money", "dates", "export", "messages"):
         assert not port_import.search((folder / f"{name}.py").read_text(encoding="utf-8"))
+
+
+def test_emoji_reaction_and_emoji_text_confirm_pending_without_model_call(world, store):
+    assert "صح؟" in world.say("ألفين وميتين شحن عداد")
+    ask_msg_id = 1000 + len(world.sent)
+    calls = world.model_calls
+
+    # Unrelated message, another chat, or reaction removal must not confirm or save.
+    assert world.react(ask_msg_id - 1, [{"type": "emoji", "emoji": "❤"}]) is None
+    assert world.react(ask_msg_id, [{"type": "emoji", "emoji": "❤"}], chat_id=CHAT_ID + 1) is None
+    assert world.react(ask_msg_id, [], old_reaction=[{"type": "emoji", "emoji": "❤"}]) is None
+    assert len(store.rows("transactions", "deleted eq false")) == 0
+
+    # Adding a heart reaction on the prompt message saves immediately with no extra model call.
+    reply = world.react(ask_msg_id, [{"type": "emoji", "emoji": "❤"}])
+    assert reply and "تمام. 2,200 ج على «شحن عداد»." in reply
+    assert world.model_calls == calls
+    assert len(store.rows("transactions", "deleted eq false")) == 1
+    assert store.get("state", "pending") is None
+
+    # Duplicate reaction delivery does nothing.
+    assert world.react(ask_msg_id, [{"type": "emoji", "emoji": "❤"}]) is None
+    assert len(store.rows("transactions", "deleted eq false")) == 1
+
+    # Also test a custom emoji reaction on a second prompt, after a reminder message.
+    assert "صح؟" in world.say("ألفين وميتين شحن عداد")
+    second_ask_id = 1000 + len(world.sent)
+    assert "لسه مستني تأكيد" in world.type("/month")
+    reminder_msg_id = 1000 + len(world.sent)
+    calls = world.model_calls
+    reply2 = world.react(reminder_msg_id, [{"type": "custom_emoji", "custom_emoji_id": "5368324170671202286"}])
+    assert reply2 and "تمام. 2,200 ج على «شحن عداد»." in reply2
+    assert world.model_calls == calls
+    assert world.react(second_ask_id, [{"type": "emoji", "emoji": "👍"}]) is None
+
+    # Sending an emoji-only text reply also confirms without a model call.
+    assert "صح؟" in world.say("قبضت عشرة آلاف وستمية")
+    calls = world.model_calls
+    assert world.type("❤️") == "تمام. دخل 10,600 ج."
+    assert world.model_calls == calls
+    assert len(store.rows("transactions", "deleted eq false")) == 3

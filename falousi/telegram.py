@@ -57,6 +57,8 @@ def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, rea
     """`listen` turns audio into a transcript. Other chats and repeats are ignored without a word."""
     if "callback_query" in update:
         return _handle_button(update["callback_query"], telegram, chat_id, on_button)
+    if "message_reaction" in update:
+        return _handle_reaction(update["message_reaction"], core, telegram, chat_id, now)
     message = update.get("message")
     if not message or message.get("chat", {}).get("id") != chat_id:
         if message:
@@ -74,8 +76,34 @@ def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, rea
         telegram.send_document(chat_id, reply.filename, reply.document)
     trace.searchable(reply.text)
     if reply.text:
-        telegram.call("sendMessage", chat_id=chat_id, text=reply.text)
+        sent = telegram.call("sendMessage", chat_id=chat_id, text=reply.text)
+        if isinstance(sent, dict) and sent.get("message_id"):
+            core.note_pending_message(sent["message_id"])
     log.info("message %s handled", message_id)
+
+
+def _handle_reaction(reaction, core, telegram, chat_id, now):
+    """An emoji reaction added to a confirmation prompt confirms it as Yes."""
+    if reaction.get("chat", {}).get("id") != chat_id:
+        trace.outsider("other_chat")
+        return
+    old_reaction = reaction.get("old_reaction") or []
+    new_reaction = reaction.get("new_reaction") or []
+    if not any(item not in old_reaction for item in new_reaction):
+        return
+    message_id = reaction.get("message_id")
+    if not message_id:
+        return
+    trace.label("reaction")
+    try:
+        reply = core.confirm_pending_reaction(message_id, now)
+    except Exception as error:  # noqa: BLE001
+        log.error("reaction %s failed: %s", message_id, type(error).__name__)
+        reply = messages.FAILURE
+    if reply:
+        trace.searchable(reply)
+        telegram.call("sendMessage", chat_id=chat_id, text=reply)
+    log.info("reaction %s handled", message_id)
 
 
 def _handle_button(query, telegram, chat_id, on_button):
