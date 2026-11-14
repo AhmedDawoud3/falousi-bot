@@ -97,15 +97,17 @@ System prompt: `prompts/parse_system.md`. The prompt receives the current catego
 ```json
 {
   "intent": "add | income | transfer | person | balance_check | trade | correct_last | undo | remaining | ask | unknown",
-  "items": [ { "amount": 50.0, "note": "قهوة", "kind": "free", "category": "قهوة", "goal": null, "person": null, "paid_by": null, "others": [] } ],
+  "items": [ { "amount": 50.0, "note": "قهوة", "kind": "free", "category": "قهوة", "goal": null, "person": null, "paid_by": null, "others": [], "merchant": null, "lines": [] } ],
   "account": null,
   "to_account": null,
   "trade": null,
+  "time": null,
   "date_offset_days": 0,
   "confidence": "high | medium | low"
 }
 ```
-- `amount` is EGP, positive, up to 2 decimals. `date_offset_days` is an integer from -7 to 0. The model never computes calendar dates; code does.
+- `amount` is EGP, positive, up to 2 decimals, or `null` when `lines` supplies item quantities/names so code estimates from `prices`. `date_offset_days` is an integer from -7 to 0, and `time` is optional `HH:MM` (Cairo 24-hour time) when spoken or written explicitly. The model never computes calendar dates or totals; code does.
+- `merchant` names a store or vendor when mentioned; code matches or resolves ambiguous entries against `merchants` (reusing aliases and store type). `lines` holds spoken or receipt items (`{name, qty, amount}`) so code computes or looks up unit prices in `prices`.
 - `kind` is closed: `free`, `fixed`, `goal`, `income`, `transfer`. Only `free` counts against the free-to-spend number. `fixed` needs a named rent, bill or subscription; anything else, including top-ups such as «شحن عداد», is `free`. `category` is a free-form label invented by the model, which should reuse an existing label when one fits.
 - `trade` is `{side, ticker, quantity, price}` for spoken trades.
 - `others` lists other people's parts of a purchase as `{person, amount, paid}`. `amount` on the item stays the whole price. `paid` is true when their part already came from them; code then logs any part not yet received as a `from_person` row. The owner's share is never in the schema: code computes it.
@@ -170,6 +172,11 @@ CSV: UTF-8 **with BOM** (so Excel shows Arabic correctly), columns `id,date,time
 Money formatting: `1,234` (drop `.00` when the amount is a whole number).
 
 - saved (one item): `تمام. {amount} ج على «{note}».\nفاضل {remaining} ج من {budget} ج.`
+- saved (merchant): `سجلت {amount} – {merchant}.\nفاضل {remaining} ج من {budget} ج.`
+- saved (estimated): `تمام. حوالي {what}.\nفاضل {remaining} ج من {budget} ج.`
+- saved (merchant estimated): `سجلت حوالي {amount} – {merchant}.\nفاضل {remaining} ج من {budget} ج.`
+- ask merchant choice: `قصدك {first} ولا {second}؟`
+- receipt mismatch (appended): `(ملحوظة: مجموع الأسعار المكتوبة أكبر من الإجمالي المذكور.)`
 - saved (no note): `تمام. {amount} ج.\nفاضل {remaining} ج من {budget} ج.`
 - saved (several): `سجلت {n}:\n• {amount} ج: {note}\n...\nفاضل {remaining} ج من {budget} ج.`
 - saved (kind fixed, appended): `(ثابت، مش من الرقم الحر)`
@@ -238,7 +245,7 @@ Telegram messages are sent as plain text, with no `parse_mode`. Alerts fire once
 In `income` mode the free number is a **pool**:
 - `budget` (shown as «من Y ج», "of Y") = `pool_opening_pt` (one-off starting balance stored via `PUT /api/pool/start`) plus the sum of `free_pt` of `allocations` rows whose `date` (the day the split was applied) is on or after `pool_start`, counting only splits that still stand. Switching to `income` starts `pool_opening_pt` at 0. When `budget_pt == 0` with no applied splits since `pool_start`, `pool_state` is `empty`.
 - **A split follows its income.** A split counts (pool, goal savings, last-split prefill, the Planner's list) only while its income entry is live, still `income`, and has the amount it was split at. Deleting it by any path (web, `/undo`, an import's undo, the agent) or editing its amount or kind voids the split; an edited income shows as unsplit again, and its new split keeps the old one in `voided`.
-- `used` = sum of `my_share_pt` of non-deleted `free` rows dated on or after `pool_start`. `available = budget - used`, and it can go negative. It does not reset at a month's start.
+- `used` = sum of `my_share_pt` of non-deleted `free` rows dated on or after `pool_start`. `available = budget - used`, and it can go negative. It does not reset at a month's start. The pool pace chart spans `max(30, elapsed)` days from `pool_start` using the pool budget and renders code-computed pace text.
 - An entry dated before `pool_start` does not count; its saved reply ends with the before-the-pool line instead of the previous-month line.
 - Telegram saved replies, `/month`, «فاضل كام», the Home headline, the agent's `MonthSummary` (for the current month) and the web form's reply all show the pool. Calendar-month charts, history, category roll-ups and category limits stay monthly.
 - **Runway** (replaces safe per day): `pace = free spending (my share) dated in the last 30 Cairo days, including today, / 30`; `days = max(0, available) * 30 // spent` (integer days), and the date `today + days`. With no free spending in those 30 days there is no runway.
@@ -288,10 +295,10 @@ In `income` mode the free number is a **pool**:
 React + Vite + Tailwind in `web/`, built to static files served by the Function App. Arabic (right-to-left) and English toggle. Installable, with a service worker that caches the shell so screens appear instantly during a cold start.
 
 Screens:
-- Home: free number, guidance, chat box with text and mic, screenshot upload, quick form.
-- Entries: table with edit and delete for any entry.
+- Home: liquid accounts separated from investment valuations (`liquid_pt`, `investments_pt`, `net_worth_pt`), free number (or empty-pool setup card in income mode), guidance, pace chart with `(i)` formula popovers, quick capture box with text, mic, screenshot upload, live `"reading…"` / `"understanding…"` status, interactive `"understood"` chips, and a 5-second undoable save toast, plus a quick form (`More` collapses optional fields).
+- Entries: table with edit, delete, receipt line-item editor, merchant & time fields (`HH:MM` Cairo).
 - Import: history from other apps. A CSV or .xlsx file (5 MB, 2,000 rows): a closed model call proposes which column is which from the header and 20 sample rows, the owner can change every choice, and code reads every date and amount. Or a pasted pile of old bank SMS (500), each read by the closed SMS reader, stopping at the AI cap. A preview marks possible duplicates (same amount within a day, or the same SMS text) unticked; the import endpoint checks every row again. Each import is one batch (`import_id`) that can be undone in one tap. Imports fire no budget alerts and no split proposals, and do not count toward the agent's entry trigger.
-- Dashboards: on-track, month history, top notes, categories, net worth, insights. Charts are hand-drawn SVG.
+- Dashboards: on-track (monthly or pool), month history, top notes, categories, top items and top merchants (price medians & store spending), net worth, insights. Charts are hand-drawn SVG.
 - Planner: goals, monthly split, paths.
 - Investments: trades, holdings, profit and loss.
 - Inbox and agent activity: proposals, runs, undo.
@@ -325,7 +332,8 @@ Foundry: check current documentation for the correct OpenAI-compatible base URL 
 - Timeouts: Telegram file download 10 s, transcription 30 s, parsing 20 s. One retry with backoff on 429/5xx, none otherwise.
 - Telegram voice notes are OGG/Opus. The speech service rejects the WebM and MP4 that browsers record, so the web app records 16 kHz WAV in the page itself.
 - Transcription: MAI-Transcribe-2 through the Speech file API, locale `ar`, with a phrase list of Egyptian words and no number words (see `docs/DECISIONS.md`). An empty transcript gives the failure message without calling the parser.
-- Weekly backup: a timer sends an export of all tables to the owner's Telegram chat. `scripts/restore.py` loads one into a fresh storage account and is tested against Azurite.
+- Weekly backup: a timer sends a gzipped `.json.gz` v2 export (`sha256` integrity check, streamed download) of all tables to the owner's Telegram chat (`scripts/backup_live.py` writes the same full export locally). `scripts/restore.py` and Telegram document restore load v1 or v2 backups into a fresh storage account and are tested against Azurite.
+- Warmup and async enrichment: `warmup` HTTP trigger and a 5-minute keep-warm timer preload modules; saves return before optional merchant-type or receipt line-item enrichment completes via background queue or post-save polling.
 
 ## 15. Build slices and decision gates
 One release, built in this order, so voice logging works early.

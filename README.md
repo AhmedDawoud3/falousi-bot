@@ -1,6 +1,6 @@
 # Falousi
 
-A private money app for one person, in Egyptian pounds. Send a voice note like «قهوة بخمسين» by Telegram or in the web app, and it saves the entry and shows what's left of this month's free money. It also plans purchases against goals, compares income paths, tracks investments and lending, and runs an AI coach.
+A private money app for one person, in Egyptian pounds. Send a voice note like «قهوة بخمسين» or a receipt photo by Telegram or the web app quick capture, and it saves the entry, tracks item prices and merchants, and shows what's left of this month's free money or your irregular-income pool. It also plans purchases against goals, compares income paths, tracks investments and lending, backs up tables as `.json.gz`, and runs an AI coach.
 
 - `SPEC.md`: what it does.
 - `docs/DECISIONS.md`: why it's this way, including what was measured.
