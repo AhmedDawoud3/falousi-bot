@@ -270,7 +270,8 @@ class Core:
         if not values or result.doc_type == "unknown":
             return messages.HELP
         known = planner.latest_values(self.store.rows("valuations"))
-        close = all(policy.within_a_fifth(value["value_pt"], known.get(("thndr", value["ticker"]))) for value in values)
+        inv_acc = self.default_investment_account()
+        close = all(policy.within_a_fifth(value["value_pt"], known.get((inv_acc, value["ticker"]))) for value in values)
         from falousi import readers
 
         adds_up = all(readers.holding_adds_up(row) for row in result.holdings)
@@ -943,12 +944,14 @@ class Core:
         self.store.mark_deleted([row["RowKey"] for row in rows])
         return len(rows)
 
-    def save_trade(self, trade, date, source, source_ref, now):
+    def save_trade(self, trade, date, source, source_ref, now, account=None):
         short_id = uuid4().hex[:8]
+        chosen = account or trade.get("account") or self.default_investment_account()
         self.store.merge(
             "trades",
             time_key(dates.epoch_ms(now), short_id),
             {
+                "account": chosen,
                 "ticker": trade["ticker"],
                 "side": trade["side"],
                 "quantity": float(trade["quantity"]),
@@ -1048,9 +1051,10 @@ class Core:
         if entry["action"] == "trade":
             return self._save_trade(entry, now)
         if entry["action"] == "screenshot":
+            inv_acc = self.default_investment_account()
             for value in entry["values"]:
                 extras = {name: amount for name, amount in value.items() if name not in ("ticker", "value_pt")}
-                self.save_valuation("thndr", value["ticker"], value["value_pt"], entry["date"], "screenshot", now, **extras)
+                self.save_valuation(inv_acc, value["ticker"], value["value_pt"], entry["date"], "screenshot", now, **extras)
             return messages.SCREENSHOT_SAVED
         rows, balances = self._save_items(entry, now)
         if balances is not None:
@@ -2061,6 +2065,34 @@ class Core:
             for key, fields in self._missing_starter_accounts(rows):
                 rows.append({"RowKey": key} | fields)
         return rows
+
+    def investment_accounts(self):
+        """Active accounts of type `investment`."""
+        return [row for row in self.read_accounts() if row.get("type") == "investment" and not row.get("archived")]
+
+    def default_investment_account(self):
+        """Investment account used when background email/screenshot imports cannot prompt the owner."""
+        active = self.investment_accounts()
+        if len(active) == 1:
+            return active[0]["RowKey"]
+        keys = {row["RowKey"] for row in active}
+        if "thndr" in keys:
+            return "thndr"
+        all_inv = [row["RowKey"] for row in self.read_accounts() if row.get("type") == "investment"]
+        return active[0]["RowKey"] if active else (all_inv[0] if all_inv else "thndr")
+
+    def resolve_investment_account(self, account=None):
+        """Validate an explicit investment account or silently select the sole active one."""
+        accounts = self.read_accounts()
+        if account:
+            match = next((row for row in accounts if row["RowKey"] == account), None)
+            if not match or match.get("type") != "investment":
+                raise ValueError("invalid investment account")
+            return match["RowKey"]
+        active = [row for row in accounts if row.get("type") == "investment" and not row.get("archived")]
+        if len(active) == 1:
+            return active[0]["RowKey"]
+        raise ValueError("investment account must be chosen")
 
     def category_tree(self):
         """Every category path, deepest only, as the readers see the tree."""

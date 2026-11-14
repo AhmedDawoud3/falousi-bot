@@ -24,8 +24,9 @@ import { api, onDataChanged, sendImage } from "../lib/api.js";
 import { useLanguage } from "../lib/i18n.jsx";
 import { compactEgp, egp, egpNumber, formatNumber, isoTodayCairo, signedEgp } from "../lib/money.js";
 
-function TradeSheet({ open, onClose, onSaved }) {
+function TradeSheet({ open, accounts = [], onClose, onSaved }) {
   const { t } = useLanguage();
+  const [account, setAccount] = useState("");
   const [ticker, setTicker] = useState("");
   const [assetClass, setAssetClass] = useState("stock");
   const [side, setSide] = useState("buy");
@@ -37,6 +38,7 @@ function TradeSheet({ open, onClose, onSaved }) {
 
   useEffect(() => {
     if (!open) return;
+    setAccount(accounts[0]?.id || "");
     setTicker("");
     setAssetClass("stock");
     setSide("buy");
@@ -44,25 +46,29 @@ function TradeSheet({ open, onClose, onSaved }) {
     setPrice("");
     setFees("0");
     setDate(isoTodayCairo());
-  }, [open]);
+  }, [open, accounts]);
+
+  const resolvedAccount = accounts.length === 1 ? accounts[0].id : account;
 
   async function save(e) {
     e.preventDefault();
     if (!ticker.trim() || !(Number(quantity) > 0) || !(Number(price) > 0)) return;
+    if (accounts.length > 1 && !resolvedAccount) return;
     setBusy(true);
     try {
+      const payload = {
+        ticker: ticker.trim().toUpperCase(),
+        asset_class: assetClass,
+        side,
+        quantity: Number(quantity),
+        price: Number(price),
+        fees: Number(fees) || 0,
+        date,
+      };
+      if (resolvedAccount) payload.account = resolvedAccount;
       await api("trades", {
         method: "POST",
-        body: {
-          account: "thndr",
-          ticker: ticker.trim().toUpperCase(),
-          asset_class: assetClass,
-          side,
-          quantity: Number(quantity),
-          price: Number(price),
-          fees: Number(fees) || 0,
-          date,
-        },
+        body: payload,
       });
       toast.success(t.saved);
       onSaved?.();
@@ -84,13 +90,28 @@ function TradeSheet({ open, onClose, onSaved }) {
           <Button variant="ghost" onClick={onClose}>
             {t.cancel}
           </Button>
-          <Button variant="primary" disabled={busy || !ticker.trim() || !(Number(quantity) > 0)} onClick={save}>
+          <Button
+            variant="primary"
+            disabled={busy || !ticker.trim() || !(Number(quantity) > 0) || (accounts.length > 1 && !resolvedAccount)}
+            onClick={save}
+          >
             {busy ? t.saving : t.save}
           </Button>
         </div>
       }
     >
       <form onSubmit={save} className="space-y-4">
+        {accounts.length > 1 && (
+          <Field label={t.investmentAccount}>
+            <Select value={resolvedAccount} onChange={(e) => setAccount(e.target.value)}>
+              {accounts.map((acc) => (
+                <option key={acc.id} value={acc.id}>
+                  {acc.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <Field label={t.ticker}>
             <Input value={ticker} onChange={(e) => setTicker(e.target.value)} placeholder="COMI" autoFocus dir="ltr" />
@@ -132,8 +153,9 @@ function TradeSheet({ open, onClose, onSaved }) {
   );
 }
 
-function ValuationSheet({ open, holdings = [], onClose, onSaved }) {
+function ValuationSheet({ open, holdings = [], accounts = [], onClose, onSaved }) {
   const { t } = useLanguage();
+  const [account, setAccount] = useState("");
   const [ticker, setTicker] = useState("");
   const [value, setValue] = useState("");
   const [asOf, setAsOf] = useState(isoTodayCairo);
@@ -141,24 +163,29 @@ function ValuationSheet({ open, holdings = [], onClose, onSaved }) {
 
   useEffect(() => {
     if (!open) return;
+    setAccount(accounts[0]?.id || "");
     setTicker("");
     setValue("");
     setAsOf(isoTodayCairo());
-  }, [open]);
+  }, [open, accounts]);
+
+  const resolvedAccount = accounts.length === 1 ? accounts[0].id : account;
 
   async function save(e) {
     e.preventDefault();
     if (value === "" || Number(value) < 0) return;
+    if (accounts.length > 1 && !resolvedAccount) return;
     setBusy(true);
     try {
+      const payload = {
+        ticker: ticker.trim().toUpperCase(),
+        value: Number(value),
+        as_of: asOf,
+      };
+      if (resolvedAccount) payload.account = resolvedAccount;
       await api("valuations", {
         method: "POST",
-        body: {
-          account: "thndr",
-          ticker: ticker.trim().toUpperCase(),
-          value: Number(value),
-          as_of: asOf,
-        },
+        body: payload,
       });
       toast.success(t.saved);
       onSaved?.();
@@ -180,13 +207,24 @@ function ValuationSheet({ open, holdings = [], onClose, onSaved }) {
           <Button variant="ghost" onClick={onClose}>
             {t.cancel}
           </Button>
-          <Button variant="primary" disabled={busy || value === ""} onClick={save}>
+          <Button variant="primary" disabled={busy || value === "" || (accounts.length > 1 && !resolvedAccount)} onClick={save}>
             {busy ? t.saving : t.save}
           </Button>
         </div>
       }
     >
       <form onSubmit={save} className="space-y-4">
+        {accounts.length > 1 && (
+          <Field label={t.investmentAccount}>
+            <Select value={resolvedAccount} onChange={(e) => setAccount(e.target.value)}>
+              {accounts.map((acc) => (
+                <option key={acc.id} value={acc.id}>
+                  {acc.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
         <Field label={t.ticker} hint={t.portfolioValue}>
           <Input list="falousi-holding-tickers" value={ticker} onChange={(e) => setTicker(e.target.value)} placeholder="COMI" dir="ltr" />
           <datalist id="falousi-holding-tickers">
@@ -211,6 +249,7 @@ function ValuationSheet({ open, holdings = [], onClose, onSaved }) {
 export function InvestmentsScreen() {
   const { t } = useLanguage();
   const [data, setData] = useState(null);
+  const [homeAccounts, setHomeAccounts] = useState([]);
   const [readsScreenshots, setReadsScreenshots] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -224,6 +263,7 @@ export function InvestmentsScreen() {
       setError("");
       const [inv, home] = await Promise.all([api("investments"), api("home").catch(() => null)]);
       setData(inv);
+      setHomeAccounts((home?.accounts || []).filter((a) => a.type === "investment" && !a.archived));
       setReadsScreenshots(Boolean(home?.reads_screenshots));
     } catch {
       setError(t.loadFailed);
@@ -262,6 +302,10 @@ export function InvestmentsScreen() {
 
   const holdings = useMemo(() => data?.holdings || [], [data]);
   const trades = useMemo(() => data?.trades || [], [data]);
+  const investmentAccounts = useMemo(
+    () => (data?.accounts?.length ? data.accounts : homeAccounts),
+    [data, homeAccounts]
+  );
 
   const filteredHoldings = useMemo(
     () => (assetFilter === "all" ? holdings : holdings.filter((h) => h.asset_class === assetFilter)),
@@ -279,7 +323,7 @@ export function InvestmentsScreen() {
       filteredHoldings.map((h) => ({
         ticker: h.ticker,
         cost: egpNumber(h.cost_pt),
-        value: egpNumber(h.value_pt),
+        value: egpNumber(h.value_pt ?? h.cost_pt),
       })),
     [filteredHoldings]
   );
@@ -341,7 +385,7 @@ export function InvestmentsScreen() {
         items={[
           {
             key: "total",
-            label: t.portfolioValue,
+            label: data?.at_cost ? `${t.portfolioValue} (${t.atCost})` : t.portfolioValue,
             value: egp(data?.total_pt || 0),
             unit: t.egp,
           },
@@ -450,7 +494,18 @@ export function InvestmentsScreen() {
                         </td>
                         <td className="py-3 px-3 text-end num text-muted">{formatNumber(h.quantity, 4)}</td>
                         <td className="py-3 px-3 text-end num text-muted">{egp(h.cost_pt)}</td>
-                        <td className="py-3 px-3 text-end num font-semibold text-ink">{egp(h.value_pt)}</td>
+                        <td className="py-3 px-3 text-end num font-semibold text-ink">
+                          {h.value_pt != null ? (
+                            egp(h.value_pt)
+                          ) : h.cost_pt != null && h.cost_pt > 0 ? (
+                            <span className="inline-flex items-center gap-1.5">
+                              <span>{egp(h.cost_pt)}</span>
+                              <Badge tone="neutral">{t.atCost}</Badge>
+                            </span>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
                         <td
                           className={`py-3 px-3 text-end num font-medium ${
                             unreal > 0 ? "text-positive" : unreal < 0 ? "text-negative" : "text-faint"
@@ -487,7 +542,16 @@ export function InvestmentsScreen() {
                     </div>
                   </div>
                   <div className="text-end">
-                    <MoneyValue pt={h.value_pt || 0} className="text-sm font-semibold text-ink" />
+                    {h.value_pt != null ? (
+                      <MoneyValue pt={h.value_pt} className="text-sm font-semibold text-ink" />
+                    ) : h.cost_pt != null && h.cost_pt > 0 ? (
+                      <div className="flex items-center justify-end gap-1.5">
+                        <Badge tone="neutral">{t.atCost}</Badge>
+                        <MoneyValue pt={h.cost_pt} className="text-sm font-semibold text-ink" />
+                      </div>
+                    ) : (
+                      <MoneyValue pt={0} className="text-sm font-semibold text-ink" />
+                    )}
                     <div
                       className={`text-xs num ${
                         (h.unrealized_pt || 0) > 0
@@ -543,8 +607,8 @@ export function InvestmentsScreen() {
         )}
       </Panel>
 
-      <TradeSheet open={tradeOpen} onClose={() => setTradeOpen(false)} onSaved={load} />
-      <ValuationSheet open={valOpen} holdings={holdings} onClose={() => setValOpen(false)} onSaved={load} />
+      <TradeSheet open={tradeOpen} accounts={investmentAccounts} onClose={() => setTradeOpen(false)} onSaved={load} />
+      <ValuationSheet open={valOpen} holdings={holdings} accounts={investmentAccounts} onClose={() => setValOpen(false)} onSaved={load} />
     </div>
   );
 }

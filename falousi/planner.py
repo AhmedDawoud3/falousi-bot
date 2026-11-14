@@ -6,6 +6,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
+from falousi import investments as investments_mod
 from falousi.dates import TZ
 from falousi.money import fmt
 from falousi.policy import (
@@ -128,13 +129,63 @@ def runway(available_pt, spent_pt, days):
     return {"pace_per_day_pt": spent_pt // days, "runway_days": max(0, available_pt) * days // spent_pt}
 
 
-def money_now(accounts, transactions, valuations):
+def account_investment_values(accounts, transactions, valuations, trades=()):
+    """Investment account value in fallback order: latest valuation, open holdings cost, or tx balance."""
+    balances = account_balances(accounts, transactions)
+    val_totals = account_valuations(valuations)
+    inv_accounts = [account for account in accounts if account.get("type") == "investment"]
+    inv_keys = {account["RowKey"] for account in inv_accounts}
+    active_inv = [account["RowKey"] for account in inv_accounts if not account.get("archived")]
+    fallback_acc = active_inv[0] if len(active_inv) == 1 else (inv_accounts[0]["RowKey"] if len(inv_accounts) == 1 else "")
+    by_account = defaultdict(list)
+    for trade in trades or ():
+        if trade.get("deleted"):
+            continue
+        acc = trade.get("account") or ""
+        target = acc if acc in inv_keys else fallback_acc
+        if target:
+            by_account[target].append(trade)
+    out = {}
+    for account in inv_accounts:
+        key = account["RowKey"]
+        bal_pt = balances.get(key, 0)
+        if key in val_totals:
+            out[key] = {
+                "value_pt": val_totals[key]["value_pt"],
+                "source": "valuation",
+                "as_of": val_totals[key].get("as_of", ""),
+                "at_cost": False,
+                "balance_pt": bal_pt,
+            }
+            continue
+        open_positions = [p for p in investments_mod.positions(by_account.get(key, ())).values() if p.get("quantity", 0) > 0]
+        if open_positions:
+            out[key] = {
+                "value_pt": sum(p["cost_pt"] for p in open_positions),
+                "source": "cost",
+                "as_of": "",
+                "at_cost": True,
+                "balance_pt": bal_pt,
+            }
+            continue
+        out[key] = {
+            "value_pt": bal_pt,
+            "source": "balance",
+            "as_of": "",
+            "at_cost": False,
+            "balance_pt": bal_pt,
+        }
+    return out
+
+
+def money_now(accounts, transactions, valuations, trades=()):
     """Cash, investments and what people owe, as of now. A person's balance counts both ways."""
     balances = account_balances(accounts, transactions)
     investment_keys = {account["RowKey"] for account in accounts if account["type"] == "investment"}
     cash = sum(pt for key, pt in balances.items() if key not in investment_keys)
-    invested_cash = sum(pt for key, pt in balances.items() if key in investment_keys)
-    investments = invested_value(valuations) if valuations else invested_cash
+    per_inv = account_investment_values(accounts, transactions, valuations, trades)
+    extra_vals = sum(item["value_pt"] for key, item in account_valuations(valuations).items() if key not in investment_keys)
+    investments = sum(item["value_pt"] for item in per_inv.values()) + extra_vals
     people = sum(person_balances(transactions).values())
     return {"cash_pt": cash, "investments_pt": investments, "people_pt": people, "total_pt": cash + investments + people}
 
@@ -518,13 +569,14 @@ def flat_categories(tree):
     return [item for node in tree for item in [node, *flat_categories(node["children"])]]
 
 
-def net_worth_history(accounts, rows, valuations, months):
+def net_worth_history(accounts, rows, valuations, months, trades=()):
     """Net worth at each month's end, using the newest value known by then."""
     points = []
     for month in months:
         through = [row for row in rows if row["date"][:7] <= month]
         values = [row for row in valuations if row.get("as_of", "")[:7] <= month]
-        money = money_now(accounts, through, values)
+        trades_through = [row for row in trades if row.get("trade_date", "")[:7] <= month]
+        money = money_now(accounts, through, values, trades_through)
         points.append({"month": month} | money)
     return points
 

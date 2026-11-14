@@ -168,7 +168,7 @@ def _apply_email_review(core, payload, now):
     for trade in payload.get("trades", []):
         core.save_trade(trade, trade.get("date") or dates.local_date(now), "email", payload.get("ref", ""), now)
     if payload.get("balance_pt") is not None:
-        core.save_valuation("thndr", "", payload["balance_pt"], dates.local_date(now), "email", now)
+        core.save_valuation(core.default_investment_account(), "", payload["balance_pt"], dates.local_date(now), "email", now)
 
 
 CHECKS = {

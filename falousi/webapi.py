@@ -501,10 +501,13 @@ class WebApi:
         else:
             goals = []
         valuations = self.store.rows("valuations")
-        account_views = self._account_views(rows=rows_live, valuations=valuations)
-        money = planner.money_now(self.core.read_accounts(), rows_live, valuations)
+        trades = [row for row in self.store.rows("trades") if not row.get("deleted")]
+        account_views = self._account_views(rows=rows_live, valuations=valuations, trades=trades)
+        money = planner.money_now(self.core.read_accounts(), rows_live, valuations, trades)
         liquid_pt = sum(acc["balance_pt"] for acc in account_views if not acc.get("archived") and acc.get("liquid"))
-        investments_pt = planner.invested_value(valuations) if valuations else None
+        valued_inv = [acc for acc in account_views if not acc.get("archived") and not acc.get("liquid") and acc["has_valuation"]]
+        investments_pt = sum(acc["value_pt"] for acc in valued_inv) if valued_inv else None
+        investments_at_cost = bool(valued_inv) and any(acc.get("at_cost") for acc in valued_inv)
         return _json(
             {
                 "mode": "income" if month.start else "monthly",
@@ -530,6 +533,7 @@ class WebApi:
                 "accounts": account_views,
                 "liquid_pt": liquid_pt,
                 "investments_pt": investments_pt,
+                "investments_at_cost": investments_at_cost,
                 "net_worth_pt": money["total_pt"],
                 "categories": sorted(row["canonical"] for row in self.store.rows("categories")),
                 "merchants": sorted({row["name"] for row in self.store.rows("merchants") if row.get("name")}),
@@ -669,7 +673,7 @@ class WebApi:
                     )
                 )
         if balance is not None:
-            self.core.save_valuation("thndr", "", balance, dates.local_date(now), "email", now)
+            self.core.save_valuation(self.core.default_investment_account(), "", balance, dates.local_date(now), "email", now)
         return _empty(200)
 
     def _propose_review(self, trades, balance, reference, now):
@@ -1132,7 +1136,8 @@ class WebApi:
 
     def _money(self):
         rows = self.store.rows("transactions", "deleted eq false")
-        return planner.money_now(self.core.read_accounts(), rows, self.store.rows("valuations"))
+        trades = [row for row in self.store.rows("trades") if not row.get("deleted")]
+        return planner.money_now(self.core.read_accounts(), rows, self.store.rows("valuations"), trades)
 
     def planner_view(self, *, query, now, **_):
         month = _month(query.get("month") or dates.current_month(now))
@@ -1298,22 +1303,20 @@ class WebApi:
 
     # Settings
 
-    def _account_views(self, rows=None, valuations=None):
+    def _account_views(self, rows=None, valuations=None, trades=None):
         accounts = self.core.read_accounts()
         tx_rows = self.store.rows("transactions", "deleted eq false") if rows is None else rows
         vals = self.store.rows("valuations") if valuations is None else valuations
+        live_trades = [row for row in self.store.rows("trades") if not row.get("deleted")] if trades is None else trades
         balances = policy.account_balances(accounts, tx_rows)
-        val_totals = planner.account_valuations(vals)
-        latest_vals = planner.latest_values(vals)
+        inv_values = planner.account_investment_values(accounts, tx_rows, vals, live_trades)
         views = []
         for row in accounts:
             key = row["RowKey"]
             is_inv = row["type"] == "investment"
-            val_info = val_totals.get(key) if is_inv else None
-            if is_inv and val_info is None and (key, "") in latest_vals:
-                val_info = {"value_pt": latest_vals[(key, "")], "as_of": ""}
-            has_val = val_info is not None
-            balance_pt = val_info["value_pt"] if (is_inv and has_val) else (0 if is_inv else balances[key])
+            inv_info = inv_values.get(key) if is_inv else None
+            has_val = inv_info is not None and inv_info["source"] in ("valuation", "cost")
+            balance_pt = inv_info["value_pt"] if (is_inv and has_val) else (0 if is_inv else balances[key])
             views.append(
                 {
                     "id": key,
@@ -1324,8 +1327,9 @@ class WebApi:
                     "archived": row.get("archived", False),
                     "liquid": not is_inv,
                     "has_valuation": has_val if is_inv else True,
-                    "value_pt": val_info["value_pt"] if (is_inv and has_val) else (None if is_inv else balances[key]),
-                    "as_of": val_info.get("as_of", "") if (is_inv and has_val) else "",
+                    "at_cost": bool(inv_info["at_cost"]) if (is_inv and has_val) else False,
+                    "value_pt": inv_info["value_pt"] if (is_inv and has_val) else (None if is_inv else balances[key]),
+                    "as_of": inv_info.get("as_of", "") if (is_inv and has_val) else "",
                     "balance_pt": balance_pt,
                 }
             )
@@ -1571,6 +1575,7 @@ class WebApi:
         accounts = self.core.read_accounts()
         categories_rows = self.store.rows("categories")
         valuations = self.store.rows("valuations")
+        trades = [row for row in self.store.rows("trades") if not row.get("deleted")]
         plans = self.store.rows("plans")
 
         account = _text(query.get("account", ""), "account", 40)
@@ -1663,8 +1668,8 @@ class WebApi:
                     sort=sort,
                 ),
                 "categories": planner.by_category(period_spend, categories_rows, basis=basis, limit=limit if limit != planner.TOP_NOTES else None, sort=sort),
-                "net_worth": planner.net_worth_history(accounts, rows, valuations, trend_months),
-                "money": planner.money_now(accounts, rows, valuations),
+                "net_worth": planner.net_worth_history(accounts, rows, valuations, trend_months, trades),
+                "money": planner.money_now(accounts, rows, valuations, trades),
                 "period": {
                     "range": bounds["range"],
                     "from": bounds["start"].isoformat(),
@@ -1686,16 +1691,45 @@ class WebApi:
 
     # Investments
 
+    def _investment_account_or_invalid(self, raw_account):
+        try:
+            return self.core.resolve_investment_account(_text(raw_account or "", "account", 40) or None)
+        except ValueError as error:
+            raise Invalid("account") from error
+
     def investments_view(self, **_):
         trades = [row for row in self.store.rows("trades") if not row.get("deleted")]
         valuations = self.store.rows("valuations")
+        accounts = self.core.read_accounts()
+        rows_live = self.store.rows("transactions", "deleted eq false")
+        inv_values = planner.account_investment_values(accounts, rows_live, valuations, trades)
+        active_inv = [acc for acc in accounts if acc.get("type") == "investment" and not acc.get("archived")]
+        total_pt = (
+            sum(inv_values[acc["RowKey"]]["value_pt"] for acc in active_inv if acc["RowKey"] in inv_values)
+            if active_inv
+            else planner.invested_value(valuations)
+        )
+        at_cost = any(inv_values.get(acc["RowKey"], {}).get("at_cost") for acc in active_inv)
         return _json(
             {
-                "total_pt": planner.invested_value(valuations),
+                "total_pt": total_pt,
+                "at_cost": at_cost,
+                "accounts": [
+                    {
+                        "id": acc["RowKey"],
+                        "name": acc["name"],
+                        "type": acc["type"],
+                        "archived": bool(acc.get("archived")),
+                        "value_pt": inv_values.get(acc["RowKey"], {}).get("value_pt", 0),
+                        "at_cost": bool(inv_values.get(acc["RowKey"], {}).get("at_cost")),
+                    }
+                    for acc in active_inv
+                ],
                 "holdings": investments.holdings_view(trades, planner.latest_by_ticker(valuations)),
                 "trades": [
                     {
                         "id": row["RowKey"],
+                        "account": row.get("account", ""),
                         "ticker": row["ticker"],
                         "side": row["side"],
                         "quantity": row["quantity"],
@@ -1722,6 +1756,7 @@ class WebApi:
         quantity = float(data.get("quantity") or 0)
         if quantity <= 0:
             raise Invalid("quantity")
+        account = self._investment_account_or_invalid(data.get("account"))
         self.core.save_trade(
             {
                 "ticker": _text(data.get("ticker"), "ticker", 40, True),
@@ -1734,6 +1769,7 @@ class WebApi:
             "form",
             "",
             now,
+            account=account,
         )
         return _json({"ok": True})
 
@@ -1745,8 +1781,9 @@ class WebApi:
 
     def add_valuation(self, *, body, now, **_):
         data = self._body(body)
+        account = self._investment_account_or_invalid(data.get("account"))
         self.core.save_valuation(
-            _text(data.get("account", "thndr"), "account", 40),
+            account,
             _text(data.get("ticker", ""), "ticker", 40),
             _pt(data.get("value"), "value", 0),
             _date(data.get("as_of") or dates.local_date(now)),

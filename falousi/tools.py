@@ -461,7 +461,12 @@ class Toolbox:
         }
 
     def _money(self):
-        return planner.money_now(self.store.rows("accounts"), self.store.rows("transactions", "deleted eq false"), self.store.rows("valuations"))
+        return planner.money_now(
+            self.store.rows("accounts"),
+            self.store.rows("transactions", "deleted eq false"),
+            self.store.rows("valuations"),
+            self.store.rows("trades"),
+        )
 
     def _tool_IncomePaths(self, _args, _run, now):
         month = dates.current_month(now)

@@ -648,7 +648,10 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
               <div className="flex items-center justify-between text-[11px] font-medium text-faint">
                 <span>{t.investmentsAccounts}</span>
                 {data.investments_pt != null && (
-                  <MoneyValue pt={data.investments_pt} className="text-xs font-semibold text-ink" />
+                  <span className="inline-flex items-center gap-1.5">
+                    {data.investments_at_cost && <Badge tone="neutral">{t.atCost}</Badge>}
+                    <MoneyValue pt={data.investments_pt} className="text-xs font-semibold text-ink" />
+                  </span>
                 )}
               </div>
               <div className="divide-y divide-rule">
@@ -658,6 +661,7 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
                     <div key={acc.id} className="py-2 flex items-center justify-between gap-3">
                       <div className="min-w-0 flex items-center gap-2">
                         <span className="text-sm font-medium text-ink truncate">{tr(acc.name)}</span>
+                        {acc.at_cost && <Badge tone="neutral">{t.atCost}</Badge>}
                         {hasVal && acc.as_of && (
                           <span className="text-[11px] text-faint num" dir="ltr">
                             {acc.as_of}
