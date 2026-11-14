@@ -167,6 +167,7 @@ def exported_settings(env=None, allowlist=SETTINGS_ALLOWLIST):
 
 
 def dump(store, app_version=None, now=None):
+    store.bust_cache()
     tables = {
         table: sorted((_encode_row(row) for row in store.rows(table)), key=lambda row: str(row.get("RowKey", "")))
         for table in PARTITIONS
@@ -185,7 +186,7 @@ def dump(store, app_version=None, now=None):
 
 
 def is_empty(store):
-    return not any(store.rows(table) for table in PARTITIONS)
+    return not any(store.has_rows(table) for table in PARTITIONS)
 
 
 def parse_backup(data):
@@ -268,6 +269,7 @@ def restore(store, data, *, force=False):
         batch = [("upsert", row, {"mode": "replace"}) for row in rows]
         for start in range(0, len(batch), BATCH):
             store.tables[table].submit_transaction(batch[start : start + BATCH])
+        store.bust_cache(table)
     return {
         "version": parsed["version"],
         "app_version": parsed["app_version"],

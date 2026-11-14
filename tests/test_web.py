@@ -823,3 +823,84 @@ def test_server_timing_header_present_with_numbers_only(web):
         assert forbidden not in header
 
     assert web.call("PUT", "/api/dashboard/prefs", {"filters": {"pad": "x" * 16500}}).status == 400
+
+
+def test_home_returns_on_track_and_top_four_active_goals(web):
+    day_5 = datetime(2026, 10, 5, 12, tzinfo=UTC)
+    web.post("settings", {"budget": 3100}, method="PATCH", at=day_5)
+    web.post("entries", {"amount": 100, "note": "قهوة", "category": "قهوة", "date": "2026-10-02"}, at=day_5)
+    web.post("entries", {"amount": 200, "note": "غدا", "category": "أكل وشرب", "date": "2026-10-05"}, at=day_5)
+
+    for idx, prio in enumerate((5, 2, 4, 1, 3), start=1):
+        web.post("goals", {"name": f"هدف {idx}", "price": idx * 1000, "priority": prio}, at=day_5)
+    bought = web.post("goals", {"name": "هدف خلصان", "price": 500, "priority": 0}, at=day_5)["id"]
+    web.post(f"goals/{bought}", {"status": "bought"}, method="PATCH", at=day_5)
+
+    home = web.get("home", at=day_5)
+    dash = web.get("dashboard", at=day_5)
+    assert home["on_track"] == dash["on_track"]
+    assert [g["priority"] for g in home["goals"]] == [1, 2, 3, 4]
+    assert all(g["status"] == "active" for g in home["goals"])
+
+
+def test_home_cache_hits_and_busts_on_account_write(web, store, monkeypatch):
+    web.post("entries", {"amount": 50, "note": "مياه"})
+    table_hits = {"accounts": 0, "categories": 0}
+    for tbl in table_hits:
+        client = store.tables[tbl]
+        orig_list = client.list_entities
+
+        def wrap_list(orig=orig_list, name=tbl):
+            table_hits[name] += 1
+            return orig()
+
+        monkeypatch.setattr(client, "list_entities", wrap_list)
+
+    store.bust_cache()
+    first = web.call("GET", "/api/home")
+    assert first.status == 200
+    assert table_hits == {"accounts": 1, "categories": 1}
+
+    second = web.call("GET", "/api/home")
+    assert second.status == 200
+    assert table_hits == {"accounts": 1, "categories": 1}
+    first_reads = int(re.search(r'desc="(\d+)"', first.headers["Server-Timing"]).group(1))
+    second_reads = int(re.search(r'desc="(\d+)"', second.headers["Server-Timing"]).group(1))
+    assert second_reads < first_reads
+
+    new_id = web.post("accounts", {"name": "محفظة إضافية", "type": "cash", "opening_balance": 250})["id"]
+    after_post = web.get("home")
+    assert table_hits["accounts"] == 2
+    assert any(acc["id"] == new_id and acc["balance_pt"] == 25000 for acc in after_post["accounts"])
+
+    store.merge("accounts", new_id, {"name": "محفظة معدلة"})
+    after_merge = web.get("home")
+    assert table_hits["accounts"] == 3
+    assert any(acc["id"] == new_id and acc["name"] == "محفظة معدلة" for acc in after_merge["accounts"])
+
+
+def test_dashboard_uses_bounded_query_except_all_range(web, store, monkeypatch):
+    web.post("entries", {"amount": 120, "note": "عشا", "date": "2026-10-10"})
+    calls = []
+    orig_since = store.transactions_since
+    orig_rows = store.rows
+
+    def spy_since(epoch_ms):
+        calls.append(("since", epoch_ms))
+        return orig_since(epoch_ms)
+
+    def spy_rows(table, where=None):
+        if table == "transactions" and where == "deleted eq false":
+            calls.append(("full", table))
+        return orig_rows(table, where)
+
+    monkeypatch.setattr(store, "transactions_since", spy_since)
+    monkeypatch.setattr(store, "rows", spy_rows)
+
+    assert web.get("dashboard", query={"range": "month"})["summary"]["spend_pt"] == 12000
+    assert any(kind == "since" for kind, _ in calls)
+    assert not any(kind == "full" for kind, _ in calls)
+
+    calls.clear()
+    assert web.get("dashboard", query={"range": "all"})["summary"]["spend_pt"] == 12000
+    assert any(kind == "full" for kind, _ in calls)

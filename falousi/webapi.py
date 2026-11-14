@@ -373,11 +373,30 @@ class WebApi:
     # Home and logging
 
     def home(self, *, now, **_):
-        month = self.core.free(now)
-        rows = self.store.newest_transactions(RECENT_ENTRIES)
+        rows_live = self.store.rows("transactions", "deleted eq false")
+        month = self.core.free(now, live_rows=rows_live)
+        rows = rows_live[:RECENT_ENTRIES]
         names = self._names()
         pending = self.core.pending_question(now)
-        unsplit = self.core.unsplit_income(now)
+        unsplit = self.core.unsplit_income(now, live_rows=rows_live)
+        today = now.astimezone(dates.TZ).date()
+        on_track_budget = self.core.budget(month.key) if month.start else month.budget_pt
+        on_track = planner.on_track(
+            [row for row in month.free_rows if row["date"].startswith(month.key)],
+            on_track_budget,
+            month.key,
+            today,
+        )
+        active_goals = self.store.rows("goals", "status eq 'active'")
+        if active_goals:
+            plans = self.store.rows("plans")
+            splits = self.core.splits(live_rows=rows_live)
+            goals = sorted(
+                (planner.goal_view(goal, plans, month.key, splits) for goal in active_goals),
+                key=lambda goal: goal["priority"],
+            )[:4]
+        else:
+            goals = []
         return _json(
             {
                 "mode": "income" if month.start else "monthly",
@@ -389,15 +408,17 @@ class WebApi:
                 "used_pt": month.used_pt,
                 "remaining_pt": month.remaining_pt,
                 "count": len(month.free_rows),
-                "guidance": self.core.runway(month, now) if month.start else planner.guidance(month.used_pt, month.budget_pt, now),
+                "guidance": self.core.runway(month, now, live_rows=rows_live) if month.start else planner.guidance(month.used_pt, month.budget_pt, now),
+                "on_track": on_track,
+                "goals": goals,
                 "pending": pending,
                 "recent": [entry_view(row, names) for row in rows],
-                "accounts": self._account_views(),
+                "accounts": self._account_views(rows=rows_live),
                 "categories": sorted(row["canonical"] for row in self.store.rows("categories")),
                 "people": [{"key": key, "name": name} for key, name in names.items()],
                 "reads_screenshots": bool(self.read_screenshot),
                 "insight": (self.store.get("state", "insight") or {}).get("text", "") if self.agent else "",
-                "empty": self.core.is_empty_for_restore(),
+                "empty": False if rows_live else self.core.is_empty_for_restore(),
             }
         )
 
@@ -910,9 +931,10 @@ class WebApi:
 
     # Settings
 
-    def _account_views(self):
+    def _account_views(self, rows=None):
         accounts = self.core.read_accounts()
-        balances = policy.account_balances(accounts, self.store.rows("transactions", "deleted eq false"))
+        tx_rows = self.store.rows("transactions", "deleted eq false") if rows is None else rows
+        balances = policy.account_balances(accounts, tx_rows)
         return [
             {
                 "id": row["RowKey"],
@@ -1152,7 +1174,6 @@ class WebApi:
         if sort not in ("amount", "count"):
             raise Invalid("sort")
 
-        rows = self.store.rows("transactions", "deleted eq false")
         accounts = self.core.read_accounts()
         categories_rows = self.store.rows("categories")
         valuations = self.store.rows("valuations")
@@ -1165,8 +1186,9 @@ class WebApi:
         cat_key = policy.category_key(category) if category else ""
 
         today = now.astimezone(dates.TZ).date()
+        all_rows = self.store.rows("transactions", "deleted eq false") if range_kind == "all" else None
         try:
-            bounds = planner.resolve_range(range_kind, key, query.get("from", ""), query.get("to", ""), rows, today)
+            bounds = planner.resolve_range(range_kind, key, query.get("from", ""), query.get("to", ""), all_rows or (), today)
         except ValueError as error:
             raise Invalid(str(error) if str(error) in ("range", "from", "to") else "date") from error
 
@@ -1175,6 +1197,24 @@ class WebApi:
         budget = self.core.budget(anchor)
         trend_months = planner.recent_months(anchor, window)
         select_months = planner.recent_months(dropdown_anchor, max(HISTORY_MONTHS, window))
+        if all_rows is not None:
+            rows = all_rows
+        else:
+            earliest = min(
+                d
+                for d in (
+                    bounds["start"],
+                    bounds["prev_start"],
+                    date.fromisoformat(f"{trend_months[0]}-01"),
+                    date.fromisoformat(f"{anchor}-01"),
+                )
+                if d
+            )
+            rows = (
+                self.store.transactions_since(dates.day_start_ms(earliest.isoformat()))
+                if earliest > date(1970, 1, 1)
+                else self.store.rows("transactions", "deleted eq false")
+            )
         history = planner.month_history(rows, plans, trend_months, budget, account=account, cat_key=cat_key, basis=basis)
         this_month = history[-1]
 

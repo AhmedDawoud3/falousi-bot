@@ -37,6 +37,7 @@ class Audit:
         for row in sorted(changed, key=lambda item: item["RowKey"]):
             if row["before"]:
                 self.store.tables[row["table"]].upsert_entity(json.loads(row["before"]), mode="replace")
+                self.store.bust_cache(row["table"])
             elif self.store.get(row["table"], row["row"]):
                 self.store.delete(row["table"], row["row"])
             self.store.merge("audit", row["RowKey"], {"undone": True})

@@ -45,6 +45,9 @@ PARTITIONS = {
     "lessons": "le",
 }
 BATCH = 100  # the most one Table Storage transaction takes
+# ponytail: cached per instance like HABITS_SECONDS; busted on same-instance writes.
+TABLE_CACHE_SECONDS = 600
+CACHED_TABLES = frozenset({"accounts", "categories", "merchants", "valuations"})
 
 
 def time_key(epoch_ms, short_id):
@@ -97,6 +100,14 @@ class Store:
     def __init__(self, service):
         self.service = service
         self.tables = {name: service.get_table_client(name) for name in PARTITIONS}
+        self._table_cache = {}
+
+    def bust_cache(self, table=None):
+        """Drop per-instance cached rows for one table or all cached tables after a write."""
+        if table is None:
+            self._table_cache.clear()
+        else:
+            self._table_cache.pop(table, None)
 
     def create_tables(self):
         """For local storage. In Azure the runbook creates them."""
@@ -121,12 +132,14 @@ class Store:
         trace.write(table, row, "merge", fields)
         self._noticed(table, row, fields)
         self.tables[table].upsert_entity({"PartitionKey": PARTITIONS[table], "RowKey": row} | fields)
+        self.bust_cache(table)
 
     def put(self, table, row, fields):
         trace.write(table, row, "put", fields)
         self.tables[table].upsert_entity(
             {"PartitionKey": PARTITIONS[table], "RowKey": row} | fields, mode="replace"
         )
+        self.bust_cache(table)
 
     def change(self, table, row, update):
         """Read, update, write, with no lost update when another instance writes the same row in between.
@@ -149,6 +162,7 @@ class Store:
                     )
             except (ResourceExistsError, ResourceModifiedError):
                 continue  # someone else wrote first: read their value and apply ours on top
+            self.bust_cache(table)
             trace.write(table, row, "merge", fields)
             return fields
 
@@ -156,17 +170,37 @@ class Store:
         trace.write(table, row, "delete")
         self._noticed(table, row, None)
         self.tables[table].delete_entity(PARTITIONS[table], row)
+        self.bust_cache(table)
 
     def rows(self, table, where=None):
+        if not where and table in CACHED_TABLES:
+            cached = self._table_cache.get(table)
+            if cached and time.monotonic() - cached[0] < TABLE_CACHE_SECONDS:
+                return [dict(row) for row in cached[1]]
         timing = _read_timing.get()
-        if timing is None:
-            return list(self.tables[table].query_entities(where) if where else self.tables[table].list_entities())
-        started = time.perf_counter_ns()
+        started = time.perf_counter_ns() if timing is not None else 0
         try:
-            return list(self.tables[table].query_entities(where) if where else self.tables[table].list_entities())
+            result = list(self.tables[table].query_entities(where) if where else self.tables[table].list_entities())
         finally:
-            timing[0] += 1
-            timing[1] += time.perf_counter_ns() - started
+            if timing is not None:
+                timing[0] += 1
+                timing[1] += time.perf_counter_ns() - started
+        if not where and table in CACHED_TABLES:
+            self._table_cache[table] = (time.monotonic(), [dict(row) for row in result])
+        return result
+
+    def has_rows(self, table, predicate=None):
+        """True when a table holds at least one entity matching predicate, transferring RowKeys only."""
+        timing = _read_timing.get()
+        started = time.perf_counter_ns() if timing is not None else 0
+        try:
+            if predicate is None:
+                return next(iter(self.tables[table].list_entities(select=["RowKey"], results_per_page=1)), None) is not None
+            return any(predicate(row) for row in self.tables[table].list_entities(select=["RowKey"]))
+        finally:
+            if timing is not None:
+                timing[0] += 1
+                timing[1] += time.perf_counter_ns() - started
 
     def claim(self, channel, message_id):
         """True for the first delivery of a message, False for a repeat."""
@@ -207,3 +241,4 @@ class Store:
         """Delete every row across all tables without writing trace events."""
         for client in self.tables.values():
             delete_all_entities(client)
+        self.bust_cache()

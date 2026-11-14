@@ -22,11 +22,9 @@ import { api, onDataChanged, uploadRestore } from "../lib/api.js";
 import { useLanguage } from "../lib/i18n.jsx";
 import { compactEgp, egp, egpNumber, entryWhen, kindTone } from "../lib/money.js";
 
-export function HomeScreen({ onNavigate, onOpenNewEntry }) {
+export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
   const { t, tr } = useLanguage();
   const [home, setHome] = useState(null);
-  const [dash, setDash] = useState(null);
-  const [planner, setPlanner] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [editingEntry, setEditingEntry] = useState(null);
@@ -36,20 +34,15 @@ export function HomeScreen({ onNavigate, onOpenNewEntry }) {
   const load = useCallback(async () => {
     try {
       setError("");
-      const [h, d, p] = await Promise.all([
-        api("home"),
-        api("dashboard").catch(() => null),
-        api("planner").catch(() => null),
-      ]);
+      const h = await api("home");
       setHome(h);
-      setDash(d);
-      setPlanner(p);
+      onHomeLoaded?.(h);
     } catch {
       setError(t.loadFailed);
     } finally {
       setLoading(false);
     }
-  }, [t.loadFailed]);
+  }, [onHomeLoaded, t.loadFailed]);
 
   useEffect(() => {
     load();
@@ -66,7 +59,6 @@ export function HomeScreen({ onNavigate, onOpenNewEntry }) {
       setRestoreResult(res);
       const total = Object.values(res?.counts || {}).reduce((a, b) => a + b, 0);
       toast.success(t.restoreUi.done(total));
-      await load();
     } catch {
       toast.error(t.restoreUi.failed);
     } finally {
@@ -106,9 +98,9 @@ export function HomeScreen({ onNavigate, onOpenNewEntry }) {
   const accounts = (data.accounts || []).filter((a) => !a.archived);
   const totalLiquidPt = accounts.reduce((sum, a) => sum + (a.balance_pt || 0), 0);
 
-  const activeGoals = (planner?.goals || []).filter((g) => g.status === "active").slice(0, 4);
+  const activeGoals = (data.goals || []).filter((g) => g.status === "active").slice(0, 4);
   const recent = (data.recent || []).slice(0, 5);
-  const burnSeries = (dash?.on_track?.days || []).map((d) => ({
+  const burnSeries = (data.on_track?.days || []).map((d) => ({
     day: d.day,
     actual: egpNumber(d.used_pt),
     pace: egpNumber(d.pace_pt),
@@ -134,7 +126,6 @@ export function HomeScreen({ onNavigate, onOpenNewEntry }) {
         pending={data.pending || ""}
         readsScreenshots={Boolean(data.reads_screenshots)}
         onOpenForm={onOpenNewEntry}
-        onAfterAction={load}
       />
 
       {(data.empty || restoreResult) && (
@@ -546,7 +537,6 @@ export function HomeScreen({ onNavigate, onOpenNewEntry }) {
         accounts={data.accounts || []}
         categories={data.categories || []}
         onClose={() => setEditingEntry(null)}
-        onSaved={load}
       />
     </div>
   );

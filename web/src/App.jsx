@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AppShell } from "./components/AppShell.jsx";
 import { CommandPalette } from "./components/CommandPalette.jsx";
 import { EntryFormSheet } from "./components/EntrySheet.jsx";
-import { api, notifyDataChanged, onDataChanged } from "./lib/api.js";
+import { api } from "./lib/api.js";
 import { ChartsScreen } from "./screens/ChartsScreen.jsx";
 import { ChatScreen } from "./screens/ChatScreen.jsx";
 import { EntriesScreen } from "./screens/EntriesScreen.jsx";
@@ -72,39 +72,45 @@ export function App() {
     };
   }, [navigate]);
 
-  const loadMeta = useCallback(async () => {
-    try {
-      const [homeRes, inboxRes, plannerRes] = await Promise.allSettled([
-        api("home"),
-        api("inbox"),
-        api("planner"),
-      ]);
-      const home = homeRes.status === "fulfilled" ? homeRes.value : null;
-      const inbox = inboxRes.status === "fulfilled" ? inboxRes.value : null;
-      const planner = plannerRes.status === "fulfilled" ? plannerRes.value : null;
-
-      setCounts({
-        inbox: (inbox?.proposals || []).length,
-        planner: home?.unsplit_count ?? (planner?.unsplit || []).length,
-      });
-
-      if (home || planner) {
-        setRefData({
-          accounts: home?.accounts || [],
-          categories: home?.categories || [],
-          goals: planner?.goals || [],
-          people: home?.people || [],
-        });
-      }
-    } catch {
-      // Meta badge loading stays silent; active screen handles explicit errors.
-    }
+  const handleHomeLoaded = useCallback((home) => {
+    if (!home) return;
+    setCounts((prev) => ({
+      ...prev,
+      planner: home.unsplit_count ?? prev.planner,
+    }));
+    setRefData({
+      accounts: home.accounts || [],
+      categories: home.categories || [],
+      goals: home.goals || [],
+      people: home.people || [],
+    });
   }, []);
 
   useEffect(() => {
-    loadMeta();
-    return onDataChanged(loadMeta);
-  }, [loadMeta]);
+    let cancelled = false;
+    async function loadInitial() {
+      try {
+        const requests = tab === "home" ? [api("inbox")] : [api("inbox"), api("home")];
+        const results = await Promise.allSettled(requests);
+        if (cancelled) return;
+        const inbox = results[0].status === "fulfilled" ? results[0].value : null;
+        const home = results[1]?.status === "fulfilled" ? results[1].value : null;
+        setCounts((prev) => ({
+          inbox: (inbox?.proposals || []).length,
+          planner: home?.unsplit_count ?? prev.planner,
+        }));
+        if (home) handleHomeLoaded(home);
+      } catch {
+        // Meta badge loading stays silent; active screen handles explicit errors.
+      }
+    }
+    loadInitial();
+    return () => {
+      cancelled = true;
+    };
+    // Initial shell bootstrap runs once; each mounted screen refreshes itself on data changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handleHomeLoaded]);
 
   const renderScreen = () => {
     switch (tab) {
@@ -113,6 +119,7 @@ export function App() {
           <HomeScreen
             onNavigate={navigate}
             onOpenNewEntry={() => setNewEntryOpen(true)}
+            onHomeLoaded={handleHomeLoaded}
           />
         );
       case "entries":
@@ -150,6 +157,7 @@ export function App() {
           <HomeScreen
             onNavigate={navigate}
             onOpenNewEntry={() => setNewEntryOpen(true)}
+            onHomeLoaded={handleHomeLoaded}
           />
         );
     }
@@ -181,10 +189,7 @@ export function App() {
         categories={refData.categories}
         goals={refData.goals}
         people={refData.people}
-        onSaved={() => {
-          setNewEntryOpen(false);
-          notifyDataChanged();
-        }}
+        onSaved={() => setNewEntryOpen(false)}
       />
     </>
   );

@@ -465,8 +465,8 @@ class Core:
     def month(self, now):
         return self._month(now)
 
-    def free(self, now):
-        return self._free(now, create=False)
+    def free(self, now, live_rows=None):
+        return self._free(now, create=False, live_rows=live_rows)
 
     # Income mode (SPEC section 8): the free number is a pool that grows only by applied income splits.
 
@@ -517,14 +517,17 @@ class Core:
             self.store.merge("transactions", each["RowKey"], {"deleted": True})
         return len(together)
 
-    def splits(self):
+    def splits(self, live_rows=None):
         """Applied splits that still count: their income is live, still income, and has the amount it was split at.
         A deleted or re-amounted income voids its split, by any path (web, /undo, an import's undo, the agent)."""
         rows = self.store.rows("allocations")
         if not rows:
             return []
-        oldest = max(row["RowKey"] for row in rows)  # newer entries have smaller keys
-        live = self.store.rows("transactions", f"RowKey le '{oldest}' and kind eq 'income' and deleted eq false")
+        if live_rows is None:
+            oldest = max(row["RowKey"] for row in rows)  # newer entries have smaller keys
+            live = self.store.rows("transactions", f"RowKey le '{oldest}' and kind eq 'income' and deleted eq false")
+        else:
+            live = [row for row in live_rows if row["kind"] == "income"]
         amounts = {row["RowKey"]: row["amount_pt"] for row in live}
         return [row for row in rows if amounts.get(row["RowKey"]) == row["income_pt"]]
 
@@ -535,14 +538,14 @@ class Core:
         valid = income and not income.get("deleted") and income["kind"] == "income" and income["amount_pt"] == row["income_pt"]
         return row if valid else None
 
-    def unsplit_income(self, now):
+    def unsplit_income(self, now, live_rows=None):
         """Income dated from shortly before the pool started that has no applied split yet, newest first."""
         config = self._config(create=False)
         if config.get("budget_mode") != "income":
             return []
         since = (date.fromisoformat(config["pool_start"]) - timedelta(days=INCOME_LOOKBACK_DAYS)).isoformat()
-        split = {row["RowKey"] for row in self.splits()}
-        rows = self.store.transactions_since(dates.day_start_ms(since))
+        split = {row["RowKey"] for row in self.splits(live_rows=live_rows)}
+        rows = live_rows if live_rows is not None else self.store.transactions_since(dates.day_start_ms(since))
         # Imported history before the pool is the past: it was spent long ago, so it is never offered for a split.
         start = config["pool_start"]
         return [
@@ -592,11 +595,11 @@ class Core:
             self.store.merge("state", "config", {"pool_base_pt": pool.remaining_pt, "pool_alert80": False, "pool_alert100": False})
         return row | {"RowKey": income_key}
 
-    def runway(self, pool, now):
+    def runway(self, pool, now, live_rows=None):
         """Days the pool lasts at the average daily free spending of the last PACE_DAYS days."""
         today = date.fromisoformat(dates.local_date(now))
         since = (today - timedelta(days=PACE_DAYS - 1)).isoformat()
-        rows = self.store.transactions_since(dates.day_start_ms(since))
+        rows = live_rows if live_rows is not None else self.store.transactions_since(dates.day_start_ms(since))
         spent = sum(policy.my_share(row) for row in rows if row["kind"] == "free" and row["date"] >= since)
         view = planner.runway(pool.remaining_pt, spent, PACE_DAYS)
         days = view["runway_days"]
@@ -1131,23 +1134,25 @@ class Core:
 
     # Month numbers
 
-    def _month_rows(self, key):
-        return [row for row in self.store.transactions_since(dates.month_start_ms(key)) if row["date"].startswith(key)]
+    def _month_rows(self, key, live_rows=None):
+        rows = live_rows if live_rows is not None else self.store.transactions_since(dates.month_start_ms(key))
+        return [row for row in rows if row["date"].startswith(key)]
 
-    def _month(self, now, create=True):
+    def _month(self, now, create=True, live_rows=None):
         key = dates.current_month(now)
-        free = [row for row in self._month_rows(key) if row["kind"] == "free"]
+        free = [row for row in self._month_rows(key, live_rows=live_rows) if row["kind"] == "free"]
         return Month(key, free, self._budget(key, create=create))
 
-    def _free(self, now, create=True):
+    def _free(self, now, create=True, live_rows=None):
         """The free number replies show: this calendar month, or in income mode the pool since it started."""
         config = self._config(create=create)
         if config.get("budget_mode") != "income":
-            return self._month(now, create=create)
+            return self._month(now, create=create, live_rows=live_rows)
         start = config["pool_start"]
+        rows = live_rows if live_rows is not None else self.store.transactions_since(dates.day_start_ms(start))
         # ponytail: reads every entry since the pool started; fine for one person, add a running total if it grows slow.
-        free = [row for row in self.store.transactions_since(dates.day_start_ms(start)) if row["kind"] == "free" and row["date"] >= start]
-        allocated = sum(row["free_pt"] for row in self.splits() if row["date"] >= start)
+        free = [row for row in rows if row["kind"] == "free" and row["date"] >= start]
+        allocated = sum(row["free_pt"] for row in self.splits(live_rows=live_rows) if row["date"] >= start)
         return Month(dates.current_month(now), free, allocated, start)
 
     def _budget(self, key, create=True):
@@ -1323,6 +1328,7 @@ class Core:
     def bust_caches(self):
         """Clear per-instance caches after bulk changes or restore."""
         self._learned = None
+        self.store.bust_cache()
 
     def wipe(self):
         """Clear all stored tables and reset in-memory caches to start fresh."""
@@ -1366,14 +1372,14 @@ class Core:
     def is_empty_for_restore(self):
         """Whether storage holds no user data (ignoring Telegram idempotency claims and restore prompts)."""
         for table in PARTITIONS:
-            rows = self.store.rows(table)
             if table == "state":
-                rows = [
-                    row
-                    for row in rows
-                    if row["RowKey"] != "pending-restore" and not str(row["RowKey"]).startswith("msg-")
-                ]
-            if rows:
+                has_data = self.store.has_rows(
+                    "state",
+                    lambda row: row["RowKey"] != "pending-restore" and not str(row["RowKey"]).startswith("msg-"),
+                )
+            else:
+                has_data = self.store.has_rows(table)
+            if has_data:
                 return False
         return True
 

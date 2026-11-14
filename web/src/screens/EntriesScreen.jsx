@@ -388,7 +388,6 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
         accounts={accounts}
         categories={allCategoryChoices}
         onClose={() => setEditingEntry(null)}
-        onSaved={load}
       />
     </div>
   );
