@@ -4,12 +4,13 @@ because Telegram URLs contain the bot token."""
 import logging
 import os
 import re
+import time
 
 import httpx
 
 from falousi import messages, policy, trace
 from falousi.core import Reply
-from falousi.net import with_retry
+from falousi.net import RETRY_SECONDS, with_retry
 
 log = logging.getLogger(__name__)
 
@@ -26,7 +27,13 @@ class Telegram:
         return response.json()["result"]
 
     def download(self, file_id):
-        path = self.call("getFile", file_id=file_id)["file_path"]
+        info = self.call("getFile", file_id=file_id)
+        for _ in range(2):
+            if "file_path" in info:
+                break
+            time.sleep(RETRY_SECONDS)
+            info = self.call("getFile", file_id=file_id)
+        path = info["file_path"]
         return with_retry(lambda: self.http.get(f"{self.files}/{path}", timeout=40)).content
 
     def send_document(self, chat_id, filename, data):

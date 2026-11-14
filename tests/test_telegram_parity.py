@@ -3,10 +3,12 @@
 import json
 from pathlib import Path
 
+import httpx
 from helpers import NOW, Bot, item, result
 
 from falousi import messages, policy, telegram
 from falousi.parser import SpokenLine
+from falousi.telegram import Telegram
 
 
 class _Tg:
@@ -145,3 +147,22 @@ def test_spec_documents_new_parser_fields_and_templates():
     assert '"merchant"' in spec
     assert '"lines"' in spec
     assert '"time"' in spec
+
+
+def test_telegram_download_retries_when_file_path_pending(monkeypatch):
+    calls = {"getFile": 0}
+
+    def handler(request):
+        if request.url.path.endswith("/getFile"):
+            calls["getFile"] += 1
+            if calls["getFile"] == 1:
+                return httpx.Response(200, json={"ok": True, "result": {"file_id": "f1", "file_size": 100}})
+            return httpx.Response(200, json={"ok": True, "result": {"file_id": "f1", "file_path": "voice/f1.ogg"}})
+        if "/file/bot" in request.url.path:
+            return httpx.Response(200, content=b"ogg-bytes")
+        return httpx.Response(404)
+
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    assert Telegram("123:abc", client).download("f1") == b"ogg-bytes"
+    assert calls["getFile"] == 2
