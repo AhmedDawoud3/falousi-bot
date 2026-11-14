@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
@@ -804,4 +805,21 @@ def test_dashboard_prefs_round_trip_and_validation(web):
     assert web.get("dashboard")["prefs"]["chartModes"]["categories"] == "donut"
 
     assert web.call("PUT", "/api/dashboard/prefs", raw=b"[]").status == 400
+
+
+def test_server_timing_header_present_with_numbers_only(web):
+    web.post("entries", {"amount": 85, "note": "قهوة مخصوصة", "category": "أكل وشرب"})
+    response = web.call("GET", "/api/home")
+    assert response.status == 200
+    header = response.headers.get("Server-Timing", "")
+    assert header
+    match = re.fullmatch(r'total;dur=(\d+(?:\.\d+)?), store;desc="(\d+)";dur=(\d+(?:\.\d+)?)', header)
+    assert match is not None, f"unexpected Server-Timing format: {header!r}"
+    total_ms, reads, store_ms = float(match.group(1)), int(match.group(2)), float(match.group(3))
+    assert total_ms >= 0.0
+    assert reads >= 1
+    assert store_ms >= 0.0
+    for forbidden in ("transactions", "قهوة", "85"):
+        assert forbidden not in header
+
     assert web.call("PUT", "/api/dashboard/prefs", {"filters": {"pad": "x" * 16500}}).status == 400

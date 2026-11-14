@@ -4,6 +4,7 @@ import hmac
 import json
 import mimetypes
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -26,6 +27,7 @@ from falousi import (
     trace,
     usage,
 )
+from falousi import store as store_mod
 from falousi import translate as tr_mod
 from falousi.money import fmt, to_pt
 
@@ -240,11 +242,21 @@ class WebApi:
 
     def handle(self, method, path, query, headers, body, now):
         path = "/" + path.strip("/")
-        if path == "/login":
-            return self._secured(self._login(method, query, headers, body, now))
-        if path.startswith("/api/"):
-            return self._secured(self._api(method, path[5:], query, headers, body, now))
-        return self._secured(self._static(path))
+        started = time.perf_counter_ns()
+        with store_mod.timing_reads() as counts:
+            if path == "/login":
+                response = self._login(method, query, headers, body, now)
+            elif path.startswith("/api/"):
+                response = self._api(method, path[5:], query, headers, body, now)
+            else:
+                response = self._static(path)
+        total_ms = (time.perf_counter_ns() - started) / 1_000_000
+        store_ms = counts[1] / 1_000_000
+        secured = self._secured(response)
+        secured.headers = dict(secured.headers) | {
+            "Server-Timing": f'total;dur={total_ms:.2f}, store;desc="{counts[0]}";dur={store_ms:.2f}'
+        }
+        return secured
 
     @staticmethod
     def _secured(response):

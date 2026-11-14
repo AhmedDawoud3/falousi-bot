@@ -447,3 +447,23 @@ The owner is paid on no fixed day, and decided: "each payment, the AI decides ho
   Kimi's misses: a person's share field (91) and "yesterday" on two requests (92, 96), which the chat re-reads anyway. `DeepSeek-V4-Pro-0813` deployed but answered "Unknown model". Costs: about twice as slow as 6.1 Sol, data processed outside the EU, and the cap counts Kimi at the default price, since K3.1 Pro is not yet in the retail price API.
 - **`AGENT_REASONING_EFFORT=off`** leaves `reasoning` and `include` out of the agent's Responses call, since partner models refuse `reasoning.effort`. The parser and readers' `reasoning_effort` on chat completions is accepted. Back to 6.1 Sol: deploy it as `parse`, set the setting to `medium`.
 - **Live:** smoke test 28/28 on `func-falousi-<suffix>`; webhook set; deploy identity `id-falousi-deploy` recreated and the repository variables updated.
+
+## 2026-11-14: UX & speed plan (autonomous run)
+
+- **Step 0 live backup:** saved snapshot before any deploy at `private/backups/live-20261114T174218Z.json` (76 rows total via `scripts/backup_live.py`).
+- **Slice 15 (backup v2, delivery, restore):** `fix(backup): weekly backup that arrives, verifies and restores` (`3cb2d39`, plus `function_app.py` wiring in `d86e019`).
+  - **Root cause found:** (1) `func-falousi-<suffix>` was created Friday 2026-11-13 after the 06:00 UTC timer (`0 0 6 * * 5`), so Friday's backup had never triggered yet; (2) `export.dump` crashed with `TypeError: Object of type TablesEntityDatetime is not JSON serializable` on Azurite/Table Storage timestamps/EDM properties; (3) `weekly_backup` swallowed exceptions via `log.error` only without notifying the owner; (4) `Core.__init__` and GET routes seeded `accounts`/`state:config`, blocking empty-storage restore, and `/backup` / Telegram & Web restore didn't exist.
+  - **Choices & surprises:** encoded `EntityProperty(Edm.Int64)`, `datetime`, `bytes`, `UUID` in a gzipped v2 envelope with per-table SHA-256 and secret-stripped settings allowlist (`APP_VERSION` set in `deploy.yml` from `github.sha`, no secrets touched); `store.claim("telegram", id)` writes `state: msg-telegram-<id>` BEFORE routing a Telegram document, so `Core.is_empty_for_restore()` ignores `pending-restore` and `msg-*` claim markers while `export.is_empty()` stays strict; `seed=False` in `function_app.py` also needed `Core.read_accounts()` to overlay missing starter accounts until `state: config` exists so pre-config account fixtures/SMS work.
+  - **Deploy:** `gh run` 43625031365 succeeded; `/api/health` 200 (0.46 s); `scripts/smoke_test.py` all checks passed; App Insights exceptions (15m) = 0. Owner still needs to run `/backup` in Telegram, verify Friday's cron run, and run a local Azurite restore drill.
+- **Slice 1 (`perf(web): add server timing and a measure script`):**
+  - Added `Server-Timing` header (`total;dur=..., store;desc="<reads>";dur=...`, numeric values only) via `store.timing_reads()` ContextVar in `WebApi.handle`, plus `scripts/measure.py`. Over plain `http://`, `scripts/measure.py` forwards the `Set-Cookie` pair explicitly so local `func start` benchmarking works without weakening `Secure` on production cookies.
+  - **Baseline local `func start` + Azurite timings (120 rows across 90 days, 5 runs/endpoint):**
+
+| Endpoint | Wall p50 (ms) | Wall p95 (ms) | Srv p50 (ms) | Srv p95 (ms) | Store p50 (ms) | `store.rows` reads |
+|---|---:|---:|---:|---:|---:|---:|
+| `home` | 226.3 | 235.9 | 211.0 | 226.2 | 151.6 | 7 |
+| `dashboard` | 115.6 | 135.3 | 107.6 | 122.7 | 77.8 | 5 |
+| `planner` | 129.8 | 148.2 | 123.9 | 141.8 | 96.7 | 7 |
+| `entries` | 27.0 | 27.4 | 21.3 | 22.0 | 20.8 | 2 |
+
+  - **Baseline live App Insights request durations (`appi-falousi-<suffix>`, last 24h):** `health` p50 8.2 ms / p95 1497.3 ms (n=6); `web` p50 65.0 ms / p95 2143.5 ms (n=20); `agent_tick` p50 5354.4 ms (n=1); `telegram_webhook` p50 1598.4 ms / p95 4702.1 ms (n=7); `answer_question` p50 772.5 ms / p95 9153.0 ms (n=2).

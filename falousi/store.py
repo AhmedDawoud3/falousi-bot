@@ -1,7 +1,23 @@
 """Table Storage access. One partition per table; aggregation happens in Python (SPEC section 3)."""
 
 import os
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from itertools import islice
+
+_read_timing: ContextVar[list[int] | None] = ContextVar("store_read_timing", default=None)
+
+
+@contextmanager
+def timing_reads():
+    """Record `[calls, elapsed_ns]` for `Store.rows` calls inside this block."""
+    counts = [0, 0]
+    token = _read_timing.set(counts)
+    try:
+        yield counts
+    finally:
+        _read_timing.reset(token)
 
 from azure.core import MatchConditions
 from azure.core.exceptions import ResourceExistsError, ResourceModifiedError, ResourceNotFoundError
@@ -142,7 +158,15 @@ class Store:
         self.tables[table].delete_entity(PARTITIONS[table], row)
 
     def rows(self, table, where=None):
-        return list(self.tables[table].query_entities(where) if where else self.tables[table].list_entities())
+        timing = _read_timing.get()
+        if timing is None:
+            return list(self.tables[table].query_entities(where) if where else self.tables[table].list_entities())
+        started = time.perf_counter_ns()
+        try:
+            return list(self.tables[table].query_entities(where) if where else self.tables[table].list_entities())
+        finally:
+            timing[0] += 1
+            timing[1] += time.perf_counter_ns() - started
 
     def claim(self, channel, message_id):
         """True for the first delivery of a message, False for a repeat."""
