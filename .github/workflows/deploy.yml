@@ -31,9 +31,9 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: pip install -r requirements-dev.txt
       - run: ruff check .
-      - run: python -m pytest # starts Azurite through npx
       - run: npm ci && npm run build
         working-directory: web
+      - run: python -m pytest # starts Azurite through npx
 
   deploy:
     needs: test
