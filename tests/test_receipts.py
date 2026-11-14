@@ -127,7 +127,7 @@ def test_omar_had_the_burger_and_paid_me_back_on_instapay(store):
     agent = Agent(bot.core, model, "parse", [].append)
     turn = agent.chat_turn("عمر عليه البرجر وحولهم إنستاباي", NOW + timedelta(minutes=2), source="telegram")
     result = json.loads(model.calls[-1]["input"][-1]["output"])
-    assert result["your_part"] == "896" and result["people"][0] == {"name": "عمر", "part": "384", "paid_at_counter": "0", "owes_you": "384", "settled_through": "كاش"}
+    assert result["your_part"] == "896" and result["people"][0] == {"name": "عمر", "part": "384", "paid_at_counter": "0", "owes_you": "384", "settled_through": "فلوس"}
     by_kind = {item["kind"]: item for item in bot.saved()}
     entry, back = by_kind["free"], by_kind["from_person"]
     assert (entry["amount_pt"], entry["my_share_pt"]) == (128000, 89600)

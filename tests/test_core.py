@@ -54,14 +54,14 @@ def test_goal_the_store_does_not_know_counts_as_free(bot):
 def test_income_and_transfer_kinds_are_set_by_code(bot):
     assert bot.say("جالي", result("income", [item(500, "هدية", kind="free")])) == "تمام. دخل 500 ج."
     assert bot.saved()[0]["kind"] == "income"
-    reply = bot.say("حطيت في البنك", result("transfer", [item(300, "", kind="free")], to_account="بنك"))
-    assert reply == "تمام. حولت 300 ج لـ «بنك»."
+    reply = bot.say("حطيت في ثاندر", result("transfer", [item(300, "", kind="free")], to_account="ثاندر"))
+    assert reply == "تمام. حولت 300 ج لـ «ثاندر»."
     row = bot.saved()[0]
-    assert (row["kind"], row["account"], row["to_account"]) == ("transfer", "cash", "bank")
+    assert (row["kind"], row["account"], row["to_account"]) == ("transfer", "cash", "thndr")
     assert "فاضل 8,000 ج" in bot.command("/month").text
 
 
-@pytest.mark.parametrize("target", [None, "مش موجود", "كاش"])
+@pytest.mark.parametrize("target", [None, "مش موجود", "فلوس"])
 def test_transfer_needs_a_different_known_account(bot, target):
     reply = bot.say("حولت", result("transfer", [item(300)], to_account=target))
     assert "ابعت فويس" in reply
@@ -74,8 +74,8 @@ def test_add_cannot_smuggle_in_another_kind(bot):
 
 
 def test_named_account_is_used(bot):
-    bot.say("من البنك", result(items=[item(50, "قهوة")], account="بنك"))
-    assert bot.saved()[0]["account"] == "bank"
+    bot.say("في ثاندر", result(items=[item(50, "قهوة")], account="ثاندر"))
+    assert bot.saved()[0]["account"] == "thndr"
 
 
 def test_category_is_remembered_and_passed_to_the_parser(bot, store, monkeypatch):
@@ -85,7 +85,7 @@ def test_category_is_remembered_and_passed_to_the_parser(bot, store, monkeypatch
     assert [row["canonical"] for row in store.rows("categories")] == ["قهوة"]
     assert {row["category"] for row in bot.saved()} == {"قهوة"}
     bot.say("أي حاجة")
-    assert bot.labels == {"categories": ["قهوة"], "goals": [], "accounts": ["بنك", "كاش", "ثاندر"], "people": [], "examples": ["«قهوة» → category «قهوة», kind free (2 times)"]}
+    assert bot.labels == {"categories": ["قهوة"], "goals": [], "accounts": ["فلوس", "ثاندر"], "people": [], "examples": ["«قهوة» → category «قهوة», kind free (2 times)"]}
 
 
 def test_model_never_gets_a_saved_entry_from_unknown(bot):
@@ -396,7 +396,8 @@ def test_balance_surplus_becomes_estimated_income(bot):
     assert bot.say("معايا", balance(3000)) == "مظبوط. معاك 3,000 ج."
 
 
-def test_balance_total_skips_investment_accounts_but_a_named_one_counts(bot):
+def test_balance_total_skips_investment_accounts_but_a_named_one_counts(bot, store):
+    store.merge("accounts", "bank", {"name": "بنك", "type": "bank", "is_default": False, "opening_balance_pt": 0, "archived": False})
     income(bot, 500)
     income(bot, 200, account="بنك")
     income(bot, 1000, account="ثاندر")
@@ -404,7 +405,8 @@ def test_balance_total_skips_investment_accounts_but_a_named_one_counts(bot):
     assert bot.say("في ثاندر", balance(1000, account="ثاندر")) == "مظبوط. معاك 1,000 ج."
 
 
-def test_balance_entry_goes_to_the_named_account(bot):
+def test_balance_entry_goes_to_the_named_account(bot, store):
+    store.merge("accounts", "bank", {"name": "بنك", "type": "bank", "is_default": False, "opening_balance_pt": 0, "archived": False})
     income(bot, 500, account="بنك")
     bot.say("في البنك", balance(400, account="بنك"))
     bot.say("أيوه")

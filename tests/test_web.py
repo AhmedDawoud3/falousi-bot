@@ -533,21 +533,23 @@ def test_result_helper_stays_available():
 def test_translate_endpoint_seeded_terms(web):
     res = web.post(
         "translate",
-        {"target": "en", "texts": ["أكل وشرب", "قهوة", "أحمد", "كاش", "COMI", "123"]},
+        {"target": "en", "texts": ["أكل وشرب", "قهوة", "أحمد", "فلوس", "كاش", "COMI", "123"]},
     )
     tr = res["translations"]
     assert tr["أكل وشرب"] == "Food & Dining"
     assert tr["قهوة"] == "Coffee"
     assert tr["أحمد"] == "Ahmed"
+    assert tr["فلوس"] == "Money"
     assert tr["كاش"] == "Cash"
     assert tr["COMI"] == "COMI"
     assert tr["123"] == "123"
 
 
 def test_translate_endpoint_seeded_en_to_ar(web):
-    res = web.post("translate", {"target": "ar", "texts": ["Coffee", "Cash", "Uber"]})
+    res = web.post("translate", {"target": "ar", "texts": ["Coffee", "Money", "Cash", "Uber"]})
     tr = res["translations"]
     assert tr["Coffee"] == "قهوة"
+    assert tr["Money"] == "فلوس"
     assert tr["Cash"] == "كاش"
     assert tr["Uber"] == "أوبر"
 
@@ -670,8 +672,7 @@ def test_reset_all_requires_confirmation_and_wipes_everything_cleanly(web, store
     assert home["used_pt"] == 0
     settings = web.get("settings")
     assert {(row["id"], row["name"]) for row in settings["accounts"]} == {
-        ("cash", "كاش"),
-        ("bank", "بنك"),
+        ("cash", "فلوس"),
         ("thndr", "ثاندر"),
     }
 
@@ -685,6 +686,7 @@ def test_reset_all_requires_confirmation_and_wipes_everything_cleanly(web, store
 
 def test_dashboard_ranges_filters_basis_and_analytics_breakdowns(web):
     web.post("settings", {"budget": 10000}, method="PATCH")
+    bank_id = web.post("accounts", {"name": "بنك", "type": "bank"})["id"]
     # Default month is 2026-10 (NOW = 2026-10-15 Cairo)
     web.post(
         "entries",
@@ -692,13 +694,13 @@ def test_dashboard_ranges_filters_basis_and_analytics_breakdowns(web):
     )
     web.post("entries", {"amount": 80, "note": "قهوة الصبح", "category": "أكل وشرب › قهوة", "account": "cash", "date": "2026-10-11"})
     web.post("entries", {"amount": 80, "note": "قهوة الصبح", "category": "أكل وشرب › قهوة", "account": "cash", "date": "2026-10-12"})
-    web.post("entries", {"amount": 2000, "note": "إيجار", "kind": "fixed", "account": "bank", "date": "2026-10-01"})
-    web.post("entries", {"amount": 500, "note": "صندوق سفر", "kind": "goal", "account": "bank", "date": "2026-10-05"})
-    web.post("entries", {"amount": 15000, "note": "مرتب", "kind": "income", "account": "bank", "date": "2026-10-01"})
+    web.post("entries", {"amount": 2000, "note": "إيجار", "kind": "fixed", "account": bank_id, "date": "2026-10-01"})
+    web.post("entries", {"amount": 500, "note": "صندوق سفر", "kind": "goal", "account": bank_id, "date": "2026-10-05"})
+    web.post("entries", {"amount": 15000, "note": "مرتب", "kind": "income", "account": bank_id, "date": "2026-10-01"})
     # Prior month, ~45d ago, and earlier in YTD
     web.post("entries", {"amount": 450, "note": "بقالة سبتمبر", "category": "تسوق", "account": "cash", "date": "2026-09-20"})
-    web.post("entries", {"amount": 600, "note": "صيانة أغسطس", "category": "مواصلات", "account": "bank", "date": "2026-08-25"})
-    web.post("entries", {"amount": 1200, "note": "سفر فبراير", "category": "تسوق", "account": "bank", "date": "2026-02-14"})
+    web.post("entries", {"amount": 600, "note": "صيانة أغسطس", "category": "مواصلات", "account": bank_id, "date": "2026-08-25"})
+    web.post("entries", {"amount": 1200, "note": "سفر فبراير", "category": "تسوق", "account": bank_id, "date": "2026-02-14"})
 
     default_dash = web.get("dashboard")
     assert default_dash["period"]["range"] == "month"
@@ -738,9 +740,9 @@ def test_dashboard_ranges_filters_basis_and_analytics_breakdowns(web):
     assert cat_filtered["categories"][0]["name"] == "أكل وشرب"
 
     # other accounts + range presets
-    bank_fixed = web.get("dashboard", query={"kinds": "fixed,goal", "account": "bank"})
+    bank_fixed = web.get("dashboard", query={"kinds": "fixed,goal", "account": bank_id})
     assert bank_fixed["summary"]["spend_pt"] == 250000
-    assert [row["id"] for row in bank_fixed["by_account"] if row["spend_pt"] > 0] == ["bank"]
+    assert [row["id"] for row in bank_fixed["by_account"] if row["spend_pt"] > 0] == [bank_id]
 
     last_m = web.get("dashboard", query={"range": "last_month"})
     assert (last_m["period"]["from"], last_m["period"]["to"]) == ("2026-09-01", "2026-09-30")

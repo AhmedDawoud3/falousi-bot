@@ -390,7 +390,10 @@ const EMPTY = {
     pending: "",
     reads_screenshots: true,
     insight: "",
-    accounts: [{ id: "cash", name: "كاش", type: "cash", opening_balance_pt: 0, balance_pt: 0, is_default: true, archived: false }],
+    accounts: [
+      { id: "cash", name: "فلوس", type: "cash", opening_balance_pt: 0, balance_pt: 0, is_default: true, archived: false },
+      { id: "thndr", name: "ثاندر", type: "investment", opening_balance_pt: 0, balance_pt: 0, is_default: false, archived: false },
+    ],
     categories: ["أكل وشرب", "مواصلات"],
     people: [],
     recent: [],
@@ -429,7 +432,10 @@ const EMPTY = {
     budget_pt: 1500000,
     budget_mode: "monthly",
     pool_start: "",
-    accounts: [{ id: "cash", name: "كاش", type: "cash", opening_balance_pt: 0, balance_pt: 0, is_default: true, archived: false }],
+    accounts: [
+      { id: "cash", name: "فلوس", type: "cash", opening_balance_pt: 0, balance_pt: 0, is_default: true, archived: false },
+      { id: "thndr", name: "ثاندر", type: "investment", opening_balance_pt: 0, balance_pt: 0, is_default: false, archived: false },
+    ],
     categories: [],
     profile: "",
   },

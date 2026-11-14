@@ -39,7 +39,7 @@ READER = {
     DECLINED: sms("not_money"),
     COFFEE_SMS: sms(amount=50, merchant="Ahmed M."),
     TYPED_LONG: sms("not_bank"),
-    FORWARDED_SHORT: sms(direction="own_transfer", amount=2000, account="بنك", to_account="كاش"),
+    FORWARDED_SHORT: sms(direction="own_transfer", amount=2000, account="بنك", to_account="فلوس"),
 }
 MODEL[TYPED_LONG] = parsed(items=[{"amount": 50, "note": "قهوة", "kind": "free", "category": "قهوة", "goal": None}])
 
@@ -67,7 +67,8 @@ class SmsWorld:
 
 
 @pytest.fixture
-def bank(world):  # noqa: F811
+def bank(world, store):  # noqa: F811
+    store.merge("accounts", "bank", {"name": "بنك", "type": "bank", "is_default": False, "opening_balance_pt": 0, "archived": False})
     return SmsWorld(world)
 
 
@@ -127,7 +128,7 @@ def test_typed_text_the_reader_calls_not_bank_goes_to_the_parser(world, bank, st
 
 def test_forward_metadata_sends_a_short_message_to_the_reader(world, bank, store):  # noqa: F811
     origin = {"type": "hidden_user", "sender_user_name": "Bank", "date": 1}
-    assert "حولت 2,000 ج لـ «كاش»" in world.deliver({"text": FORWARDED_SHORT, "forward_origin": origin})
+    assert "حولت 2,000 ج لـ «فلوس»" in world.deliver({"text": FORWARDED_SHORT, "forward_origin": origin})
     [row] = live(store)
     assert (row["kind"], row["account"], row["to_account"], row["source"]) == ("transfer", "bank", "cash", "sms")
 

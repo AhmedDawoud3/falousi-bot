@@ -30,8 +30,7 @@ PERSON_KINDS = {"to_person", "from_person"}
 SMS_KINDS = {"spend": "free", "income": "income", "own_transfer": "transfer"}
 EXPORT_MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
 FIRST_ACCOUNTS = (
-    ("cash", "كاش", "cash", True),
-    ("bank", "بنك", "bank", False),
+    ("cash", "فلوس", "cash", True),
     ("thndr", "ثاندر", "investment", False),
 )
 

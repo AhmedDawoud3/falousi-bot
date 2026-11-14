@@ -21,6 +21,7 @@ LATIN_RE = re.compile(r"[A-Za-z]{2,}")
 
 # Built-in instant dictionary for common Egyptian Arabic <-> English financial terms
 SEED_AR_TO_EN = {
+    "فلوس": "Money",
     "كاش": "Cash",
     "بنك": "Bank",
     "بنك CIB": "CIB Bank",

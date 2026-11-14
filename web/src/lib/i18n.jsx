@@ -1150,6 +1150,7 @@ const TEXT = {
 };
 
 const SEED_AR_TO_EN = {
+  "فلوس": "Money",
   "كاش": "Cash",
   "بنك": "Bank",
   "بنك CIB": "CIB Bank",
