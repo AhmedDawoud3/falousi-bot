@@ -239,14 +239,17 @@ def path_figures(path, money, monthly_saving_pt, goals_left_pt, today):
     end = date.fromisoformat(path["income_end_date"]) if path.get("income_end_date") else None
     months = path.get("months", 0)
     salaries = _whole_months_until(today, end) if end else months
-    needed = path.get("upfront_cost_pt", 0) + path.get("monthly_cost_pt", 0) * months
+    months_cost = path.get("monthly_cost_pt", 0) * months
+    needed = path.get("upfront_cost_pt", 0) + months_cost
+    salaries_total = salaries * monthly_saving_pt
 
     def figures(investments):
-        available = money["cash_pt"] + money["people_pt"] + investments + salaries * monthly_saving_pt
+        available = money["cash_pt"] + money["people_pt"] + investments + salaries_total
         spendable = available - path.get("upfront_cost_pt", 0)
         cost = path.get("monthly_cost_pt", 0)
         return {
             "available_pt": available,
+            "spendable_pt": spendable,
             "left_after_path_pt": available - needed,
             "left_after_goals_pt": available - needed - goals_left_pt,
             "runway_months": max(0, spendable) // cost if cost else None,
@@ -262,6 +265,9 @@ def path_figures(path, money, monthly_saving_pt, goals_left_pt, today):
         "months": months,
         "notes": path.get("notes", ""),
         "salaries_left": salaries,
+        "salaries_total_pt": salaries_total,
+        "investments_down_pt": fallen,
+        "months_cost_pt": months_cost,
         "needed_pt": needed,
         "normal": figures(money["investments_pt"]),
         "investments_down": figures(fallen),
@@ -954,4 +960,30 @@ def period_summary(period_rows, prev_rows, bounds, kinds, basis="mine"):
             "spend_delta_pct": _delta_pct(spend_pt, prev_spend) if has_prev else None,
             "income_delta_pct": _delta_pct(income_pt, prev_income) if has_prev else None,
         },
+    }
+
+
+def basis_totals(rows):
+    """Compare my-share vs full-amount period spending totals in code."""
+    return {
+        "mine_spend_pt": sum(_row_value(row, "mine") for row in rows),
+        "gross_spend_pt": sum(_row_value(row, "gross") for row in rows),
+    }
+
+
+def cashflow_formula(month_row):
+    """Formula breakdown for the latest month's money-in vs money-out panel."""
+    free_pt = month_row.get("used_pt", 0)
+    fixed_pt = month_row.get("fixed_pt", 0)
+    goal_pt = month_row.get("goal_pt", 0)
+    income_pt = month_row.get("income_pt", 0)
+    spent_pt = free_pt + fixed_pt + goal_pt
+    return {
+        "month": month_row.get("month", ""),
+        "income_pt": income_pt,
+        "free_pt": free_pt,
+        "fixed_pt": fixed_pt,
+        "goal_pt": goal_pt,
+        "spent_pt": spent_pt,
+        "net_pt": income_pt - spent_pt,
     }

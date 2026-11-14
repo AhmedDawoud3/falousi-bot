@@ -254,6 +254,39 @@ def person_balances(rows):
     return balances
 
 
+def person_formula_breakdown(rows):
+    """Exact per-person and overall share totals for People formula popovers (SPEC section 10)."""
+    positive = defaultdict(int)
+    negative = defaultdict(int)
+    balances = defaultdict(int)
+    for row in rows:
+        for share in shares_of(row):
+            person = share["person"]
+            pt = share["pt"]
+            balances[person] += pt
+            if pt > 0:
+                positive[person] += pt
+            elif pt < 0:
+                negative[person] += -pt
+    owed_to_me = sum(bal for bal in balances.values() if bal > 0)
+    i_owe = sum(-bal for bal in balances.values() if bal < 0)
+    return {
+        "people": {
+            person: {
+                "positive_pt": positive[person],
+                "negative_pt": negative[person],
+                "balance_pt": balances[person],
+            }
+            for person in set(balances) | set(positive) | set(negative)
+        },
+        "summary": {
+            "owed_to_me_pt": owed_to_me,
+            "i_owe_pt": i_owe,
+            "net_pt": owed_to_me - i_owe,
+        },
+    }
+
+
 def corrected_fields(row, amount_pt):
     """The fields a corrected amount changes, or None when other people's parts no longer fit inside it."""
     shares = shares_of(row)

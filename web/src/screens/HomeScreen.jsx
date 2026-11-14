@@ -11,6 +11,7 @@ import {
   CategoryPath,
   EmptyState,
   ErrorBlock,
+  HelpPopover,
   Input,
   MoneyValue,
   PageHeader,
@@ -22,32 +23,6 @@ import {
 import { api, onDataChanged, onEntryEnriched, onEntryRemoved, onEntrySaved, uploadRestore } from "../lib/api.js";
 import { useLanguage } from "../lib/i18n.jsx";
 import { compactEgp, egp, egpNumber, entryWhen, kindTone } from "../lib/money.js";
-
-function HelpPopover({ open, onToggle, title, body }) {
-  if (!body) return null;
-  return (
-    <span className="relative inline-flex items-center">
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-label={title}
-        aria-expanded={open}
-        className="w-4 h-4 rounded-full border border-border bg-raised text-[10px] font-semibold text-muted hover:text-ink inline-flex items-center justify-center pressable cursor-pointer"
-      >
-        i
-      </button>
-      {open && (
-        <div
-          role="dialog"
-          className="absolute top-6 start-0 z-30 w-64 sm:w-72 rounded-control border border-border bg-surface p-2.5 text-xs text-ink leading-relaxed"
-          style={{ boxShadow: "var(--shadow-float)" }}
-        >
-          {body}
-        </div>
-      )}
-    </span>
-  );
-}
 
 function endPointLabel(text, targetIndex, color) {
   return (props) => {
@@ -218,6 +193,20 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
         days: formula.days_in_period ?? data.on_track?.days_in_period ?? data.on_track?.days_in_month ?? 30,
       })
     : "";
+  const lastsHelpText =
+    isIncomeMode && (guidance.pace_per_day_pt || 0) > 0 && guidance.runway_days != null
+      ? t.incomeUi.lastsFormulaExplain({
+          remaining: `${egp(guidance.remaining_pt ?? remainingPt)} ${t.egp}`,
+          dailyPace: `${egp(guidance.pace_per_day_pt || 0)} ${t.egp}`,
+          days: guidance.runway_days,
+        })
+      : "";
+  const insightHelpText = t.homeInsightFormulaExplain({
+    spent: `${egp(formula.spent_pt ?? usedPt)} ${t.egp}`,
+    budget: `${egp(formula.budget_pt ?? budgetPt)} ${t.egp}`,
+    remaining: `${egp(formula.remaining_pt ?? remainingPt)} ${t.egp}`,
+    days: formula.days_in_period ?? data.on_track?.days_in_period ?? data.on_track?.days_in_month ?? 30,
+  });
 
   const accounts = (data.accounts || []).filter((a) => !a.archived);
   const liquidAccounts = accounts.filter((a) => a.liquid !== false && a.type !== "investment");
@@ -226,6 +215,13 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
     data.liquid_pt != null
       ? data.liquid_pt
       : liquidAccounts.reduce((sum, a) => sum + (a.balance_pt || 0), 0);
+  const liquidHelpText =
+    liquidAccounts.length > 0
+      ? t.homeAccountsFormulaExplain({
+          breakdown: liquidAccounts.map((a) => `${tr(a.name)} (${egp(a.balance_pt || 0)})`).join(" + "),
+          total: `${egp(totalLiquidPt)} ${t.egp}`,
+        })
+      : "";
 
   const activeGoals = (data.goals || []).filter((g) => g.status === "active").slice(0, 4);
   const recent = (data.recent || []).slice(0, 5);
@@ -440,7 +436,17 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
             {isIncomeMode ? (
               <>
                 <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
-                  <span className="text-xs text-muted">{t.incomeUi.lasts}</span>
+                  <span className="text-xs text-muted inline-flex items-center gap-1.5">
+                    <span>{t.incomeUi.lasts}</span>
+                    {lastsHelpText && (
+                      <HelpPopover
+                        open={openHelp === "lasts"}
+                        onToggle={() => setOpenHelp((prev) => (prev === "lasts" ? "" : "lasts"))}
+                        title={t.incomeUi.lasts}
+                        body={lastsHelpText}
+                      />
+                    )}
+                  </span>
                   <span className="num text-sm font-semibold text-ink whitespace-nowrap">
                     {guidance.runway_days != null ? t.incomeUi.lastsDays(guidance.runway_days) : "—"}
                   </span>
@@ -483,8 +489,16 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
 
         {data.insight && (
           <div className="mt-4 pt-3.5 border-t border-rule flex items-start justify-between gap-3 text-[13px]">
-            <div className="min-w-0">
-              <span className="font-medium text-brand me-2">{t.insight}:</span>
+            <div className="min-w-0 flex items-start gap-1.5 flex-wrap">
+              <span className="font-medium text-brand inline-flex items-center gap-1.5 me-1">
+                <span>{t.insight}:</span>
+                <HelpPopover
+                  open={openHelp === "insight"}
+                  onToggle={() => setOpenHelp((prev) => (prev === "insight" ? "" : "insight"))}
+                  title={t.insight}
+                  body={insightHelpText}
+                />
+              </span>
               <span className="text-muted">{tr(data.insight)}</span>
             </div>
             <button
@@ -621,6 +635,16 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
         <Panel className="lg:col-span-5 flex flex-col">
           <PanelHeader
             title={t.accounts}
+            help={
+              liquidHelpText ? (
+                <HelpPopover
+                  open={openHelp === "accounts"}
+                  onToggle={() => setOpenHelp((prev) => (prev === "accounts" ? "" : "accounts"))}
+                  title={t.accounts}
+                  body={liquidHelpText}
+                />
+              ) : null
+            }
             action={
               <div className="flex items-center gap-1.5 text-xs text-muted">
                 <span>{t.totalLiquid}:</span>

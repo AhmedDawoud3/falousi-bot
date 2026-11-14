@@ -8,6 +8,7 @@ import {
   EmptyState,
   ErrorBlock,
   Field,
+  HelpPopover,
   Input,
   MoneyValue,
   PageHeader,
@@ -811,11 +812,55 @@ export function PlannerScreen() {
 
                   <div className="grid grid-cols-2 gap-2.5 text-xs">
                     {[
-                      { label: t.plannerUi.normal, s: norm },
-                      { label: t.plannerUi.investmentsDown, s: stress },
-                    ].map(({ label, s }) => (
+                      {
+                        label: t.plannerUi.normal,
+                        s: norm,
+                        align: "start",
+                        help: `${t.plannerUi.availableFormulaExplain({
+                          cash: `${egp(money.cash_pt || 0)} ${t.egp}`,
+                          people: `${egp(money.people_pt || 0)} ${t.egp}`,
+                          investments: `${egp(money.investments_pt || 0)} ${t.egp}`,
+                          salariesLeft: p.salaries_left ?? 0,
+                          monthlySaving: `${egp(planner.monthly_saving_pt || 0)} ${t.egp}`,
+                          salariesTotal: `${egp(p.salaries_total_pt || 0)} ${t.egp}`,
+                          available: `${egp(norm.available_pt || 0)} ${t.egp}`,
+                        })} ${t.plannerUi.afterPathFormulaExplain({
+                          available: `${egp(norm.available_pt || 0)} ${t.egp}`,
+                          upfront: `${egp(p.upfront_cost_pt || 0)} ${t.egp}`,
+                          monthlyCost: `${egp(p.monthly_cost_pt || 0)} ${t.egp}`,
+                          months: p.months ?? 0,
+                          needed: `${egp(p.needed_pt || 0)} ${t.egp}`,
+                          afterPath: `${egp(norm.left_after_path_pt || 0)} ${t.egp}`,
+                          afterGoals: `${egp(norm.left_after_goals_pt || 0)} ${t.egp}`,
+                          runway: norm.runway_months ?? "—",
+                        })}`,
+                      },
+                      {
+                        label: t.plannerUi.investmentsDown,
+                        s: stress,
+                        align: "end",
+                        help: `${t.plannerUi.downFormulaExplain({
+                          fullInv: `${egp(money.investments_pt || 0)} ${t.egp}`,
+                          reducedInv: `${egp(p.investments_down_pt || 0)} ${t.egp}`,
+                          availableDown: `${egp(stress.available_pt || 0)} ${t.egp}`,
+                          afterPathDown: `${egp(stress.left_after_path_pt || 0)} ${t.egp}`,
+                        })} ${t.plannerUi.afterPathFormulaExplain({
+                          available: `${egp(stress.available_pt || 0)} ${t.egp}`,
+                          upfront: `${egp(p.upfront_cost_pt || 0)} ${t.egp}`,
+                          monthlyCost: `${egp(p.monthly_cost_pt || 0)} ${t.egp}`,
+                          months: p.months ?? 0,
+                          needed: `${egp(p.needed_pt || 0)} ${t.egp}`,
+                          afterPath: `${egp(stress.left_after_path_pt || 0)} ${t.egp}`,
+                          afterGoals: `${egp(stress.left_after_goals_pt || 0)} ${t.egp}`,
+                          runway: stress.runway_months ?? "—",
+                        })}`,
+                      },
+                    ].map(({ label, s, align, help }) => (
                       <div key={label} className="border border-rule bg-surface rounded-control p-2.5 space-y-1">
-                        <div className="font-medium text-ink">{label}</div>
+                        <div className="flex items-center justify-between gap-1 font-medium text-ink">
+                          <span>{label}</span>
+                          <HelpPopover align={align} title={label} body={help} />
+                        </div>
                         <div className="flex justify-between gap-2 text-muted">
                           <span>{t.plannerUi.afterPath}</span>
                           <MoneyValue

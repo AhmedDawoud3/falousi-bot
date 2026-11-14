@@ -10,6 +10,7 @@ import {
   EmptyState,
   ErrorBlock,
   Field,
+  HelpPopover,
   Input,
   MoneyValue,
   PageHeader,
@@ -312,11 +313,19 @@ export function InvestmentsScreen() {
     [holdings, assetFilter]
   );
 
-  const totals = useMemo(() => {
-    const unrealized = holdings.reduce((s, h) => s + (h.unrealized_pt || 0), 0);
-    const realized = holdings.reduce((s, h) => s + (h.realized_pt || 0), 0);
-    return { unrealized, realized };
-  }, [holdings]);
+  const formula = data?.formula || {};
+  const totals = {
+    unrealized: formula.total_unrealized_pt ?? 0,
+    realized: formula.total_realized_pt ?? 0,
+  };
+  const investHelpText = t.investFormulaExplain({
+    value: `${egp(formula.total_value_pt ?? data?.total_pt ?? 0)} ${t.egp}`,
+    cost: `${egp(formula.total_cost_pt ?? 0)} ${t.egp}`,
+    unrealized: `${signedEgp(totals.unrealized)} ${t.egp}`,
+    realized: `${signedEgp(totals.realized)} ${t.egp}`,
+    holdingsCount: formula.holdings_count ?? holdings.length,
+    tradesCount: formula.trades_count ?? trades.length,
+  });
 
   const chartData = useMemo(
     () =>
@@ -394,6 +403,7 @@ export function InvestmentsScreen() {
             label: t.totalUnrealized,
             value: signedEgp(totals.unrealized),
             unit: t.egp,
+            help: <HelpPopover title={t.totalUnrealized} body={investHelpText} />,
             toneClass:
               totals.unrealized > 0 ? "text-positive" : totals.unrealized < 0 ? "text-negative" : "text-ink",
           },
@@ -402,6 +412,7 @@ export function InvestmentsScreen() {
             label: t.totalRealized,
             value: signedEgp(totals.realized),
             unit: t.egp,
+            help: <HelpPopover align="end" title={t.totalRealized} body={investHelpText} />,
             toneClass:
               totals.realized > 0 ? "text-positive" : totals.realized < 0 ? "text-negative" : "text-ink",
           },

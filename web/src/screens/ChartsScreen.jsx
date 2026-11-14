@@ -19,6 +19,7 @@ import {
   DividedStrip,
   EmptyState,
   ErrorBlock,
+  HelpPopover,
   Input,
   MoneyValue,
   PageHeader,
@@ -556,22 +557,34 @@ export function ChartsScreen() {
             ))}
           </Select>
 
-          <div className="inline-flex items-center gap-1 bg-raised border border-border rounded-control p-0.5">
-            {["mine", "gross"].map((b) => (
-              <button
-                key={b}
-                type="button"
-                onClick={() => updateFilters({ basis: b })}
-                className={clsx(
-                  "h-7 px-2.5 rounded-[4px] text-xs font-medium whitespace-nowrap transition-colors pressable cursor-pointer",
-                  prefs.filters.basis === b
-                    ? "bg-surface text-ink border border-border"
-                    : "text-muted hover:text-ink border border-transparent"
-                )}
-              >
-                {t.chartsUi.basis[b]}
-              </button>
-            ))}
+          <div className="inline-flex items-center gap-1.5">
+            <div className="inline-flex items-center gap-1 bg-raised border border-border rounded-control p-0.5">
+              {["mine", "gross"].map((b) => (
+                <button
+                  key={b}
+                  type="button"
+                  onClick={() => updateFilters({ basis: b })}
+                  className={clsx(
+                    "h-7 px-2.5 rounded-[4px] text-xs font-medium whitespace-nowrap transition-colors pressable cursor-pointer",
+                    prefs.filters.basis === b
+                      ? "bg-surface text-ink border border-border"
+                      : "text-muted hover:text-ink border border-transparent"
+                  )}
+                >
+                  {t.chartsUi.basis[b]}
+                </button>
+              ))}
+            </div>
+            {data?.basis_formula && (
+              <HelpPopover
+                align="end"
+                title={t.chartsUi.basisLabel}
+                body={t.chartsUi.basisFormulaExplain({
+                  mine: `${egp(data.basis_formula.mine_spend_pt || 0)} ${t.egp}`,
+                  gross: `${egp(data.basis_formula.gross_spend_pt || 0)} ${t.egp}`,
+                })}
+              />
+            )}
           </div>
 
           <button

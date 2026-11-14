@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import {
   Badge,
@@ -6,6 +6,7 @@ import {
   DividedStrip,
   EmptyState,
   ErrorBlock,
+  HelpPopover,
   MoneyValue,
   PageHeader,
   Panel,
@@ -18,6 +19,8 @@ import { egp } from "../lib/money.js";
 export function PeopleScreen() {
   const { t, tr } = useLanguage();
   const [people, setPeople] = useState([]);
+  const [summary, setSummary] = useState({ owed_to_me_pt: 0, i_owe_pt: 0, net_pt: 0 });
+  const [formulaByKey, setFormulaByKey] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busyKey, setBusyKey] = useState("");
@@ -26,7 +29,10 @@ export function PeopleScreen() {
     try {
       setError("");
       const res = await api("people");
-      setPeople(res?.people || []);
+      const list = res?.people || [];
+      setPeople(list);
+      setSummary(res?.summary || { owed_to_me_pt: 0, i_owe_pt: 0, net_pt: 0 });
+      setFormulaByKey(res?.formula || {});
     } catch {
       setError(t.loadFailed);
     } finally {
@@ -38,17 +44,6 @@ export function PeopleScreen() {
     load();
     return onDataChanged(load);
   }, [load]);
-
-  const summary = useMemo(() => {
-    let owedToMe = 0;
-    let iOwe = 0;
-    for (const p of people) {
-      const bal = p.balance_pt || 0;
-      if (bal > 0) owedToMe += bal;
-      else if (bal < 0) iOwe += Math.abs(bal);
-    }
-    return { owedToMe, iOwe };
-  }, [people]);
 
   async function settle(key, action) {
     setBusyKey(key);
@@ -96,16 +91,26 @@ export function PeopleScreen() {
           {
             key: "owed",
             label: t.peopleSummaryOwed,
-            value: egp(summary.owedToMe),
+            value: egp(summary.owed_to_me_pt || 0),
             unit: t.egp,
-            toneClass: summary.owedToMe > 0 ? "text-positive" : "text-ink",
+            toneClass: (summary.owed_to_me_pt || 0) > 0 ? "text-positive" : "text-ink",
+            help: (
+              <HelpPopover
+                title={t.withPeople}
+                body={t.peopleFormulaExplain({
+                  owedToMe: `${egp(summary.owed_to_me_pt || 0)} ${t.egp}`,
+                  iOwe: `${egp(summary.i_owe_pt || 0)} ${t.egp}`,
+                  net: `${egp(summary.net_pt || 0)} ${t.egp}`,
+                })}
+              />
+            ),
           },
           {
             key: "owing",
             label: t.peopleSummaryOwing,
-            value: egp(summary.iOwe),
+            value: egp(summary.i_owe_pt || 0),
             unit: t.egp,
-            toneClass: summary.iOwe > 0 ? "text-negative" : "text-ink",
+            toneClass: (summary.i_owe_pt || 0) > 0 ? "text-negative" : "text-ink",
           },
         ]}
       />
@@ -119,6 +124,7 @@ export function PeopleScreen() {
             const settled = bal === 0;
             const statusText = settled ? t.settled : bal > 0 ? t.owesMe : t.iOwe;
             const tone = settled ? "neutral" : bal > 0 ? "positive" : "negative";
+            const personFormula = formulaByKey[person.key] || {};
             return (
               <div
                 key={person.key}
@@ -128,6 +134,15 @@ export function PeopleScreen() {
                   <div className="flex items-center gap-2.5">
                     <span className="text-[15px] font-semibold text-ink">{tr(person.name || person.key)}</span>
                     <Badge tone={tone}>{statusText}</Badge>
+                    <HelpPopover
+                      title={tr(person.name || person.key)}
+                      body={t.personFormulaExplain({
+                        name: tr(person.name || person.key),
+                        positive: `${egp(personFormula.positive_pt || 0)} ${t.egp}`,
+                        negative: `${egp(personFormula.negative_pt || 0)} ${t.egp}`,
+                        net: `${egp(person.balance_pt || 0)} ${t.egp}`,
+                      })}
+                    />
                   </div>
                   <p className="text-xs text-faint">
                     {bal > 0 ? t.forgiveHint : bal < 0 ? t.keepHint : t.settled}

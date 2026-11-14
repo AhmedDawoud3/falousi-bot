@@ -19,7 +19,7 @@ import {
 } from "recharts";
 import { AXIS_PROPS, ChartLegend, ChartTableDisclosure, ChartTooltipBox, GRID_PROPS } from "./ChartWidgets.jsx";
 import { IconArrowDown, IconArrowUp, IconCheck, IconRotateCcw } from "./Icons.jsx";
-import { Badge, Button, EmptyState, MoneyValue, Panel, PanelHeader, ProgressBar, Sheet } from "./ui.jsx";
+import { Badge, Button, EmptyState, HelpPopover, MoneyValue, Panel, PanelHeader, ProgressBar, Sheet } from "./ui.jsx";
 import { ALL_KPIS, ANALYTICS_PRESETS } from "../lib/chartsPrefs.js";
 import { useLanguage } from "../lib/i18n.jsx";
 import { compactEgp, egp, egpNumber } from "../lib/money.js";
@@ -72,7 +72,7 @@ function ToggleChip({ active, onClick, children }) {
 }
 
 export function SpendPaceWidget({ data, modes, comparePrev, onModeChange }) {
-  const { t } = useLanguage();
+  const { lang, t } = useLanguage();
   const points = useMemo(
     () =>
       (data?.series?.points || []).map((d) => ({
@@ -91,12 +91,21 @@ export function SpendPaceWidget({ data, modes, comparePrev, onModeChange }) {
   const hasPrev = comparePrev && points.some((p) => p.prevCumulative != null);
   const isDaily = modes.paceMode === "daily";
   const granLabel = t.chartsUi.granularity[data?.series?.granularity || "day"] || "";
+  const paceHelpBody = data?.summary
+    ? t.chartsUi.paceFormulaExplain({
+        spent: `${egp(data.summary.spend_pt || 0)} ${t.egp}`,
+        budget: `${egp(data.budget_pt || 0)} ${t.egp}`,
+        pace: `${egp(data.on_track?.pace_pt || 0)} ${t.egp}`,
+        statusText: (lang === "ar" ? data.on_track?.pace_sentence_ar : data.on_track?.pace_sentence_en) || t.onPace,
+      })
+    : "";
 
   return (
     <Panel className="flex flex-col h-full">
       <PanelHeader
         title={t.chartsUi.widgets.pace}
         subtitle={granLabel}
+        help={paceHelpBody ? <HelpPopover title={t.chartsUi.widgets.pace} body={paceHelpBody} /> : null}
         action={
           <div className="flex flex-wrap items-center gap-1.5 justify-end">
             <ModePills
@@ -344,6 +353,22 @@ export function CashFlowWidget({ data, modes, onModeChange }) {
     <Panel className="flex flex-col h-full">
       <PanelHeader
         title={t.monthHistory}
+        help={
+          data?.cashflow_formula ? (
+            <HelpPopover
+              title={t.monthHistory}
+              body={t.chartsUi.cashflowFormulaExplain({
+                month: data.cashflow_formula.month || "",
+                income: `${egp(data.cashflow_formula.income_pt || 0)} ${t.egp}`,
+                free: `${egp(data.cashflow_formula.free_pt || 0)} ${t.egp}`,
+                fixed: `${egp(data.cashflow_formula.fixed_pt || 0)} ${t.egp}`,
+                goal: `${egp(data.cashflow_formula.goal_pt || 0)} ${t.egp}`,
+                spent: `${egp(data.cashflow_formula.spent_pt || 0)} ${t.egp}`,
+                net: `${egp(data.cashflow_formula.net_pt || 0)} ${t.egp}`,
+              })}
+            />
+          ) : null
+        }
         action={
           <div className="flex flex-wrap items-center gap-1.5 justify-end">
             <ModePills

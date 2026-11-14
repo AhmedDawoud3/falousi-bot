@@ -1285,6 +1285,7 @@ class WebApi:
                 "paths": paths,
                 "money": money,
                 "monthly_saving_pt": monthly_saving,
+                "goals_left_pt": goals_left,
                 "budget_mode": mode,
                 "unsplit": [self._unsplit_view(row, now) for row in self.core.unsplit_income(now)],
                 "splits": [self._split_view(row) for row in sorted(splits, key=lambda row: row["created_utc"], reverse=True)[:SPLITS_SHOWN]],
@@ -1610,13 +1611,19 @@ class WebApi:
     # People
 
     def people(self, **_):
-        balances = policy.person_balances(self.store.rows("transactions", "deleted eq false"))
+        breakdown = policy.person_formula_breakdown(self.store.rows("transactions", "deleted eq false"))
         return _json(
             {
+                "summary": breakdown["summary"],
+                "formula": breakdown["people"],
                 "people": [
-                    {"key": row["RowKey"], "name": row["name"], "balance_pt": balances.get(row["RowKey"], 0)}
+                    {
+                        "key": row["RowKey"],
+                        "name": row["name"],
+                        "balance_pt": breakdown["people"].get(row["RowKey"], {}).get("balance_pt", 0),
+                    }
                     for row in self.store.rows("people")
-                ]
+                ],
             }
         )
 
@@ -1819,6 +1826,8 @@ class WebApi:
                     "anchor_month": anchor,
                 },
                 "summary": summary,
+                "basis_formula": planner.basis_totals(period_spend),
+                "cashflow_formula": planner.cashflow_formula(this_month),
                 "series": series,
                 "by_account": planner.spending_by_account(accounts, period_all, rows, kinds=kinds, cat_key=cat_key, basis=basis),
                 "by_weekday": planner.spending_by_weekday(period_spend, bounds["start"], bounds["end"], basis=basis),
@@ -1852,10 +1861,25 @@ class WebApi:
             else planner.invested_value(valuations)
         )
         at_cost = any(inv_values.get(acc["RowKey"], {}).get("at_cost") for acc in active_inv)
+        holdings = investments.holdings_view(trades, planner.latest_by_ticker(valuations))
+        total_cost_pt = sum(h["cost_pt"] or 0 for h in holdings)
+        total_holdings_value_pt = sum(
+            (h["value_pt"] if h["value_pt"] is not None else (h["cost_pt"] or 0)) for h in holdings
+        )
+        total_unrealized_pt = sum(h["unrealized_pt"] or 0 for h in holdings)
+        total_realized_pt = sum(h["realized_pt"] or 0 for h in holdings)
         return _json(
             {
                 "total_pt": total_pt,
                 "at_cost": at_cost,
+                "formula": {
+                    "total_cost_pt": total_cost_pt,
+                    "total_value_pt": total_holdings_value_pt,
+                    "total_unrealized_pt": total_unrealized_pt,
+                    "total_realized_pt": total_realized_pt,
+                    "holdings_count": len(holdings),
+                    "trades_count": len(trades),
+                },
                 "accounts": [
                     {
                         "id": acc["RowKey"],
@@ -1867,7 +1891,7 @@ class WebApi:
                     }
                     for acc in active_inv
                 ],
-                "holdings": investments.holdings_view(trades, planner.latest_by_ticker(valuations)),
+                "holdings": holdings,
                 "trades": [
                     {
                         "id": row["RowKey"],

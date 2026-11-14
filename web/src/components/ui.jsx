@@ -1,8 +1,42 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import clsx from "clsx";
 import { useLanguage } from "../lib/i18n.jsx";
 import { egp, egpNumber, formatNumber, splitCategoryParts } from "../lib/money.js";
 import { IconClose } from "./Icons.jsx";
+
+export function HelpPopover({ open: controlledOpen, onToggle, title, body, align = "start" }) {
+  const [innerOpen, setInnerOpen] = useState(false);
+  if (!body) return null;
+  const isControlled = controlledOpen !== undefined && typeof onToggle === "function";
+  const open = isControlled ? controlledOpen : innerOpen;
+  const toggle = isControlled ? onToggle : () => setInnerOpen((v) => !v);
+  const posClass = align === "end" ? "end-0" : "start-0";
+  return (
+    <span className="relative inline-flex items-center shrink-0">
+      <button
+        type="button"
+        onClick={toggle}
+        aria-label={title}
+        aria-expanded={open}
+        className="w-4 h-4 rounded-full border border-border bg-raised text-[10px] font-semibold text-muted hover:text-ink inline-flex items-center justify-center pressable cursor-pointer"
+      >
+        i
+      </button>
+      {open && (
+        <div
+          role="dialog"
+          className={clsx(
+            "absolute top-6 z-30 w-64 sm:w-72 rounded-control border border-border bg-surface p-2.5 text-xs text-ink font-normal leading-relaxed whitespace-normal text-start",
+            posClass
+          )}
+          style={{ boxShadow: "var(--shadow-float)" }}
+        >
+          {body}
+        </div>
+      )}
+    </span>
+  );
+}
 
 export function Panel({ children, className = "", padding = "p-5", ...rest }) {
   return (
@@ -19,11 +53,14 @@ export function Panel({ children, className = "", padding = "p-5", ...rest }) {
   );
 }
 
-export function PanelHeader({ title, subtitle, action, className = "" }) {
+export function PanelHeader({ title, subtitle, action, help, className = "" }) {
   return (
     <header className={clsx("flex flex-wrap items-center justify-between gap-3 mb-4", className)}>
       <div className="min-w-0">
-        <h2 className="text-[15px] font-semibold text-ink leading-snug">{title}</h2>
+        <div className="flex items-center gap-1.5">
+          <h2 className="text-[15px] font-semibold text-ink leading-snug">{title}</h2>
+          {help}
+        </div>
         {subtitle && <p className="text-xs text-muted mt-0.5 leading-relaxed">{subtitle}</p>}
       </div>
       {action && <div className="flex items-center gap-2 shrink-0">{action}</div>}
@@ -73,7 +110,10 @@ export function DividedStrip({ items, colsClass, className = "" }) {
             item.spanMobile && "col-span-2 lg:col-span-1"
           )}
         >
-          <div className="text-xs text-muted truncate">{item.label}</div>
+          <div className="text-xs text-muted flex items-center gap-1.5">
+            <span className="truncate">{item.label}</span>
+            {item.help}
+          </div>
           <div className={clsx("mt-1.5 text-[22px] leading-tight num font-semibold", item.toneClass || "text-ink")}>
             <bdi dir="ltr">{item.value}</bdi>
             {item.unit && <span className="text-xs font-normal text-faint ms-1">{item.unit}</span>}
