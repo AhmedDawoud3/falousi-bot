@@ -12,11 +12,10 @@ import azure.functions as func
 import httpx
 import openai
 
-from falousi import export, messages, readers, trace, usage, webapi
+from falousi import messages, readers, trace, usage, webapi
 from falousi import translate as tr_mod
 from falousi.agent import Agent, guess_unlogged
 from falousi.core import Core, Settings
-from falousi.dates import local_date
 from falousi.net import quiet_http_logs
 from falousi.parser import parse_text
 from falousi.store import connect
@@ -84,7 +83,7 @@ def build(http):
         return model_step("guess_unlogged", analysis, {"notes": notes, "gap": gap}, call)
 
     # Both readers stay off until Gate G1b measures them on real samples.
-    active_accounts = lambda: [f"{row['name']}: {row['type']}" for row in store.rows("accounts") if not row.get("archived")]
+    active_accounts = lambda: [f"{row['name']}: {row['type']}" for row in core.read_accounts() if not row.get("archived")]
     read_photo = None
     if vision:
 
@@ -116,10 +115,14 @@ def build(http):
     settings = Settings.from_env()
     chat_id = int(os.environ["ALLOWED_CHAT_ID"])
     telegram = Telegram(os.environ["TELEGRAM_BOT_TOKEN"], http)
-    core = Core(store, parse, settings, guess)
 
     def send(text, reply_markup=None):
         telegram.call("sendMessage", chat_id=chat_id, text=text, **({"reply_markup": reply_markup} if reply_markup else {}))
+
+    def send_document(filename, data):
+        telegram.send_document(chat_id, filename, data)
+
+    core = Core(store, parse, settings, guess, seed=False, send_document=send_document, send_text=send)
 
     agent = None
     if analysis:
@@ -287,8 +290,9 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
         path = req.route_params.get("path") or ""
         headers = {name.lower(): value for name, value in req.headers.items()}
         body = req.get_body()
-        # The login form carries the password, so its body is never kept.
-        kept = None if path.strip("/") == "login" else trace.body(headers.get("content-type"), body)
+        # The login form carries the password and restore carries backup rows, so their bodies are never kept.
+        clean_path = path.strip("/")
+        kept = {"bytes": len(body)} if clean_path in ("login", "api/restore") else trace.body(headers.get("content-type"), body)
         sent = {"query": dict(req.params), "headers": trace.headers(headers), "body": kept}
         with (
             trace.request(d.traces, "web", f"{req.method} /{path}", input=sent) as traced,
@@ -315,10 +319,8 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
 def weekly_backup(timer: func.TimerRequest) -> None:
     try:
         d = deps()
-        filename = f"falousi-backup-{local_date(datetime.now(UTC))}.json"
         with trace.request(d.traces, "job", "backup") as traced:
-            data = export.dump(d.core.store)
-            traced.root.output = {"file": filename, "bytes": len(data)}  # never the backup itself
-            d.telegram.send_document(d.chat_id, filename, data)
+            result = d.core.send_backup(datetime.now(UTC))
+            traced.root.output = {"file": result.get("file", ""), "bytes": result.get("bytes", 0), "ok": result.get("ok", False)}
     except Exception as error:  # noqa: BLE001
         log.error("backup failed: %s", type(error).__name__)
