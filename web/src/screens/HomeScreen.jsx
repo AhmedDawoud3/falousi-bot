@@ -96,7 +96,12 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
   const overProjected = !isIncomeMode && budgetPt > 0 && (guidance.projected_pt || 0) > budgetPt;
 
   const accounts = (data.accounts || []).filter((a) => !a.archived);
-  const totalLiquidPt = accounts.reduce((sum, a) => sum + (a.balance_pt || 0), 0);
+  const liquidAccounts = accounts.filter((a) => a.liquid !== false && a.type !== "investment");
+  const investmentAccounts = accounts.filter((a) => a.type === "investment");
+  const totalLiquidPt =
+    data.liquid_pt != null
+      ? data.liquid_pt
+      : liquidAccounts.reduce((sum, a) => sum + (a.balance_pt || 0), 0);
 
   const activeGoals = (data.goals || []).filter((g) => g.status === "active").slice(0, 4);
   const recent = (data.recent || []).slice(0, 5);
@@ -380,12 +385,15 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
           <PanelHeader
             title={t.accounts}
             action={
-              <MoneyValue pt={totalLiquidPt} className="text-sm font-semibold text-ink" />
+              <div className="flex items-center gap-1.5 text-xs text-muted">
+                <span>{t.totalLiquid}:</span>
+                <MoneyValue pt={totalLiquidPt} className="text-sm font-semibold text-ink" />
+              </div>
             }
           />
-          {accounts.length > 0 ? (
-            <div className="divide-y divide-rule flex-1">
-              {accounts.map((acc) => (
+          {liquidAccounts.length > 0 ? (
+            <div className="divide-y divide-rule">
+              {liquidAccounts.map((acc) => (
                 <div key={acc.id} className="py-2.5 flex items-center justify-between gap-3">
                   <div className="min-w-0 flex items-center gap-2">
                     <span className="text-sm font-medium text-ink truncate">{tr(acc.name)}</span>
@@ -398,7 +406,53 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
           ) : (
             <EmptyState message={t.noEntries} />
           )}
-          <div className="mt-auto pt-3 border-t border-rule flex justify-end">
+          {investmentAccounts.length > 0 && (
+            <div className="mt-3 pt-3 border-t border-rule space-y-2">
+              <div className="flex items-center justify-between text-[11px] font-medium text-faint">
+                <span>{t.investmentsAccounts}</span>
+                {data.investments_pt != null && (
+                  <MoneyValue pt={data.investments_pt} className="text-xs font-semibold text-ink" />
+                )}
+              </div>
+              <div className="divide-y divide-rule">
+                {investmentAccounts.map((acc) => {
+                  const hasVal = acc.has_valuation ?? acc.value_pt != null;
+                  return (
+                    <div key={acc.id} className="py-2 flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex items-center gap-2">
+                        <span className="text-sm font-medium text-ink truncate">{tr(acc.name)}</span>
+                        {hasVal && acc.as_of && (
+                          <span className="text-[11px] text-faint num" dir="ltr">
+                            {acc.as_of}
+                          </span>
+                        )}
+                      </div>
+                      {hasVal ? (
+                        <MoneyValue pt={acc.value_pt ?? acc.balance_pt} className="text-sm font-semibold text-ink shrink-0" />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onNavigate("investments")}
+                          className="text-xs text-brand hover:underline text-end pressable cursor-pointer"
+                        >
+                          {t.noValuationYet}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          <div className="mt-auto pt-3 border-t border-rule flex items-center justify-between gap-3">
+            {data.net_worth_pt != null ? (
+              <div className="flex items-center gap-1.5 text-xs text-muted">
+                <span>{t.netWorth}:</span>
+                <MoneyValue pt={data.net_worth_pt} className="font-semibold text-ink" />
+              </div>
+            ) : (
+              <span />
+            )}
             <button
               type="button"
               onClick={() => onNavigate("settings")}

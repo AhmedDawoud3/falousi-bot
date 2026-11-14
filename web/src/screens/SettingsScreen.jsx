@@ -310,7 +310,11 @@ export function SettingsScreen() {
                     {acc.is_default && <Badge tone="brand">{t.defaultAccount}</Badge>}
                   </div>
                   <div className="flex items-center gap-2">
-                    <MoneyValue pt={acc.balance_pt ?? acc.opening_balance_pt ?? 0} className="font-semibold text-ink" />
+                    {acc.type === "investment" && acc.has_valuation === false ? (
+                      <span className="text-xs text-faint">—</span>
+                    ) : (
+                      <MoneyValue pt={acc.value_pt ?? acc.balance_pt ?? acc.opening_balance_pt ?? 0} className="font-semibold text-ink" />
+                    )}
                     {!acc.is_default && !acc.archived && (
                       <Button size="xs" variant="ghost" onClick={() => updateAccount(acc.id, { is_default: true })}>
                         {t.setDefault}

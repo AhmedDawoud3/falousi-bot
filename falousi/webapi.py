@@ -477,6 +477,11 @@ class WebApi:
             )[:4]
         else:
             goals = []
+        valuations = self.store.rows("valuations")
+        account_views = self._account_views(rows=rows_live, valuations=valuations)
+        money = planner.money_now(self.core.read_accounts(), rows_live, valuations)
+        liquid_pt = sum(acc["balance_pt"] for acc in account_views if not acc.get("archived") and acc.get("liquid"))
+        investments_pt = planner.invested_value(valuations) if valuations else None
         return _json(
             {
                 "mode": "income" if month.start else "monthly",
@@ -494,7 +499,10 @@ class WebApi:
                 "pending": pending,
                 "pending_choices": self.core.pending_choices(now),
                 "recent": [entry_view(row, names) for row in rows],
-                "accounts": self._account_views(rows=rows_live),
+                "accounts": account_views,
+                "liquid_pt": liquid_pt,
+                "investments_pt": investments_pt,
+                "net_worth_pt": money["total_pt"],
                 "categories": sorted(row["canonical"] for row in self.store.rows("categories")),
                 "merchants": sorted({row["name"] for row in self.store.rows("merchants") if row.get("name")}),
                 "people": [{"key": key, "name": name} for key, name in names.items()],
@@ -1231,22 +1239,38 @@ class WebApi:
 
     # Settings
 
-    def _account_views(self, rows=None):
+    def _account_views(self, rows=None, valuations=None):
         accounts = self.core.read_accounts()
         tx_rows = self.store.rows("transactions", "deleted eq false") if rows is None else rows
+        vals = self.store.rows("valuations") if valuations is None else valuations
         balances = policy.account_balances(accounts, tx_rows)
-        return [
-            {
-                "id": row["RowKey"],
-                "name": row["name"],
-                "type": row["type"],
-                "is_default": row.get("is_default", False),
-                "opening_balance_pt": row.get("opening_balance_pt", 0),
-                "archived": row.get("archived", False),
-                "balance_pt": balances[row["RowKey"]],
-            }
-            for row in accounts
-        ]
+        val_totals = planner.account_valuations(vals)
+        latest_vals = planner.latest_values(vals)
+        views = []
+        for row in accounts:
+            key = row["RowKey"]
+            is_inv = row["type"] == "investment"
+            val_info = val_totals.get(key) if is_inv else None
+            if is_inv and val_info is None and (key, "") in latest_vals:
+                val_info = {"value_pt": latest_vals[(key, "")], "as_of": ""}
+            has_val = val_info is not None
+            balance_pt = val_info["value_pt"] if (is_inv and has_val) else (0 if is_inv else balances[key])
+            views.append(
+                {
+                    "id": key,
+                    "name": row["name"],
+                    "type": row["type"],
+                    "is_default": row.get("is_default", False),
+                    "opening_balance_pt": row.get("opening_balance_pt", 0),
+                    "archived": row.get("archived", False),
+                    "liquid": not is_inv,
+                    "has_valuation": has_val if is_inv else True,
+                    "value_pt": val_info["value_pt"] if (is_inv and has_val) else (None if is_inv else balances[key]),
+                    "as_of": val_info.get("as_of", "") if (is_inv and has_val) else "",
+                    "balance_pt": balance_pt,
+                }
+            )
+        return views
 
     def settings(self, *, now, **_):
         config = self.core._config(create=False)

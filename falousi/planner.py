@@ -155,22 +155,27 @@ def latest_by_ticker(valuations):
     return {ticker: row for (_account, ticker), row in latest_rows(valuations).items() if ticker}
 
 
-def invested_value(valuations):
-    """A stated total already contains its holdings, so the two are never added together.
-    The total wins unless a holding was read on a later day; then the holdings add up."""
+def account_valuations(valuations):
+    """Latest valuation and date per account (holding sum or newer total)."""
     accounts = defaultdict(dict)
     for (account, ticker), row in latest_rows(valuations).items():
         accounts[account][ticker] = row
-    value = 0
-    for rows in accounts.values():
+    out = {}
+    for account, rows in accounts.items():
         total = rows.get("")
         holdings = [row for ticker, row in rows.items() if ticker]
         newest = max((row.get("as_of", "") for row in holdings), default="")
         if total and total.get("as_of", "") >= newest:
-            value += total["value_pt"]
-        else:
-            value += sum(row["value_pt"] for row in holdings)
-    return value
+            out[account] = {"value_pt": total["value_pt"], "as_of": total.get("as_of", "")}
+        elif holdings:
+            out[account] = {"value_pt": sum(row["value_pt"] for row in holdings), "as_of": newest}
+    return out
+
+
+def invested_value(valuations):
+    """A stated total already contains its holdings, so the two are never added together.
+    The total wins unless a holding was read on a later day; then the holdings add up."""
+    return sum(item["value_pt"] for item in account_valuations(valuations).values())
 
 
 def _whole_months_until(today, end):
