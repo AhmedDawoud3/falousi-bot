@@ -193,6 +193,16 @@ def test_screenshot_upload_from_the_web(store):
     assert json.loads(upload("s1").body)["reply"] == ""  # a repeat is not read twice
     assert len(seen) == 1
     assert upload("s2", b"x" * (webapi.MAX_AUDIO_BYTES + 1)).status == 400
+    assert upload("s-empty", b"").status == 400
+    weird_mime = api.handle(
+        "POST",
+        "/api/screenshot",
+        {},
+        {"origin": BASE, "cookie": cookie, "x-message-id": "s-jpg", "content-type": "image/jpg; charset=utf-8"},
+        b"jpg-bytes",
+        NOW,
+    )
+    assert weird_mime.status == 200 and seen[-1] == (b"jpg-bytes", "image/jpeg")
     off = webapi.WebApi(bot.core, "s", BASE, None)
     headers = {"origin": BASE, "cookie": cookie, "x-message-id": "s3"}
     assert off.handle("POST", "/api/screenshot", {}, headers, b"i", NOW).status == 404

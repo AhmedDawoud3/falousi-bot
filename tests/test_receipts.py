@@ -265,7 +265,24 @@ def test_read_screenshot_normalizes_egyptian_dates_arabic_numerals_and_delivery_
     assert res.receipt_date == "2026-10-13"
     assert res.receipt_time == "21:30"
     assert readers.receipt_adds_up(res) is True
+    assert captured["kwargs"]["reasoning_effort"] == "low"
+    assert captured["kwargs"]["timeout"] == 60
     assert "بنك: bank" in captured["kwargs"]["messages"][0]["content"]
+
+    # Overlong string values from model output clip instead of failing validation
+    long_line = ReceiptLine(name="N" * 80, amount=10, item="I" * 80)
+    assert len(long_line.name) == 60 and len(long_line.item) == 60
+    long_shot = ScreenshotResult(
+        doc_type="receipt",
+        holdings=[],
+        balance=None,
+        receipt_amount=10,
+        receipt_note="A" * 100,
+        receipt_merchant="M" * 80,
+        receipt_time="09:45:00 PM EET (UTC+2)",
+    )
+    assert len(long_shot.receipt_note) == 80 and len(long_shot.receipt_merchant) == 60
+    assert readers._normalize_screenshot_result(long_shot).receipt_time == "21:45"
 
     # English month format
     assert readers._clean_receipt_date("13 Oct 2026") == "2026-10-13"

@@ -101,8 +101,8 @@ export function QuickCapture({
         setReplyBox({ text: res.reply, undo: res.undo || null });
       }
       onAfterAction?.(res);
-    } catch {
-      toast.error(t.chatUi.failed);
+    } catch (err) {
+      toast.error(err?.message === "image" ? t.chatUi.imageInvalid : t.chatUi.imageFailed);
     } finally {
       setBusy(false);
       if (fileRef.current) fileRef.current.value = "";

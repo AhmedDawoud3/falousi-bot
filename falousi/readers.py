@@ -154,11 +154,26 @@ def holding_adds_up(holding):
     return all(checks)
 
 
+_RECEIPT_LIMITS = {
+    "receipt_note": 80,
+    "receipt_merchant": 60,
+    "receipt_store_type": 40,
+    "receipt_payment": 40,
+    "receipt_account": 40,
+    "receipt_category": policy.CATEGORY_MAX,
+}
+
+
 class ReceiptLine(BaseModel):
-    name: str = Field(max_length=60)
+    name: str
     amount: float
-    item: str | None = Field(default=None, max_length=60)
+    item: str | None = None
     quantity: float | None = None
+
+    @field_validator("name", "item")
+    @classmethod
+    def clip_text(cls, value):
+        return None if value is None else value.strip()[:60]
 
 
 class ScreenshotResult(BaseModel):
@@ -166,21 +181,28 @@ class ScreenshotResult(BaseModel):
     holdings: list[ReadHolding]
     balance: float | None
     receipt_amount: float | None
-    receipt_note: str | None = Field(default=None, max_length=80)
-    receipt_merchant: str | None = Field(default=None, max_length=60)
-    receipt_store_type: str | None = Field(default=None, max_length=40)
+    receipt_note: str | None = None
+    receipt_merchant: str | None = None
+    receipt_store_type: str | None = None
     receipt_date: str | None = None
-    receipt_time: str | None = Field(default=None, max_length=16)
+    receipt_time: str | None = None
     receipt_lines: list[ReceiptLine] = Field(default_factory=list)
     receipt_vat: float | None = None
     receipt_service: float | None = None
     receipt_delivery: float | None = None
     receipt_discount: float | None = None
-    receipt_payment: str | None = Field(default=None, max_length=40)
-    receipt_account: str | None = Field(default=None, max_length=40)
-    receipt_category: str | None = Field(default=None, max_length=policy.CATEGORY_MAX)
+    receipt_payment: str | None = None
+    receipt_account: str | None = None
+    receipt_category: str | None = None
     trade: ReadTrade | None = None
     confidence: Literal["high", "medium", "low"] = "low"
+
+    @field_validator(*_RECEIPT_LIMITS)
+    @classmethod
+    def clip_receipt_text(cls, value, info):
+        if value is None:
+            return None
+        return value.strip()[: _RECEIPT_LIMITS[info.field_name]]
 
 
 def receipt_adds_up(result):
@@ -227,9 +249,10 @@ SMS_UNKNOWN = SmsResult(
 
 
 def _read(client, deployment, messages, schema, unknown, on_usage, **options):
+    timeout = options.pop("timeout", 30)
     try:
         completion = client.chat.completions.parse(
-            model=deployment, messages=messages, response_format=schema, timeout=30, **options
+            model=deployment, messages=messages, response_format=schema, timeout=timeout, **options
         )
     except (ValidationError, openai.LengthFinishReasonError, openai.ContentFilterFinishReasonError):
         return unknown
@@ -355,7 +378,18 @@ def read_screenshot(client, deployment, image, media_type, on_usage=None, catego
         {"role": "system", "content": prompt},
         {"role": "user", "content": [{"type": "image_url", "image_url": {"url": f"data:{media_type};base64,{data}"}}]},
     ]
-    return _normalize_screenshot_result(_read(client, deployment, messages, ScreenshotResult, unknown, on_usage))
+    return _normalize_screenshot_result(
+        _read(
+            client,
+            deployment,
+            messages,
+            ScreenshotResult,
+            unknown,
+            on_usage,
+            reasoning_effort="low",
+            timeout=60,
+        )
+    )
 
 
 def read_sms(client, deployment, text, accounts, on_usage=None, categories=(), examples=()):

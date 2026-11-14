@@ -437,11 +437,13 @@ class WebApi:
         if not self.read_screenshot:
             return _empty(404)
         message_id = _text(headers.get("x-message-id"), "id", 64, True)
-        if len(body) > MAX_AUDIO_BYTES:
+        if not body or len(body) > MAX_AUDIO_BYTES:
             raise Invalid("image")
         if not self.store.claim("web", message_id):
             return _json({"reply": ""})
-        result = self.read_screenshot(body, headers.get("content-type", "image/jpeg"))
+        raw_type = (headers.get("content-type") or "image/jpeg").split(";", 1)[0].strip().lower()
+        media_type = "image/jpeg" if raw_type in ("", "image/jpg") or not raw_type.startswith("image/") else raw_type
+        result = self.read_screenshot(body, media_type)
         return _json({"reply": self.core.handle_screenshot(result, "web", message_id, now)})
 
     def _inbound(self, headers, body, now):
