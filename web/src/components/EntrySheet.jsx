@@ -345,6 +345,7 @@ export function EditEntrySheet({
   const [time, setTime] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [catBusy, setCatBusy] = useState(false);
 
   useEffect(() => {
     if (!entry) return;
@@ -356,9 +357,26 @@ export function EditEntrySheet({
     setDate(entry.date || "");
     setTime(entry.time || "");
     setConfirmDelete(false);
+    setCatBusy(false);
   }, [entry, accounts]);
 
   if (!entry) return null;
+
+  async function suggestCategory() {
+    setCatBusy(true);
+    try {
+      const res = await api(`entries/${encodeURIComponent(entry.id)}/categorize`, { method: "POST" });
+      if (res?.category) {
+        setCategory(res.category);
+      } else {
+        toast.message(t.categorizeNone);
+      }
+    } catch {
+      toast.error(t.chatUi.failed);
+    } finally {
+      setCatBusy(false);
+    }
+  }
 
   async function save(e) {
     e.preventDefault();
@@ -476,11 +494,16 @@ export function EditEntrySheet({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           {kind === "free" && (
             <Field label={t.category}>
-              <Input
-                list="falousi-edit-categories"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-              />
+              <div className="flex items-center gap-2">
+                <Input
+                  list="falousi-edit-categories"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                />
+                <Button type="button" size="sm" variant="secondary" disabled={catBusy} onClick={suggestCategory}>
+                  {t.categorizeBtn}
+                </Button>
+              </div>
               <datalist id="falousi-edit-categories">
                 {categories.map((c) => (
                   <option key={c} value={c} />

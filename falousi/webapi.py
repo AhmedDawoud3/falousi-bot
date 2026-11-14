@@ -336,6 +336,8 @@ class WebApi:
             (r"import", {"POST": self.save_import}),
             (r"imports", {"GET": self.import_history}),
             (r"imports/([\w-]+)", {"DELETE": self.undo_import}),
+            (r"entries/categorize", {"POST": self.categorize_entries}),
+            (r"entries/([\w-]+)/categorize", {"POST": self.categorize_entry}),
             (r"entries/([\w-]+)", {"GET": self.get_entry, "PATCH": self.edit_entry, "DELETE": self.delete_entry}),
             (r"runs/([\w-]+)/undo", {"POST": self.undo_run}),
             (r"planner", {"GET": self.planner_view}),
@@ -659,6 +661,18 @@ class WebApi:
         if not row or row.get("deleted"):
             return _empty(404)
         return _json({"entry": entry_view(row, self._names())})
+
+    def categorize_entry(self, row_key, **_):
+        row = self.store.get("transactions", row_key)
+        if not row or row.get("deleted"):
+            return _empty(404)
+        return _json({"category": self.core.suggest_category(row)})
+
+    def categorize_entries(self, *, body, now, **_):
+        data = self._body(body)
+        raw_month = data.get("month") or dates.current_month(now)
+        month = "all" if raw_month == "all" else _month(raw_month)
+        return _json(self.core.categorize_month(month, now))
 
     def edit_entry(self, row_key, *, body, now, **_):
         data = self._body(body)

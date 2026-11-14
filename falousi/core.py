@@ -158,13 +158,14 @@ _saved_rows = ContextVar("saved_rows", default=None)  # stored transaction rows 
 
 
 class Core:
-    def __init__(self, store, parse, settings, guess=None, seed=True, send_document=None, send_text=None):
+    def __init__(self, store, parse, settings, guess=None, seed=True, send_document=None, send_text=None, categorize=None):
         self.store = store
         self.parse = parse
         self.settings = settings
         self.guess = guess
         self._send_document = send_document
         self._send_text = send_text
+        self._categorize = categorize
         self._pending_restore = None
         self._learned = None  # (monotonic time, lessons, habits), see examples()
         if seed:
@@ -1103,8 +1104,74 @@ class Core:
         return rows, balances if people else None
 
     def suggest_category(self, row):
-        """Suggest a category path for an uncategorized entry (expanded with rules + model in slice 6)."""
-        return ""
+        """Suggest a category path using rules first (merchant, lessons, habits, exact note), then one closed model call."""
+        if not row or row.get("kind", "free") != "free":
+            return ""
+        merchant_key = row.get("merchant_key") or ""
+        if merchant_key and "merchants" in PARTITIONS:
+            merchant = self.store.get("merchants", merchant_key)
+            if merchant and merchant.get("category"):
+                return merchant["category"]
+        note_raw = (row.get("note") or "").strip()
+        note_norm = policy.normalize(note_raw)
+        if note_norm:
+            lessons, habits = self._learned_data()
+            matching_lessons = [
+                lesson
+                for lesson in lessons
+                if lesson.get("category")
+                and lesson.get("kind", "free") == "free"
+                and note_norm in {policy.normalize(x) for x in (lesson.get("was") or "", lesson.get("note") or "") if x}
+            ]
+            if matching_lessons:
+                return max(matching_lessons, key=lambda item: item.get("updated_utc", ""))["category"]
+            for habit in habits:
+                if habit["key"] == note_norm and habit.get("kind") == "free" and habit.get("category"):
+                    return habit["category"]
+            past = [
+                other
+                for other in self.store.newest_transactions(HABIT_ROWS)
+                if other.get("RowKey") != row.get("RowKey")
+                and not other.get("deleted")
+                and other.get("kind") == "free"
+                and other.get("category")
+                and policy.normalize(other.get("note") or "") == note_norm
+            ]
+            if past:
+                best = max(past, key=lambda other: (other.get("category_source") == "owner", other.get("date", ""), other.get("created_utc", "")))
+                return best["category"]
+        if not self._categorize or not (note_raw or row.get("merchant")):
+            return ""
+        tree = self.category_tree()
+        if not tree:
+            return ""
+        chosen = (self._categorize(note=note_raw, categories=tree, examples=self.examples(note_raw), merchant=row.get("merchant") or "") or "").strip()
+        if not chosen:
+            return ""
+        by_key = {policy.category_key(c): c for c in tree}
+        return by_key.get(policy.category_key(chosen), "")
+
+    def categorize_month(self, month, now):
+        """Auto-categorize uncategorized free entries for a month (or 'all'), recording one undoable audit run."""
+        from falousi.audit import Audit
+
+        rows = self.store.rows("transactions", "deleted eq false") if month == "all" else self.month_rows(month)
+        targets = [
+            row
+            for row in rows
+            if row.get("kind") == "free" and not (row.get("category") or "").strip() and row.get("category_source") != "owner"
+        ]
+        run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
+        audit = Audit(self.store)
+        count = 0
+        for row in targets:
+            suggested = self.suggest_category(row)
+            if not suggested:
+                continue
+            canonical = self.category(suggested)
+            audit.write(run_id, "transactions", row["RowKey"], "edit", {"category": canonical, "category_source": "ai"}, now)
+            count += 1
+        return {"count": count, "undo": {"run_id": run_id, "changes": count} if count else None}
 
     def enrich_entry(self, row_key, now):
         """Background enrichment: fill missing AI fields once without touching owner-chosen categories."""
@@ -1373,13 +1440,21 @@ class Core:
 
     # Learning from the owner
 
+    def _learned_data(self):
+        learned = self._learned
+        if not learned or time.monotonic() - learned[0] >= HABITS_SECONDS:
+            learned = self._learned = (
+                time.monotonic(),
+                self.store.rows("lessons"),
+                policy.habits(self.store.newest_transactions(HABIT_ROWS)),
+            )
+        return learned[1], learned[2]
+
     def examples(self, text):
         """The corrections and habits most relevant to this text, as capped lines for a reader's prompt.
         Lessons and habits are read once per HABITS_SECONDS, so a message's SMS reader and parser share one read."""
-        learned = self._learned
-        if not learned or time.monotonic() - learned[0] >= HABITS_SECONDS:
-            learned = self._learned = (time.monotonic(), self.store.rows("lessons"), policy.habits(self.store.newest_transactions(HABIT_ROWS)))
-        return policy.relevant_examples(text, learned[1], learned[2])
+        lessons, habits = self._learned_data()
+        return policy.relevant_examples(text, lessons, habits)
 
     def forget_lesson(self, key):
         if self.store.get("lessons", key):

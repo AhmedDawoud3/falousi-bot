@@ -161,3 +161,37 @@ def parse_text(
     if on_usage:
         on_usage(completion.usage)
     return completion.choices[0].message.parsed or UNKNOWN
+
+
+class CategoryChoice(BaseModel):
+    category: str
+
+
+def categorize_entry(client, deployment, note, categories=(), examples=(), merchant="", on_usage=None):
+    """One closed call choosing a category path from the tree. Invalid model output returns ''."""
+    import openai
+
+    prompt = (
+        "Pick the single best category path from this list for an Egyptian household expense. "
+        "Return an exact path from the list, or an empty string if none fits.\n"
+        f"Categories: {', '.join(categories) or '(none)'}\n"
+        f"Owner examples: {'; '.join(examples) or '(none)'}"
+    )
+    user = f"Merchant: {merchant}\nNote: {note}" if merchant else f"Note: {note}"
+    try:
+        completion = client.chat.completions.parse(
+            model=deployment,
+            messages=[{"role": "system", "content": prompt}, {"role": "user", "content": user}],
+            response_format=CategoryChoice,
+            timeout=15,
+        )
+    except (ValidationError, openai.LengthFinishReasonError, openai.ContentFilterFinishReasonError):
+        return ""
+    except openai.BadRequestError as error:
+        if error.code == "content_filter":
+            return ""
+        raise
+    if on_usage:
+        on_usage(completion.usage)
+    parsed = completion.choices[0].message.parsed
+    return (parsed.category or "").strip() if parsed else ""

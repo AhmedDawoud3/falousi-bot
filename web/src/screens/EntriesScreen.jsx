@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 import { EditEntrySheet } from "../components/EntrySheet.jsx";
 import { IconDownload, IconImport, IconPlus, IconSearch } from "../components/Icons.jsx";
 import {
@@ -32,6 +33,12 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [editingEntry, setEditingEntry] = useState(null);
+  const [categorizing, setCategorizing] = useState(false);
+
+  const uncategorizedCount = useMemo(
+    () => entries.filter((e) => e.kind === "free" && !e.category).length,
+    [entries],
+  );
 
   const load = useCallback(async () => {
     try {
@@ -122,6 +129,51 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
         meta={t.filteredCount(filtered.length)}
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {uncategorizedCount > 0 && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={categorizing}
+                onClick={async () => {
+                  setCategorizing(true);
+                  try {
+                    const res = await api("entries/categorize", {
+                      method: "POST",
+                      body: month ? { month } : {},
+                    });
+                    await load();
+                    const runId = res?.undo?.run_id;
+                    if (res?.count > 0) {
+                      toast.success(t.categorizedCount(res.count), {
+                        duration: 5000,
+                        action: runId
+                          ? {
+                              label: t.undo,
+                              onClick: async () => {
+                                try {
+                                  await api(`runs/${encodeURIComponent(runId)}/undo`, { method: "POST" });
+                                  toast.success(t.undone);
+                                  await load();
+                                } catch {
+                                  toast.error(t.chatUi.failed);
+                                }
+                              },
+                            }
+                          : undefined,
+                      });
+                    } else {
+                      toast.message(t.categorizeNone);
+                    }
+                  } catch {
+                    toast.error(t.chatUi.failed);
+                  } finally {
+                    setCategorizing(false);
+                  }
+                }}
+              >
+                <span>{t.categorizeCount(uncategorizedCount)}</span>
+              </Button>
+            )}
             <Button
               size="sm"
               variant="secondary"
