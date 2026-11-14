@@ -4,6 +4,7 @@ import calendar
 import json
 from collections import defaultdict
 from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 
 from falousi.dates import TZ
 from falousi.policy import (
@@ -12,9 +13,13 @@ from falousi.policy import (
     category_key,
     display_amount,
     in_category,
+    line_pt,
+    merchant_key,
     my_share,
+    normalize,
     person_balances,
     stored_parts,
+    table_key,
 )
 
 INVESTMENT_DROP_PERCENT = 20
@@ -251,6 +256,31 @@ def _row_value(row, basis="mine"):
     return display_amount(row) if basis == "gross" else my_share(row)
 
 
+def _parse_receipt_json(row):
+    raw = row.get("receipt")
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _receipt_line_pt(line):
+    if line.get("pt") is not None:
+        return int(line["pt"])
+    if line.get("unit_pt") is not None:
+        return line_pt(line)
+    return None
+
+
+def _scale_pt(val, scale):
+    if scale is None:
+        return int(val)
+    return int((Decimal(int(val)) * scale).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
 def top_notes(free_rows, basis="mine", limit=TOP_NOTES, sort="amount"):
     totals = defaultdict(lambda: [0, 0])
     for row in free_rows:
@@ -262,25 +292,122 @@ def top_notes(free_rows, basis="mine", limit=TOP_NOTES, sort="amount"):
     return [{"note": note, "total_pt": total, "count": count} for note, (total, count) in ranked]
 
 
+def top_items(rows, basis="mine", limit=TOP_NOTES, sort="amount"):
+    """Rank normalized receipt items and non-receipt entry notes by spend or purchase count."""
+    groups = {}
+    for row in rows:
+        target = _row_value(row, basis)
+        gross = display_amount(row)
+        rec = _parse_receipt_json(row)
+        lines = (rec.get("lines") or []) if rec else []
+        priced = [(ln, pt) for ln in lines if (pt := _receipt_line_pt(ln)) is not None and pt > 0]
+        if priced:
+            scale = Decimal(target) / Decimal(gross) if basis == "mine" and gross > 0 and target != gross else None
+            for ln, raw_pt in priced:
+                name = str(ln.get("name") or ln.get("original") or "").strip()
+                ik = table_key(normalize(ln.get("item_key") or ln.get("original") or name)) or normalize(name) or name or "-"
+                bucket = groups.setdefault(ik, {"key": ik, "name": name or ik, "total_pt": 0, "count": 0})
+                bucket["total_pt"] += _scale_pt(raw_pt, scale)
+                bucket["count"] += 1
+                if not bucket["name"] and name:
+                    bucket["name"] = name
+        else:
+            label = str(row.get("note") or row.get("category") or "-").strip()
+            ik = table_key(normalize(label)) or normalize(label) or label
+            bucket = groups.setdefault(ik, {"key": ik, "name": label, "total_pt": 0, "count": 0})
+            bucket["total_pt"] += target
+            bucket["count"] += 1
+    sort_key = (lambda g: (-g["count"], -g["total_pt"], g["key"])) if sort == "count" else (lambda g: (-g["total_pt"], -g["count"], g["key"]))
+    return sorted(groups.values(), key=sort_key)[:limit]
+
+
+def top_merchants(rows, merchants=(), basis="mine", limit=TOP_NOTES, sort="amount"):
+    """Rank merchants in period rows by spend or visit count."""
+    canonical = {m["RowKey"]: m.get("name") or "" for m in merchants if m.get("RowKey")}
+    groups = {}
+    for row in rows:
+        rec = _parse_receipt_json(row)
+        raw_name = str(row.get("merchant") or (rec.get("merchant") if rec else "") or "").strip()
+        mk = str(row.get("merchant_key") or (merchant_key(raw_name) if raw_name else "") or "").strip()
+        if not mk and not raw_name:
+            continue
+        key = mk or normalize(raw_name) or raw_name
+        display = canonical.get(mk) or raw_name or mk
+        bucket = groups.setdefault(key, {"key": key, "name": display, "total_pt": 0, "count": 0})
+        bucket["total_pt"] += _row_value(row, basis)
+        bucket["count"] += 1
+    sort_key = (lambda g: (-g["count"], -g["total_pt"], g["key"])) if sort == "count" else (lambda g: (-g["total_pt"], -g["count"], g["key"]))
+    return sorted(groups.values(), key=sort_key)[:limit]
+
+
 def by_category(free_rows, categories=(), basis="mine", limit=None, sort="amount"):
-    """Top-level categories, largest first, each with its `children`. A node's total includes everything under it."""
+    """Top-level categories, largest first, each with its `children`. Line-level receipt categories split without double counting."""
     known = {row["RowKey"]: row for row in categories}
     nodes = {}
     roots = []
-    for row in free_rows:
-        parts = stored_parts(row.get("category")) or [""]
+    seen_rows = defaultdict(set)
+
+    def credit(row_id, cat_str, val):
+        parts = stored_parts(cat_str) or [""]
         parent = roots
-        value = _row_value(row, basis)
         for depth in range(1, len(parts) + 1):
             key = category_key(CATEGORY_SEP.join(parts[:depth]))
             if key not in nodes:
                 stored = known.get(key, {})
                 path = stored.get("canonical") or CATEGORY_SEP.join(parts[:depth])
-                nodes[key] = {"category": path, "name": stored_parts(path)[-1] if path else "", "key": key, "total_pt": 0, "count": 0, "limit_pt": stored.get("limit_pt") or None, "children": []}
+                nodes[key] = {
+                    "category": path,
+                    "name": stored_parts(path)[-1] if path else "",
+                    "key": key,
+                    "total_pt": 0,
+                    "count": 0,
+                    "limit_pt": stored.get("limit_pt") or None,
+                    "children": [],
+                }
                 parent.append(nodes[key])
-            nodes[key]["total_pt"] += value
-            nodes[key]["count"] += 1
+            nodes[key]["total_pt"] += val
+            if row_id not in seen_rows[key]:
+                seen_rows[key].add(row_id)
+                nodes[key]["count"] += 1
             parent = nodes[key]["children"]
+
+    for idx, row in enumerate(free_rows):
+        row_id = row.get("RowKey") or idx
+        target = _row_value(row, basis)
+        gross = display_amount(row)
+        rec = _parse_receipt_json(row)
+        lines = (rec.get("lines") or []) if rec else []
+        cat_lines = []
+        for ln in lines:
+            lcat = (ln.get("category") or "").strip()
+            lpt = _receipt_line_pt(ln)
+            if lcat and lpt is not None and lpt > 0:
+                cat_lines.append((lcat, lpt))
+        if cat_lines:
+            scale = Decimal(target) / Decimal(gross) if basis == "mine" and gross > 0 and target != gross else None
+            line_vals = [(lcat, _scale_pt(lpt, scale)) for lcat, lpt in cat_lines]
+            cat_sum = sum(v for _, v in line_vals)
+            if cat_sum > target >= 0 and cat_sum > 0:
+                used = 0
+                adj = []
+                for li, (lcat, val) in enumerate(line_vals):
+                    if li < len(line_vals) - 1:
+                        sv = min(target - used, int((Decimal(target) * Decimal(val) / Decimal(cat_sum)).quantize(Decimal(1), rounding=ROUND_HALF_UP)))
+                        used += sv
+                    else:
+                        sv = max(0, target - used)
+                    adj.append((lcat, sv))
+                line_vals = adj
+            attributed = 0
+            for lcat, val in line_vals:
+                if val > 0:
+                    credit(row_id, lcat, val)
+                    attributed += val
+            remainder = target - attributed
+            if remainder > 0:
+                credit(row_id, row.get("category"), remainder)
+        else:
+            credit(row_id, row.get("category"), target)
 
     def ranked(level, is_root=False):
         level.sort(key=(lambda node: (-node["count"], -node["total_pt"])) if sort == "count" else (lambda node: -node["total_pt"]))

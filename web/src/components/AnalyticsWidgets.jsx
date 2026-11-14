@@ -797,17 +797,29 @@ export function WeekdayWidget({ data, modes, onModeChange }) {
   );
 }
 
-export function TopNotesWidget({ data, modes, onModeChange }) {
+export function TopNotesWidget({ data, modes, onModeChange, onDrillDown }) {
   const { t, tr } = useLanguage();
-  const notes = data?.top_notes || [];
-  const maxPt = useMemo(() => Math.max(1, ...notes.map((n) => n.total_pt || 0)), [notes]);
+  const tab = modes.notesTab === "merchants" ? "merchants" : "items";
+  const rows =
+    tab === "merchants"
+      ? data?.top_merchants || []
+      : data?.top_items || data?.top_notes || [];
+  const maxPt = useMemo(() => Math.max(1, ...rows.map((n) => n.total_pt || 0)), [rows]);
 
   return (
     <Panel className="flex flex-col h-full">
       <PanelHeader
-        title={t.topNotes}
+        title={t.chartsUi.widgets.top_notes || t.topNotes}
         action={
           <div className="flex flex-wrap items-center gap-1.5 justify-end">
+            <ModePills
+              value={tab}
+              onChange={(v) => onModeChange({ notesTab: v })}
+              items={[
+                { value: "items", label: t.chartsUi.modes.itemsTab },
+                { value: "merchants", label: t.chartsUi.modes.merchantsTab },
+              ]}
+            />
             <ModePills
               value={modes.notesLimit || 8}
               onChange={(v) => onModeChange({ notesLimit: v })}
@@ -828,20 +840,35 @@ export function TopNotesWidget({ data, modes, onModeChange }) {
           </div>
         }
       />
-      {notes.length > 0 ? (
+      {rows.length > 0 ? (
         <div className="divide-y divide-rule flex-1">
-          {notes.map((item, idx) => (
-            <div key={idx} className="py-2.5 space-y-1.5">
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0 flex items-center gap-2">
-                  <span className="text-sm font-medium text-ink truncate">{tr(item.note)}</span>
-                  <span className="text-xs text-faint num shrink-0">×{item.count}</span>
+          {rows.map((item, idx) => {
+            const label = item.name || item.note || "-";
+            const key = item.key || label;
+            return (
+              <button
+                key={key || idx}
+                type="button"
+                onClick={() =>
+                  onDrillDown?.({
+                    type: tab === "merchants" ? "merchant" : "item",
+                    key,
+                    label: tr(label),
+                  })
+                }
+                className="w-full text-start py-2.5 px-1 -mx-1 rounded-control space-y-1.5 hover:bg-raised/60 transition-colors pressable cursor-pointer"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0 flex items-center gap-2">
+                    <span className="text-sm font-medium text-ink truncate">{tr(label)}</span>
+                    <span className="text-xs text-faint num shrink-0">×{item.count}</span>
+                  </div>
+                  <MoneyValue pt={item.total_pt || 0} className="text-sm font-semibold text-ink shrink-0" />
                 </div>
-                <MoneyValue pt={item.total_pt || 0} className="text-sm font-semibold text-ink shrink-0" />
-              </div>
-              <ProgressBar value={item.total_pt || 0} max={maxPt} tone="brand" className="h-1" />
-            </div>
-          ))}
+                <ProgressBar value={item.total_pt || 0} max={maxPt} tone="brand" className="h-1" />
+              </button>
+            );
+          })}
         </div>
       ) : (
         <EmptyState message={t.noEntries} />

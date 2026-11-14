@@ -655,7 +655,71 @@ class WebApi:
 
     def entries(self, *, query, now, **_):
         month = query.get("month") or dates.current_month(now)
-        rows = self.store.rows("transactions", "deleted eq false") if month == "all" else self.core.month_rows(_month(month))
+        from_date = (query.get("from") or "").strip()
+        to_date = (query.get("to") or "").strip()
+        if (from_date or to_date) and "month" not in query:
+            rows = (
+                self.store.transactions_since(dates.day_start_ms(from_date))
+                if from_date
+                else self.store.rows("transactions", "deleted eq false")
+            )
+            rows = [
+                row
+                for row in rows
+                if (not from_date or row["date"] >= from_date) and (not to_date or row["date"] <= to_date)
+            ]
+        else:
+            rows = self.store.rows("transactions", "deleted eq false") if month == "all" else self.core.month_rows(_month(month))
+        account = (query.get("account") or "").strip()
+        if account:
+            rows = [row for row in rows if row.get("account") == account]
+        category = (query.get("category") or "").strip()
+        if category:
+            ck = policy.category_key(category)
+            rows = [
+                row
+                for row in rows
+                if policy.in_category(row.get("category", ""), ck)
+                or any(policy.in_category(ln.get("category", ""), ck) for ln in ((_parse_receipt(row.get("receipt")) or {}).get("lines") or []))
+            ]
+        item = (query.get("item") or "").strip()
+        if item:
+            item_norm = policy.normalize(item)
+            item_k = policy.table_key(item_norm) or item_norm
+            filtered = []
+            for row in rows:
+                note = str(row.get("note") or row.get("category") or "")
+                note_norm = policy.normalize(note)
+                if note_norm == item_norm or (policy.table_key(note_norm) or note_norm) == item_k:
+                    filtered.append(row)
+                    continue
+                rec = _parse_receipt(row.get("receipt"))
+                if rec and any(
+                    (policy.table_key(policy.normalize(ln.get("item_key") or ln.get("original") or ln.get("name") or "")) == item_k)
+                    or policy.normalize(ln.get("name") or "") == item_norm
+                    or policy.normalize(ln.get("original") or "") == item_norm
+                    for ln in (rec.get("lines") or ())
+                ):
+                    filtered.append(row)
+            rows = filtered
+        merchant = (query.get("merchant") or "").strip()
+        if merchant:
+            mk = policy.merchant_key(merchant)
+            accepted = {mk} if mk else set()
+            if "merchants" in store_mod.PARTITIONS:
+                for m in self.store.rows("merchants"):
+                    keys = {m["RowKey"], policy.merchant_key(m.get("name") or "")}
+                    keys.update(policy.merchant_key(a) or a for a in policy.merchant_aliases(m))
+                    if mk and mk in keys:
+                        accepted.update(k for k in keys if k)
+            filtered = []
+            for row in rows:
+                rec = _parse_receipt(row.get("receipt"))
+                rm = str(row.get("merchant") or (rec.get("merchant") if rec else "") or "")
+                rmk = row.get("merchant_key") or (policy.merchant_key(rm) if rm else "")
+                if (rmk and rmk in accepted) or (not accepted and rm == merchant):
+                    filtered.append(row)
+            rows = filtered
         rows = sorted(rows, key=_entry_sort_key, reverse=True)
         names = self._names()
         return _json({"month": month, "entries": [entry_view(row, names) for row in rows]})
@@ -1500,6 +1564,14 @@ class WebApi:
                 "on_track": planner.on_track(free_anchor, budget, anchor, today),
                 "history": history,
                 "top_notes": planner.top_notes(period_spend, basis=basis, limit=limit, sort=sort),
+                "top_items": planner.top_items(period_spend, basis=basis, limit=limit, sort=sort),
+                "top_merchants": planner.top_merchants(
+                    period_spend,
+                    merchants=self.store.rows("merchants") if "merchants" in store_mod.PARTITIONS else (),
+                    basis=basis,
+                    limit=limit,
+                    sort=sort,
+                ),
                 "categories": planner.by_category(period_spend, categories_rows, basis=basis, limit=limit if limit != planner.TOP_NOTES else None, sort=sort),
                 "net_worth": planner.net_worth_history(accounts, rows, valuations, trend_months),
                 "money": planner.money_now(accounts, rows, valuations),

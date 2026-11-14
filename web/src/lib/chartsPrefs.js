@@ -31,6 +31,7 @@ export function defaultChartPrefs() {
       catSort: "amount",
       accMode: "spend",
       weekdayMode: "total",
+      notesTab: "items",
       notesLimit: 8,
       notesSort: "amount",
     },

@@ -10,16 +10,21 @@ import {
   TopNotesWidget,
   WeekdayWidget,
 } from "../components/AnalyticsWidgets.jsx";
+import { EditEntrySheet } from "../components/EntrySheet.jsx";
 import { IconDownload, IconRotateCcw, IconSliders } from "../components/Icons.jsx";
 import {
   Badge,
   Button,
+  CategoryPath,
   DividedStrip,
+  EmptyState,
   ErrorBlock,
   Input,
+  MoneyValue,
   PageHeader,
   Panel,
   Select,
+  Sheet,
   SkeletonRows,
 } from "../components/ui.jsx";
 import { api, onDataChanged } from "../lib/api.js";
@@ -31,7 +36,7 @@ import {
   saveLocalChartPrefs,
 } from "../lib/chartsPrefs.js";
 import { useLanguage } from "../lib/i18n.jsx";
-import { egp } from "../lib/money.js";
+import { egp, entryWhen } from "../lib/money.js";
 
 const RANGE_OPTIONS = ["month", "last_month", "30d", "90d", "ytd", "12m", "all", "custom"];
 const WINDOW_OPTIONS = [3, 6, 12, 24];
@@ -59,6 +64,8 @@ export function ChartsScreen() {
   const [error, setError] = useState("");
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [drill, setDrill] = useState(null);
+  const [editingEntry, setEditingEntry] = useState(null);
 
   const dirtyRef = useRef(false);
   const hydratedServerRef = useRef(false);
@@ -171,10 +178,39 @@ export function ChartsScreen() {
     }
   }, [queryString, prefs.filters.account, prefs.filters.category, prefs.filters.range, t.loadFailed]);
 
+  const openDrillDown = useCallback(
+    async ({ type, key, label }) => {
+      if (!key) return;
+      setDrill({ type, key, label, loading: true, entries: [], error: "" });
+      try {
+        const params = new URLSearchParams();
+        if (dash?.period?.from) {
+          params.set("from", dash.period.from);
+          if (dash?.period?.to) params.set("to", dash.period.to);
+        } else {
+          params.set("month", dash?.month || "all");
+        }
+        params.set(type, key);
+        if (prefs.filters.account) params.set("account", prefs.filters.account);
+        if (prefs.filters.category) params.set("category", prefs.filters.category);
+        const res = await api(`entries?${params.toString()}`);
+        setDrill({ type, key, label, loading: false, entries: res?.entries || [], error: "" });
+      } catch {
+        setDrill({ type, key, label, loading: false, entries: [], error: t.loadFailed });
+      }
+    },
+    [dash?.period?.from, dash?.period?.to, dash?.month, prefs.filters.account, prefs.filters.category, t.loadFailed]
+  );
+
   useEffect(() => {
     load();
-    return onDataChanged(load);
-  }, [load]);
+    return onDataChanged(() => {
+      load();
+      if (drill?.key) {
+        openDrillDown({ type: drill.type, key: drill.key, label: drill.label });
+      }
+    });
+  }, [load, drill?.key, drill?.type, drill?.label, openDrillDown]);
 
   const activeFilterCount = useMemo(() => {
     const f = prefs.filters;
@@ -335,7 +371,14 @@ export function ChartsScreen() {
     ),
     accounts: <AccountsWidget data={data} modes={prefs.chartModes} onModeChange={updateModes} />,
     weekday: <WeekdayWidget data={data} modes={prefs.chartModes} onModeChange={updateModes} />,
-    top_notes: <TopNotesWidget data={data} modes={prefs.chartModes} onModeChange={updateModes} />,
+    top_notes: (
+      <TopNotesWidget
+        data={data}
+        modes={prefs.chartModes}
+        onModeChange={updateModes}
+        onDrillDown={openDrillDown}
+      />
+    ),
   };
 
   return (
@@ -572,6 +615,71 @@ export function ChartsScreen() {
         onUpdatePrefs={updatePrefs}
         onApplyPreset={(presetKey) => updatePrefs(applyPreset(prefs, presetKey))}
         onReset={() => updatePrefs(defaultChartPrefs())}
+      />
+
+      <Sheet
+        open={Boolean(drill)}
+        onClose={() => setDrill(null)}
+        title={drill?.label || ""}
+        subtitle={drill && !drill.loading ? t.chartsUi.drillCount(drill.entries.length) : ""}
+        size="md"
+      >
+        {drill?.loading ? (
+          <SkeletonRows rows={4} />
+        ) : drill?.error ? (
+          <ErrorBlock
+            message={drill.error}
+            retry={() => openDrillDown({ type: drill.type, key: drill.key, label: drill.label })}
+          />
+        ) : (drill?.entries || []).length > 0 ? (
+          <div className="divide-y divide-rule -mx-1">
+            {drill.entries.map((entry) => {
+              const myPt = entry.my_share_pt ?? entry.amount_pt;
+              const accountName =
+                accountsList.find((a) => a.id === entry.account)?.name || entry.account || "";
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  onClick={() => setEditingEntry(entry)}
+                  className="w-full px-2 py-3 text-start flex items-start justify-between gap-3 rounded-control hover:bg-raised/60 pressable cursor-pointer"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="text-sm font-medium text-ink truncate">
+                      {entry.note ? tr(entry.note) : entry.merchant ? tr(entry.merchant) : t.kinds[entry.kind] || entry.kind}
+                    </div>
+                    <div className="text-xs text-faint flex flex-wrap items-center gap-x-2">
+                      <span>{entryWhen(entry, t.loggedOn)}</span>
+                      {entry.category && (
+                        <>
+                          <span>·</span>
+                          <CategoryPath value={entry.category} translate={tr} />
+                        </>
+                      )}
+                      {accountName && (
+                        <>
+                          <span>·</span>
+                          <span>{tr(accountName)}</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <MoneyValue pt={myPt} className="text-sm font-semibold text-ink shrink-0" />
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <EmptyState message={t.chartsUi.drillEmpty} />
+        )}
+      </Sheet>
+
+      <EditEntrySheet
+        entry={editingEntry}
+        accounts={accountsList}
+        categories={categoriesList}
+        merchants={(data?.top_merchants || []).map((m) => m.name).filter(Boolean)}
+        onClose={() => setEditingEntry(null)}
       />
     </div>
   );

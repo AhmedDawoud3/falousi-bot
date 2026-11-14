@@ -526,6 +526,19 @@ function buildMockDashboard(dataset, path) {
     .sort((a, b) => (sort === "count" ? b.count - a.count || b.total_pt - a.total_pt : b.total_pt - a.total_pt))
     .slice(0, limit);
   const top_notes = computedNotes.length > 0 ? computedNotes : (base.top_notes || []).slice(0, limit);
+  const top_items = top_notes.map((n) => ({ key: n.note, name: n.note, total_pt: n.total_pt, count: n.count }));
+  const merchantMap = new Map();
+  for (const e of spendRows) {
+    const m = e.receipt?.merchant || e.merchant;
+    if (!m) continue;
+    const cur = merchantMap.get(m) || { key: m, name: m, total_pt: 0, count: 0 };
+    cur.total_pt += valOf(e);
+    cur.count += 1;
+    merchantMap.set(m, cur);
+  }
+  const top_merchants = Array.from(merchantMap.values())
+    .sort((a, b) => (sort === "count" ? b.count - a.count || b.total_pt - a.total_pt : b.total_pt - a.total_pt))
+    .slice(0, limit);
 
   const by_account = accounts.map((acc) => {
     const spend_pt = spendRows.filter((e) => e.account === acc.id).reduce((s, e) => s + valOf(e), 0);
@@ -578,6 +591,8 @@ function buildMockDashboard(dataset, path) {
     history,
     net_worth,
     top_notes,
+    top_items,
+    top_merchants,
     categories,
     period: {
       range,
