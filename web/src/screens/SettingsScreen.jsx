@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { IconAlertTriangle, IconDownload, IconPlus, IconTrash } from "../components/Icons.jsx";
+import { IconAlertTriangle, IconDownload, IconPlus, IconSend, IconTrash } from "../components/Icons.jsx";
 import {
   Badge,
   Button,
@@ -51,6 +51,7 @@ export function SettingsScreen() {
   const [nukeOpen, setNukeOpen] = useState(false);
   const [nukeConfirm, setNukeConfirm] = useState("");
   const [nuking, setNuking] = useState(false);
+  const [sendingBackup, setSendingBackup] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -168,6 +169,19 @@ export function SettingsScreen() {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+  }
+
+  async function sendBackupNow() {
+    if (sendingBackup) return;
+    setSendingBackup(true);
+    try {
+      await api("backup/send", { method: "POST" });
+      toast.success(t.backupUi.sent);
+    } catch {
+      toast.error(t.backupUi.failed);
+    } finally {
+      setSendingBackup(false);
+    }
   }
 
   async function executeNuke(e) {
@@ -471,6 +485,24 @@ export function SettingsScreen() {
               <p className="text-xs text-faint">{t.noNotes}</p>
             )}
           </div>
+        </div>
+      </SettingsRow>
+
+      <SettingsRow title={t.backupUi.title} description={t.backupUi.desc}>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button variant="secondary" onClick={sendBackupNow} disabled={sendingBackup}>
+            <IconSend className="w-4 h-4" />
+            <span>{sendingBackup ? t.backupUi.sending : t.backupUi.sendNow}</span>
+          </Button>
+          <a
+            href="/api/backup"
+            download
+            onClick={handleBackupClick}
+            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-control border border-control bg-surface text-xs font-medium text-ink hover:bg-raised pressable"
+          >
+            <IconDownload className="w-4 h-4" />
+            <span>{t.backupUi.download}</span>
+          </a>
         </div>
       </SettingsRow>
 

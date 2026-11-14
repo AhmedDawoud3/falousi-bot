@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { AXIS_PROPS, ChartLegend, ChartTooltipBox, GRID_PROPS } from "../components/ChartWidgets.jsx";
 import { EditEntrySheet } from "../components/EntrySheet.jsx";
@@ -17,7 +18,7 @@ import {
   ProgressBar,
   SkeletonRows,
 } from "../components/ui.jsx";
-import { api, onDataChanged } from "../lib/api.js";
+import { api, onDataChanged, uploadRestore } from "../lib/api.js";
 import { useLanguage } from "../lib/i18n.jsx";
 import { compactEgp, egp, egpNumber, entryWhen, kindTone } from "../lib/money.js";
 
@@ -29,6 +30,8 @@ export function HomeScreen({ onNavigate, onOpenNewEntry }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [editingEntry, setEditingEntry] = useState(null);
+  const [restoring, setRestoring] = useState(false);
+  const [restoreResult, setRestoreResult] = useState(null);
 
   const load = useCallback(async () => {
     try {
@@ -52,6 +55,24 @@ export function HomeScreen({ onNavigate, onOpenNewEntry }) {
     load();
     return onDataChanged(load);
   }, [load]);
+
+  async function handleRestoreFile(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || restoring) return;
+    setRestoring(true);
+    try {
+      const res = await uploadRestore(file);
+      setRestoreResult(res);
+      const total = Object.values(res?.counts || {}).reduce((a, b) => a + b, 0);
+      toast.success(t.restoreUi.done(total));
+      await load();
+    } catch {
+      toast.error(t.restoreUi.failed);
+    } finally {
+      setRestoring(false);
+    }
+  }
 
   if (loading && !home) {
     return (
@@ -115,6 +136,52 @@ export function HomeScreen({ onNavigate, onOpenNewEntry }) {
         onOpenForm={onOpenNewEntry}
         onAfterAction={load}
       />
+
+      {(data.empty || restoreResult) && (
+        <Panel>
+          <PanelHeader title={t.restoreUi.title} subtitle={t.restoreUi.desc} />
+          <div className="space-y-3">
+            {data.empty && (
+              <label className="inline-flex items-center justify-center gap-2 h-9 px-3.5 rounded-control border border-control bg-surface text-xs font-medium text-ink hover:bg-raised cursor-pointer pressable">
+                <input
+                  type="file"
+                  accept=".json,.gz,.json.gz,application/json,application/gzip"
+                  className="sr-only"
+                  disabled={restoring}
+                  onChange={handleRestoreFile}
+                />
+                <span>{restoring ? t.restoreUi.restoring : t.restoreUi.chooseFile}</span>
+              </label>
+            )}
+            {restoreResult && (
+              <div className="space-y-2 text-xs">
+                <div className="flex flex-wrap gap-2">
+                  {Object.entries(restoreResult.counts || {})
+                    .filter(([, n]) => n > 0)
+                    .map(([table, count]) => (
+                      <Badge key={table} tone="neutral">
+                        {table}: {count}
+                      </Badge>
+                    ))}
+                </div>
+                {(restoreResult.diff_settings || []).length > 0 && (
+                  <div className="rounded-control border border-border bg-raised/50 p-3 space-y-1.5">
+                    <div className="font-medium text-ink">{t.restoreUi.diffTitle}</div>
+                    <ul className="space-y-1 font-mono text-[11px] text-muted" dir="ltr">
+                      {restoreResult.diff_settings.map((item) => (
+                        <li key={item.key}>
+                          <span className="text-ink">{item.key}</span>: {t.restoreUi.diffBackup}={item.backup} ·{" "}
+                          {t.restoreUi.diffCurrent}={item.current || "—"}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </Panel>
+      )}
 
       {isIncomeMode && (data.unsplit_count || 0) > 0 && (
         <div

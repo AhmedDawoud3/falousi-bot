@@ -27,7 +27,7 @@ class Telegram:
 
     def download(self, file_id):
         path = self.call("getFile", file_id=file_id)["file_path"]
-        return with_retry(lambda: self.http.get(f"{self.files}/{path}", timeout=10)).content
+        return with_retry(lambda: self.http.get(f"{self.files}/{path}", timeout=40)).content
 
     def send_document(self, chat_id, filename, data):
         with_retry(
@@ -37,7 +37,19 @@ class Telegram:
         )
 
 
-BUTTON = re.compile(r"(undo|del|keep):([\w-]{1,40})")
+BUTTON = re.compile(r"(undo|del|keep|restore|cancel_restore):([\w-]{1,40})")
+BACKUP_DOCUMENT = re.compile(r"^falousi-backup-.*\.json(\.gz)?$", re.IGNORECASE)
+
+
+def restore_buttons(token):
+    return {
+        "inline_keyboard": [
+            [
+                {"text": messages.RESTORE_CONFIRM_BUTTON, "callback_data": f"restore:{token}"},
+                {"text": messages.RESTORE_CANCEL_BUTTON, "callback_data": f"cancel_restore:{token}"},
+            ]
+        ]
+    }
 
 
 def undo_button(run_id):
@@ -56,7 +68,7 @@ def duplicate_buttons(row_key):
 def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, read_photo=None, read_sms=None, on_button=None):
     """`listen` turns audio into a transcript. Other chats and repeats are ignored without a word."""
     if "callback_query" in update:
-        return _handle_button(update["callback_query"], telegram, chat_id, on_button)
+        return _handle_button(update["callback_query"], telegram, chat_id, on_button, core=core)
     if "message_reaction" in update:
         return _handle_reaction(update["message_reaction"], core, telegram, chat_id, now)
     message = update.get("message")
@@ -76,7 +88,8 @@ def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, rea
         telegram.send_document(chat_id, reply.filename, reply.document)
     trace.searchable(reply.text)
     if reply.text:
-        sent = telegram.call("sendMessage", chat_id=chat_id, text=reply.text)
+        extra = {"reply_markup": reply.buttons} if reply.buttons else {}
+        sent = telegram.call("sendMessage", chat_id=chat_id, text=reply.text, **extra)
         if isinstance(sent, dict) and sent.get("message_id"):
             core.note_pending_message(sent["message_id"])
     log.info("message %s handled", message_id)
@@ -106,8 +119,8 @@ def _handle_reaction(reaction, core, telegram, chat_id, now):
     log.info("reaction %s handled", message_id)
 
 
-def _handle_button(query, telegram, chat_id, on_button):
-    """A pressed button (Undo, Delete, Keep). A press from another chat, or with data we did not send, is ignored.
+def _handle_button(query, telegram, chat_id, on_button, core=None):
+    """A pressed button (Undo, Delete, Keep, Restore). A press from another chat, or with data we did not send, is ignored.
     `on_button(action, id)` does it and returns the reply, or "" for none."""
     message = query.get("message") or {}
     if message.get("chat", {}).get("id") != chat_id:
@@ -115,9 +128,17 @@ def _handle_button(query, telegram, chat_id, on_button):
         return
     telegram.call("answerCallbackQuery", callback_query_id=query["id"])
     pressed = BUTTON.fullmatch(query.get("data") or "")
-    if not on_button or not pressed:
+    if not pressed:
         return
-    reply = on_button(*pressed.groups())
+    action, target_id = pressed.groups()
+    if action == "restore" and core:
+        reply = core.confirm_telegram_restore(target_id, telegram.download)
+    elif action == "cancel_restore" and core:
+        reply = core.cancel_telegram_restore(target_id)
+    elif on_button:
+        reply = on_button(action, target_id)
+    else:
+        return
     telegram.call("editMessageReplyMarkup", chat_id=chat_id, message_id=message["message_id"], reply_markup={"inline_keyboard": []})
     if reply:
         telegram.call("sendMessage", chat_id=chat_id, text=reply)
@@ -153,6 +174,15 @@ def _route(message, core, telegram, listen, now, on_ask, read_photo, read_sms=No
             # The caption says who paid or shared it; the chat reads it with the receipt just saved in view.
             reply = messages.join(reply, on_ask(caption))
         return Reply(reply)
+    document = message.get("document")
+    file_name = (document.get("file_name") or "").strip() if document else ""
+    if document and BACKUP_DOCUMENT.fullmatch(file_name):
+        trace.label("backup_restore")
+        if not core.is_empty_for_restore():
+            return Reply(messages.RESTORE_NOT_EMPTY)
+        raw = telegram.download(document["file_id"])
+        token, text = core.prepare_telegram_restore(document["file_id"], raw, now)
+        return Reply(text=text, buttons=restore_buttons(token) if token else None)
     voice = message.get("voice")
     if not voice:
         return Reply(messages.HELP)

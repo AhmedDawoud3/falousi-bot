@@ -1,5 +1,6 @@
 """Web port: login, cookies, origins and the JSON API, against real storage (SPEC section 12)."""
 
+import gzip
 import json
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
@@ -637,9 +638,9 @@ def test_backup_json_downloads_restorable_binary_snapshot(web, store):
     response = web.call("GET", "/api/backup")
     assert response.status == 200
     assert response.content_type == "application/octet-stream"
-    assert response.headers["Content-Disposition"] == 'attachment; filename="falousi-backup-2026-10-15.json"'
+    assert response.headers["Content-Disposition"] == 'attachment; filename="falousi-backup-2026-10-15.json.gz"'
 
-    payload = json.loads(response.body)
+    payload = json.loads(gzip.decompress(response.body))["tables"]
     assert "transactions" in payload and len(payload["transactions"]) == 1
     assert "state" in payload
 

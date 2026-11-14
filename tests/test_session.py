@@ -4,6 +4,7 @@ Only the network is faked: Telegram, MAI-Transcribe-2 and Foundry answer through
 Print the transcript with: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe -m pytest tests/test_session.py -s
 """
 
+import gzip
 import json
 import logging
 import re
@@ -273,8 +274,14 @@ def test_weekly_backup_sends_every_table_to_the_owner(world):
     world.say("قهوة بخمسين")
     function_app.weekly_backup.build().get_user_function()(None)
     assert len(world.documents) == 1
-    assert b'"transactions"' in world.documents[0]
-    assert "قهوة".encode() in world.documents[0]
+    raw = world.documents[0]
+    assert b".json.gz" in raw
+    match = re.search(rb'filename="([^"]+)"', raw)
+    start = raw.find(b"\r\n\r\n", match.end()) + 4
+    end = raw.find(b"\r\n--", start)
+    text = gzip.decompress(raw[start:end]).decode("utf-8")
+    assert '"transactions"' in text
+    assert "قهوة" in text
 
 
 def test_failed_backup_logs_only_the_error_class(world, caplog):

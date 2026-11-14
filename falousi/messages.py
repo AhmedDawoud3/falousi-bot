@@ -126,5 +126,27 @@ def balance_line(name, pt):
     return f"خالصين إنت و{name}."
 
 
+BACKUP_FAILED = "النسخة الاحتياطية بتاعة الأسبوع فشلت ({error}). جرّب /backup"
+BACKUP_TOO_LARGE = "النسخة الاحتياطية عدّت ٤٥ ميجا ومحتاجة مراجعة قبل ما تتبعت."
+RESTORE_NOT_EMPTY = "الاسترجاع شغال على تطبيق فاضي بس. امسح البيانات الأول من الإعدادات."
+RESTORE_INVALID = "ملف النسخة الاحتياطية مش سليم أو متغير فيه."
+RESTORE_ASK = "أرجّع النسخة دي؟ ({summary})"
+RESTORE_CONFIRM_BUTTON = "أيوه، رجّعها"
+RESTORE_CANCEL_BUTTON = "لأ، بلاش"
+RESTORE_DONE = "تمام، رجّعت النسخة ({summary})."
+RESTORE_CANCELLED = "تمام، مرجّعتش حاجة."
+RESTORE_EXPIRED = "تأكيد الاسترجاع انتهى. ابعت الملف تاني لو لسه عايز ترجّعه."
+
+
+def backup_summary(counts):
+    tx = counts.get("transactions", 0)
+    acc = counts.get("accounts", 0)
+    other = sum(value for table, value in counts.items() if table not in ("transactions", "accounts"))
+    parts = [f"{tx} عملية", f"{acc} حساب"]
+    if other:
+        parts.append(f"و{other} سجل تاني")
+    return "، ".join(parts)
+
+
 def join(*parts):
     return "\n".join(part for part in parts if part)

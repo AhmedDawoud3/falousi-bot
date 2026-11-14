@@ -321,6 +321,8 @@ class WebApi:
             (r"paths/([\w-]+)", {"PATCH": self.edit_path, "DELETE": self.delete_path}),
             (r"settings", {"GET": self.settings, "PATCH": self.save_settings}),
             (r"backup", {"GET": self.backup_json}),
+            (r"backup/send", {"POST": self.send_backup}),
+            (r"restore", {"POST": self.restore_backup}),
             (r"reset", {"POST": self.reset_all}),
             (r"accounts", {"POST": self.add_account}),
             (r"accounts/([\w-]+)", {"PATCH": self.edit_account}),
@@ -383,6 +385,7 @@ class WebApi:
                 "people": [{"key": key, "name": name} for key, name in names.items()],
                 "reads_screenshots": bool(self.read_screenshot),
                 "insight": (self.store.get("state", "insight") or {}).get("text", "") if self.agent else "",
+                "empty": self.core.is_empty_for_restore(),
             }
         )
 
@@ -602,7 +605,7 @@ class WebApi:
     # Import (history from other apps). The file stays in memory for this call only; rows go back to the screen.
 
     def _account_names(self):
-        accounts = [row for row in self.store.rows("accounts") if not row.get("archived")]
+        accounts = [row for row in self.core.read_accounts() if not row.get("archived")]
         return {policy.normalize(row["name"]) or row["name"]: row["RowKey"] for row in accounts}
 
     def import_file(self, *, query, body, now, **_):
@@ -709,6 +712,7 @@ class WebApi:
         rows = data.get("rows")
         if not source or not isinstance(rows, list) or not 0 < len(rows) <= imports.MAX_ROWS:
             raise Invalid("rows")
+        self.core._config()
         accounts = {row["RowKey"] for row in self.store.rows("accounts")}
         today = date.fromisoformat(dates.local_date(now))
         checked = [self._import_row(row, source, accounts, today) for row in rows]
@@ -728,7 +732,7 @@ class WebApi:
 
     def _money(self):
         rows = self.store.rows("transactions", "deleted eq false")
-        return planner.money_now(self.store.rows("accounts"), rows, self.store.rows("valuations"))
+        return planner.money_now(self.core.read_accounts(), rows, self.store.rows("valuations"))
 
     def planner_view(self, *, query, now, **_):
         month = _month(query.get("month") or dates.current_month(now))
@@ -895,7 +899,7 @@ class WebApi:
     # Settings
 
     def _account_views(self):
-        accounts = self.store.rows("accounts")
+        accounts = self.core.read_accounts()
         balances = policy.account_balances(accounts, self.store.rows("transactions", "deleted eq false"))
         return [
             {
@@ -911,7 +915,7 @@ class WebApi:
         ]
 
     def settings(self, *, now, **_):
-        config = self.core._config()
+        config = self.core._config(create=False)
         return _json(
             {
                 "budget_pt": self.core.budget(dates.current_month(now)),
@@ -936,6 +940,7 @@ class WebApi:
 
     def save_settings(self, *, body, now, **_):
         data = self._body(body)
+        self.core._config()
         if "budget" in data:
             amount = _pt(data["budget"], "budget")
             self.store.merge("plans", dates.current_month(now), {"free_pt": amount})
@@ -949,14 +954,38 @@ class WebApi:
         return _json({"ok": True})
 
     def backup_json(self, *, now, **_):
-        filename = f"falousi-backup-{dates.local_date(now)}.json"
+        filename = f"falousi-backup-{dates.local_date(now)}.json.gz"
         # Sent as binary attachment so trace output records size only, never financial backup rows.
         return Response(
             200,
-            export.dump(self.store),
+            export.dump(self.store, now=now),
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
             content_type="application/octet-stream",
         )
+
+    def send_backup(self, *, now, **_):
+        result = self.core.send_backup(now)
+        if not result["ok"]:
+            status = 413 if result.get("reason") == "too_large" else 502
+            return _json({"ok": False, "error": result.get("error") or result.get("reason", "failed"), "reply": result.get("reply", "")}, status)
+        return _json({"ok": True, "file": result["file"], "bytes": result["bytes"]})
+
+    def restore_backup(self, *, body, **_):
+        if not body or len(body) > 50 * 1024 * 1024:
+            raise Invalid("backup")
+        if not self.core.is_empty_for_restore():
+            raise Invalid("storage is not empty")
+        try:
+            restored = self.core.restore_backup(body, force=True)
+        except export.BackupError as error:
+            raise Invalid(str(error)) from error
+        running = export.exported_settings()
+        diff_settings = [
+            {"key": key, "backup": value, "current": running.get(key, "")}
+            for key, value in sorted((restored.get("settings") or {}).items())
+            if running.get(key, "") != value
+        ]
+        return _json({"ok": True, "counts": restored["counts"], "app_version": restored.get("app_version", ""), "diff_settings": diff_settings})
 
     def reset_all(self, *, body, **_):
         data = self._body(body)
@@ -972,6 +1001,7 @@ class WebApi:
         kind = data.get("type", "cash")
         if kind not in ("cash", "bank", "wallet", "investment"):
             raise Invalid("type")
+        self.core._config()
         account_id = uuid4().hex[:8]
         self.store.merge(
             "accounts",
@@ -988,6 +1018,7 @@ class WebApi:
 
     def edit_account(self, account_id, *, body, **_):
         data = self._body(body)
+        self.core._config()
         if not self.store.get("accounts", account_id):
             return _empty(404)
         fields = {}
@@ -1079,7 +1110,7 @@ class WebApi:
         return _json({"ok": True, "prefs": prefs})
 
     def dashboard(self, *, query, now, **_):
-        self.core._config()
+        self.core._config(create=False)
         range_kind = query.get("range") or "month"
         if range_kind not in planner.ANALYTICS_RANGES:
             raise Invalid("range")
@@ -1110,7 +1141,7 @@ class WebApi:
             raise Invalid("sort")
 
         rows = self.store.rows("transactions", "deleted eq false")
-        accounts = self.store.rows("accounts")
+        accounts = self.core.read_accounts()
         categories_rows = self.store.rows("categories")
         valuations = self.store.rows("valuations")
         plans = self.store.rows("plans")
@@ -1230,6 +1261,7 @@ class WebApi:
         )
 
     def add_trade(self, *, body, now, **_):
+        self.core._config()
         data = self._body(body)
         if data.get("side") not in ("buy", "sell"):
             raise Invalid("side")

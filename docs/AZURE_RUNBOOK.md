@@ -138,5 +138,18 @@ Owner sends a real voice note. Check Function logs for status codes (no content)
 ### 13. Apps Script (slice S4, owner runs it)
 The owner pastes `scripts/thndr_forward.gs` into script.google.com in their own Google account, sets `INBOUND_URL` and `INBOUND_SECRET` in Script Properties, adds a time trigger, and authorizes it once.
 
+## Reinstall from a backup
+
+To rebuild the app into fresh infrastructure from a `falousi-backup-*.json.gz` (or legacy `.json`) file:
+1. Provision the resource group, storage account, empty tables (`PARTITIONS`), Key Vault, and Function App (steps 1–8 above), then deploy the code (`git push origin main` or `func azure functionapp publish $FN`).
+2. Re-enter the five secrets in Key Vault (`telegram-bot-token`, `telegram-webhook-secret`, `web-session-secret`, `inbound-email-secret`, `foundry-api-key`) and `web-password-hash` / `WEB_PASSWORD_HASH`, by name only without logging values.
+3. Review the non-secret `settings` shown after uploading the backup (deployment names, `ALLOWED_CHAT_ID`, `WEB_BASE_URL`, `FOUNDRY_BASE_URL`, feature flags, agent limits) and set them via `scripts/configure_app.py`.
+4. Set the Telegram webhook (`scripts/set_webhook.py` or step 11 above) and verify `getWebhookInfo`.
+5. Restore into the empty storage:
+   - Either open the web app (Home shows **Restore from backup** when empty) and upload the `.json.gz` or `.json` file,
+   - Or send `falousi-backup-*.json.gz` to the Telegram bot from `ALLOWED_CHAT_ID` and tap confirm (storage must be empty),
+   - Or locally into Azurite: `python scripts/restore.py path/to/falousi-backup-YYYY-MM-DD.json.gz`.
+6. Verify health and routes with `.venv/Scripts/python.exe scripts/smoke_test.py https://$FN.azurewebsites.net`.
+
 ## Teardown (write this into docs/TEARDOWN.md; only the owner runs it)
 Delete the Telegram webhook (`deleteWebhook`), remove the Apps Script trigger, then `az group delete -n rg-falousi`. That removes the AI resource, so its key dies with it.

@@ -2,8 +2,10 @@
 
 import hashlib
 import json
+import logging
 import os
 import re
+import secrets
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -13,7 +15,9 @@ from uuid import uuid4
 
 from falousi import dates, export, messages, planner, policy, readers
 from falousi.money import fmt, to_pt
-from falousi.store import time_key, transaction_row
+from falousi.store import PARTITIONS, time_key, transaction_row
+
+log = logging.getLogger(__name__)
 
 MAX_SPENDING_PT = 10_000_000
 MAX_BUDGET_PT = 1_000_000_000
@@ -57,6 +61,7 @@ class Reply:
     text: str = ""
     filename: str = ""
     document: bytes = b""
+    buttons: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -151,13 +156,17 @@ _new_spending = ContextVar("new_spending", default=None)  # the free-spending ke
 
 
 class Core:
-    def __init__(self, store, parse, settings, guess=None):
+    def __init__(self, store, parse, settings, guess=None, seed=True, send_document=None, send_text=None):
         self.store = store
         self.parse = parse
         self.settings = settings
         self.guess = guess
+        self._send_document = send_document
+        self._send_text = send_text
+        self._pending_restore = None
         self._learned = None  # (monotonic time, lessons, habits), see examples()
-        self._config()
+        if seed:
+            self._config()
 
     # Messages
 
@@ -224,7 +233,7 @@ class Core:
         return self._commit(entry, now) if close and adds_up and result.confidence != "low" else self._ask(entry, now)
 
     def _receipt_account(self, result):
-        accounts = [row for row in self.store.rows("accounts") if not row.get("archived")]
+        accounts = [row for row in self.read_accounts() if not row.get("archived")]
         stated = policy.normalize(getattr(result, "receipt_account", None) or "")
         if stated:
             for row in accounts:
@@ -279,7 +288,7 @@ class Core:
         kind = SMS_KINDS.get(result.direction)
         if result.kind != "money" or not result.amount or not kind:
             return messages.SMS_IGNORED
-        accounts = [row for row in self.store.rows("accounts") if not row.get("archived")]
+        accounts = [row for row in self.read_accounts() if not row.get("archived")]
         by_name = {row["name"]: row["RowKey"] for row in accounts}
         bank = next((row["RowKey"] for row in accounts if row["type"] == "bank"), None)
         account = by_name.get(result.account) or bank or self.default_account()
@@ -369,6 +378,19 @@ class Core:
                 return Reply(self._set_budget(argument, now))
             case "/export":
                 return self._export(argument, now)
+            case "/backup":
+                if self._send_document:
+                    result = self.send_backup(now, send_text=lambda _: None)
+                    return Reply(text=result["reply"])
+                sent = {}
+                result = self.send_backup(
+                    now,
+                    send_document=lambda filename, data: sent.update(filename=filename, document=data),
+                    send_text=lambda _: None,
+                )
+                if result["reply"]:
+                    return Reply(text=result["reply"])
+                return Reply(filename=sent["filename"], document=sent["document"])
             case _:
                 return Reply(messages.HELP)
 
@@ -421,6 +443,7 @@ class Core:
         amount = policy.parse_amount(argument)
         if not amount or amount > MAX_BUDGET_PT:
             return messages.BUDGET_INVALID
+        self._config()
         self.store.merge("plans", dates.current_month(now), {"free_pt": amount})
         self.store.merge("state", "config", {"monthly_budget_pt": amount})
         return messages.BUDGET_SET.format(budget=fmt(amount))
@@ -443,12 +466,12 @@ class Core:
         return self._month(now)
 
     def free(self, now):
-        return self._free(now)
+        return self._free(now, create=False)
 
     # Income mode (SPEC section 8): the free number is a pool that grows only by applied income splits.
 
     def mode(self):
-        return self._config().get("budget_mode", "monthly")
+        return self._config(create=False).get("budget_mode", "monthly")
 
     def set_mode(self, mode, now):
         """Switching to income starts a fresh pool today."""
@@ -456,6 +479,7 @@ class Core:
             raise ValueError("mode")
         if mode == self.mode():
             return
+        self._config()
         fields = {"budget_mode": mode}
         if mode == "income":
             fields |= {"pool_start": dates.local_date(now), "pool_base_pt": 0, "pool_alert80": False, "pool_alert100": False}
@@ -513,7 +537,7 @@ class Core:
 
     def unsplit_income(self, now):
         """Income dated from shortly before the pool started that has no applied split yet, newest first."""
-        config = self._config()
+        config = self._config(create=False)
         if config.get("budget_mode") != "income":
             return []
         since = (date.fromisoformat(config["pool_start"]) - timedelta(days=INCOME_LOOKBACK_DAYS)).isoformat()
@@ -582,10 +606,10 @@ class Core:
         return self._month_rows(key)
 
     def budget(self, key):
-        return self._budget(key)
+        return self._budget(key, create=False)
 
     def default_account(self):
-        return next(row["RowKey"] for row in self.store.rows("accounts") if row.get("is_default"))
+        return next(row["RowKey"] for row in self.read_accounts() if row.get("is_default"))
 
     def failure_text(self):
         return messages.FAILURE
@@ -757,6 +781,7 @@ class Core:
         )
 
     def save_valuation(self, account, ticker, value_pt, as_of, source, now, **extras):
+        self._config()
         short_id = uuid4().hex[:8]
         fields = {"account": account, "ticker": ticker, "value_pt": value_pt, "as_of": as_of, "source": source} | extras
         self.store.merge("valuations", time_key(dates.epoch_ms(now), short_id), fields)
@@ -782,6 +807,7 @@ class Core:
 
     def _ask(self, entry, now):
         """One entry waits at a time, so a new question replaces the old one, and says so."""
+        self._config()
         replaced = self._pending()
         entry["expires_at"] = (now + timedelta(minutes=PENDING_MINUTES)).isoformat()
         self.store.put("state", "pending", {"data": json.dumps(entry, ensure_ascii=False)})
@@ -810,6 +836,7 @@ class Core:
         return self._commit(pending, now)
 
     def _commit(self, entry, now):
+        self._config()
         if entry["action"] == "trade":
             return self._save_trade(entry, now)
         if entry["action"] == "screenshot":
@@ -851,7 +878,7 @@ class Core:
             return messages.SPLIT_CONFUSED
         if any(item["kind"] in SPENDING_KINDS and item["amount_pt"] > MAX_SPENDING_PT for item in items):
             return messages.HELP
-        accounts = {account["name"]: account for account in self.store.rows("accounts")}
+        accounts = {account["name"]: account for account in self.read_accounts()}
         account = self._account_key(accounts, parsed.account)
         to_account = ""
         if parsed.intent == "transfer":
@@ -902,7 +929,7 @@ class Core:
         if len(parsed.items) != 1:
             return messages.NO_AMOUNT
         stated = to_pt(parsed.items[0].amount)
-        rows = self.store.rows("accounts")
+        rows = self.read_accounts()
         by_name = {account["name"]: account for account in rows}
         balances = policy.account_balances(rows, self.store.rows("transactions", "deleted eq false"))
         if parsed.account in by_name:
@@ -1107,28 +1134,31 @@ class Core:
     def _month_rows(self, key):
         return [row for row in self.store.transactions_since(dates.month_start_ms(key)) if row["date"].startswith(key)]
 
-    def _month(self, now):
+    def _month(self, now, create=True):
         key = dates.current_month(now)
         free = [row for row in self._month_rows(key) if row["kind"] == "free"]
-        return Month(key, free, self._budget(key))
+        return Month(key, free, self._budget(key, create=create))
 
-    def _free(self, now):
+    def _free(self, now, create=True):
         """The free number replies show: this calendar month, or in income mode the pool since it started."""
-        config = self._config()
+        config = self._config(create=create)
         if config.get("budget_mode") != "income":
-            return self._month(now)
+            return self._month(now, create=create)
         start = config["pool_start"]
         # ponytail: reads every entry since the pool started; fine for one person, add a running total if it grows slow.
         free = [row for row in self.store.transactions_since(dates.day_start_ms(start)) if row["kind"] == "free" and row["date"] >= start]
         allocated = sum(row["free_pt"] for row in self.splits() if row["date"] >= start)
         return Month(dates.current_month(now), free, allocated, start)
 
-    def _budget(self, key):
+    def _budget(self, key, create=True):
         """Each month keeps its own number. A new month copies the latest one."""
         plan = self.store.get("plans", key)
         if plan and "free_pt" in plan:
             return plan["free_pt"]
-        budget = self._config()["monthly_budget_pt"]
+        config = self._config(create=create)
+        budget = config["monthly_budget_pt"]
+        if not create and self.store.get("state", "config") is None:
+            return budget
         self.store.merge("plans", key, self._carried_split(key) | {"free_pt": budget})
         return budget
 
@@ -1223,19 +1253,44 @@ class Core:
 
     # Reference data
 
-    def _config(self):
+    @staticmethod
+    def _missing_starter_accounts(existing):
+        have = {row["RowKey"] for row in existing}
+        has_default = any(row.get("is_default") for row in existing)
+        return [
+            (
+                key,
+                {
+                    "name": name,
+                    "type": kind,
+                    "is_default": is_default and not has_default,
+                    "opening_balance_pt": 0,
+                    "archived": False,
+                },
+            )
+            for key, name, kind, is_default in FIRST_ACCOUNTS
+            if key not in have
+        ]
+
+    def _config(self, create=True):
         config = self.store.get("state", "config")
         if config:
             return config
-        for key, name, kind, is_default in FIRST_ACCOUNTS:
-            self.store.merge(
-                "accounts",
-                key,
-                {"name": name, "type": kind, "is_default": is_default, "opening_balance_pt": 0, "archived": False},
-            )
+        if not create:
+            return {"monthly_budget_pt": self.settings.budget_default_pt}
+        for key, fields in self._missing_starter_accounts(self.store.rows("accounts")):
+            self.store.merge("accounts", key, fields)
         config = {"monthly_budget_pt": self.settings.budget_default_pt}
         self.store.merge("state", "config", config)
         return config
+
+    def read_accounts(self):
+        """Stored accounts, including unseeded starter defaults in memory until config is created."""
+        rows = list(self.store.rows("accounts"))
+        if self.store.get("state", "config") is None:
+            for key, fields in self._missing_starter_accounts(rows):
+                rows.append({"RowKey": key} | fields)
+        return rows
 
     def category_tree(self):
         """Every category path, deepest only, as the readers see the tree."""
@@ -1245,7 +1300,7 @@ class Core:
         return {
             "categories": self.category_tree(),
             "goals": [row["name"] for row in self.store.rows("goals", "status eq 'active'")],
-            "accounts": [row["name"] for row in self.store.rows("accounts")],
+            "accounts": [row["name"] for row in self.read_accounts()],
             "people": [row["name"] for row in self.store.rows("people")],
             "examples": self.examples(text),
         }
@@ -1265,10 +1320,104 @@ class Core:
             self.store.delete("lessons", key)
         self._learned = None
 
+    def bust_caches(self):
+        """Clear per-instance caches after bulk changes or restore."""
+        self._learned = None
+
     def wipe(self):
         """Clear all stored tables and reset in-memory caches to start fresh."""
         self.store.wipe()
-        self._learned = None
+        self._pending_restore = None
+        self.bust_caches()
+
+    # Backup and restore
+
+    @staticmethod
+    def _safe_notify(notify, text):
+        try:
+            notify(text)
+        except Exception as err:  # noqa: BLE001
+            log.error("backup alert failed: %s", type(err).__name__)
+
+    def send_backup(self, now, send_document=None, send_text=None):
+        """Create and deliver the v2 backup document; never fail silently."""
+        deliver = send_document or self._send_document
+        notify = send_text or self._send_text
+        filename = f"falousi-backup-{dates.local_date(now)}.json.gz"
+        try:
+            data = export.dump(self.store, now=now)
+            if len(data) > export.MAX_BACKUP_BYTES:
+                log.warning("backup skipped: too large (%d bytes)", len(data))
+                if notify:
+                    self._safe_notify(notify, messages.BACKUP_TOO_LARGE)
+                return {"ok": False, "file": filename, "bytes": len(data), "reason": "too_large", "reply": messages.BACKUP_TOO_LARGE}
+            if not deliver:
+                raise RuntimeError("NoBackupTransport")
+            deliver(filename, data)
+            return {"ok": True, "file": filename, "bytes": len(data), "reply": ""}
+        except Exception as error:  # noqa: BLE001
+            error_name = type(error).__name__
+            log.error("backup failed: %s", error_name)
+            reply = messages.BACKUP_FAILED.format(error=error_name)
+            if notify:
+                self._safe_notify(notify, reply)
+            return {"ok": False, "file": filename, "bytes": 0, "error": error_name, "reply": reply}
+
+    def is_empty_for_restore(self):
+        """Whether storage holds no user data (ignoring Telegram idempotency claims and restore prompts)."""
+        for table in PARTITIONS:
+            rows = self.store.rows(table)
+            if table == "state":
+                rows = [
+                    row
+                    for row in rows
+                    if row["RowKey"] != "pending-restore" and not str(row["RowKey"]).startswith("msg-")
+                ]
+            if rows:
+                return False
+        return True
+
+    def prepare_telegram_restore(self, file_id, raw, now):
+        if not self.is_empty_for_restore():
+            return None, messages.RESTORE_NOT_EMPTY
+        try:
+            parsed = export.parse_backup(raw)
+        except export.BackupError:
+            return None, messages.RESTORE_INVALID
+        token = secrets.token_hex(8)
+        self.store.put("state", "pending-restore", {"id": token, "file_id": file_id, "at": now.isoformat()})
+        self._pending_restore = (token, raw)
+        return token, messages.RESTORE_ASK.format(summary=messages.backup_summary(parsed["counts"]))
+
+    def confirm_telegram_restore(self, token, fetch_file):
+        row = self.store.get("state", "pending-restore")
+        if not row or row.get("id") != token:
+            return messages.RESTORE_EXPIRED
+        file_id = row["file_id"]
+        self.store.delete("state", "pending-restore")
+        if not self.is_empty_for_restore():
+            self._pending_restore = None
+            return messages.RESTORE_NOT_EMPTY
+        cached = self._pending_restore
+        self._pending_restore = None
+        raw = cached[1] if cached and cached[0] == token else fetch_file(file_id)
+        try:
+            restored = self.restore_backup(raw, force=True)
+        except export.BackupError:
+            return messages.RESTORE_INVALID
+        return messages.RESTORE_DONE.format(summary=messages.backup_summary(restored["counts"]))
+
+    def cancel_telegram_restore(self, token):
+        row = self.store.get("state", "pending-restore")
+        if row and row.get("id") == token:
+            self.store.delete("state", "pending-restore")
+        self._pending_restore = None
+        return messages.RESTORE_CANCELLED
+
+    def restore_backup(self, data, *, force=False):
+        result = export.restore(self.store, data, force=force)
+        self.bust_caches()
+        return result
 
     def learn(self, before, fields, now):
         """The owner changed an entry's note, category or kind: remember it as a lesson. Agent edits never come here."""

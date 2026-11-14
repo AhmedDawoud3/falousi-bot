@@ -1,4 +1,4 @@
-"""Load a weekly backup file into empty storage: python scripts/restore.py backup.json
+"""Load a weekly backup file into empty storage: python scripts/restore.py backup.json[.gz]
 
 Uses TABLES_CONNECTION or TABLES_ACCOUNT_URL from local.settings.json. Refuses storage that holds data."""
 
@@ -19,7 +19,13 @@ def main():
     store.create_tables()
     if not export.is_empty(store):
         sys.exit("This storage already holds data. Restore only into empty storage.")
-    export.restore(store, Path(sys.argv[1]).read_bytes())
+    try:
+        result = export.restore(store, Path(sys.argv[1]).read_bytes())
+    except export.BackupError as error:
+        sys.exit(f"Invalid backup: {error}")
+    for table, count in result["counts"].items():
+        if count:
+            print(f"{table}: {count}")
     print("Restored.")
 
 

@@ -202,3 +202,21 @@ export async function uploadImport(file, mapping) {
   }
   return response.json();
 }
+
+export async function uploadRestore(file) {
+  if (getDataMode()) throw new Error("demo");
+  const response = await fetch("/api/restore", {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: file,
+  });
+
+  handleUnauthorized(response.status);
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({ error: "failed" }));
+    throw new Error(err.error || "failed");
+  }
+  const result = await response.json();
+  notifyDataChanged();
+  return result;
+}

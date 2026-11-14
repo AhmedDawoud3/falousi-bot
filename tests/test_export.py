@@ -1,4 +1,5 @@
 import csv
+import gzip
 import io
 import json
 from datetime import UTC, datetime
@@ -54,8 +55,10 @@ def test_export_empty_and_invalid(bot):
 
 
 def snapshot(store):
-    return {table: sorted((dict(row) for row in rows), key=lambda row: row["RowKey"]) for table, rows in
-            json.loads(export.dump(store)).items()}
+    return {
+        table: sorted((dict(row) for row in rows), key=lambda row: row["RowKey"])
+        for table, rows in json.loads(gzip.decompress(export.dump(store)))["tables"].items()
+    }
 
 
 def test_backup_restores_into_empty_storage_and_matches(bot, store):
