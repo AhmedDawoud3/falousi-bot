@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { AXIS_PROPS, ChartLegend, ChartTooltipBox, GRID_PROPS } from "../components/ChartWidgets.jsx";
 import { EditEntrySheet } from "../components/EntrySheet.jsx";
 import { IconPlus } from "../components/Icons.jsx";
@@ -11,6 +11,7 @@ import {
   CategoryPath,
   EmptyState,
   ErrorBlock,
+  Input,
   MoneyValue,
   PageHeader,
   Panel,
@@ -22,14 +23,55 @@ import { api, onDataChanged, uploadRestore } from "../lib/api.js";
 import { useLanguage } from "../lib/i18n.jsx";
 import { compactEgp, egp, egpNumber, entryWhen, kindTone } from "../lib/money.js";
 
+function HelpPopover({ open, onToggle, title, body }) {
+  if (!body) return null;
+  return (
+    <span className="relative inline-flex items-center">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-label={title}
+        aria-expanded={open}
+        className="w-4 h-4 rounded-full border border-border bg-raised text-[10px] font-semibold text-muted hover:text-ink inline-flex items-center justify-center pressable cursor-pointer"
+      >
+        i
+      </button>
+      {open && (
+        <div
+          role="dialog"
+          className="absolute top-6 start-0 z-30 w-64 sm:w-72 rounded-control border border-border bg-surface p-2.5 text-xs text-ink leading-relaxed"
+          style={{ boxShadow: "var(--shadow-float)" }}
+        >
+          {body}
+        </div>
+      )}
+    </span>
+  );
+}
+
+function endPointLabel(text, targetIndex, color) {
+  return (props) => {
+    const { x, y, index, value } = props || {};
+    if (index !== targetIndex || value == null || x == null || y == null) return null;
+    return (
+      <text x={x + 6} y={y + 3} fill={color} fontSize={10} fontWeight={500}>
+        {text}
+      </text>
+    );
+  };
+}
+
 export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
-  const { t, tr } = useLanguage();
+  const { lang, t, tr } = useLanguage();
   const [home, setHome] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [editingEntry, setEditingEntry] = useState(null);
   const [restoring, setRestoring] = useState(false);
   const [restoreResult, setRestoreResult] = useState(null);
+  const [openingInput, setOpeningInput] = useState("");
+  const [savingOpening, setSavingOpening] = useState(false);
+  const [openHelp, setOpenHelp] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -86,14 +128,52 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
     );
   }
 
+  async function handleStartingBalance(e) {
+    e.preventDefault();
+    const parsed = Number(openingInput);
+    if (openingInput === "" || Number.isNaN(parsed) || parsed < 0 || savingOpening) return;
+    setSavingOpening(true);
+    try {
+      await api("pool/start", { method: "PUT", body: { amount: parsed } });
+      toast.success(t.saved);
+      setOpeningInput("");
+      await load();
+    } catch {
+      toast.error(t.chatUi.failed);
+    } finally {
+      setSavingOpening(false);
+    }
+  }
+
   const data = home || {};
   const isIncomeMode = data.mode === "income";
+  const isEmptyPool = isIncomeMode && data.pool_state === "empty";
   const guidance = data.guidance || {};
   const budgetPt = data.budget_pt || 0;
   const usedPt = data.used_pt || 0;
   const remainingPt = data.remaining_pt || 0;
   const overBudget = remainingPt < 0;
   const overProjected = !isIncomeMode && budgetPt > 0 && (guidance.projected_pt || 0) > budgetPt;
+
+  const formula = data.formula || {};
+  const formulaHelpText = isIncomeMode
+    ? t.incomeUi.formulaExplain({
+        opening: `${egp(formula.pool_opening_pt ?? data.pool_opening_pt ?? 0)} ${t.egp}`,
+        splitIn: `${egp(formula.split_in_pt ?? data.split_in_pt ?? 0)} ${t.egp}`,
+        spent: `${egp(formula.spent_pt ?? usedPt)} ${t.egp}`,
+        remaining: `${egp(formula.remaining_pt ?? remainingPt)} ${t.egp}`,
+      })
+    : t.monthlyFormulaExplain({
+        budget: `${egp(formula.budget_pt ?? budgetPt)} ${t.egp}`,
+        spent: `${egp(formula.spent_pt ?? usedPt)} ${t.egp}`,
+        remaining: `${egp(formula.remaining_pt ?? remainingPt)} ${t.egp}`,
+      });
+  const paceHelpText = !isEmptyPool
+    ? t.paceFormulaExplain({
+        budget: `${egp(formula.budget_pt ?? budgetPt)} ${t.egp}`,
+        days: formula.days_in_period ?? data.on_track?.days_in_period ?? data.on_track?.days_in_month ?? 30,
+      })
+    : "";
 
   const accounts = (data.accounts || []).filter((a) => !a.archived);
   const liquidAccounts = accounts.filter((a) => a.liquid !== false && a.type !== "investment");
@@ -105,11 +185,28 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
 
   const activeGoals = (data.goals || []).filter((g) => g.status === "active").slice(0, 4);
   const recent = (data.recent || []).slice(0, 5);
-  const burnSeries = (data.on_track?.days || []).map((d) => ({
-    day: d.day,
-    actual: egpNumber(d.used_pt),
-    pace: egpNumber(d.pace_pt),
-  }));
+  const pastDays = data.on_track?.days || [];
+  const futureDays = !isEmptyPool ? (data.on_track?.future || []) : [];
+  const todayIdx = pastDays.length - 1;
+  const todayKey = pastDays.length > 0 ? pastDays[todayIdx].label || String(pastDays[todayIdx].day) : null;
+  const burnSeries = [
+    ...pastDays.map((d, idx) => ({
+      day: d.label || String(d.day),
+      actual: egpNumber(d.used_pt),
+      pacePast: isEmptyPool ? null : egpNumber(d.pace_pt),
+      paceFuture: !isEmptyPool && idx === todayIdx && futureDays.length > 0 ? egpNumber(d.pace_pt) : null,
+    })),
+    ...futureDays.map((f) => ({
+      day: f.label || String(f.day),
+      actual: null,
+      pacePast: null,
+      paceFuture: egpNumber(f.pace_pt),
+    })),
+  ];
+  const paceSentence = !isEmptyPool
+    ? (lang === "ar" ? data.on_track?.pace_sentence_ar : data.on_track?.pace_sentence_en) || ""
+    : "";
+  const paceStatus = data.on_track?.pace_status || "even";
 
   const ratioTone = overBudget ? "negative" : budgetPt > 0 && usedPt / budgetPt > 0.85 ? "warning" : "brand";
 
@@ -196,10 +293,16 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
       {/* Primary Free-to-Spend Position Hero */}
       <Panel>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div className="lg:col-span-7 space-y-3">
+          <div className={`${isEmptyPool ? "lg:col-span-12" : "lg:col-span-7"} space-y-3`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[13px] font-medium text-muted">
-                {isIncomeMode ? t.incomeUi.freeLeft : t.freeLeft}
+              <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-muted">
+                <span>{isIncomeMode ? t.incomeUi.freeLeft : t.freeLeft}</span>
+                <HelpPopover
+                  open={openHelp === "left"}
+                  onToggle={() => setOpenHelp((prev) => (prev === "left" ? "" : "left"))}
+                  title={t.leftFormulaHelpTitle}
+                  body={formulaHelpText}
+                />
               </span>
               {isIncomeMode ? (
                 data.pool_start && <Badge tone="neutral">{t.incomeUi.poolSince(data.pool_start)}</Badge>
@@ -210,50 +313,82 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
               )}
             </div>
 
-            <div className="flex items-baseline gap-2.5 flex-wrap">
-              <span
-                className={`text-[32px] font-bold num leading-none tracking-tight ${
-                  overBudget ? "text-negative" : "text-ink"
-                }`}
-                dir="ltr"
-              >
-                {egp(remainingPt)}
-              </span>
-              <span className="text-sm text-muted">{t.egp}</span>
-            </div>
+            {isEmptyPool ? (
+              <div className="rounded-control border border-border bg-raised/50 p-4 space-y-3">
+                <p className="text-sm text-ink">{t.incomeUi.emptyPoolDesc}</p>
+                <form onSubmit={handleStartingBalance} className="flex flex-wrap items-end gap-2.5">
+                  <label className="block space-y-1 flex-1 min-w-[180px] max-w-xs">
+                    <span className="text-xs font-medium text-muted">
+                      {t.incomeUi.startingBalance} ({t.egp})
+                    </span>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      inputMode="decimal"
+                      value={openingInput}
+                      onChange={(e) => setOpeningInput(e.target.value)}
+                      placeholder="0"
+                      className="num"
+                    />
+                  </label>
+                  <Button type="submit" variant="primary" size="sm" disabled={savingOpening || openingInput === ""}>
+                    {savingOpening ? t.saving : t.incomeUi.saveStartingBalance}
+                  </Button>
+                  <Button type="button" variant="secondary" size="sm" onClick={onOpenNewEntry}>
+                    {t.incomeUi.addIncome}
+                  </Button>
+                </form>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-baseline gap-2.5 flex-wrap">
+                  <span
+                    className={`text-[32px] font-bold num leading-none tracking-tight ${
+                      overBudget ? "text-negative" : "text-ink"
+                    }`}
+                    dir="ltr"
+                  >
+                    {egp(remainingPt)}
+                  </span>
+                  <span className="text-sm text-muted">{t.egp}</span>
+                </div>
 
-            <ProgressBar value={usedPt} max={Math.max(1, budgetPt)} tone={ratioTone} />
+                <ProgressBar value={usedPt} max={Math.max(1, budgetPt)} tone={ratioTone} />
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-              <span>
-                {(isIncomeMode ? t.incomeUi.usedOf : t.usedOf)(
-                  `${egp(usedPt)} ${t.egp}`,
-                  `${egp(budgetPt)} ${t.egp}`
-                )}
-              </span>
-              <span className="num">
-                {budgetPt > 0 ? `${Math.round((usedPt / budgetPt) * 100)}%` : "0%"}
-              </span>
-            </div>
-
-            <p className="text-[13px] text-ink pt-1">
-              {isIncomeMode
-                ? (guidance.pace_per_day_pt || 0) > 0
-                  ? t.incomeUi.lastsLine(
-                      guidance.runway_days ?? "—",
-                      `${egp(guidance.pace_per_day_pt)} ${t.egp}`
-                    )
-                  : t.incomeUi.noPace
-                : overBudget
-                  ? t.overBudgetBy(`${egp(Math.abs(remainingPt))} ${t.egp}`)
-                  : t.safePerDay(
-                      `${egp(guidance.safe_per_day_pt || 0)} ${t.egp}`,
-                      guidance.days_left ?? 0
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                  <span>
+                    {(isIncomeMode ? t.incomeUi.usedOf : t.usedOf)(
+                      `${egp(usedPt)} ${t.egp}`,
+                      `${egp(budgetPt)} ${t.egp}`
                     )}
-            </p>
+                  </span>
+                  <span className="num">
+                    {budgetPt > 0 ? `${Math.round((usedPt / budgetPt) * 100)}%` : "0%"}
+                  </span>
+                </div>
+
+                <p className="text-[13px] text-ink pt-1">
+                  {isIncomeMode
+                    ? (guidance.pace_per_day_pt || 0) > 0
+                      ? t.incomeUi.lastsLine(
+                          guidance.runway_days ?? "—",
+                          `${egp(guidance.pace_per_day_pt)} ${t.egp}`
+                        )
+                      : t.incomeUi.noPace
+                    : overBudget
+                      ? t.overBudgetBy(`${egp(Math.abs(remainingPt))} ${t.egp}`)
+                      : t.safePerDay(
+                          `${egp(guidance.safe_per_day_pt || 0)} ${t.egp}`,
+                          guidance.days_left ?? 0
+                        )}
+                </p>
+              </>
+            )}
           </div>
 
-          <div className="lg:col-span-5 grid grid-cols-1 divide-y divide-rule border border-rule rounded-control overflow-hidden bg-surface">
+          {!isEmptyPool && (
+            <div className="lg:col-span-5 grid grid-cols-1 divide-y divide-rule border border-rule rounded-control overflow-hidden bg-surface">
             {isIncomeMode ? (
               <>
                 <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
@@ -294,7 +429,8 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
                 </div>
               </>
             )}
-          </div>
+            </div>
+          )}
         </div>
 
         {data.insight && (
@@ -320,27 +456,48 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
           <PanelHeader
             title={t.onTrack}
             action={
-              <div className="flex items-center gap-3">
-                <ChartLegend
-                  items={[
-                    { label: t.actualCumulative, color: "var(--chart-1)" },
-                    { label: t.budgetPaceLine, color: "var(--faint)", dashed: true },
-                  ]}
-                />
-                <button
-                  type="button"
-                  onClick={() => onNavigate("charts")}
-                  className="text-xs text-muted hover:text-ink shrink-0"
-                >
-                  {t.nav.charts}
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate("charts")}
+                className="text-xs text-muted hover:text-ink shrink-0"
+              >
+                {t.nav.charts}
+              </button>
             }
           />
+          {paceSentence && (
+            <p
+              className={`text-xs font-medium mb-2 ${
+                paceStatus === "ahead"
+                  ? "text-positive"
+                  : paceStatus === "behind"
+                    ? "text-warning-ink"
+                    : "text-muted"
+              }`}
+            >
+              {paceSentence}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <ChartLegend
+              items={[
+                { label: t.actualCumulative, color: "var(--chart-1)" },
+                ...(!isEmptyPool ? [{ label: t.budgetPaceLine, color: "var(--muted)", dashed: true }] : []),
+              ]}
+            />
+            {!isEmptyPool && paceHelpText && (
+              <HelpPopover
+                open={openHelp === "pace"}
+                onToggle={() => setOpenHelp((prev) => (prev === "pace" ? "" : "pace"))}
+                title={t.budgetPaceLine}
+                body={paceHelpText}
+              />
+            )}
+          </div>
           {burnSeries.length > 0 ? (
             <div className="h-[220px] w-full" dir="ltr">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={burnSeries} margin={{ top: 6, right: 8, left: 4, bottom: 0 }}>
+                <LineChart data={burnSeries} margin={{ top: 18, right: 92, left: 4, bottom: 0 }}>
                   <CartesianGrid {...GRID_PROPS} />
                   <XAxis dataKey="day" {...AXIS_PROPS} minTickGap={16} />
                   <YAxis
@@ -355,23 +512,55 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
                       />
                     }
                   />
-                  <Line
-                    type="linear"
-                    dataKey="pace"
-                    name={t.budgetPaceLine}
-                    stroke="var(--faint)"
-                    strokeDasharray="4 4"
-                    strokeWidth={1.5}
-                    dot={false}
-                  />
+                  {todayKey && (
+                    <ReferenceLine
+                      x={todayKey}
+                      stroke="var(--faint)"
+                      strokeDasharray="3 3"
+                      label={{ value: t.todayMarker, position: "top", fill: "var(--muted)", fontSize: 10 }}
+                    />
+                  )}
+                  {!isEmptyPool && (
+                    <Line
+                      type="linear"
+                      dataKey="pacePast"
+                      name={t.budgetPaceLine}
+                      stroke="var(--muted)"
+                      strokeDasharray="4 4"
+                      strokeWidth={1.6}
+                      dot={false}
+                      connectNulls={false}
+                      label={
+                        futureDays.length === 0
+                          ? endPointLabel(t.budgetPaceLine, burnSeries.length - 1, "var(--muted)")
+                          : false
+                      }
+                    />
+                  )}
+                  {!isEmptyPool && futureDays.length > 0 && (
+                    <Line
+                      type="linear"
+                      dataKey="paceFuture"
+                      name={t.budgetPaceLine}
+                      stroke="var(--faint)"
+                      strokeOpacity={0.45}
+                      strokeDasharray="3 4"
+                      strokeWidth={1.3}
+                      dot={false}
+                      connectNulls={false}
+                      label={endPointLabel(t.budgetPaceLine, burnSeries.length - 1, "var(--faint)")}
+                    />
+                  )}
                   <Line
                     type="linear"
                     dataKey="actual"
                     name={t.actualCumulative}
                     stroke="var(--chart-1)"
-                    strokeWidth={2}
+                    strokeWidth={2.2}
                     dot={false}
+                    connectNulls={false}
                     activeDot={{ r: 4, fill: "var(--chart-1)" }}
+                    label={endPointLabel(t.actualLabel, Math.max(0, todayIdx), "var(--chart-1)")}
                   />
                 </LineChart>
               </ResponsiveContainer>

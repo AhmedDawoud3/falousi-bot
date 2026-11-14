@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from falousi.dates import TZ
+from falousi.money import fmt
 from falousi.policy import (
     CATEGORY_SEP,
     account_balances,
@@ -216,19 +217,108 @@ def path_figures(path, money, monthly_saving_pt, goals_left_pt, today):
     }
 
 
-def on_track(free_rows, budget_pt, month, today):
-    """Spending so far day by day, against an even pace, for one month."""
-    year, number = map(int, month.split("-"))
-    days_in_month = calendar.monthrange(year, number)[1]
+POOL_PACE_DAYS = 30
+
+
+def pool_formula_inputs(*, mode, pool_opening_pt, split_in_pt, spent_pt, budget_pt, remaining_pt, days_in_period):
+    """Exact inputs shown in Home's formula popovers (no arithmetic in the UI)."""
+    return {
+        "mode": mode,
+        "pool_opening_pt": pool_opening_pt,
+        "split_in_pt": split_in_pt,
+        "spent_pt": spent_pt,
+        "budget_pt": budget_pt,
+        "remaining_pt": remaining_pt,
+        "days_in_period": days_in_period,
+    }
+
+
+def _pace_fields(used_pt, pace_pt):
+    delta = pace_pt - used_pt
+    amount = fmt(abs(delta))
+    if delta > 0:
+        status = "ahead"
+        en = f"You're {amount} EGP ahead of the even-spend line."
+        ar = f"أنت موفّر {amount} ج.م قدّام خط الصرف بالتساوي."
+    elif delta < 0:
+        status = "behind"
+        en = f"You're {amount} EGP behind the even-spend line."
+        ar = f"أنت صارف {amount} ج.م أكتر من خط الصرف بالتساوي."
+    else:
+        status = "even"
+        en = "You're right on the even-spend line."
+        ar = "أنت ماشي بالظبط على خط الصرف بالتساوي."
+    return {
+        "pace_delta_pt": delta,
+        "pace_amount_pt": abs(delta),
+        "pace_status": status,
+        "pace_sentence_en": en,
+        "pace_sentence_ar": ar,
+    }
+
+
+def _build_pace_track(free_rows, budget_pt, start_date, today, elapsed_days, total_days, label_fn):
     by_day = defaultdict(int)
     for row in free_rows:
-        by_day[int(row["date"][8:10])] += my_share(row)
-    last_day = today.day if today.strftime("%Y-%m") == month else days_in_month
+        by_day[row["date"]] += my_share(row)
     total, days = 0, []
-    for day in range(1, last_day + 1):
-        total += by_day[day]
-        days.append({"day": day, "used_pt": total, "pace_pt": budget_pt * day // days_in_month})
-    return {"days_in_month": days_in_month, "budget_pt": budget_pt, "days": days}
+    for offset in range(elapsed_days):
+        idx = offset + 1
+        cur = start_date + timedelta(days=offset)
+        cur_str = cur.isoformat()
+        total += by_day[cur_str]
+        days.append(
+            {
+                "day": idx,
+                "date": cur_str,
+                "label": label_fn(cur),
+                "used_pt": total,
+                "pace_pt": budget_pt * idx // total_days,
+            }
+        )
+    future = []
+    for offset in range(elapsed_days, total_days):
+        idx = offset + 1
+        cur = start_date + timedelta(days=offset)
+        future.append(
+            {
+                "day": idx,
+                "date": cur.isoformat(),
+                "label": label_fn(cur),
+                "pace_pt": budget_pt * idx // total_days,
+            }
+        )
+    last = days[-1] if days else {"used_pt": 0, "pace_pt": 0, "date": start_date.isoformat(), "day": 1}
+    return {
+        "days_in_month": total_days,
+        "days_in_period": total_days,
+        "start_date": start_date.isoformat(),
+        "today_date": min(today, start_date + timedelta(days=elapsed_days - 1)).isoformat(),
+        "today_day": len(days),
+        "budget_pt": budget_pt,
+        "days": days,
+        "future": future,
+    } | _pace_fields(last["used_pt"], last["pace_pt"])
+
+
+def on_track(free_rows, budget_pt, month, today):
+    """Spending so far day by day, against an even-spend line, for one calendar month."""
+    year, number = map(int, month.split("-"))
+    days_in_month = calendar.monthrange(year, number)[1]
+    start = date(year, number, 1)
+    elapsed = today.day if today.strftime("%Y-%m") == month else days_in_month
+    rows = [row for row in free_rows if row.get("date", "").startswith(month)]
+    return _build_pace_track(rows, budget_pt, start, today, elapsed, days_in_month, lambda d: str(d.day))
+
+
+def pool_on_track(free_rows, budget_pt, pool_start, today, min_days=POOL_PACE_DAYS):
+    """Spending day by day since pool_start, against an even-spend line across the pool period."""
+    start = date.fromisoformat(pool_start)
+    elapsed = max(1, (today - start).days + 1)
+    total_days = max(min_days, elapsed)
+    end_str = today.isoformat()
+    rows = [row for row in free_rows if pool_start <= row.get("date", "") <= end_str]
+    return _build_pace_track(rows, budget_pt, start, today, elapsed, total_days, lambda d: d.strftime("%m-%d"))
 
 
 def month_history(rows, plans, months, default_budget_pt, account="", cat_key="", basis="mine"):

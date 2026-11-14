@@ -70,7 +70,10 @@ class Month:
     key: str
     free_rows: list
     budget_pt: int
-    start: str = ""  # income mode: the pool's first day, and budget_pt is everything split into free since then
+    start: str = ""  # income mode: the pool's first day, and budget_pt is opening + free splits since then
+    opening_pt: int = 0
+    split_in_pt: int = 0
+    split_count: int = 0
 
     def counts(self, day):
         """Whether an entry dated `day` counts against this free number."""
@@ -595,8 +598,19 @@ class Core:
         self._config()
         fields = {"budget_mode": mode}
         if mode == "income":
-            fields |= {"pool_start": dates.local_date(now), "pool_base_pt": 0, "pool_alert80": False, "pool_alert100": False}
+            fields |= {"pool_start": dates.local_date(now), "pool_opening_pt": 0, "pool_base_pt": 0, "pool_alert80": False, "pool_alert100": False}
         self.store.merge("state", "config", fields)
+
+    def set_pool_opening(self, amount_pt, now):
+        """Store a one-off starting balance on the income pool (SPEC section 8)."""
+        if not isinstance(amount_pt, int) or amount_pt < 0:
+            raise ValueError("amount")
+        self._config()
+        self.store.merge("state", "config", {"pool_opening_pt": amount_pt})
+        pool = self._free(now)
+        if pool.start:
+            self.store.merge("state", "config", {"pool_base_pt": pool.remaining_pt, "pool_alert80": False, "pool_alert100": False})
+        return pool
 
     @contextmanager
     def collecting_income(self):
@@ -1870,8 +1884,18 @@ class Core:
         rows = live_rows if live_rows is not None else self.store.transactions_since(dates.day_start_ms(start))
         # ponytail: reads every entry since the pool started; fine for one person, add a running total if it grows slow.
         free = [row for row in rows if row["kind"] == "free" and row["date"] >= start]
-        allocated = sum(row["free_pt"] for row in self.splits(live_rows=live_rows) if row["date"] >= start)
-        return Month(dates.current_month(now), free, allocated, start)
+        opening = config.get("pool_opening_pt", 0) or 0
+        applied = [row for row in self.splits(live_rows=live_rows) if row["date"] >= start]
+        split_in = sum(row["free_pt"] for row in applied)
+        return Month(
+            dates.current_month(now),
+            free,
+            opening + split_in,
+            start,
+            opening_pt=opening,
+            split_in_pt=split_in,
+            split_count=len(applied),
+        )
 
     def _budget(self, key, create=True):
         """Each month keeps its own number. A new month copies the latest one."""

@@ -71,7 +71,7 @@ Single user and low volume. Small tables, one partition each, aggregation in Pyt
 | `state` (PK `s`) | see below | |
 
 `state` rows:
-- `config`: `budget_mode` (`monthly` default, or `income`), `pool_start` (Cairo date income mode began), `pool_base_pt`, `pool_alert80`, `pool_alert100` (income-mode alert round), `monthly_budget_pt`, `monthly_income_pt`, `alerts_sent_month` (`YYYY-MM`), `alert80_sent`, `alert100_sent`, `limit_alerts` (JSON), `profile` (owner-written text), `agent_settings` (JSON).
+- `config`: `budget_mode` (`monthly` default, or `income`), `pool_start` (Cairo date income mode began), `pool_opening_pt` (one-off starting balance on the pool), `pool_base_pt`, `pool_alert80`, `pool_alert100` (income-mode alert round), `monthly_budget_pt`, `monthly_income_pt`, `alerts_sent_month` (`YYYY-MM`), `alert80_sent`, `alert100_sent`, `limit_alerts` (JSON), `profile` (owner-written text), `agent_settings` (JSON).
 - `pending`: awaiting-confirmation entry (items, raw_text, source, computed `date`, kind) plus `expires_at` (10 minutes).
 - `msg-{channel}-{id}`: claim row for dedupe (section 14).
 - `login-{token_hash}`: one-time login token with expiry.
@@ -236,7 +236,7 @@ Telegram messages are sent as plain text, with no `parse_mode`. Alerts fire once
 `state/config.budget_mode` is `monthly` (default; everything above) or `income`, for irregular income that arrives on no fixed day. It is switched in Settings or by applying a `mode` proposal from the agent. Switching to `income` sets `pool_start` to today's Cairo date; switching to the mode already set does nothing; switching back to `monthly` restores the calendar-month number unchanged.
 
 In `income` mode the free number is a **pool**:
-- `budget` (shown as «من Y ج», "of Y") = sum of `free_pt` of `allocations` rows whose `date` (the day the split was applied) is on or after `pool_start`, counting only splits that still stand.
+- `budget` (shown as «من Y ج», "of Y") = `pool_opening_pt` (one-off starting balance stored via `PUT /api/pool/start`) plus the sum of `free_pt` of `allocations` rows whose `date` (the day the split was applied) is on or after `pool_start`, counting only splits that still stand. Switching to `income` starts `pool_opening_pt` at 0. When `budget_pt == 0` with no applied splits since `pool_start`, `pool_state` is `empty`.
 - **A split follows its income.** A split counts (pool, goal savings, last-split prefill, the Planner's list) only while its income entry is live, still `income`, and has the amount it was split at. Deleting it by any path (web, `/undo`, an import's undo, the agent) or editing its amount or kind voids the split; an edited income shows as unsplit again, and its new split keeps the old one in `voided`.
 - `used` = sum of `my_share_pt` of non-deleted `free` rows dated on or after `pool_start`. `available = budget - used`, and it can go negative. It does not reset at a month's start.
 - An entry dated before `pool_start` does not count; its saved reply ends with the before-the-pool line instead of the previous-month line.

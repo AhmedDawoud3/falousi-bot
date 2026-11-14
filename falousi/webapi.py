@@ -411,6 +411,7 @@ class WebApi:
             (r"income/([\w-]+)/split", {"POST": self.split_income}),
             (r"paths", {"POST": self.add_path}),
             (r"paths/([\w-]+)", {"PATCH": self.edit_path, "DELETE": self.delete_path}),
+            (r"pool/start", {"PUT": self.set_pool_start}),
             (r"settings", {"GET": self.settings, "PATCH": self.save_settings}),
             (r"backup", {"GET": self.backup_json}),
             (r"backup/send", {"POST": self.send_backup}),
@@ -460,13 +461,35 @@ class WebApi:
         pending = self.core.pending_question(now)
         unsplit = self.core.unsplit_income(now, live_rows=rows_live)
         today = now.astimezone(dates.TZ).date()
-        on_track_budget = self.core.budget(month.key) if month.start else month.budget_pt
-        on_track = planner.on_track(
-            [row for row in month.free_rows if row["date"].startswith(month.key)],
-            on_track_budget,
-            month.key,
-            today,
-        )
+        if month.start:
+            on_track = planner.pool_on_track(month.free_rows, month.budget_pt, month.start, today)
+            pool_state = "empty" if (month.budget_pt == 0 and month.split_count == 0) else "active"
+            formula = planner.pool_formula_inputs(
+                mode="income",
+                pool_opening_pt=month.opening_pt,
+                split_in_pt=month.split_in_pt,
+                spent_pt=month.used_pt,
+                budget_pt=month.budget_pt,
+                remaining_pt=month.remaining_pt,
+                days_in_period=on_track["days_in_period"],
+            )
+        else:
+            on_track = planner.on_track(
+                [row for row in month.free_rows if row["date"].startswith(month.key)],
+                month.budget_pt,
+                month.key,
+                today,
+            )
+            pool_state = ""
+            formula = planner.pool_formula_inputs(
+                mode="monthly",
+                pool_opening_pt=0,
+                split_in_pt=month.budget_pt,
+                spent_pt=month.used_pt,
+                budget_pt=month.budget_pt,
+                remaining_pt=month.remaining_pt,
+                days_in_period=on_track["days_in_period"],
+            )
         active_goals = self.store.rows("goals", "status eq 'active'")
         if active_goals:
             plans = self.store.rows("plans")
@@ -486,6 +509,10 @@ class WebApi:
             {
                 "mode": "income" if month.start else "monthly",
                 "pool_start": month.start,
+                "pool_state": pool_state,
+                "pool_opening_pt": month.opening_pt,
+                "split_in_pt": month.split_in_pt,
+                "formula": formula,
                 "unsplit_pt": sum(row["amount_pt"] for row in unsplit),
                 "unsplit_count": len(unsplit),
                 "month": month.key,
@@ -1279,6 +1306,7 @@ class WebApi:
                 "budget_pt": self.core.budget(dates.current_month(now)),
                 "budget_mode": config.get("budget_mode", "monthly"),
                 "pool_start": config.get("pool_start", ""),
+                "pool_opening_pt": config.get("pool_opening_pt", 0),
                 "profile": config.get("profile", ""),
                 "accounts": self._account_views(),
                 # Sorted by path, so every parent comes right before its children.
@@ -1310,6 +1338,12 @@ class WebApi:
                 raise Invalid("budget_mode")
             self.core.set_mode(data["budget_mode"], now)
         return _json({"ok": True})
+
+    def set_pool_start(self, *, body, now, **_):
+        data = self._body(body)
+        amount_pt = _pt(data.get("amount"), "amount", 0)
+        pool = self.core.set_pool_opening(amount_pt, now)
+        return _json({"ok": True, "pool_opening_pt": amount_pt, "budget_pt": pool.budget_pt, "remaining_pt": pool.remaining_pt})
 
     def backup_json(self, *, now, **_):
         filename = f"falousi-backup-{dates.local_date(now)}.json.gz"
