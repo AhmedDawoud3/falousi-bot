@@ -53,17 +53,25 @@ export function formatNumber(val = 0, maxDecimals = 2) {
     : n.toLocaleString("en-US", { maximumFractionDigits: maxDecimals });
 }
 
-export function entryWhen(entry, loggedLabel = "logged") {
+export function entryTime(entry) {
+  if (!entry) return "";
+  if (entry.time) return entry.time;
+  if (!entry.logged) return "";
+  const [, loggedTime] = String(entry.logged).split(" ");
+  return loggedTime || "";
+}
+
+export function entryWhen(entry) {
   const ltr = (s) => `\u2066${s}\u2069`;
-  if (!entry?.logged) {
-    if (!entry?.date) return "—";
-    return ltr(entry.time ? `${entry.date} · ${entry.time}` : entry.date);
-  }
-  const [day, loggedTime] = String(entry.logged).split(" ");
-  const time = entry.time || loggedTime || "";
-  if (day === entry.date) return ltr(time ? `${entry.date} · ${time}` : entry.date);
-  const when = time ? `${entry.date} · ${time}` : entry.date;
-  return `${ltr(when)} · ${loggedLabel} ${ltr(`${day} ${loggedTime || ""}`.trim())}`;
+  if (!entry?.date) return "—";
+  const time = entryTime(entry);
+  return ltr(time ? `${entry.date} · ${time}` : entry.date);
+}
+
+export function entrySavedAt(entry, savedAtFormatter) {
+  const ltr = (s) => `\u2066${s}\u2069`;
+  if (!entry?.logged) return entryWhen(entry);
+  return savedAtFormatter ? savedAtFormatter(ltr(entry.logged)) : ltr(entry.logged);
 }
 
 export function isoTodayCairo() {

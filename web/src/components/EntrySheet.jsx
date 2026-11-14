@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, emitEntryRemoved, emitEntrySaved, openTrace } from "../lib/api.js";
 import { useLanguage } from "../lib/i18n.jsx";
-import { egp, entryWhen, fromEgpInput, isoTimeCairo, isoTodayCairo, shortId } from "../lib/money.js";
+import { egp, entrySavedAt, entryWhen, fromEgpInput, isoTimeCairo, isoTodayCairo, shortId } from "../lib/money.js";
 import { announceSavedEntry } from "../lib/saveFeedback.js";
 import { ReceiptEditor } from "./ReceiptEditor.jsx";
 import { IconPlus, IconTrash } from "./Icons.jsx";
@@ -552,7 +552,7 @@ export function EditEntrySheet({
       open={Boolean(entry)}
       onClose={onClose}
       title={t.edit}
-      subtitle={entryWhen(entry, t.loggedOn)}
+      subtitle={entry.logged ? entrySavedAt(entry, t.savedAt) : entryWhen(entry)}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button variant={confirmDelete ? "danger" : "ghost"} disabled={busy} onClick={remove}>
@@ -622,6 +622,7 @@ export function EditEntrySheet({
             <Field label={t.category}>
               <div className="flex items-center gap-2">
                 <Input
+                  data-edit-field="category"
                   list="falousi-edit-categories"
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}

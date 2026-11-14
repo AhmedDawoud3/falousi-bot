@@ -379,6 +379,18 @@ def spending_pace(free_rows, budget_pt, month, today, pool_start=""):
     return on_track(free_rows, budget_pt, month, today)
 
 
+def day_groups(rows):
+    """Group entry rows by date descending, computing each day's free spend total in code."""
+    days = {}
+    for row in rows:
+        day = row.get("date", "")
+        bucket = days.setdefault(day, {"date": day, "free_pt": 0, "count": 0})
+        bucket["count"] += 1
+        if row.get("kind") == "free":
+            bucket["free_pt"] += my_share(row)
+    return [days[day] for day in sorted(days, reverse=True)]
+
+
 def month_history(rows, plans, months, default_budget_pt, account="", cat_key="", basis="mine", include_budget=True):
     budgets = {plan["RowKey"]: plan.get("free_pt", default_budget_pt) for plan in plans} if include_budget else {}
     spent = {kind: defaultdict(int) for kind in ("free", "fixed", "goal")}

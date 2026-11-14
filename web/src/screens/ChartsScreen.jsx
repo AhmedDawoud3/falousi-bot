@@ -649,7 +649,7 @@ export function ChartsScreen() {
                       {entry.note ? tr(entry.note) : entry.merchant ? tr(entry.merchant) : t.kinds[entry.kind] || entry.kind}
                     </div>
                     <div className="text-xs text-faint flex flex-wrap items-center gap-x-2">
-                      <span>{entryWhen(entry, t.loggedOn)}</span>
+                      <span>{entryWhen(entry)}</span>
                       {entry.category && (
                         <>
                           <span>·</span>

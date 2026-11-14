@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from pydantic import ValidationError
 
-from falousi import auth, dates, parser, webapi
+from falousi import auth, dates, parser, planner, webapi
 from falousi.core import Core, Settings
 from falousi.parser import ParseResult
 from falousi.readers import ScreenshotResult
@@ -197,3 +197,55 @@ def test_text_and_receipt_populate_purchase_time(store):
     core.handle_screenshot(attach_shot, "telegram", "m3", NOW)
     updated_sms = store.get("transactions", sms_row["RowKey"])
     assert updated_sms["time"] == "20:15"
+
+
+def test_day_groups_computes_per_day_free_total_pure():
+    rows = [
+        {"date": "2026-10-15", "kind": "free", "amount_pt": 15000, "my_share_pt": 10000},
+        {"date": "2026-10-15", "kind": "fixed", "amount_pt": 50000, "my_share_pt": 50000},
+        {"date": "2026-10-15", "kind": "income", "amount_pt": 100000, "my_share_pt": 100000},
+        {"date": "2026-10-14", "kind": "free", "amount_pt": 2500, "my_share_pt": 2500},
+        {"date": "2026-10-14", "kind": "free", "amount_pt": 7500, "my_share_pt": 5000},
+    ]
+    assert planner.day_groups(rows) == [
+        {"date": "2026-10-15", "free_pt": 10000, "count": 3},
+        {"date": "2026-10-14", "free_pt": 7500, "count": 2},
+    ]
+
+
+def test_entries_endpoint_returns_day_free_totals_and_time_order(store):
+    api, secret = _api(store)
+    rows = [
+        ("d1", NOW + timedelta(minutes=1), "2026-10-15", "09:00", "free", 10000, 6000, "فطار"),
+        ("d2", NOW + timedelta(minutes=2), "2026-10-15", "18:30", "free", 4000, 4000, "عشا"),
+        ("d3", NOW + timedelta(minutes=3), "2026-10-15", "12:00", "fixed", 50000, 50000, "اشتراك"),
+        ("d4", NOW + timedelta(minutes=4), "2026-10-14", "21:00", "free", 3000, 3000, "قهوة"),
+    ]
+    for sid, ts, day, when, kind, amt, mine, note in rows:
+        store.add_transactions(
+            [
+                transaction_row(
+                    ts,
+                    sid,
+                    date=day,
+                    time=when,
+                    amount_pt=amt,
+                    my_share_pt=mine,
+                    kind=kind,
+                    note=note,
+                    source="form",
+                    channel="web",
+                    message_id=sid,
+                    account="cash",
+                )
+            ]
+        )
+
+    status, body = _call(api, secret, "GET", "/api/entries", query={"month": "2026-10"})
+    assert status == 200
+    assert [e["note"] for e in body["entries"]] == ["عشا", "اشتراك", "فطار", "قهوة"]
+    assert body["days"] == [
+        {"date": "2026-10-15", "free_pt": 10000, "count": 3},
+        {"date": "2026-10-14", "free_pt": 3000, "count": 1},
+    ]
+

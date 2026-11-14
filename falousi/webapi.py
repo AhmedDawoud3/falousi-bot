@@ -766,7 +766,7 @@ class WebApi:
             rows = filtered
         rows = sorted(rows, key=_entry_sort_key, reverse=True)
         names = self._names()
-        return _json({"month": month, "entries": [entry_view(row, names) for row in rows]})
+        return _json({"month": month, "entries": [entry_view(row, names) for row in rows], "days": planner.day_groups(rows)})
 
     def export_csv(self, *, query, now, **_):
         month = query.get("month") or dates.current_month(now)

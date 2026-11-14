@@ -742,7 +742,7 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
                         )}
                       </div>
                       <div className="text-xs text-faint mt-0.5 flex flex-wrap items-center gap-x-2">
-                        <span>{entryWhen(entry, t.loggedOn)}</span>
+                        <span>{entryWhen(entry)}</span>
                         {entry.category && (
                           <>
                             <span>·</span>

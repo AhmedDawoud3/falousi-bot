@@ -88,6 +88,9 @@ const TEXT = {
     retry: "إعادة المحاولة",
     loadFailed: "معرفتش أحمّل البيانات دلوقتي.",
     loggedOn: "اتسجل",
+    savedAt: (when) => `اتحفظ ${when}`,
+    itemsCount: (n) => `×${n} أصناف`,
+    dayFreeTotal: "صرف حر",
     fromSms: "رسالة البنك",
     importUi: {
       open: "استيراد",
@@ -727,6 +730,9 @@ const TEXT = {
     retry: "Retry",
     loadFailed: "Couldn't load data right now.",
     loggedOn: "logged",
+    savedAt: (when) => `Saved at ${when}`,
+    itemsCount: (n) => `×${n} items`,
+    dayFreeTotal: "Free",
     fromSms: "Bank SMS",
     importUi: {
       open: "Import",
