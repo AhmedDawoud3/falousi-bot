@@ -9,8 +9,10 @@ import { Button } from "./ui.jsx";
 
 export function QuickCapture({
   pending = "",
+  pendingChoices = [],
   readsScreenshots = false,
   onOpenForm,
+  onEditEntry,
   onAfterAction,
 }) {
   const { lang, t, tr } = useLanguage();
@@ -36,7 +38,7 @@ export function QuickCapture({
       });
       setText("");
       if (res?.reply) {
-        setReplyBox({ text: res.reply, undo: res.undo || null });
+        setReplyBox({ text: res.reply, undo: res.undo || null, entry: res.entry || null, choices: res.choices || [] });
       }
       onAfterAction?.(res);
     } catch {
@@ -61,6 +63,8 @@ export function QuickCapture({
             text: res.reply,
             heard: res.heard || "",
             undo: res.undo || null,
+            entry: res.entry || null,
+            choices: res.choices || [],
           });
         }
         onAfterAction?.(res);
@@ -99,7 +103,7 @@ export function QuickCapture({
     try {
       const res = await sendImage(file);
       if (res?.reply) {
-        setReplyBox({ text: res.reply, undo: res.undo || null });
+        setReplyBox({ text: res.reply, undo: res.undo || null, entry: res.entry || null, choices: res.choices || [] });
       }
       onAfterAction?.(res);
     } catch (err) {
@@ -133,23 +137,49 @@ export function QuickCapture({
             <div className="text-xs font-semibold">{t.pendingTitle}</div>
             <p className="text-sm mt-0.5 text-ink">{tr(pending)}</p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={busy}
-              onClick={() => submitText(lang === "en" ? "yes" : "أيوه")}
-            >
-              {t.yes}
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={busy}
-              onClick={() => submitText(lang === "en" ? "no" : "لأ")}
-            >
-              {t.no}
-            </Button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {pendingChoices.length > 0 ? (
+              <>
+                {pendingChoices.map((choice) => (
+                  <Button
+                    key={choice}
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => submitText(choice)}
+                  >
+                    {choice}
+                  </Button>
+                ))}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => submitText(lang === "en" ? "no" : "لأ")}
+                >
+                  {t.no}
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => submitText(lang === "en" ? "yes" : "أيوه")}
+                >
+                  {t.yes}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => submitText(lang === "en" ? "no" : "لأ")}
+                >
+                  {t.no}
+                </Button>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -281,6 +311,11 @@ export function QuickCapture({
             <p className="text-ink whitespace-pre-line">{replyBox.text}</p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            {replyBox.entry && onEditEntry && (
+              <Button variant="secondary" size="xs" onClick={() => onEditEntry(replyBox.entry)}>
+                {t.edit}
+              </Button>
+            )}
             {replyBox.undo?.run_id && (
               <Button variant="secondary" size="xs" onClick={() => handleUndo(replyBox.undo.run_id)}>
                 {t.undo}

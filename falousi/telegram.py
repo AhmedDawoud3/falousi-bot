@@ -137,11 +137,20 @@ def _handle_button(query, telegram, chat_id, on_button, core=None):
         reply = core.cancel_telegram_restore(target_id)
     elif on_button:
         reply = on_button(action, target_id)
+    elif action == "del" and core:
+        reply = messages.ENTRY_DELETED if core.delete_entry(target_id) else messages.UNDO_NOTHING
     else:
         return
     telegram.call("editMessageReplyMarkup", chat_id=chat_id, message_id=message["message_id"], reply_markup={"inline_keyboard": []})
     if reply:
         telegram.call("sendMessage", chat_id=chat_id, text=reply)
+
+
+def _merchant_reply(text, saved):
+    buttons = None
+    if saved and text.startswith("سجلت "):
+        buttons = {"inline_keyboard": [[{"text": messages.UNDO_BUTTON, "callback_data": f"del:{saved[0]['RowKey']}"}]]}
+    return Reply(text, buttons=buttons)
 
 
 def _route(message, core, telegram, listen, now, on_ask, read_photo, read_sms=None):
@@ -161,19 +170,22 @@ def _route(message, core, telegram, listen, now, on_ask, read_photo, read_sms=No
             if result.kind != "unknown" and (forwarded or result.kind != "not_bank"):
                 return Reply(core.handle_sms(result, text, "telegram", message_id, now))
         trace.label("text")
-        return Reply(core.handle_text(text, "text", "telegram", message_id, now, on_ask))
+        with core.collecting_saved() as saved:
+            reply = core.handle_text(text, "text", "telegram", message_id, now, on_ask)
+        return _merchant_reply(reply, saved)
     photos = message.get("photo")
     if photos and read_photo:
         trace.label("screenshot")
         largest = max(photos, key=lambda photo: photo.get("file_size", 0))
         result = read_photo(telegram.download(largest["file_id"]), "image/jpeg")
-        reply = core.handle_screenshot(result, "telegram", message_id, now)
+        with core.collecting_saved() as saved:
+            reply = core.handle_screenshot(result, "telegram", message_id, now)
         caption = (message.get("caption") or "").strip()
         if caption and on_ask and result.doc_type == "receipt":
             trace.searchable(caption)
             # The caption says who paid or shared it; the chat reads it with the receipt just saved in view.
             reply = messages.join(reply, on_ask(caption))
-        return Reply(reply)
+        return _merchant_reply(reply, saved)
     document = message.get("document")
     file_name = (document.get("file_name") or "").strip() if document else ""
     if document and BACKUP_DOCUMENT.fullmatch(file_name):
@@ -193,4 +205,6 @@ def _route(message, core, telegram, listen, now, on_ask, read_photo, read_sms=No
     transcript = listen(telegram.download(voice["file_id"])).strip()
     if not transcript:
         return Reply(messages.FAILURE)
-    return Reply(core.handle_text(transcript, "voice", "telegram", message_id, now, on_ask))
+    with core.collecting_saved() as saved:
+        reply = core.handle_text(transcript, "voice", "telegram", message_id, now, on_ask)
+    return _merchant_reply(reply, saved)

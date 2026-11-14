@@ -288,6 +288,9 @@ def entry_view(row, names=None):
         ],
     }
     receipt = _parse_receipt(row.get("receipt"))
+    merchant = row.get("merchant") or ((receipt or {}).get("merchant", ""))
+    view["merchant"] = merchant
+    view["merchant_key"] = row.get("merchant_key") or (policy.merchant_key(merchant) if merchant else "")
     if receipt:
         view["receipt"] = receipt
     return view
@@ -489,9 +492,11 @@ class WebApi:
                 "on_track": on_track,
                 "goals": goals,
                 "pending": pending,
+                "pending_choices": self.core.pending_choices(now),
                 "recent": [entry_view(row, names) for row in rows],
                 "accounts": self._account_views(rows=rows_live),
                 "categories": sorted(row["canonical"] for row in self.store.rows("categories")),
+                "merchants": sorted({row["name"] for row in self.store.rows("merchants") if row.get("name")}),
                 "people": [{"key": key, "name": name} for key, name in names.items()],
                 "reads_screenshots": bool(self.read_screenshot),
                 "insight": (self.store.get("state", "insight") or {}).get("text", "") if self.agent else "",
@@ -512,6 +517,10 @@ class WebApi:
             else:
                 reply = self.core.handle_text(text, "text", "web", message_id, now, self._on_ask(now, turn))
         meta = (self._audit_saved(saved, now) if saved else {}) | _undo(turn)
+        if not saved and not meta:
+            choices = self.core.pending_choices(now)
+            if choices:
+                meta["choices"] = choices
         return _json({"reply": self._localize_reply(reply, data.get("lang"))} | meta)
 
     def _localize_reply(self, reply, lang):
@@ -636,6 +645,10 @@ class WebApi:
         with self.core.collecting_saved() as saved:
             reply = self.core.handle_text(heard, "voice", "web", message_id, now, self._on_ask(now, turn))
         meta = (self._audit_saved(saved, now) if saved else {}) | _undo(turn)
+        if not saved and not meta:
+            choices = self.core.pending_choices(now)
+            if choices:
+                meta["choices"] = choices
         return _json({"reply": self._localize_reply(reply, headers.get("x-lang")), "heard": heard} | meta)
 
     # Entries
@@ -762,6 +775,12 @@ class WebApi:
             if not self.store.get("accounts", data["account"]):
                 raise Invalid("account")
             fields["account"] = data["account"]
+        if "merchant" in data:
+            m = _text(data["merchant"], "merchant")
+            fields["merchant"] = m
+            fields["merchant_key"] = policy.merchant_key(m) if m else ""
+            if m:
+                self.core.record_merchant({"merchant": m}, fields.get("date") or row["date"], category=fields.get("category") or row.get("category", ""))
         self.store.merge("transactions", row_key, fields)
         self.core.learn(row, fields, now)
         return _json({"ok": True})
@@ -830,6 +849,9 @@ class WebApi:
         if fields is None:
             raise Invalid("others")
         fields["receipt"] = json.dumps(v2, ensure_ascii=False)
+        if patch.merchant:
+            fields["merchant"] = patch.merchant
+            fields["merchant_key"] = policy.merchant_key(patch.merchant)
         if patch.time:
             fields["time"] = patch.time
         run_id = store_mod.time_key(dates.epoch_ms(now), uuid4().hex[:8])

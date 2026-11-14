@@ -124,8 +124,10 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
 
       <QuickCapture
         pending={data.pending || ""}
+        pendingChoices={data.pending_choices || []}
         readsScreenshots={Boolean(data.reads_screenshots)}
         onOpenForm={onOpenNewEntry}
+        onEditEntry={setEditingEntry}
       />
 
       {(data.empty || restoreResult) && (

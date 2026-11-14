@@ -43,6 +43,7 @@ PARTITIONS = {
     "chat": "ch",
     "allocations": "al",
     "lessons": "le",
+    "merchants": "m",
 }
 BATCH = 100  # the most one Table Storage transaction takes
 # ponytail: cached per instance like HABITS_SECONDS; busted on same-instance writes.
@@ -57,7 +58,8 @@ def time_key(epoch_ms, short_id):
 
 # Every transaction row has every field, so no writer can leave one out.
 TRANSACTION_DEFAULTS = {
-    "time": "", "shares": "", "category": "", "category_source": "", "note": "", "raw_text": "", "to_account": "", "goal_id": "", "estimated": False,
+    "time": "", "shares": "", "category": "", "category_source": "", "merchant": "", "merchant_key": "",
+    "note": "", "raw_text": "", "to_account": "", "goal_id": "", "estimated": False,
     "group_id": "", "guess": "", "agent_run_id": "", "deleted": False,
 }
 

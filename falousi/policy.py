@@ -6,6 +6,7 @@ import unicodedata
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from difflib import SequenceMatcher
 
 from falousi.money import to_pt
 
@@ -39,6 +40,119 @@ def normalize(text):
     text = DIACRITICS.sub("", text).lower().translate(ALEF_FORMS)
     text = re.sub(r"[^\w\s]", "", text)
     return " ".join(re.sub(r"ة\b", "ه", text).split())
+
+
+_TABLE_UNSAFE = re.compile(r"[/\\#?\x00-\x1f\x7f-\x9f]")
+_MERCHANT_DIACRITICS = re.compile(r"[\u064b-\u065f\u0670\u0640]")
+_MERCHANT_FORMS = str.maketrans("أإآٱىة", "اااايه")
+_MERCHANT_SEP = re.compile(r"[-_./\\|'\",:;!?#()&+\s]+")
+_MERCHANT_STOP_WORDS = frozenset({
+    "market",
+    "supermarket",
+    "super",
+    "mart",
+    "hypermarket",
+    "store",
+    "shop",
+    "el",
+    "al",
+    "ماركت",
+    "سوبر",
+    "سوبرماركت",
+    "هايبر",
+    "هايبرماركت",
+    "ال",
+})
+
+
+def table_key(text):
+    """Make text safe for an Azure Table Storage RowKey by stripping forbidden characters."""
+    return _TABLE_UNSAFE.sub("", str(text or "")).strip()[:80]
+
+
+def merchant_key(name):
+    """Canonical lookup key for a merchant name across Arabic and English spelling variants."""
+    cleaned = _MERCHANT_DIACRITICS.sub("", str(name or "")).lower().translate(_MERCHANT_FORMS)
+    cleaned = _MERCHANT_SEP.sub(" ", cleaned)
+    cleaned = re.sub(r"[^\w\s]", "", cleaned)
+    tokens = [tok for tok in cleaned.split() if tok]
+    if not tokens:
+        return ""
+    filtered = [tok for tok in tokens if tok not in _MERCHANT_STOP_WORDS]
+    chosen = filtered or tokens
+    return table_key("".join(chosen))
+
+
+def merchant_aliases(row):
+    """Return a merchant row's aliases as a normalized list of strings."""
+    raw = (row or {}).get("aliases")
+    if not raw:
+        return []
+    if isinstance(raw, list):
+        items = raw
+    else:
+        try:
+            loaded = json.loads(raw)
+        except (TypeError, ValueError):
+            return []
+        items = loaded if isinstance(loaded, list) else []
+    return [str(item) for item in items if str(item or "").strip()]
+
+
+def merchant_candidates(spoken, merchants):
+    """Rank fuzzy merchant candidates (score, row) with score >= 0.8 via SequenceMatcher or containment."""
+    key = merchant_key(spoken)
+    if not key or not merchants:
+        return []
+    scored = []
+    for row in merchants:
+        keys = [row.get("RowKey") or "", merchant_key(row.get("name") or "")]
+        keys.extend(merchant_key(a) or str(a) for a in merchant_aliases(row))
+        best = 0.0
+        for cand in {k for k in keys if k}:
+            ratio = SequenceMatcher(None, key, cand).ratio()
+            if len(key) >= 3 and len(cand) >= 3 and (key in cand or cand in key):
+                contain = 0.8 + 0.2 * (min(len(key), len(cand)) / max(len(key), len(cand)))
+                score = max(ratio, contain)
+            else:
+                score = ratio
+            best = max(best, score)
+        if best >= 0.8:
+            scored.append((best, row))
+    scored.sort(key=lambda pair: (-pair[0], -(int(pair[1].get("count") or 0)), str(pair[1].get("RowKey") or "")))
+    return scored
+
+
+def match_merchant(spoken, merchants):
+    """Match a spoken merchant name to a stored row: exact key, alias, then fuzzy (>= 0.8).
+    Returns (row | None, ambiguous: bool)."""
+    key = merchant_key(spoken)
+    if not key or not merchants:
+        return None, False
+    exact = [
+        row
+        for row in merchants
+        if row.get("RowKey") == key or merchant_key(row.get("name") or "") == key
+    ]
+    if len(exact) == 1:
+        return exact[0], False
+    if len(exact) > 1:
+        return None, True
+    alias_hits = [
+        row
+        for row in merchants
+        if any((merchant_key(alias) or alias) == key for alias in merchant_aliases(row))
+    ]
+    if len(alias_hits) == 1:
+        return alias_hits[0], False
+    if len(alias_hits) > 1:
+        return None, True
+    candidates = merchant_candidates(spoken, merchants)
+    if not candidates:
+        return None, False
+    if len(candidates) >= 2 and (candidates[0][0] - candidates[1][0]) <= 0.05 + 1e-9:
+        return None, True
+    return candidates[0][1], False
 
 
 def _is_emoji_only(text):

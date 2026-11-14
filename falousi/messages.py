@@ -150,3 +150,21 @@ def backup_summary(counts):
 
 def join(*parts):
     return "\n".join(part for part in parts if part)
+
+
+ASK_MERCHANT = "قصدك {first} ولا {second}؟"
+SAVED_MERCHANT = "سجلت {amount} – {merchant}.\nفاضل {remaining} ج من {budget} ج."
+
+
+def merchant_label(name, detail="", note="", spoken=""):
+    """Display label for a matched merchant with optional type/category badge and distinct note."""
+    base = f"{name} ({detail})" if detail else name
+    if note:
+        from falousi import policy
+
+        note_key = policy.merchant_key(note)
+        name_key = policy.merchant_key(name)
+        spoken_key = policy.merchant_key(spoken) if spoken else ""
+        if note_key and note_key not in (name_key, spoken_key):
+            return f"{base} – {note}"
+    return base
