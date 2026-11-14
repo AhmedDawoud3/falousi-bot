@@ -1,5 +1,6 @@
 """Web port: JSON API, login pages and static files. Every rule stays in the core and planner (SPEC section 12)."""
 
+import gzip
 import hmac
 import json
 import mimetypes
@@ -30,6 +31,8 @@ from falousi import store as store_mod
 from falousi.money import fmt, to_pt
 
 DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
+GZIP_EXTS = frozenset({".html", ".js", ".mjs", ".css", ".svg", ".json", ".webmanifest", ".txt", ".map"})
+DASHBOARD_CACHE_MAX = 64
 MAX_AUDIO_BYTES = 10_000_000
 HISTORY_MONTHS = 12
 RECENT_ENTRIES = 8
@@ -313,6 +316,10 @@ class WebApi:
         self.password_hash = password_hash
         self.translate = translate
         self.traces = traces
+        self._static_cache = {}
+        # ponytail: per-instance response cache busted on Store writes, same scope as Store._table_cache.
+        self._dashboard_cache = {}
+        self._dashboard_cache_version = -1
 
     # Entry point
 
@@ -325,7 +332,7 @@ class WebApi:
             elif path.startswith("/api/"):
                 response = self._api(method, path[5:], query, headers, body, now)
             else:
-                response = self._static(path)
+                response = self._static(path, headers)
         total_ms = (time.perf_counter_ns() - started) / 1_000_000
         store_ms = counts[1] / 1_000_000
         secured = self._secured(response)
@@ -1664,6 +1671,16 @@ class WebApi:
         return _json({"ok": True, "prefs": prefs})
 
     def dashboard(self, *, query, now, **_):
+        today = now.astimezone(dates.TZ).date()
+        write_version = getattr(self.store, "_write_version", 0)
+        if self._dashboard_cache_version != write_version:
+            self._dashboard_cache.clear()
+            self._dashboard_cache_version = write_version
+        cache_key = (today.isoformat(), tuple(sorted((k, str(v)) for k, v in (query or {}).items())))
+        cached_body = self._dashboard_cache.get(cache_key)
+        if cached_body is not None:
+            return Response(200, cached_body, content_type="application/json; charset=utf-8")
+
         self.core._config(create=False)
         range_kind = query.get("range") or "month"
         if range_kind not in planner.ANALYTICS_RANGES:
@@ -1792,7 +1809,7 @@ class WebApi:
         )
         series = planner.period_series(period_spend, prev_spend, bounds, series_budget_pt, basis=basis)
 
-        return _json(
+        response = _json(
             {
                 "mode": "income" if is_income else "monthly",
                 "pool_start": pool_start,
@@ -1839,6 +1856,11 @@ class WebApi:
                 "prefs": self._dashboard_prefs(),
             }
         )
+        if getattr(self.store, "_write_version", 0) == write_version:
+            if len(self._dashboard_cache) >= DASHBOARD_CACHE_MAX:
+                self._dashboard_cache.clear()
+            self._dashboard_cache[cache_key] = response.body
+        return response
 
     # Investments
 
@@ -2046,7 +2068,18 @@ class WebApi:
         self.traces.delete(self._trace_id(trace_id))
         return _json({"deleted": trace_id})
 
-    def _static(self, path):
+    @staticmethod
+    def _accepts_gzip(headers):
+        for key, value in (headers or {}).items():
+            if key.lower() != "accept-encoding":
+                continue
+            for token in str(value).split(","):
+                name, _, params = token.strip().partition(";")
+                if name.strip().lower() == "gzip" and "q=0" not in params.replace(" ", "").lower():
+                    return True
+        return False
+
+    def _static(self, path, headers=None):
         relative = path.lstrip("/") or "index.html"
         target = (DIST / relative).resolve()
         if not target.is_relative_to(DIST.resolve()) or not target.is_file():
@@ -2057,4 +2090,21 @@ class WebApi:
         if target.suffix == ".webmanifest":
             content_type = "application/manifest+json"
         cache = "public, max-age=31536000, immutable" if "/assets/" in target.as_posix() else "no-cache"
-        return Response(body=target.read_bytes(), content_type=content_type, headers={"Cache-Control": cache})
+        stat = target.stat()
+        stamp = (target, stat.st_mtime_ns, stat.st_size)
+        cached = self._static_cache.get(stamp)
+        if cached is None:
+            raw_bytes = target.read_bytes()
+            gz_bytes = gzip.compress(raw_bytes, compresslevel=6) if target.suffix.lower() in GZIP_EXTS else None
+            cached = (raw_bytes, gz_bytes)
+            if len(self._static_cache) >= 128:
+                self._static_cache.clear()
+            self._static_cache[stamp] = cached
+        raw_bytes, gz_bytes = cached
+        resp_headers = {"Cache-Control": cache}
+        if gz_bytes is not None:
+            resp_headers["Vary"] = "Accept-Encoding"
+            if self._accepts_gzip(headers):
+                resp_headers["Content-Encoding"] = "gzip"
+                return Response(body=gz_bytes, content_type=content_type, headers=resp_headers)
+        return Response(body=raw_bytes, content_type=content_type, headers=resp_headers)

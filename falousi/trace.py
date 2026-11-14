@@ -5,6 +5,7 @@ value is scrubbed from every string, and only allowlisted headers are kept. Trac
 trace running every call here is a no-op, and a failed save is logged by error class only.
 """
 
+import base64
 import json
 import logging
 import math
@@ -173,8 +174,12 @@ class Trace:
 class Sink:
     """Where traces go: an index row in the `traces` table, the tree and media in the `traces` blob container."""
 
+    SLOW_SAVE_MS = 100.0
+    OFFLOAD_MAX_BYTES = 48_000
+
     def __init__(self, table, container, cases):
         self.table, self.container, self.cases = table, container, cases
+        self.last_save_ms = 0.0
 
     def create(self):
         """For local storage. In Azure the runbook creates them."""
@@ -186,24 +191,83 @@ class Sink:
             except ResourceExistsError:
                 pass
 
-    def save(self, trace):
-        from azure.storage.blob import ContentSettings
-
+    def prepare(self, trace):
+        document = b""
+        media = []
         if not trace.outsider:
             document = json.dumps(trace.document(), ensure_ascii=False).encode("utf-8")  # fills trace.media
-            for number, media in enumerate(trace.media):
+            media = [(number, item.data, item.content_type) for number, item in enumerate(trace.media)]
+        return {
+            "id": trace.id,
+            "outsider": bool(trace.outsider),
+            "index": trace.index(),
+            "document": document,
+            "media": media,
+            "marks": list(trace.marks),
+        }
+
+    def offload_payload(self, prepared):
+        payload = {
+            "id": prepared["id"],
+            "outsider": prepared["outsider"],
+            "index": prepared["index"],
+            "document": prepared["document"].decode("utf-8") if prepared["document"] else "",
+            "media": [
+                {"number": number, "data": base64.b64encode(data).decode("ascii"), "content_type": content_type}
+                for number, data, content_type in prepared["media"]
+            ],
+            "marks": prepared["marks"],
+        }
+        if len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) > self.OFFLOAD_MAX_BYTES:
+            return None
+        return payload
+
+    def write_prepared(self, prepared):
+        from azure.storage.blob import ContentSettings
+
+        started = time.perf_counter_ns()
+        if not prepared["outsider"]:
+            for number, data, content_type in prepared["media"]:
                 self.container.upload_blob(
-                    f"{trace.id}/{number}", media.data, overwrite=True, content_settings=ContentSettings(content_type=media.content_type)
+                    f"{prepared['id']}/{number}", data, overwrite=True, content_settings=ContentSettings(content_type=content_type)
                 )
             self.container.upload_blob(
-                f"{trace.id}/trace.json", document, overwrite=True, content_settings=ContentSettings(content_type="application/json")
+                f"{prepared['id']}/trace.json", prepared["document"], overwrite=True, content_settings=ContentSettings(content_type="application/json")
             )
-        self.table.upsert_entity(trace.index())  # last, so every listed trace has its tree
-        for trace_id, flag, detail in trace.marks:
+        self.table.upsert_entity(prepared["index"])  # last, so every listed trace has its tree
+        for trace_id, flag, detail in prepared["marks"]:
             try:
                 self.mark(trace_id, flag, detail)
             except Exception as error:  # noqa: BLE001
                 log.error("trace mark failed: %s", type(error).__name__)
+        elapsed_ms = round((time.perf_counter_ns() - started) / 1_000_000, 2)
+        self.last_save_ms = elapsed_ms
+        return elapsed_ms
+
+    def write_offloaded(self, payload):
+        doc = payload.get("document")
+        if isinstance(doc, dict):
+            doc_bytes = json.dumps(doc, ensure_ascii=False).encode("utf-8")
+        elif doc:
+            doc_bytes = doc.encode("utf-8")
+        else:
+            doc_bytes = b""
+        return self.write_prepared(
+            {
+                "id": payload["id"],
+                "outsider": bool(payload.get("outsider")),
+                "index": payload["index"],
+                "document": doc_bytes,
+                "media": [
+                    (item["number"], base64.b64decode(item["data"]), item["content_type"])
+                    for item in payload.get("media", ())
+                ],
+                "marks": payload.get("marks", []),
+            }
+        )
+
+    def save(self, trace):
+        return self.write_prepared(self.prepare(trace))
 
     # Flags. A flag only adds to the index row; the tree is never rewritten.
 
@@ -338,7 +402,7 @@ def connect():
 
 
 @contextmanager
-def request(sink, source, name, input=None, parent=""):
+def request(sink, source, name, input=None, parent="", offload=None, timing=None):
     """The root of one trace. Saved when it ends, after the work and the reply, whatever happened."""
     trace = Trace(source, name, parent)
     if sink is None:
@@ -356,8 +420,23 @@ def request(sink, source, name, input=None, parent=""):
         _span.reset(tokens[1])
         _trace.reset(tokens[0])
         if trace.worth_saving():
+            started = time.perf_counter_ns()
             try:
-                sink.save(trace)
+                slow_threshold = getattr(sink, "SLOW_SAVE_MS", 100.0)
+                queued = False
+                if offload is not None and getattr(sink, "last_save_ms", 0.0) > slow_threshold:
+                    prepared = sink.prepare(trace)
+                    payload = sink.offload_payload(prepared)
+                    if payload is not None and offload(payload):
+                        took = round((time.perf_counter_ns() - started) / 1_000_000, 2)
+                        queued = True
+                    else:
+                        took = sink.write_prepared(prepared)
+                else:
+                    took = sink.save(trace)
+                elapsed_ms = took if isinstance(took, (int, float)) else round((time.perf_counter_ns() - started) / 1_000_000, 2)
+                if timing is not None:
+                    timing.update({"ms": elapsed_ms, "queued": queued})
             except Exception as error:  # noqa: BLE001
                 log.error("trace save failed: %s", type(error).__name__)
 

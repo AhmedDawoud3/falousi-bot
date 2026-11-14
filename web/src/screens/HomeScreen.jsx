@@ -1,8 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { AXIS_PROPS, ChartLegend, ChartTooltipBox, GRID_PROPS } from "../components/ChartWidgets.jsx";
-import { EditEntrySheet } from "../components/EntrySheet.jsx";
+import { ChartLegend } from "../components/ChartWidgets.jsx";
 import { IconPlus } from "../components/Icons.jsx";
 import { QuickCapture } from "../components/QuickCapture.jsx";
 import {
@@ -22,19 +20,12 @@ import {
 } from "../components/ui.jsx";
 import { api, onDataChanged, onEntryEnriched, onEntryRemoved, onEntrySaved, uploadRestore } from "../lib/api.js";
 import { useLanguage } from "../lib/i18n.jsx";
-import { compactEgp, egp, egpNumber, entryWhen, kindTone } from "../lib/money.js";
+import { egp, egpNumber, entryWhen, kindTone } from "../lib/money.js";
 
-function endPointLabel(text, targetIndex, color) {
-  return (props) => {
-    const { x, y, index, value } = props || {};
-    if (index !== targetIndex || value == null || x == null || y == null) return null;
-    return (
-      <text x={x + 6} y={y + 3} fill={color} fontSize={10} fontWeight={500}>
-        {text}
-      </text>
-    );
-  };
-}
+const EditEntrySheet = lazy(() =>
+  import("../components/EntrySheet.jsx").then((m) => ({ default: m.EditEntrySheet })),
+);
+const HomeBurnChart = lazy(() => import("../components/HomeBurnChart.jsx"));
 
 export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
   const { lang, t, tr } = useLanguage();
@@ -557,76 +548,16 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
             )}
           </div>
           {burnSeries.length > 0 ? (
-            <div className="h-[220px] w-full" dir="ltr">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={burnSeries} margin={{ top: 18, right: 92, left: 4, bottom: 0 }}>
-                  <CartesianGrid {...GRID_PROPS} />
-                  <XAxis dataKey="day" {...AXIS_PROPS} minTickGap={16} />
-                  <YAxis
-                    {...AXIS_PROPS}
-                    tickFormatter={(v) => compactEgp(v * 100)}
-                    width={58}
-                  />
-                  <Tooltip
-                    content={
-                      <ChartTooltipBox
-                        formatter={(val) => `${Number(val).toLocaleString("en-US")} ${t.egp}`}
-                      />
-                    }
-                  />
-                  {todayKey && (
-                    <ReferenceLine
-                      x={todayKey}
-                      stroke="var(--faint)"
-                      strokeDasharray="3 3"
-                      label={{ value: t.todayMarker, position: "top", fill: "var(--muted)", fontSize: 10 }}
-                    />
-                  )}
-                  {!isEmptyPool && (
-                    <Line
-                      type="linear"
-                      dataKey="pacePast"
-                      name={t.budgetPaceLine}
-                      stroke="var(--muted)"
-                      strokeDasharray="4 4"
-                      strokeWidth={1.6}
-                      dot={false}
-                      connectNulls={false}
-                      label={
-                        futureDays.length === 0
-                          ? endPointLabel(t.budgetPaceLine, burnSeries.length - 1, "var(--muted)")
-                          : false
-                      }
-                    />
-                  )}
-                  {!isEmptyPool && futureDays.length > 0 && (
-                    <Line
-                      type="linear"
-                      dataKey="paceFuture"
-                      name={t.budgetPaceLine}
-                      stroke="var(--faint)"
-                      strokeOpacity={0.45}
-                      strokeDasharray="3 4"
-                      strokeWidth={1.3}
-                      dot={false}
-                      connectNulls={false}
-                      label={endPointLabel(t.budgetPaceLine, burnSeries.length - 1, "var(--faint)")}
-                    />
-                  )}
-                  <Line
-                    type="linear"
-                    dataKey="actual"
-                    name={t.actualCumulative}
-                    stroke="var(--chart-1)"
-                    strokeWidth={2.2}
-                    dot={false}
-                    connectNulls={false}
-                    activeDot={{ r: 4, fill: "var(--chart-1)" }}
-                    label={endPointLabel(t.actualLabel, Math.max(0, todayIdx), "var(--chart-1)")}
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
+            <Suspense fallback={<div className="h-[220px] w-full animate-pulse rounded-control bg-subtle" />}>
+              <HomeBurnChart
+                burnSeries={burnSeries}
+                todayKey={todayKey}
+                todayIdx={todayIdx}
+                futureDays={futureDays}
+                isEmptyPool={isEmptyPool}
+                t={t}
+              />
+            </Suspense>
           ) : (
             <EmptyState message={t.noEntries} />
           )}
@@ -857,18 +788,22 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
         </Panel>
       </div>
 
-      <EditEntrySheet
-        entry={editingEntry}
-        focusField={editFocus}
-        accounts={data.accounts || []}
-        categories={data.categories || []}
-        merchants={Array.from(new Set([...(data.merchants || []), ...(data.recent || []).map((e) => e.receipt?.merchant || e.merchant)].filter(Boolean)))}
-        people={data.people || []}
-        onClose={() => {
-          setEditingEntry(null);
-          setEditFocus("");
-        }}
-      />
+      {editingEntry && (
+        <Suspense fallback={null}>
+          <EditEntrySheet
+            entry={editingEntry}
+            focusField={editFocus}
+            accounts={data.accounts || []}
+            categories={data.categories || []}
+            merchants={Array.from(new Set([...(data.merchants || []), ...(data.recent || []).map((e) => e.receipt?.merchant || e.merchant)].filter(Boolean)))}
+            people={data.people || []}
+            onClose={() => {
+              setEditingEntry(null);
+              setEditFocus("");
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

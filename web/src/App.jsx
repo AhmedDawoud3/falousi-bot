@@ -1,19 +1,28 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { AppShell } from "./components/AppShell.jsx";
-import { CommandPalette } from "./components/CommandPalette.jsx";
-import { EntryFormSheet } from "./components/EntrySheet.jsx";
 import { api } from "./lib/api.js";
-import { ChartsScreen } from "./screens/ChartsScreen.jsx";
-import { ChatScreen } from "./screens/ChatScreen.jsx";
 import { EntriesScreen } from "./screens/EntriesScreen.jsx";
 import { HomeScreen } from "./screens/HomeScreen.jsx";
-import { ImportScreen } from "./screens/ImportScreen.jsx";
-import { InboxScreen } from "./screens/InboxScreen.jsx";
-import { InvestmentsScreen } from "./screens/InvestmentsScreen.jsx";
-import { PeopleScreen } from "./screens/PeopleScreen.jsx";
-import { PlannerScreen } from "./screens/PlannerScreen.jsx";
-import { SettingsScreen } from "./screens/SettingsScreen.jsx";
-import { TracesScreen } from "./screens/TracesScreen.jsx";
+
+const CommandPalette = lazy(() =>
+  import("./components/CommandPalette.jsx").then((m) => ({ default: m.CommandPalette })),
+);
+const EntryFormSheet = lazy(() =>
+  import("./components/EntrySheet.jsx").then((m) => ({ default: m.EntryFormSheet })),
+);
+const ChartsScreen = lazy(() => import("./screens/ChartsScreen.jsx").then((m) => ({ default: m.ChartsScreen })));
+const ChatScreen = lazy(() => import("./screens/ChatScreen.jsx").then((m) => ({ default: m.ChatScreen })));
+const ImportScreen = lazy(() => import("./screens/ImportScreen.jsx").then((m) => ({ default: m.ImportScreen })));
+const InboxScreen = lazy(() => import("./screens/InboxScreen.jsx").then((m) => ({ default: m.InboxScreen })));
+const InvestmentsScreen = lazy(() =>
+  import("./screens/InvestmentsScreen.jsx").then((m) => ({ default: m.InvestmentsScreen })),
+);
+const PeopleScreen = lazy(() => import("./screens/PeopleScreen.jsx").then((m) => ({ default: m.PeopleScreen })));
+const PlannerScreen = lazy(() => import("./screens/PlannerScreen.jsx").then((m) => ({ default: m.PlannerScreen })));
+const SettingsScreen = lazy(() =>
+  import("./screens/SettingsScreen.jsx").then((m) => ({ default: m.SettingsScreen })),
+);
+const TracesScreen = lazy(() => import("./screens/TracesScreen.jsx").then((m) => ({ default: m.TracesScreen })));
 
 const VALID_TABS = [
   "home",
@@ -112,6 +121,19 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handleHomeLoaded]);
 
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((prev) => !prev);
+      } else if (e.key === "Escape" && cmdOpen) {
+        setCmdOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [cmdOpen]);
+
   const renderScreen = () => {
     switch (tab) {
       case "home":
@@ -172,25 +194,35 @@ export function App() {
         onOpenCommand={() => setCmdOpen(true)}
         onOpenNewEntry={() => setNewEntryOpen(true)}
       >
-        {renderScreen()}
+        <Suspense fallback={<div className="py-12 text-center text-sm text-muted">…</div>}>
+          {renderScreen()}
+        </Suspense>
       </AppShell>
 
-      <CommandPalette
-        open={cmdOpen}
-        onOpenChange={setCmdOpen}
-        onNavigate={navigate}
-        onOpenNewEntry={() => setNewEntryOpen(true)}
-      />
+      {cmdOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={cmdOpen}
+            onOpenChange={setCmdOpen}
+            onNavigate={navigate}
+            onOpenNewEntry={() => setNewEntryOpen(true)}
+          />
+        </Suspense>
+      )}
 
-      <EntryFormSheet
-        open={newEntryOpen}
-        onClose={() => setNewEntryOpen(false)}
-        accounts={refData.accounts}
-        categories={refData.categories}
-        goals={refData.goals}
-        people={refData.people}
-        onSaved={() => setNewEntryOpen(false)}
-      />
+      {newEntryOpen && (
+        <Suspense fallback={null}>
+          <EntryFormSheet
+            open={newEntryOpen}
+            onClose={() => setNewEntryOpen(false)}
+            accounts={refData.accounts}
+            categories={refData.categories}
+            goals={refData.goals}
+            people={refData.people}
+            onSaved={() => setNewEntryOpen(false)}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

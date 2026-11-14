@@ -268,8 +268,8 @@ def secret_matches(given, expected):
     return bool(expected) and hmac.compare_digest(given.encode(), expected.encode())
 
 
-def queue_work(d, work, job, income, spending=(), enrich=()):
-    """One queue message per request: a question, enrich jobs, any income saved in income mode and new spending."""
+def _build_work_payload(d, job, income, spending=(), enrich=()):
+    """Combine queued jobs for a request into one JSON payload dict."""
     if income and d.agent:
         job["income"] = income
     if spending and d.agent:
@@ -281,10 +281,16 @@ def queue_work(d, work, job, income, spending=(), enrich=()):
             job["row"] = keys[0]
         else:
             job["enrich"] = keys
-    if job:
+    return job
+
+
+def queue_work(d, work, job, income, spending=(), enrich=()):
+    """One queue message per request: a question, enrich jobs, any income saved in income mode and new spending."""
+    payload = _build_work_payload(d, job, income, spending, enrich)
+    if payload:
         from falousi import trace
 
-        work.set(json.dumps(job | {"trace": trace.current_id()}, ensure_ascii=False))
+        work.set(json.dumps(payload | {"trace": trace.current_id()}, ensure_ascii=False))
 
 
 @app.route(route="api/telegram", methods=["POST"])
@@ -378,6 +384,12 @@ def answer_question(message: func.QueueMessage) -> None:
                 traced.root.output = d.agent.split_income(income, datetime.now(UTC))
         except Exception as error:  # noqa: BLE001
             log.error("queued income failed: %s", type(error).__name__)
+    save_trace = work.get("save_trace") or (work if work.get("job") == "save_trace" else None)
+    if save_trace:
+        try:
+            d.traces.write_offloaded(save_trace)
+        except Exception as error:  # noqa: BLE001
+            log.error("queued trace save failed: %s", type(error).__name__)
 
 
 @app.timer_trigger(schedule="0 0 * * * *", arg_name="timer")
@@ -413,8 +425,20 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
         clean_path = path.strip("/")
         kept = {"bytes": len(body)} if clean_path in ("login", "api/restore") else trace.body(headers.get("content-type"), body)
         sent = {"query": dict(req.params), "headers": trace.headers(headers), "body": kept}
+        pending_work = {}
+        trace_timing = {}
+
+        def enqueue_trace(payload):
+            candidate = dict(pending_work) | {"save_trace": payload, "trace": payload["id"]}
+            if "job" not in candidate:
+                candidate["job"] = "save_trace"
+            if len(json.dumps(candidate, ensure_ascii=False).encode("utf-8")) > 48_000:
+                return False
+            pending_work.update(candidate)
+            return True
+
         with (
-            trace.request(d.traces, "web", f"{req.method} /{path}", input=sent) as traced,
+            trace.request(d.traces, "web", f"{req.method} /{path}", input=sent, offload=enqueue_trace, timing=trace_timing) as traced,
             d.core.collecting_income() as income,
             d.core.collecting_spending() as spending,
             d.core.collecting_enrich() as enrich,
@@ -426,12 +450,20 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
                 trace.searchable(shown.get("reply"))
             if answer.status in (401, 403):
                 trace.outsider(f"http {answer.status}")
-            queue_work(d, work, {}, income, spending, enrich)
+            _build_work_payload(d, pending_work, income, spending, enrich)
+            if pending_work:
+                pending_work["trace"] = traced.id
+        if pending_work:
+            work.set(json.dumps(pending_work, ensure_ascii=False))
     except Exception as error:  # noqa: BLE001
         log.error("web request failed: %s", type(error).__name__)
         return func.HttpResponse(status_code=500)
+    resp_headers = dict(answer.headers)
+    if "ms" in trace_timing and "Server-Timing" in resp_headers:
+        desc = 'trace;desc="queued"' if trace_timing.get("queued") else "trace"
+        resp_headers["Server-Timing"] = f'{resp_headers["Server-Timing"]}, {desc};dur={trace_timing["ms"]:.2f}'
     return func.HttpResponse(
-        answer.body, status_code=answer.status, headers=answer.headers, mimetype=answer.content_type or None
+        answer.body, status_code=answer.status, headers=resp_headers, mimetype=answer.content_type or None
     )
 
 

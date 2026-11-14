@@ -104,9 +104,11 @@ class Store:
         self.service = service
         self.tables = {name: service.get_table_client(name) for name in PARTITIONS}
         self._table_cache = {}
+        self._write_version = 0
 
     def bust_cache(self, table=None):
         """Drop per-instance cached rows for one table or all cached tables after a write."""
+        self._write_version += 1
         if table is None:
             self._table_cache.clear()
         else:
@@ -224,6 +226,7 @@ class Store:
         batch = [(op[0], {"PartitionKey": "t"} | row | made_by, *op[1:]) for row in rows]
         for start in range(0, len(batch), BATCH):
             self.tables["transactions"].submit_transaction(batch[start : start + BATCH])
+        self.bust_cache("transactions")
 
     def mark_deleted(self, keys):
         """Soft-deletes many entries at once, as a whole import's undo. Not a correction, so no trace is flagged."""
@@ -232,6 +235,7 @@ class Store:
         batch = [("update", {"PartitionKey": "t", "RowKey": key, "deleted": True}, {"mode": "merge"}) for key in keys]
         for start in range(0, len(batch), BATCH):
             self.tables["transactions"].submit_transaction(batch[start : start + BATCH])
+        self.bust_cache("transactions")
 
     def newest_transactions(self, count):
         return list(islice(self.tables["transactions"].query_entities("deleted eq false", results_per_page=count), count))

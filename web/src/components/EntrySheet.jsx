@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, emitEntryRemoved, emitEntrySaved, openTrace } from "../lib/api.js";
 import { useLanguage } from "../lib/i18n.jsx";
 import { egp, entrySavedAt, entryWhen, fromEgpInput, isoTimeCairo, isoTodayCairo, shortId } from "../lib/money.js";
 import { announceSavedEntry } from "../lib/saveFeedback.js";
-import { ReceiptEditor } from "./ReceiptEditor.jsx";
 import { IconPlus, IconTrash } from "./Icons.jsx";
+
+const ReceiptEditor = lazy(() =>
+  import("./ReceiptEditor.jsx").then((m) => ({ default: m.ReceiptEditor })),
+);
 import { Badge, Button, Field, Input, Select, Sheet } from "./ui.jsx";
 
 const KINDS = ["free", "fixed", "goal", "income", "transfer", "to_person", "from_person"];
@@ -708,15 +711,17 @@ export function EditEntrySheet({
 
         {entry.receipt && (
           <div ref={receiptRef}>
-            <ReceiptEditor
-              entry={entry}
-              categories={categories}
-              merchants={merchants}
-              onReceiptSaved={(updated) => {
-                if (updated?.amount_pt != null) setAmount(fromEgpInput(updated.amount_pt));
-                onSaved?.();
-              }}
-            />
+            <Suspense fallback={<div className="py-4 text-xs text-muted">…</div>}>
+              <ReceiptEditor
+                entry={entry}
+                categories={categories}
+                merchants={merchants}
+                onReceiptSaved={(updated) => {
+                  if (updated?.amount_pt != null) setAmount(fromEgpInput(updated.amount_pt));
+                  onSaved?.();
+                }}
+              />
+            </Suspense>
           </div>
         )}
       </form>

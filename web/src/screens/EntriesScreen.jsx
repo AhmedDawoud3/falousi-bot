@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { EditEntrySheet } from "../components/EntrySheet.jsx";
 import { IconDownload, IconImport, IconPlus, IconSearch } from "../components/Icons.jsx";
+
+const EditEntrySheet = lazy(() =>
+  import("../components/EntrySheet.jsx").then((m) => ({ default: m.EditEntrySheet })),
+);
 import {
   Badge,
   Button,
@@ -496,18 +499,22 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
         </div>
       )}
 
-      <EditEntrySheet
-        entry={editingEntry}
-        focusField={editFocus}
-        accounts={accounts}
-        categories={allCategoryChoices}
-        merchants={Array.from(new Set(entries.map((e) => e.receipt?.merchant || e.merchant).filter(Boolean)))}
-        people={people}
-        onClose={() => {
-          setEditingEntry(null);
-          setEditFocus("");
-        }}
-      />
+      {editingEntry && (
+        <Suspense fallback={null}>
+          <EditEntrySheet
+            entry={editingEntry}
+            focusField={editFocus}
+            accounts={accounts}
+            categories={allCategoryChoices}
+            merchants={Array.from(new Set(entries.map((e) => e.receipt?.merchant || e.merchant).filter(Boolean)))}
+            people={people}
+            onClose={() => {
+              setEditingEntry(null);
+              setEditFocus("");
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
