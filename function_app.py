@@ -216,13 +216,19 @@ def secret_matches(given, expected):
     return bool(expected) and hmac.compare_digest(given.encode(), expected.encode())
 
 
-def queue_work(d, work, job, income, spending=()):
-    """One queue message per request: a question, any income saved in income mode and the new spending to check, so
-    logging stays fast."""
+def queue_work(d, work, job, income, spending=(), enrich=()):
+    """One queue message per request: a question, enrich jobs, any income saved in income mode and new spending."""
     if income and d.agent:
         job["income"] = income
     if spending and d.agent:
         job["entries"] = list(spending)
+    if enrich:
+        keys = list(enrich)
+        if len(keys) == 1:
+            job["job"] = "enrich"
+            job["row"] = keys[0]
+        else:
+            job["enrich"] = keys
     if job:
         from falousi import trace
 
@@ -250,7 +256,11 @@ def telegram_webhook(req: func.HttpRequest, work: func.Out[str]) -> func.HttpRes
                 return messages.ASK_QUEUED
 
             traced.root.input = update = json.loads(req.get_body())
-            with d.core.collecting_income() as income, d.core.collecting_spending() as spending:
+            with (
+                d.core.collecting_income() as income,
+                d.core.collecting_spending() as spending,
+                d.core.collecting_enrich() as enrich,
+            ):
                 handle_update(
                     update,
                     d.core,
@@ -263,7 +273,7 @@ def telegram_webhook(req: func.HttpRequest, work: func.Out[str]) -> func.HttpRes
                     d.read_sms,
                     d.agent.on_button if d.agent else None,
                 )
-            queue_work(d, work, job, income, spending)
+            queue_work(d, work, job, income, spending, enrich)
     except Exception as error:  # noqa: BLE001
         log.error("webhook failed: %s", type(error).__name__)
     return func.HttpResponse(status_code=200)
@@ -281,6 +291,18 @@ def answer_question(message: func.QueueMessage) -> None:
     except Exception as error:  # noqa: BLE001
         log.error("queued work failed: %s", type(error).__name__)
         return
+    enrich_rows = []
+    if work.get("job") == "enrich" and work.get("row"):
+        enrich_rows.append(work["row"])
+    for key in work.get("enrich", ()):
+        if key not in enrich_rows:
+            enrich_rows.append(key)
+    for row_key in enrich_rows:
+        try:
+            with trace.request(d.traces, "job", "enrich", input=row_key, parent=work.get("trace", "")) as traced:
+                traced.root.output = d.core.enrich_entry(row_key, datetime.now(UTC))
+        except Exception as error:  # noqa: BLE001
+            log.error("queued enrich failed: %s", type(error).__name__)
     question = work.get("question")
     if question:
         try:
@@ -343,6 +365,7 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
             trace.request(d.traces, "web", f"{req.method} /{path}", input=sent) as traced,
             d.core.collecting_income() as income,
             d.core.collecting_spending() as spending,
+            d.core.collecting_enrich() as enrich,
         ):
             answer = d.web.handle(req.method, path, dict(req.params), headers, body, datetime.now(UTC))
             shown = trace.body(answer.content_type, answer.body)
@@ -351,7 +374,7 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
                 trace.searchable(shown.get("reply"))
             if answer.status in (401, 403):
                 trace.outsider(f"http {answer.status}")
-            queue_work(d, work, {}, income, spending)
+            queue_work(d, work, {}, income, spending, enrich)
     except Exception as error:  # noqa: BLE001
         log.error("web request failed: %s", type(error).__name__)
         return func.HttpResponse(status_code=500)

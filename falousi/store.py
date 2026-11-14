@@ -57,7 +57,7 @@ def time_key(epoch_ms, short_id):
 
 # Every transaction row has every field, so no writer can leave one out.
 TRANSACTION_DEFAULTS = {
-    "shares": "", "category": "", "note": "", "raw_text": "", "to_account": "", "goal_id": "", "estimated": False,
+    "shares": "", "category": "", "category_source": "", "note": "", "raw_text": "", "to_account": "", "goal_id": "", "estimated": False,
     "group_id": "", "guess": "", "agent_run_id": "", "deleted": False,
 }
 

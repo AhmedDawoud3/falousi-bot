@@ -153,6 +153,8 @@ def _holding_fields(row):
 
 _new_income = ContextVar("new_income", default=None)  # the income keys one request saved, see Core.collecting_income
 _new_spending = ContextVar("new_spending", default=None)  # the free-spending keys one request saved, for the entry check
+_new_enrich = ContextVar("new_enrich", default=None)  # newly saved keys queued for background enrichment
+_saved_rows = ContextVar("saved_rows", default=None)  # stored transaction rows created during one web call
 
 
 class Core:
@@ -511,6 +513,26 @@ class Core:
             yield keys
         finally:
             _new_spending.reset(token)
+
+    @contextmanager
+    def collecting_enrich(self):
+        """Transaction keys saved without owner enrichment inside this block, queued for background enrichment."""
+        keys = []
+        token = _new_enrich.set(keys)
+        try:
+            yield keys
+        finally:
+            _new_enrich.reset(token)
+
+    @contextmanager
+    def collecting_saved(self):
+        """Transaction rows written via _save_items inside this block."""
+        rows = []
+        token = _saved_rows.set(rows)
+        try:
+            yield rows
+        finally:
+            _saved_rows.reset(token)
 
     def delete_entry(self, row_key):
         """Soft-delete an entry and the rows logged with it (a shared expense). Returns how many went, 0 if none."""
@@ -1026,7 +1048,8 @@ class Core:
                     "my_share_pt": my_share_pt,
                     "shares": json.dumps(shares, ensure_ascii=False) if shares else "",
                     "kind": kind,
-                    "category": self.category(item["category"]),
+                    "category": (cat := self.category(item["category"])),
+                    "category_source": "owner" if cat and item.get("category_source") == "owner" else "",
                     "note": item["note"] if note is None else note,
                     "to_account": entry["to_account"],
                     "goal_id": item["goal_id"],
@@ -1055,7 +1078,11 @@ class Core:
                             add(item, "from_person", missing, 0, [{"person": key, "pt": -missing}], other["person"])
                     shares.append({"person": key, "pt": other["pt"]})
                 add(item, item["kind"], amount, amount - sum(share["pt"] for share in shares), shares)
-        self.store.add_transactions([{key: value for key, value in row.items() if key != "goal"} for row in rows])
+        stored_rows = [{key: value for key, value in row.items() if key != "goal"} for row in rows]
+        self.store.add_transactions(stored_rows)
+        saved_out = _saved_rows.get()
+        if saved_out is not None:
+            saved_out.extend(stored_rows)
         collected = _new_income.get()
         if collected is not None and self.mode() == "income":
             collected += [row["RowKey"] for row in rows if row["kind"] == "income" and row["amount_pt"] > 0]
@@ -1064,7 +1091,29 @@ class Core:
         spending = _new_spending.get()
         if spending is not None:
             spending += [row["RowKey"] for row in rows if row["kind"] == "free" and row["amount_pt"] > 0]
+        enrich = _new_enrich.get()
+        if enrich is not None:
+            enrich += [row["RowKey"] for row in stored_rows if row.get("category_source") != "owner"]
         return rows, balances if people else None
+
+    def suggest_category(self, row):
+        """Suggest a category path for an uncategorized entry (expanded with rules + model in slice 6)."""
+        return ""
+
+    def enrich_entry(self, row_key, now):
+        """Background enrichment: fill missing AI fields once without touching owner-chosen categories."""
+        row = self.store.get("transactions", row_key)
+        if not row or row.get("deleted"):
+            return {"updated": False, "row": row_key}
+        patch = {}
+        if row.get("category_source") != "owner" and row.get("kind") == "free" and not row.get("category"):
+            suggested = self.suggest_category(row)
+            if suggested:
+                patch["category"] = self.category(suggested)
+                patch["category_source"] = "ai"
+        if patch:
+            self.store.merge("transactions", row_key, patch)
+        return {"updated": bool(patch), "row": row_key, "fields": sorted(patch)}
 
     def _person(self, name):
         """People are keyed by normalized name, so spelling variants of one name stay one person."""

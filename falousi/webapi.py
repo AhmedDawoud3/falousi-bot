@@ -199,6 +199,7 @@ def entry_view(row, names=None):
         "my_share_pt": policy.my_share(row),
         "kind": row["kind"],
         "category": row.get("category", ""),
+        "category_source": row.get("category_source", ""),
         "note": row.get("note", ""),
         "account": row.get("account", ""),
         "to_account": row.get("to_account", ""),
@@ -320,7 +321,8 @@ class WebApi:
             (r"import", {"POST": self.save_import}),
             (r"imports", {"GET": self.import_history}),
             (r"imports/([\w-]+)", {"DELETE": self.undo_import}),
-            (r"entries/([\w-]+)", {"PATCH": self.edit_entry, "DELETE": self.delete_entry}),
+            (r"entries/([\w-]+)", {"GET": self.get_entry, "PATCH": self.edit_entry, "DELETE": self.delete_entry}),
+            (r"runs/([\w-]+)/undo", {"POST": self.undo_run}),
             (r"planner", {"GET": self.planner_view}),
             (r"goals", {"POST": self.add_goal}),
             (r"goals/([\w-]+)", {"PATCH": self.edit_goal, "DELETE": self.delete_goal}),
@@ -426,11 +428,13 @@ class WebApi:
         if not self.store.claim("web", message_id):
             return _json({"reply": ""})
         turn = {}
-        if text.startswith("/"):
-            reply = self.core.command(text, now).text
-        else:
-            reply = self.core.handle_text(text, "text", "web", message_id, now, self._on_ask(now, turn))
-        return _json({"reply": self._localize_reply(reply, data.get("lang"))} | _undo(turn))
+        with self.core.collecting_saved() as saved:
+            if text.startswith("/"):
+                reply = self.core.command(text, now).text
+            else:
+                reply = self.core.handle_text(text, "text", "web", message_id, now, self._on_ask(now, turn))
+        meta = (self._audit_saved(saved, now) if saved else {}) | _undo(turn)
+        return _json({"reply": self._localize_reply(reply, data.get("lang"))} | meta)
 
     def _localize_reply(self, reply, lang):
         if not reply or lang not in ("en", "ar"):
@@ -551,8 +555,10 @@ class WebApi:
         if not heard:
             return _json({"reply": self.core.failure_text()})
         turn = {}
-        reply = self.core.handle_text(heard, "voice", "web", message_id, now, self._on_ask(now, turn))
-        return _json({"reply": self._localize_reply(reply, headers.get("x-lang")), "heard": heard} | _undo(turn))
+        with self.core.collecting_saved() as saved:
+            reply = self.core.handle_text(heard, "voice", "web", message_id, now, self._on_ask(now, turn))
+        meta = (self._audit_saved(saved, now) if saved else {}) | _undo(turn)
+        return _json({"reply": self._localize_reply(reply, headers.get("x-lang")), "heard": heard} | meta)
 
     # Entries
 
@@ -589,11 +595,13 @@ class WebApi:
         person = _text(data.get("person", ""), "person", 40)
         if kind in ("to_person", "from_person") and not person:
             raise Invalid("person")
+        cat_input = _text(data.get("category", ""), "category", policy.CATEGORY_MAX)
         item = {
             "amount_pt": amount,
             "note": _text(data.get("note", ""), "note"),
             "kind": kind,
-            "category": _text(data.get("category", ""), "category", policy.CATEGORY_MAX),
+            "category": cat_input,
+            "category_source": "owner" if cat_input else "",
             "goal_id": _text(data.get("goal_id", ""), "goal", 40),
             "goal": "",
             "person": person,
@@ -609,7 +617,31 @@ class WebApi:
         known = {row["RowKey"] for row in self.store.rows("accounts")}
         if account not in known or (to_account and to_account not in known):
             raise Invalid("account")
-        return _json(self.core.save_form_entry(item, account, to_account, entry_date, _text(data.get("id", ""), "id", 64), now))
+        with self.core.collecting_saved() as saved:
+            result = self.core.save_form_entry(item, account, to_account, entry_date, _text(data.get("id", ""), "id", 64), now)
+        return _json(result | (self._audit_saved(saved, now) if saved else {}))
+
+    def _audit_saved(self, rows, now):
+        from falousi.audit import Audit
+
+        run_id = store_mod.time_key(dates.epoch_ms(now), uuid4().hex[:8])
+        audit = Audit(self.store)
+        for row in rows:
+            audit.record(run_id, "transactions", row["RowKey"], "add", None, row, now)
+        names = self._names()
+        return {"entry": entry_view(rows[0], names), "undo": {"run_id": run_id, "changes": len(rows)}}
+
+    def undo_run(self, run_id, **_):
+        from falousi.audit import Audit
+
+        undone = self.agent.undo_run(run_id) if self.agent else Audit(self.store).undo(run_id)
+        return _json({"undone": undone})
+
+    def get_entry(self, row_key, **_):
+        row = self.store.get("transactions", row_key)
+        if not row or row.get("deleted"):
+            return _empty(404)
+        return _json({"entry": entry_view(row, self._names())})
 
     def edit_entry(self, row_key, *, body, now, **_):
         data = self._body(body)
@@ -625,6 +657,7 @@ class WebApi:
             fields["note"] = _text(data["note"], "note")
         if "category" in data:
             fields["category"] = self.core.category(_text(data["category"], "category", policy.CATEGORY_MAX))
+            fields["category_source"] = "owner" if fields["category"] else ""
         if "date" in data:
             fields["date"] = _date(data["date"])
         if "kind" in data:

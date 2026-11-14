@@ -15,7 +15,8 @@ export function QuickCapture({
 }) {
   const { lang, t, tr } = useLanguage();
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busyMode, setBusyMode] = useState("");
+  const busy = Boolean(busyMode);
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
   const [replyBox, setReplyBox] = useState(null);
@@ -27,7 +28,7 @@ export function QuickCapture({
   async function submitText(rawText) {
     const clean = String(rawText || "").trim();
     if (!clean || busy) return;
-    setBusy(true);
+    setBusyMode("sending");
     try {
       const res = await api("message", {
         method: "POST",
@@ -41,14 +42,14 @@ export function QuickCapture({
     } catch {
       toast.error(t.chatUi.failed);
     } finally {
-      setBusy(false);
+      setBusyMode("");
     }
   }
 
   async function toggleRecord() {
     if (busy) return;
     if (recording && recorderRef.current) {
-      setBusy(true);
+      setBusyMode("reading");
       try {
         const { blob, seconds } = await recorderRef.current.stop();
         recorderRef.current = null;
@@ -66,7 +67,7 @@ export function QuickCapture({
       } catch {
         toast.error(t.chatUi.failed);
       } finally {
-        setBusy(false);
+        setBusyMode("");
       }
       return;
     }
@@ -94,7 +95,7 @@ export function QuickCapture({
 
   async function handleImageFile(file) {
     if (!file || busy) return;
-    setBusy(true);
+    setBusyMode("reading");
     try {
       const res = await sendImage(file);
       if (res?.reply) {
@@ -104,7 +105,7 @@ export function QuickCapture({
     } catch (err) {
       toast.error(err?.message === "image" ? t.chatUi.imageInvalid : t.chatUi.imageFailed);
     } finally {
-      setBusy(false);
+      setBusyMode("");
       if (fileRef.current) fileRef.current.value = "";
     }
   }
@@ -258,7 +259,7 @@ export function QuickCapture({
                   disabled={busy || !text.trim()}
                 >
                   <IconSend className="w-3.5 h-3.5 rtl:rotate-180" />
-                  <span>{busy ? t.sending : t.send}</span>
+                  <span>{busyMode === "reading" ? t.readingImage : busy ? t.sending : t.send}</span>
                 </Button>
               </>
             )}
