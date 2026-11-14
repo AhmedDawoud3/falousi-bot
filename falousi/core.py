@@ -158,7 +158,7 @@ _saved_rows = ContextVar("saved_rows", default=None)  # stored transaction rows 
 
 
 class Core:
-    def __init__(self, store, parse, settings, guess=None, seed=True, send_document=None, send_text=None, categorize=None):
+    def __init__(self, store, parse, settings, guess=None, seed=True, send_document=None, send_text=None, categorize=None, categorize_lines=None):
         self.store = store
         self.parse = parse
         self.settings = settings
@@ -166,6 +166,7 @@ class Core:
         self._send_document = send_document
         self._send_text = send_text
         self._categorize = categorize
+        self._categorize_lines = categorize_lines
         self._pending_restore = None
         self._learned = None  # (monotonic time, lessons, habits), see examples()
         if seed:
@@ -1173,6 +1174,14 @@ class Core:
             count += 1
         return {"count": count, "undo": {"run_id": run_id, "changes": count} if count else None}
 
+    def learn_prices(self, receipt, day):
+        """Record real printed/owner line prices in the prices table (populated in slice 9)."""
+        return 0
+
+    def record_merchant(self, receipt, day, category=""):
+        """Update canonical merchant memory when a receipt is saved or edited (populated in slice 8)."""
+        return ""
+
     def enrich_entry(self, row_key, now):
         """Background enrichment: fill missing AI fields once without touching owner-chosen categories."""
         row = self.store.get("transactions", row_key)
@@ -1184,6 +1193,35 @@ class Core:
             if suggested:
                 patch["category"] = self.category(suggested)
                 patch["category_source"] = "ai"
+        if row.get("receipt") and self._categorize_lines:
+            try:
+                raw_receipt = json.loads(row["receipt"])
+            except ValueError:
+                raw_receipt = None
+            if isinstance(raw_receipt, dict):
+                v2 = policy.receipt_v2(raw_receipt)
+                pending_lines = [line for line in v2["lines"] if not line.get("category") and line.get("category_source") != "owner"]
+                if pending_lines:
+                    tree = self.category_tree()
+                    if tree:
+                        by_key = {policy.category_key(c): c for c in tree}
+                        chosen = self._categorize_lines(
+                            lines=pending_lines,
+                            categories=tree,
+                            examples=self.examples(row.get("note") or v2.get("merchant") or ""),
+                            merchant=v2.get("merchant") or "",
+                        )
+                        changed = False
+                        for line in v2["lines"]:
+                            if line.get("category") or line.get("category_source") == "owner":
+                                continue
+                            cat = by_key.get(policy.category_key((chosen or {}).get(line["id"], "")), "")
+                            if cat:
+                                line["category"] = cat
+                                line["category_source"] = "ai"
+                                changed = True
+                        if changed:
+                            patch["receipt"] = json.dumps(v2, ensure_ascii=False)
         if patch:
             self.store.merge("transactions", row_key, patch)
         return {"updated": bool(patch), "row": row_key, "fields": sorted(patch)}

@@ -12,6 +12,7 @@ from urllib.parse import parse_qs
 from uuid import uuid4
 
 from azure.core.exceptions import ResourceNotFoundError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from falousi import (
     auth,
@@ -82,6 +83,65 @@ def _empty(status):
 
 class Invalid(Exception):
     """A request the owner should correct. The message is one of ours, never from an exception."""
+
+
+class ReceiptLineInput(BaseModel):
+    id: str = ""
+    name: str = ""
+    original: str = ""
+    item_key: str = ""
+    qty: float = Field(default=1, gt=0)
+    unit_pt: int | None = Field(default=None, ge=0)
+    category: str = ""
+    category_source: str = ""
+    price_source: str = ""
+
+    @field_validator("id", "category_source", "price_source", mode="before")
+    @classmethod
+    def clip_short(cls, value):
+        return (value or "").strip()[:40] if isinstance(value, str) else ""
+
+    @field_validator("name", "item_key", "category", mode="before")
+    @classmethod
+    def clip_medium(cls, value):
+        return (value or "").strip()[:80] if isinstance(value, str) else ""
+
+    @field_validator("original", mode="before")
+    @classmethod
+    def clip_long(cls, value):
+        return (value or "").strip()[:120] if isinstance(value, str) else ""
+
+
+class ReceiptPatch(BaseModel):
+    merchant: str = ""
+    store_type: str = ""
+    time: str = ""
+    payment: str = ""
+    source: str = ""
+    lines: list[ReceiptLineInput] = Field(default_factory=list, max_length=100)
+    vat_pt: int = Field(default=0, ge=0)
+    service_pt: int = Field(default=0, ge=0)
+    delivery_pt: int = Field(default=0, ge=0)
+    discount_pt: int = Field(default=0, ge=0)
+    stated_total_pt: int | None = Field(default=None, ge=0)
+
+    @field_validator("merchant", mode="before")
+    @classmethod
+    def clip_merchant(cls, value):
+        return (value or "").strip()[:80] if isinstance(value, str) else ""
+
+    @field_validator("store_type", "payment", "source", mode="before")
+    @classmethod
+    def clip_meta(cls, value):
+        return (value or "").strip()[:40] if isinstance(value, str) else ""
+
+    @field_validator("time", mode="before")
+    @classmethod
+    def clip_time(cls, value):
+        text = (value or "").strip()[:16] if isinstance(value, str) else ""
+        if text and not dates.valid_time(text):
+            raise ValueError("invalid time")
+        return text
 
 
 def _pt(value, name="amount", minimum=1):
@@ -338,6 +398,7 @@ class WebApi:
             (r"imports/([\w-]+)", {"DELETE": self.undo_import}),
             (r"entries/categorize", {"POST": self.categorize_entries}),
             (r"entries/([\w-]+)/categorize", {"POST": self.categorize_entry}),
+            (r"entries/([\w-]+)/receipt", {"PATCH": self.patch_receipt}),
             (r"entries/([\w-]+)", {"GET": self.get_entry, "PATCH": self.edit_entry, "DELETE": self.delete_entry}),
             (r"runs/([\w-]+)/undo", {"POST": self.undo_run}),
             (r"planner", {"GET": self.planner_view}),
@@ -704,6 +765,81 @@ class WebApi:
         self.store.merge("transactions", row_key, fields)
         self.core.learn(row, fields, now)
         return _json({"ok": True})
+
+    def patch_receipt(self, row_key, *, body, now, **_):
+        from falousi.audit import Audit
+
+        row = self.store.get("transactions", row_key)
+        if not row or row.get("deleted"):
+            return _empty(404)
+        data = self._body(body)
+        try:
+            patch = ReceiptPatch.model_validate(data)
+        except ValidationError as error:
+            raise Invalid("receipt") from error
+        old_raw = _parse_receipt(row.get("receipt"))
+        old = policy.receipt_v2(old_raw) if old_raw else policy.receipt_v2({})
+        old_by_id = {line["id"]: line for line in old["lines"]}
+        lines = []
+        for index, item in enumerate(patch.lines):
+            line_id = item.id or f"l{index + 1}"
+            prev = old_by_id.get(line_id, {})
+            cat = self.core.category(item.category) if item.category else ""
+            if cat != prev.get("category", ""):
+                cat_src = "owner" if cat else ""
+            else:
+                cat_src = prev.get("category_source") or ("owner" if cat else "")
+            if item.unit_pt is None:
+                price_src = "none"
+            elif item.unit_pt != prev.get("unit_pt") or not prev:
+                price_src = "owner"
+            else:
+                price_src = prev.get("price_source") or "owner"
+            qty = int(item.qty) if float(item.qty).is_integer() else item.qty
+            lines.append(
+                {
+                    "id": line_id,
+                    "name": item.name,
+                    "original": item.original,
+                    "item_key": item.item_key or policy.normalize(item.original or item.name)[:80],
+                    "qty": qty,
+                    "unit_pt": item.unit_pt,
+                    "pt": policy.line_pt({"qty": qty, "unit_pt": item.unit_pt}),
+                    "category": cat,
+                    "category_source": cat_src,
+                    "price_source": price_src,
+                }
+            )
+        v2 = {
+            "v": 2,
+            "merchant": patch.merchant,
+            "store_type": patch.store_type,
+            "time": patch.time,
+            "payment": patch.payment,
+            "source": patch.source or old.get("source") or "",
+            "lines": lines,
+            "vat_pt": patch.vat_pt,
+            "service_pt": patch.service_pt,
+            "delivery_pt": patch.delivery_pt,
+            "discount_pt": patch.discount_pt,
+            "stated_total_pt": patch.stated_total_pt,
+        }
+        total_pt = policy.receipt_total(v2)
+        v2["total_pt"] = total_pt
+        fields = policy.corrected_fields(row, total_pt)
+        if fields is None:
+            raise Invalid("others")
+        fields["receipt"] = json.dumps(v2, ensure_ascii=False)
+        if patch.time:
+            fields["time"] = patch.time
+        run_id = store_mod.time_key(dates.epoch_ms(now), uuid4().hex[:8])
+        Audit(self.store).write(run_id, "transactions", row_key, "edit", fields, now)
+        self.core.learn_prices(v2, row["date"])
+        self.core.record_merchant(v2, row["date"], row.get("category", ""))
+        updated = self.store.get("transactions", row_key)
+        stated = v2["stated_total_pt"]
+        mismatch_pt = total_pt - stated if stated is not None and total_pt != stated else 0
+        return _json({"entry": entry_view(updated, self._names()), "mismatch_pt": mismatch_pt, "undo": {"run_id": run_id, "changes": 1}})
 
     def delete_entry(self, row_key, **_):
         removed = self.core.delete_entry(row_key)

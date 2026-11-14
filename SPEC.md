@@ -48,6 +48,8 @@ Single user and low volume. Small tables, one partition each, aggregation in Pyt
 
 `RowKey` for time-ordered tables: `{inverted_epoch_ms:013d}-{short_id}` where `inverted_epoch_ms = 10**13 - created_epoch_ms`, so newest rows sort first. Items from one message use `created_epoch_ms + index`, so "last" is the last item said.
 
+`receipt` JSON v2 stores editable receipt headers (`v`, `merchant`, `store_type`, `time`, `payment`, `source`), per-line items (`id`, `name`, `original`, `item_key`, `qty`, `unit_pt`, computed `pt`, `category`, `category_source`, `price_source`), extras (`vat_pt`, `service_pt`, `delivery_pt`, `discount_pt`), computed `total_pt`, and `stated_total_pt`.
+
 | Table | Key | Properties |
 |---|---|---|
 | `transactions` (PK `t`) | time-ordered | `id`, `created_utc`, `date` (Cairo `YYYY-MM-DD`), `time` (Cairo `HH:MM`, `""` on older rows), `amount_pt` (integer piasters, never floats), `kind`, `category`, `category_source` (`"owner"`, `"ai"`, `"rule"`, `""`), `note` (<= 80 chars), `raw_text`, `source` (`voice`, `text`, `form`, `screenshot`, `email`, `agent`, `reconcile`, `sms`, `import`), `import_id` (batch of an import; see section 12), `channel` (`telegram`, `web`, `system`), `account`, `to_account` (transfers), `goal_id`, `estimated` (bool), `guess` (AI suggestion for estimated entries), `message_id`, `agent_run_id`, `deleted` (soft delete) |

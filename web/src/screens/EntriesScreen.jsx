@@ -439,6 +439,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
         entry={editingEntry}
         accounts={accounts}
         categories={allCategoryChoices}
+        merchants={Array.from(new Set(entries.map((e) => e.receipt?.merchant || e.merchant).filter(Boolean)))}
         onClose={() => setEditingEntry(null)}
       />
     </div>

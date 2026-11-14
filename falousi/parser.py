@@ -195,3 +195,45 @@ def categorize_entry(client, deployment, note, categories=(), examples=(), merch
         on_usage(completion.usage)
     parsed = completion.choices[0].message.parsed
     return (parsed.category or "").strip() if parsed else ""
+
+
+class LineCategory(BaseModel):
+    id: str
+    category: str
+
+
+class ReceiptLinesCategories(BaseModel):
+    lines: list[LineCategory]
+
+
+def categorize_receipt_lines(client, deployment, lines, categories=(), examples=(), merchant="", on_usage=None):
+    """One closed call returning {line_id: category} across receipt lines. Invalid output returns {}."""
+    import openai
+
+    if not lines:
+        return {}
+    prompt = (
+        "Assign the best category path from this list to each receipt line by id. "
+        "Use exact paths from the list, or empty string if unsure.\n"
+        f"Categories: {', '.join(categories) or '(none)'}\n"
+        f"Owner examples: {'; '.join(examples) or '(none)'}"
+    )
+    compact = [{"id": line.get("id", ""), "name": line.get("name", ""), "original": line.get("original", "")} for line in lines]
+    user = f"Merchant: {merchant}\nLines: {compact}"
+    try:
+        completion = client.chat.completions.parse(
+            model=deployment,
+            messages=[{"role": "system", "content": prompt}, {"role": "user", "content": user}],
+            response_format=ReceiptLinesCategories,
+            timeout=20,
+        )
+    except (ValidationError, openai.LengthFinishReasonError, openai.ContentFilterFinishReasonError):
+        return {}
+    except openai.BadRequestError as error:
+        if error.code == "content_filter":
+            return {}
+        raise
+    if on_usage:
+        on_usage(completion.usage)
+    parsed = completion.choices[0].message.parsed
+    return {item.id: (item.category or "").strip() for item in parsed.lines} if parsed else {}

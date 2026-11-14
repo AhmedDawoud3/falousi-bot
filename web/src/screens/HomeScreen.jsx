@@ -536,6 +536,7 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
         entry={editingEntry}
         accounts={data.accounts || []}
         categories={data.categories || []}
+        merchants={Array.from(new Set([...(data.merchants || []), ...(data.recent || []).map((e) => e.receipt?.merchant || e.merchant)].filter(Boolean)))}
         onClose={() => setEditingEntry(null)}
       />
     </div>

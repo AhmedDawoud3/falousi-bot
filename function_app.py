@@ -103,6 +103,20 @@ def build(http):
         )
         return model_step("categorize", deployment, {"note": note, "merchant": merchant}, call, lambda out: not out)
 
+    def categorize_lines(lines, categories=(), examples=(), merchant=""):
+        from falousi.parser import categorize_receipt_lines
+
+        call = lambda: categorize_receipt_lines(
+            foundry(),
+            deployment,
+            lines,
+            categories=categories,
+            examples=examples,
+            merchant=merchant,
+            on_usage=counted(deployment),
+        )
+        return model_step("categorize_lines", deployment, {"count": len(lines), "merchant": merchant}, call, lambda out: not out)
+
     def listen(audio, content_type="audio/ogg"):
         from falousi.transcribe import transcribe
 
@@ -166,7 +180,17 @@ def build(http):
     def send_document(filename, data):
         telegram.send_document(chat_id, filename, data)
 
-    core = Core(store, parse, settings, guess, seed=False, send_document=send_document, send_text=send, categorize=categorize)
+    core = Core(
+        store,
+        parse,
+        settings,
+        guess,
+        seed=False,
+        send_document=send_document,
+        send_text=send,
+        categorize=categorize,
+        categorize_lines=categorize_lines,
+    )
 
     agent = None
     if analysis:

@@ -5,6 +5,7 @@ import re
 import unicodedata
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 
 from falousi.money import to_pt
 
@@ -408,6 +409,94 @@ def receipt_fields(result, merchant):
     return data
 
 
+def line_pt(line):
+    """Compute a receipt line's total in piasters (round half up), or None when price is missing."""
+    unit_pt = line.get("unit_pt")
+    if unit_pt is None:
+        return None
+    qty = line.get("qty")
+    factor = Decimal(1) if qty is None else Decimal(str(qty))
+    return int((factor * Decimal(int(unit_pt))).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+def receipt_total(receipt):
+    """Sum known line totals plus VAT, service and delivery minus discount."""
+    if not receipt:
+        return 0
+    lines_sum = 0
+    for line in receipt.get("lines") or ():
+        pt = line_pt(line) if line.get("unit_pt") is not None else line.get("pt")
+        if pt is not None:
+            lines_sum += int(pt)
+    extras = (
+        int(receipt.get("vat_pt") or 0)
+        + int(receipt.get("service_pt") or 0)
+        + int(receipt.get("delivery_pt") or 0)
+        - int(receipt.get("discount_pt") or 0)
+    )
+    return max(0, lines_sum + extras)
+
+
+def missing_prices(receipt):
+    """Return receipt lines that do not yet have a computed price."""
+    return [
+        line
+        for line in (receipt or {}).get("lines") or ()
+        if (line_pt(line) if line.get("unit_pt") is not None else line.get("pt")) is None
+    ]
+
+
+def receipt_v2(old):
+    """Upgrade a v1 or partial receipt dict to v2 without letting any caller inject total_pt."""
+    data = dict(old or {})
+    is_v2 = data.get("v") == 2
+    lines = []
+    for index, raw in enumerate(data.get("lines") or ()):
+        item = dict(raw)
+        qty_val = item.get("qty")
+        qty = 1 if qty_val is None else (int(qty_val) if float(qty_val).is_integer() else float(qty_val))
+        if "unit_pt" in item:
+            unit_pt = None if item["unit_pt"] is None else int(item["unit_pt"])
+        elif item.get("pt") is not None:
+            unit_pt = int((Decimal(int(item["pt"])) / Decimal(str(qty or 1))).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+        else:
+            unit_pt = None
+        name = str(item.get("name") or item.get("item") or "").strip()[:80]
+        original = str(item["original"] if "original" in item else item.get("item") or "").strip()[:120]
+        item_key = str(item.get("item_key") or normalize(original or name)).strip()[:80]
+        lines.append(
+            {
+                "id": str(item.get("id") or f"l{index + 1}")[:40],
+                "name": name,
+                "original": original,
+                "item_key": item_key,
+                "qty": qty,
+                "unit_pt": unit_pt,
+                "pt": line_pt({"qty": qty, "unit_pt": unit_pt}),
+                "category": str(item.get("category") or "")[:80],
+                "category_source": str(item.get("category_source") or ""),
+                "price_source": str(item.get("price_source") or ("printed" if unit_pt is not None else "none")),
+            }
+        )
+    stated = data["stated_total_pt"] if "stated_total_pt" in data else (data.get("total_pt") if not is_v2 and data.get("total_pt") is not None else None)
+    upgraded = {
+        "v": 2,
+        "merchant": str(data.get("merchant") or "")[:80],
+        "store_type": str(data.get("store_type") or "")[:40],
+        "time": str(data.get("time") or "")[:16],
+        "payment": str(data.get("payment") or "")[:40],
+        "source": str(data.get("source") or ""),
+        "lines": lines,
+        "vat_pt": int(data.get("vat_pt") or 0),
+        "service_pt": int(data.get("service_pt") or 0),
+        "delivery_pt": int(data.get("delivery_pt") or 0),
+        "discount_pt": int(data.get("discount_pt") or 0),
+        "stated_total_pt": None if stated is None else int(stated),
+    }
+    upgraded["total_pt"] = receipt_total(upgraded)
+    return upgraded
+
+
 ME = ""  # the owner, in a split's parts and payments
 
 
@@ -441,8 +530,8 @@ def _parts_by_items(total_pt, receipt, shares, include_extras):
     claimed = [index for share in shares for index in share.get("lines") or []]
     if len(set(claimed)) != len(claimed) or any(not 0 <= index < len(lines) for index in claimed):
         raise ValueError("lines")
-    subtotals = {share["person"]: sum(lines[index]["pt"] for index in share.get("lines") or []) for share in shares}
-    items_pt = sum(line["pt"] for line in lines)
+    subtotals = {share["person"]: sum((lines[index].get("pt") or 0) for index in share.get("lines") or []) for share in shares}
+    items_pt = sum((line.get("pt") or 0) for line in lines)
     extras = total_pt - items_pt if include_extras else 0  # VAT, service and the receipt's own rounding
     if items_pt <= 0:
         raise ValueError("lines")
