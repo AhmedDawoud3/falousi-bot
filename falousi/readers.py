@@ -9,7 +9,6 @@ import re
 from datetime import date
 from typing import Literal
 
-import openai
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from falousi import policy
@@ -249,6 +248,8 @@ SMS_UNKNOWN = SmsResult(
 
 
 def _read(client, deployment, messages, schema, unknown, on_usage, **options):
+    import openai
+
     timeout = options.pop("timeout", 30)
     try:
         completion = client.chat.completions.parse(

@@ -1,5 +1,7 @@
 """Azure Functions entry points. Every rule lives in falousi/; this file only wires requests to it."""
 
+from __future__ import annotations
+
 import hmac
 import json
 import logging
@@ -7,20 +9,17 @@ import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cache
+from typing import TYPE_CHECKING
 
 import azure.functions as func
-import httpx
-import openai
 
-from falousi import messages, readers, trace, usage, webapi
-from falousi import translate as tr_mod
-from falousi.agent import Agent, guess_unlogged
-from falousi.core import Core, Settings
 from falousi.net import quiet_http_logs
-from falousi.parser import parse_text
-from falousi.store import connect
-from falousi.telegram import Telegram, handle_update, undo_button
-from falousi.transcribe import transcribe
+
+if TYPE_CHECKING:
+    from falousi import trace, webapi
+    from falousi.agent import Agent
+    from falousi.core import Core
+    from falousi.telegram import Telegram
 
 quiet_http_logs()
 log = logging.getLogger(__name__)
@@ -42,9 +41,25 @@ class Deps:
 
 
 def build(http):
+    from falousi import trace, usage, webapi
+    from falousi.agent import Agent
+    from falousi.core import Core, Settings
+    from falousi.store import connect
+    from falousi.telegram import Telegram
+
     trace.watch(http)
     base_url, api_key = os.environ["FOUNDRY_BASE_URL"], os.environ["FOUNDRY_API_KEY"]
-    foundry = openai.OpenAI(base_url=base_url, api_key=api_key, max_retries=1, http_client=http)
+
+    @cache
+    def foundry():
+        import openai
+
+        return openai.OpenAI(base_url=base_url, api_key=api_key, max_retries=1, http_client=http)
+
+    class _LazyClient:
+        def __getattr__(self, name):
+            return getattr(foundry(), name)
+
     deployment = os.environ["PARSE_DEPLOYMENT"]
     analysis = os.environ.get("ANALYSIS_DEPLOYMENT", "")
     vision = os.environ.get("VISION_DEPLOYMENT", "")
@@ -67,11 +82,15 @@ def build(http):
             return step.output
 
     def parse(text, **labels):
+        from falousi.parser import parse_text
+
         trace.searchable(text)
-        call = lambda: parse_text(foundry, deployment, text, on_usage=counted(deployment), **labels)
+        call = lambda: parse_text(foundry(), deployment, text, on_usage=counted(deployment), **labels)
         return model_step("parse", deployment, {"text": text, **labels}, call, lambda out: out.intent == "unknown")
 
     def listen(audio, content_type="audio/ogg"):
+        from falousi.transcribe import transcribe
+
         with trace.step("speech_to_text", "model", input=trace.Media(audio, content_type)) as step:
             step.output = transcribe(http, base_url, api_key, audio, content_type)
             return step.output
@@ -79,7 +98,9 @@ def build(http):
     def guess(notes, gap):
         if not analysis or usage.over_cap(store, datetime.now(UTC)):
             return ""
-        call = lambda: guess_unlogged(foundry, analysis, notes, gap, counted(analysis))
+        from falousi.agent import guess_unlogged
+
+        call = lambda: guess_unlogged(foundry(), analysis, notes, gap, counted(analysis))
         return model_step("guess_unlogged", analysis, {"notes": notes, "gap": gap}, call)
 
     # Both readers stay off until Gate G1b measures them on real samples.
@@ -88,28 +109,36 @@ def build(http):
     if vision:
 
         def read_photo(image, media_type):
+            from falousi import readers
+
             call = lambda: readers.read_screenshot(
-                foundry, vision, image, media_type, counted(vision), core.category_tree(), core.examples(""), active_accounts()
+                foundry(), vision, image, media_type, counted(vision), core.category_tree(), core.examples(""), active_accounts()
             )
             return model_step("read_screenshot", vision, trace.Media(image, media_type), call, lambda out: out.doc_type == "unknown")
 
     def read_sms(text):
+        from falousi import readers
+
         accounts = active_accounts()
         categories = core.category_tree()
         examples = core.examples(text)
-        call = lambda: readers.read_sms(foundry, deployment, text, accounts, counted(deployment), categories, examples)
+        call = lambda: readers.read_sms(foundry(), deployment, text, accounts, counted(deployment), categories, examples)
         return model_step("read_sms", deployment, {"text": text, "accounts": accounts, "examples": examples}, call, lambda out: out.kind == "unknown")
 
     def read_mapping(columns, rows):
-        call = lambda: readers.read_mapping(foundry, deployment, columns, rows, counted(deployment))
+        from falousi import readers
+
+        call = lambda: readers.read_mapping(foundry(), deployment, columns, rows, counted(deployment))
         return model_step("read_mapping", deployment, {"columns": columns, "rows": rows}, call)
 
     read_email = None
     if analysis and os.environ.get("THNDR_READER_ENABLED") == "1":
 
         def read_email(subject, body):
+            from falousi import readers
+
             trace.searchable(subject)
-            call = lambda: readers.read_email(foundry, analysis, subject, body, counted(analysis))
+            call = lambda: readers.read_email(foundry(), analysis, subject, body, counted(analysis))
             return model_step("read_email", analysis, {"subject": subject, "body": body}, call)
 
     settings = Settings.from_env()
@@ -128,7 +157,7 @@ def build(http):
     if analysis:
         agent = Agent(
             core,
-            foundry,
+            _LazyClient(),
             analysis,
             send,
             max_steps=int(os.environ.get("AGENT_MAX_STEPS", "20")),
@@ -137,11 +166,13 @@ def build(http):
             reasoning_effort=os.environ.get("AGENT_REASONING_EFFORT", "medium"),
         )
     def translate(texts, target):
+        from falousi import translate as tr_mod
+
         with trace.step("translate", "model", input={"texts": texts, "target": target}, deployment=translator) as step:
             if usage.over_cap(store, datetime.now(UTC)):
                 step.output = tr_mod.translate_texts(None, "", texts, target, store=store)
             else:
-                step.output = tr_mod.translate_texts(foundry, translator, texts, target, store=store, on_usage=counted(translator))
+                step.output = tr_mod.translate_texts(foundry(), translator, texts, target, store=store, on_usage=counted(translator))
             return step.output
 
     web_api = webapi.WebApi(
@@ -176,6 +207,8 @@ def build(http):
 
 @cache
 def deps():
+    import httpx
+
     return build(httpx.Client())
 
 
@@ -191,6 +224,8 @@ def queue_work(d, work, job, income, spending=()):
     if spending and d.agent:
         job["entries"] = list(spending)
     if job:
+        from falousi import trace
+
         work.set(json.dumps(job | {"trace": trace.current_id()}, ensure_ascii=False))
 
 
@@ -199,6 +234,9 @@ def queue_work(d, work, job, income, spending=()):
 def telegram_webhook(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
     """Always an empty 200: an outsider learns nothing, and Telegram doesn't retry after an internal error."""
     try:
+        from falousi import messages, trace
+        from falousi.telegram import handle_update
+
         d = deps()
         with trace.request(d.traces, "telegram", "message") as traced:
             if not secret_matches(req.headers.get("X-Telegram-Bot-Api-Secret-Token", ""), d.webhook_secret):
@@ -235,6 +273,9 @@ def telegram_webhook(req: func.HttpRequest, work: func.Out[str]) -> func.HttpRes
 def answer_question(message: func.QueueMessage) -> None:
     """Slow work runs here, so the webhook answers quickly. The question and each income fail on their own."""
     try:
+        from falousi import trace
+        from falousi.telegram import undo_button
+
         d = deps()
         work = json.loads(message.get_body())
     except Exception as error:  # noqa: BLE001
@@ -268,6 +309,8 @@ def answer_question(message: func.QueueMessage) -> None:
 @app.timer_trigger(schedule="0 0 * * * *", arg_name="timer")
 def agent_tick(timer: func.TimerRequest) -> None:
     try:
+        from falousi import trace
+
         d = deps()
         if d.agent:
             with trace.request(d.traces, "job", "agent tick") as traced:
@@ -286,6 +329,8 @@ def health(req: func.HttpRequest) -> func.HttpResponse:
 def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
     """The web app and its API. Errors are logged by class only and answer with an empty 500."""
     try:
+        from falousi import trace
+
         d = deps()
         path = req.route_params.get("path") or ""
         headers = {name.lower(): value for name, value in req.headers.items()}
@@ -318,6 +363,8 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
 @app.timer_trigger(schedule="0 0 6 * * 5", arg_name="timer")
 def weekly_backup(timer: func.TimerRequest) -> None:
     try:
+        from falousi import trace
+
         d = deps()
         with trace.request(d.traces, "job", "backup") as traced:
             result = d.core.send_backup(datetime.now(UTC))

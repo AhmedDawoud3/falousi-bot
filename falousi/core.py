@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from uuid import uuid4
 
-from falousi import dates, export, messages, planner, policy, readers
+from falousi import dates, messages, planner, policy
 from falousi.money import fmt, to_pt
 from falousi.store import PARTITIONS, time_key, transaction_row
 
@@ -228,6 +228,8 @@ class Core:
             return messages.HELP
         known = planner.latest_values(self.store.rows("valuations"))
         close = all(policy.within_a_fifth(value["value_pt"], known.get(("thndr", value["ticker"]))) for value in values)
+        from falousi import readers
+
         adds_up = all(readers.holding_adds_up(row) for row in result.holdings)
         entry = origin | {"action": "screenshot", "values": values}
         return self._commit(entry, now) if close and adds_up and result.confidence != "low" else self._ask(entry, now)
@@ -271,6 +273,8 @@ class Core:
             return messages.RECEIPT_ATTACHED.format(what=messages.what(total, note))
         item = policy.new_item(total, note, "free", category=category)
         entry = origin | {"action": "add", "items": [item], "account": self._receipt_account(result), "to_account": "", "date": day, "receipt": receipt}
+        from falousi import readers
+
         if result.confidence == "high" and readers.receipt_adds_up(result):
             return messages.join(self._commit(entry, now), messages.RECEIPT_HINT)
         return self._ask(entry, now)
@@ -458,6 +462,8 @@ class Core:
             return Reply(messages.EXPORT_INVALID)
         if not rows:
             return Reply(messages.EXPORT_EMPTY)
+        from falousi import export
+
         return Reply(filename=f"falousi-{period}.csv", document=export.transactions_csv(rows))
 
     # Used by the web port
@@ -1350,6 +1356,8 @@ class Core:
         deliver = send_document or self._send_document
         notify = send_text or self._send_text
         filename = f"falousi-backup-{dates.local_date(now)}.json.gz"
+        from falousi import export
+
         try:
             data = export.dump(self.store, now=now)
             if len(data) > export.MAX_BACKUP_BYTES:
@@ -1386,6 +1394,8 @@ class Core:
     def prepare_telegram_restore(self, file_id, raw, now):
         if not self.is_empty_for_restore():
             return None, messages.RESTORE_NOT_EMPTY
+        from falousi import export
+
         try:
             parsed = export.parse_backup(raw)
         except export.BackupError:
@@ -1407,6 +1417,8 @@ class Core:
         cached = self._pending_restore
         self._pending_restore = None
         raw = cached[1] if cached and cached[0] == token else fetch_file(file_id)
+        from falousi import export
+
         try:
             restored = self.restore_backup(raw, force=True)
         except export.BackupError:
@@ -1421,6 +1433,8 @@ class Core:
         return messages.RESTORE_CANCELLED
 
     def restore_backup(self, data, *, force=False):
+        from falousi import export
+
         result = export.restore(self.store, data, force=force)
         self.bust_caches()
         return result

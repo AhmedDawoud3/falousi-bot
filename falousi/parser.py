@@ -5,7 +5,6 @@ from functools import cache
 from pathlib import Path
 from typing import Literal
 
-import openai
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from falousi import policy
@@ -136,6 +135,8 @@ def parse_text(
     client, deployment, text, categories=(), goals=(), accounts=(), people=(), examples=(), reasoning_effort="low", on_usage=None
 ):
     """Return a validated ParseResult. Invalid model output becomes UNKNOWN; transport errors raise."""
+    import openai
+
     options = {"reasoning_effort": reasoning_effort} if reasoning_effort else {}
     try:
         completion = client.chat.completions.parse(

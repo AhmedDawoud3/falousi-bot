@@ -8,7 +8,6 @@ import json
 import re
 from typing import Literal
 
-import openai
 from pydantic import BaseModel, Field, ValidationError
 
 from falousi import policy
@@ -288,6 +287,8 @@ def translate_texts(
         [{"index": idx, "text": txt} for idx, txt in enumerate(missing)],
         ensure_ascii=False,
     )
+
+    import openai
 
     try:
         completion = client.chat.completions.parse(

@@ -16,19 +16,16 @@ from azure.core.exceptions import ResourceNotFoundError
 from falousi import (
     auth,
     dates,
-    export,
     imports,
     investments,
     messages,
     planner,
     policy,
     proposals,
-    readers,
     trace,
     usage,
 )
 from falousi import store as store_mod
-from falousi import translate as tr_mod
 from falousi.money import fmt, to_pt
 
 DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
@@ -441,9 +438,16 @@ class WebApi:
         mapped = self._translate_batch([reply], lang)
         return mapped.get(reply.strip(), reply)
 
+    def _sms_raw_text(self, value):
+        from falousi import readers
+
+        return _text(value, "raw_text", readers.MAX_SMS_CHARS)
+
     def _translate_batch(self, texts, target_lang):
         if self.translate:
             return self.translate(texts, target_lang)
+        from falousi import translate as tr_mod
+
         return tr_mod.translate_texts(None, "", texts, target_lang, store=self.store)
 
     def translate_view(self, *, body, **_):
@@ -454,6 +458,8 @@ class WebApi:
         raw_texts = data.get("texts")
         if not isinstance(raw_texts, list):
             raise Invalid("texts")
+        from falousi import translate as tr_mod
+
         cleaned = [str(item)[:tr_mod.MAX_TEXT_LEN] for item in raw_texts[:tr_mod.MAX_BATCH] if isinstance(item, str) and item.strip()]
         return _json({"translations": self._translate_batch(cleaned, target)})
 
@@ -489,6 +495,8 @@ class WebApi:
             trace.outsider("bad_secret")
             return _empty(200)
         data = self._body(body)
+        from falousi import readers
+
         if not readers.sender_is_allowed(data.get("from")) or not readers.dkim_passed(data.get("authentication_results")):
             return _empty(200)
         if not self.read_email:
@@ -557,6 +565,8 @@ class WebApi:
     def export_csv(self, *, query, now, **_):
         month = query.get("month") or dates.current_month(now)
         rows = self.store.rows("transactions", "deleted eq false") if month == "all" else self.core.month_rows(_month(month))
+        from falousi import export
+
         return Response(
             200,
             export.transactions_csv(rows),
@@ -649,6 +659,8 @@ class WebApi:
             raise Invalid(str(error)) from error
         guessed = False
         if query.get("mapping"):
+            from falousi import readers
+
             try:
                 mapping = imports.check_mapping(readers.ColumnMapping.model_validate_json(query["mapping"]), len(header))
             except ValueError as error:  # pydantic's ValidationError is a ValueError
@@ -736,7 +748,7 @@ class WebApi:
             "category": _text(data.get("category", ""), "category", policy.CATEGORY_MAX) if kind == "free" else "",
             "account": account,
             "to_account": to_account,
-            "raw_text": _text(data.get("raw_text", ""), "raw_text", readers.MAX_SMS_CHARS) if source == "sms" else "",
+            "raw_text": self._sms_raw_text(data.get("raw_text", "")) if source == "sms" else "",
         }
 
     def save_import(self, *, body, now, **_):
@@ -990,6 +1002,8 @@ class WebApi:
     def backup_json(self, *, now, **_):
         filename = f"falousi-backup-{dates.local_date(now)}.json.gz"
         # Sent as binary attachment so trace output records size only, never financial backup rows.
+        from falousi import export
+
         return Response(
             200,
             export.dump(self.store, now=now),
@@ -1009,6 +1023,8 @@ class WebApi:
             raise Invalid("backup")
         if not self.core.is_empty_for_restore():
             raise Invalid("storage is not empty")
+        from falousi import export
+
         try:
             restored = self.core.restore_backup(body, force=True)
         except export.BackupError as error:

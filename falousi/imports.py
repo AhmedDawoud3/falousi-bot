@@ -12,7 +12,6 @@ from xml.etree import ElementTree
 from falousi import policy
 from falousi.core import MAX_SPENDING_PT
 from falousi.money import to_pt
-from falousi.readers import ColumnMapping
 
 MAX_FILE_BYTES = 5_000_000
 MAX_ROWS = 2000
@@ -224,6 +223,8 @@ def parse_date(value, order, today):
 
 
 def empty_mapping():
+    from falousi.readers import ColumnMapping
+
     return ColumnMapping(date=None, date_order="dmy", amount=None, spending_sign="negative", debit=None, credit=None,
                          type=None, income_values=[], transfer_values=[], note=None, category=[], account=None)
 
