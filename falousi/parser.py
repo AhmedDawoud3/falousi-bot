@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
-from falousi import policy
+from falousi import dates, policy
 
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "parse_system.md"
 ITEMLESS_INTENTS = {"undo", "remaining", "ask", "request", "unknown", "trade"}
@@ -94,12 +94,15 @@ class ParseResult(BaseModel):
     to_account: str | None
     trade: Trade | None
     date_offset_days: int
+    time: str | None = None
     confidence: Literal["high", "medium", "low"]
 
     @model_validator(mode="after")
     def shape_matches_intent(self):
         if not -7 <= self.date_offset_days <= 0:
             raise ValueError("date_offset_days must be from -7 to 0")
+        if self.time is not None and not dates.valid_time(self.time):
+            raise ValueError("time must be 24-hour HH:MM or None")
         if self.intent in ITEMLESS_INTENTS and self.items:
             raise ValueError(f"{self.intent} takes no items")
         if (self.intent == "trade") != (self.trade is not None):

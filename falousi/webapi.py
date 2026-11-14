@@ -106,6 +106,19 @@ def _date(value):
     return value
 
 
+def _time(value):
+    valid = dates.valid_time(value)
+    if not valid:
+        raise Invalid("time")
+    return valid
+
+
+def _entry_sort_key(row):
+    created = row.get("created_utc", "")
+    when = row.get("time") or (dates.local_time(created) if created else "")
+    return (row.get("date", ""), when, created)
+
+
 def _text(value, name, limit=80, required=False):
     if not isinstance(value, str) or (required and not value.strip()):
         raise Invalid(name)
@@ -191,10 +204,12 @@ def _parse_receipt(raw):
 
 def entry_view(row, names=None):
     names = names or {}
+    logged = logged_cairo(row.get("created_utc", ""))
     view = {
         "id": row["RowKey"],
         "date": row["date"],
-        "logged": logged_cairo(row.get("created_utc", "")),
+        "time": row.get("time") or (logged.split(" ")[1] if " " in logged else ""),
+        "logged": logged,
         "amount_pt": row["amount_pt"],
         "my_share_pt": policy.my_share(row),
         "kind": row["kind"],
@@ -374,7 +389,7 @@ class WebApi:
     def home(self, *, now, **_):
         rows_live = self.store.rows("transactions", "deleted eq false")
         month = self.core.free(now, live_rows=rows_live)
-        rows = rows_live[:RECENT_ENTRIES]
+        rows = sorted(rows_live, key=_entry_sort_key, reverse=True)[:RECENT_ENTRIES]
         names = self._names()
         pending = self.core.pending_question(now)
         unsplit = self.core.unsplit_income(now, live_rows=rows_live)
@@ -565,6 +580,7 @@ class WebApi:
     def entries(self, *, query, now, **_):
         month = query.get("month") or dates.current_month(now)
         rows = self.store.rows("transactions", "deleted eq false") if month == "all" else self.core.month_rows(_month(month))
+        rows = sorted(rows, key=_entry_sort_key, reverse=True)
         names = self._names()
         return _json({"month": month, "entries": [entry_view(row, names) for row in rows]})
 
@@ -610,6 +626,7 @@ class WebApi:
         }
         self.core._config()
         entry_date = _date(data.get("date") or dates.local_date(now))
+        entry_time = _time(data.get("time") or dates.local_time(now.isoformat()))
         account = _text(data.get("account", ""), "account", 40) or self.core.default_account()
         to_account = _text(data.get("to_account", ""), "to_account", 40)
         if kind == "transfer" and (not to_account or to_account == account):
@@ -618,7 +635,7 @@ class WebApi:
         if account not in known or (to_account and to_account not in known):
             raise Invalid("account")
         with self.core.collecting_saved() as saved:
-            result = self.core.save_form_entry(item, account, to_account, entry_date, _text(data.get("id", ""), "id", 64), now)
+            result = self.core.save_form_entry(item, account, to_account, entry_date, _text(data.get("id", ""), "id", 64), now, time=entry_time)
         return _json(result | (self._audit_saved(saved, now) if saved else {}))
 
     def _audit_saved(self, rows, now):
@@ -660,6 +677,8 @@ class WebApi:
             fields["category_source"] = "owner" if fields["category"] else ""
         if "date" in data:
             fields["date"] = _date(data["date"])
+        if "time" in data:
+            fields["time"] = _time(data["time"])
         if "kind" in data:
             if data["kind"] not in SPENDING_KINDS and data["kind"] != "income":
                 raise Invalid("kind")

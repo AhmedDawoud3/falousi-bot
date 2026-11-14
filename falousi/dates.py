@@ -2,8 +2,11 @@
 
 import calendar
 import os
+import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
+
+TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
 TZ = ZoneInfo(os.environ.get("TIMEZONE", "Africa/Cairo"))
 
@@ -43,3 +46,8 @@ def days_left(now):
 
 def local_time(iso_utc):
     return datetime.fromisoformat(iso_utc).astimezone(TZ).strftime("%H:%M")
+
+
+def valid_time(value):
+    """Return 24-hour 'HH:MM' if valid, else None."""
+    return value if isinstance(value, str) and TIME_RE.fullmatch(value) else None

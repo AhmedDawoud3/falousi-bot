@@ -55,10 +55,15 @@ export function formatNumber(val = 0, maxDecimals = 2) {
 
 export function entryWhen(entry, loggedLabel = "logged") {
   const ltr = (s) => `\u2066${s}\u2069`;
-  if (!entry?.logged) return entry?.date ? ltr(entry.date) : "—";
-  const [day, time] = String(entry.logged).split(" ");
-  if (day === entry.date) return ltr(`${entry.date} · ${time || ""}`.trim());
-  return `${ltr(entry.date)} · ${loggedLabel} ${ltr(`${day} ${time || ""}`.trim())}`;
+  if (!entry?.logged) {
+    if (!entry?.date) return "—";
+    return ltr(entry.time ? `${entry.date} · ${entry.time}` : entry.date);
+  }
+  const [day, loggedTime] = String(entry.logged).split(" ");
+  const time = entry.time || loggedTime || "";
+  if (day === entry.date) return ltr(time ? `${entry.date} · ${time}` : entry.date);
+  const when = time ? `${entry.date} · ${time}` : entry.date;
+  return `${ltr(when)} · ${loggedLabel} ${ltr(`${day} ${loggedTime || ""}`.trim())}`;
 }
 
 export function isoTodayCairo() {
@@ -71,6 +76,19 @@ export function isoTodayCairo() {
     }).format(new Date());
   } catch {
     return new Date().toISOString().slice(0, 10);
+  }
+}
+
+export function isoTimeCairo() {
+  try {
+    return new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Africa/Cairo",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(11, 16);
   }
 }
 

@@ -95,3 +95,5 @@
 {"id":95,"text":"امسح البنزين بتاع يوم الخميس","intent":"request","amounts":[],"date_offset_days":0}
 {"id":96,"text":"نص عشا امبارح كان على سارة","intent":"request","amounts":[],"date_offset_days":-1}
 {"id":97,"text":"فكرني الجمعة أشوف الفلوس رجعت ولا لأ","intent":"request","amounts":[],"date_offset_days":0}
+{"id":98,"text":"قهوة بخمسين جنيه الساعة تلاتة العصر","intent":"add","amounts":[50],"note_hint":["قهوة"],"date_offset_days":0,"time":"15:00"}
+{"id":99,"text":"جبت سندوتش بعشرين جنيه بالليل الساعة حداشر وربع","intent":"add","amounts":[20],"note_hint":["سندوتش"],"date_offset_days":0,"time":"23:15"}

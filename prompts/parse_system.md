@@ -40,6 +40,7 @@ You convert a short transcript of an Egyptian-Arabic, English, or mixed bilingua
 - `account`, `to_account`: an account name from the list below if the user named one, otherwise null.
 - `trade`: `{side, ticker, quantity, price}` for `trade`, otherwise null. `price` is per share. `side` is `buy` or `sell`.
 - `date_offset_days`: 0 = today, -1 = "امبارح", -2 = "أول امبارح". Integer from -7 to 0. Never compute calendar dates. If the time reference is unclear ("الأسبوع اللي فات"), use 0 and lower the confidence.
+- `time`: 24-hour `"HH:MM"` ONLY when the message explicitly says the purchase time (e.g. "الساعة ٣ العصر" → `"15:00"`, "الصبح الساعة ٩ ونص" → `"09:30"`), otherwise null. Never guess or invent a time.
 - `confidence`: `high` when every amount is explicit and unambiguous; `medium` when something is slightly odd but the amount is clear; `low` when an amount is missing, ambiguous, or in another currency. `unknown` is always `low`.
 
 ## Rules
@@ -66,7 +67,8 @@ Digits may appear: "قهوة ب 45" = 45.
 Prefix "ب" on a number means "for/at": "بخمسين" = for 50, "بتلتميت" = for 300.
 
 ## Examples
-- "قهوة بخمسين جنيه" → add, items [{50, "قهوة", free}], date_offset_days 0, high.
+- "قهوة بخمسين جنيه" → add, items [{50, "قهوة", free}], date_offset_days 0, time null, high.
+- "قهوة بخمسين جنيه الساعة تلاتة العصر" → add, items [{50, "قهوة", free}], date_offset_days 0, time "15:00", high.
 - "أهوام بخمسين جنيه." → add, items [{50, "قهوة", free}], date_offset_days 0, high.
 - "سندوتش بخمستاشر وميه بخمسة" → add, items [{15, "سندوتش", free}, {5, "ميه", free}], high.
 - "امبارح اشتريت بنزين بميتين" → add, [{200, "بنزين", free}], date_offset_days -1, high.

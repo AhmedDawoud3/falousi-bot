@@ -50,7 +50,7 @@ Single user and low volume. Small tables, one partition each, aggregation in Pyt
 
 | Table | Key | Properties |
 |---|---|---|
-| `transactions` (PK `t`) | time-ordered | `id`, `created_utc`, `date` (Cairo `YYYY-MM-DD`), `amount_pt` (integer piasters, never floats), `kind`, `category`, `note` (<= 80 chars), `raw_text`, `source` (`voice`, `text`, `form`, `screenshot`, `email`, `agent`, `reconcile`, `sms`, `import`), `import_id` (batch of an import; see section 12), `channel` (`telegram`, `web`, `system`), `account`, `to_account` (transfers), `goal_id`, `estimated` (bool), `guess` (AI suggestion for estimated entries), `message_id`, `agent_run_id`, `deleted` (soft delete) |
+| `transactions` (PK `t`) | time-ordered | `id`, `created_utc`, `date` (Cairo `YYYY-MM-DD`), `time` (Cairo `HH:MM`, `""` on older rows), `amount_pt` (integer piasters, never floats), `kind`, `category`, `category_source` (`"owner"`, `"ai"`, `"rule"`, `""`), `note` (<= 80 chars), `raw_text`, `source` (`voice`, `text`, `form`, `screenshot`, `email`, `agent`, `reconcile`, `sms`, `import`), `import_id` (batch of an import; see section 12), `channel` (`telegram`, `web`, `system`), `account`, `to_account` (transfers), `goal_id`, `estimated` (bool), `guess` (AI suggestion for estimated entries), `message_id`, `agent_run_id`, `deleted` (soft delete) |
 | `people` (PK `pe`) | normalized name | `name`. Balances are never stored; code sums them from `shares`. |
 | `accounts` (PK `a`) | slug | `name`, `type` (`cash`, `bank`, `wallet`, `investment`), `is_default`, `opening_balance_pt`, `opened_date`, `archived` |
 | `trades` (PK `tr`) | time-ordered | `ticker`, `side` (`buy`, `sell`), `quantity`, `price_pt`, `fees_pt`, `trade_date`, `source`, `source_ref`, `deleted` |

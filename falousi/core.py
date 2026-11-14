@@ -196,6 +196,7 @@ class Core:
             "channel": channel,
             "message_id": str(message_id),
             "date": dates.local_date(now, parsed.date_offset_days),
+            "time": parsed.time or dates.local_time(now.isoformat()),
         }
         return messages.join(lead, self._dispatch(parsed, suspect, origin, now, on_ask), self._reminder(pending))
 
@@ -262,19 +263,22 @@ class Core:
         note = (policy.receipt_note(result) or messages.SCREENSHOT_NOTE).strip()[:80]
         merchant = (getattr(result, "receipt_merchant", None) or note).strip()[:80]
         day = policy.receipt_date(result.receipt_date, date.fromisoformat(dates.local_date(now)))
+        rt = dates.valid_time(getattr(result, "receipt_time", None)) or ""
         receipt = json.dumps(policy.receipt_fields(result, merchant), ensure_ascii=False)
         logged = [row for row in self._same_amount(total, day) if row.get("source") == "sms" and not row.get("receipt")]
         category = result.receipt_category or (getattr(result, "receipt_store_type", None) or "")
         if logged:
             row = logged[0]
             fields = {"receipt": receipt, "note": note}
+            if rt:
+                fields["time"] = rt
             if category:
                 fields["category"] = self.category(category)
             self.store.merge("transactions", row["RowKey"], fields)
             self._remember_receipt(row["RowKey"], now)
             return messages.RECEIPT_ATTACHED.format(what=messages.what(total, note))
         item = policy.new_item(total, note, "free", category=category)
-        entry = origin | {"action": "add", "items": [item], "account": self._receipt_account(result), "to_account": "", "date": day, "receipt": receipt}
+        entry = origin | {"action": "add", "items": [item], "account": self._receipt_account(result), "to_account": "", "date": day, "time": rt, "receipt": receipt}
         from falousi import readers
 
         if result.confidence == "high" and readers.receipt_adds_up(result):
@@ -675,7 +679,7 @@ class Core:
         self.store.delete("state", "pending")
         return messages.join(lead, self._commit(live, now))
 
-    def save_form_entry(self, item, account, to_account, date, message_id, now):
+    def save_form_entry(self, item, account, to_account, date, message_id, now, time=""):
         """Form entries are typed, so they save without confirmation."""
         entry = {
             "action": item["kind"] if item["kind"] in ("income", "transfer") else "add",
@@ -687,6 +691,7 @@ class Core:
             "channel": "web",
             "message_id": message_id or uuid4().hex[:8],
             "date": date,
+            "time": time,
         }
         rows, _ = self._save_items(entry, now)
         month = self._free(now)
@@ -1022,6 +1027,7 @@ class Core:
         base = {
             "created_utc": now.isoformat(),
             "date": entry["date"],
+            "time": entry.get("time") or dates.local_time(now.isoformat()),
             "raw_text": entry["raw_text"],
             "source": entry["source"],
             "channel": entry["channel"],

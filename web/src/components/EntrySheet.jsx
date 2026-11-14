@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { api, openTrace } from "../lib/api.js";
 import { useLanguage } from "../lib/i18n.jsx";
-import { egp, entryWhen, fromEgpInput, isoTodayCairo, shortId } from "../lib/money.js";
+import { egp, entryWhen, fromEgpInput, isoTimeCairo, isoTodayCairo, shortId } from "../lib/money.js";
 import { IconPlus, IconTrash } from "./Icons.jsx";
 import { Badge, Button, Field, Input, Select, Sheet } from "./ui.jsx";
 
@@ -32,6 +32,7 @@ export function EntryFormSheet({
   const [account, setAccount] = useState(defaultAccount);
   const [toAccount, setToAccount] = useState("");
   const [date, setDate] = useState(isoTodayCairo);
+  const [time, setTime] = useState(isoTimeCairo);
   const [splitOn, setSplitOn] = useState(false);
   const [paidBy, setPaidBy] = useState("me");
   const [others, setOthers] = useState([]);
@@ -48,6 +49,7 @@ export function EntryFormSheet({
     setAccount(defaultAccount);
     setToAccount(accounts.find((a) => a.id !== defaultAccount)?.id || "");
     setDate(isoTodayCairo());
+    setTime(isoTimeCairo());
     setSplitOn(false);
     setPaidBy("me");
     setOthers([]);
@@ -80,6 +82,7 @@ export function EntryFormSheet({
                   .map((o) => ({ person: o.person.trim(), amount: Number(o.amount), paid: Boolean(o.paid) }))
               : [],
           date,
+          time,
           account,
           to_account: kind === "transfer" ? toAccount : "",
         },
@@ -154,9 +157,14 @@ export function EntryFormSheet({
             </Select>
           </Field>
 
-          <Field label={t.date}>
-            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="num" dir="ltr" />
-          </Field>
+          <div className="grid grid-cols-2 gap-2.5">
+            <Field label={t.date}>
+              <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="num" dir="ltr" />
+            </Field>
+            <Field label={t.time}>
+              <Input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="num" dir="ltr" />
+            </Field>
+          </div>
         </div>
 
         {kind === "free" && (
@@ -334,6 +342,7 @@ export function EditEntrySheet({
   const [kind, setKind] = useState("free");
   const [account, setAccount] = useState("");
   const [date, setDate] = useState("");
+  const [time, setTime] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -345,6 +354,7 @@ export function EditEntrySheet({
     setKind(entry.kind || "free");
     setAccount(entry.account || accounts[0]?.id || "");
     setDate(entry.date || "");
+    setTime(entry.time || "");
     setConfirmDelete(false);
   }, [entry, accounts]);
 
@@ -363,6 +373,7 @@ export function EditEntrySheet({
           kind,
           account,
           date,
+          ...(time ? { time } : {}),
         },
       });
       toast.success(t.saved);
@@ -488,9 +499,14 @@ export function EditEntrySheet({
             </Select>
           </Field>
 
-          <Field label={t.date}>
-            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="num" dir="ltr" />
-          </Field>
+          <div className="grid grid-cols-2 gap-2.5">
+            <Field label={t.date}>
+              <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="num" dir="ltr" />
+            </Field>
+            <Field label={t.time}>
+              <Input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="num" dir="ltr" />
+            </Field>
+          </div>
         </div>
 
         {Array.isArray(entry.shares) && entry.shares.length > 0 && (

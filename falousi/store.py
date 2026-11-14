@@ -57,7 +57,7 @@ def time_key(epoch_ms, short_id):
 
 # Every transaction row has every field, so no writer can leave one out.
 TRANSACTION_DEFAULTS = {
-    "shares": "", "category": "", "category_source": "", "note": "", "raw_text": "", "to_account": "", "goal_id": "", "estimated": False,
+    "time": "", "shares": "", "category": "", "category_source": "", "note": "", "raw_text": "", "to_account": "", "goal_id": "", "estimated": False,
     "group_id": "", "guess": "", "agent_run_id": "", "deleted": False,
 }
 
@@ -65,7 +65,7 @@ TRANSACTION_DEFAULTS = {
 def transaction_row(now, short_id, offset=0, **fields):
     """A new transaction row: defaults, then its key and creation time, then `fields`."""
     key = time_key(dates.epoch_ms(now) + offset, short_id)
-    return TRANSACTION_DEFAULTS | {"RowKey": key, "id": short_id, "created_utc": now.isoformat()} | fields
+    return TRANSACTION_DEFAULTS | {"RowKey": key, "id": short_id, "created_utc": now.isoformat(), "time": dates.local_time(now.isoformat())} | fields
 
 
 def delete_all_entities(table_client):

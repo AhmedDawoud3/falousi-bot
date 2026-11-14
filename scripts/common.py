@@ -105,6 +105,8 @@ def check(parsed, expected):
         failures.append("amounts")
     if parsed.date_offset_days != expected.get("date_offset_days", 0):
         failures.append("date")
+    if "time" in expected and parsed.time != expected["time"]:
+        failures.append("time")
     if expected.get("low_confidence") and parsed.confidence != "low":
         failures.append("confidence")
     if "kind" in expected and any(item.kind != expected["kind"] for item in parsed.items):
