@@ -1,5 +1,6 @@
 """Slice 12: Empty-pool setup, starting balance, formula inputs, and pool-period pace."""
 
+import json
 from datetime import UTC, date, datetime
 
 from test_income import got_paid, income_mode
@@ -115,3 +116,50 @@ def test_empty_pool_and_starting_balance_via_put_pool_start(store):
     income_id, _ = got_paid(web.bot, 1000, at=fresh_day)
     web.post(f"income/{income_id}/split", {"free": 0, "fixed": 1000}, at=fresh_day)
     assert web.get("home", at=fresh_day)["pool_state"] == "active"
+
+
+def test_spending_pace_unifies_monthly_and_pool_modes():
+    rows = [
+        {"date": "2026-09-28", "kind": "free", "amount_pt": 30_000, "my_share_pt": 30_000},
+        {"date": "2026-10-02", "kind": "free", "amount_pt": 50_000, "my_share_pt": 50_000},
+    ]
+    today = date(2026, 10, 5)
+    assert planner.spending_pace(rows, 300_000, "2026-10", today) == planner.on_track(rows, 300_000, "2026-10", today)
+    assert planner.spending_pace(rows, 300_000, "2026-10", today, pool_start="2026-09-25") == planner.pool_on_track(
+        rows, 300_000, "2026-09-25", today
+    )
+
+
+def test_income_mode_uses_pool_in_dashboard_and_never_exposes_monthly_budget(store):
+    web = Client(store)
+    start_day = datetime(2026, 9, 25, 10, tzinfo=UTC)
+    oct_day = datetime(2026, 10, 5, 12, tzinfo=UTC)
+
+    # Distinct monthly budget that must never leak into income-mode responses.
+    web.post("settings", {"budget": 8765}, method="PATCH", at=start_day)
+    web.post("plans/2026-10", {"free": 8765}, method="PUT", at=oct_day)
+
+    income_mode(web, at=start_day)
+    web.post("pool/start", {"amount": 3000}, method="PUT", at=start_day)
+    web.post("entries", {"amount": 100, "note": "قهوة", "date": "2026-09-28"}, at=start_day)
+    web.post("entries", {"amount": 200, "note": "أكل", "category": "أكل", "date": "2026-10-02"}, at=oct_day)
+
+    home = web.get("home", at=oct_day)
+    dash = web.get("dashboard", at=oct_day)
+    settings = web.get("settings", at=oct_day)
+    plan_view = web.get("planner", at=oct_day)
+    last_m = web.get("dashboard", query={"range": "last_month"}, at=oct_day)
+
+    assert dash["mode"] == "income"
+    assert dash["pool_start"] == "2026-09-25"
+    assert (dash["budget_pt"], dash["used_pt"], dash["remaining_pt"]) == (300_000, 30_000, 270_000)
+    assert dash["on_track"] == home["on_track"]
+
+    assert settings["budget_mode"] == "income"
+    assert settings["budget_pt"] is None
+    assert (settings["pool_start"], settings["pool_opening_pt"]) == ("2026-09-25", 300_000)
+    assert plan_view["plan"] is None
+
+    for name, payload in (("home", home), ("dashboard", dash), ("settings", settings), ("planner", plan_view), ("last_month", last_m)):
+        assert "876500" not in json.dumps(payload), f"monthly budget leaked in {name}"
+

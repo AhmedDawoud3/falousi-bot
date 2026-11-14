@@ -461,8 +461,8 @@ class WebApi:
         pending = self.core.pending_question(now)
         unsplit = self.core.unsplit_income(now, live_rows=rows_live)
         today = now.astimezone(dates.TZ).date()
+        on_track = planner.spending_pace(month.free_rows, month.budget_pt, month.key, today, pool_start=month.start)
         if month.start:
-            on_track = planner.pool_on_track(month.free_rows, month.budget_pt, month.start, today)
             pool_state = "empty" if (month.budget_pt == 0 and month.split_count == 0) else "active"
             formula = planner.pool_formula_inputs(
                 mode="income",
@@ -474,12 +474,6 @@ class WebApi:
                 days_in_period=on_track["days_in_period"],
             )
         else:
-            on_track = planner.on_track(
-                [row for row in month.free_rows if row["date"].startswith(month.key)],
-                month.budget_pt,
-                month.key,
-                today,
-            )
             pool_state = ""
             formula = planner.pool_formula_inputs(
                 mode="monthly",
@@ -1141,16 +1135,19 @@ class WebApi:
 
     def planner_view(self, *, query, now, **_):
         month = _month(query.get("month") or dates.current_month(now))
-        self.core.budget(month)
+        mode = self.core.mode()
+        is_income = mode == "income"
+        if not is_income:
+            self.core.budget(month)
         plans = self.store.rows("plans")
-        plan = next((row for row in plans if row["RowKey"] == month), {})
+        plan = next((row for row in plans if row["RowKey"] == month), {}) if not is_income else {}
         splits = self.core.splits()
         goals = [planner.goal_view(goal, plans, month, splits) for goal in self.store.rows("goals")]
         goals.sort(key=lambda goal: (goal["status"] != "active", goal["priority"]))
         money = self._money()
         income = plan.get("income_pt", 0)
         spoken_for = plan.get("free_pt", 0) + plan.get("fixed_pt", 0)
-        monthly_saving = income - spoken_for
+        monthly_saving = 0 if is_income else income - spoken_for
         goals_left = sum(goal["left_pt"] for goal in goals if goal["status"] == "active")
         today = now.astimezone(dates.TZ).date()
         paths = [
@@ -1159,7 +1156,9 @@ class WebApi:
         return _json(
             {
                 "month": month,
-                "plan": {
+                "plan": None
+                if is_income
+                else {
                     "income_pt": income,
                     "free_pt": plan.get("free_pt", 0),
                     "fixed_pt": plan.get("fixed_pt", 0),
@@ -1171,7 +1170,7 @@ class WebApi:
                 "paths": paths,
                 "money": money,
                 "monthly_saving_pt": monthly_saving,
-                "budget_mode": self.core.mode(),
+                "budget_mode": mode,
                 "unsplit": [self._unsplit_view(row, now) for row in self.core.unsplit_income(now)],
                 "splits": [self._split_view(row) for row in sorted(splits, key=lambda row: row["created_utc"], reverse=True)[:SPLITS_SHOWN]],
             }
@@ -1337,10 +1336,11 @@ class WebApi:
 
     def settings(self, *, now, **_):
         config = self.core._config(create=False)
+        mode = config.get("budget_mode", "monthly")
         return _json(
             {
-                "budget_pt": self.core.budget(dates.current_month(now)),
-                "budget_mode": config.get("budget_mode", "monthly"),
+                "budget_pt": None if mode == "income" else self.core.budget(dates.current_month(now)),
+                "budget_mode": mode,
                 "pool_start": config.get("pool_start", ""),
                 "pool_opening_pt": config.get("pool_opening_pt", 0),
                 "profile": config.get("profile", ""),
@@ -1593,28 +1593,32 @@ class WebApi:
 
         anchor = bounds["anchor_month"]
         dropdown_anchor = max(anchor, dates.current_month(now))
-        budget = self.core.budget(anchor)
+        config = self.core._config(create=False)
+        is_income = config.get("budget_mode") == "income"
+        pool_start = config.get("pool_start", "") if is_income else ""
+        budget = 0 if is_income else self.core.budget(anchor)
         trend_months = planner.recent_months(anchor, window)
         select_months = planner.recent_months(dropdown_anchor, max(HISTORY_MONTHS, window))
         if all_rows is not None:
             rows = all_rows
         else:
-            earliest = min(
-                d
-                for d in (
-                    bounds["start"],
-                    bounds["prev_start"],
-                    date.fromisoformat(f"{trend_months[0]}-01"),
-                    date.fromisoformat(f"{anchor}-01"),
-                )
-                if d
-            )
+            date_candidates = [
+                bounds["start"],
+                bounds["prev_start"],
+                date.fromisoformat(f"{trend_months[0]}-01"),
+                date.fromisoformat(f"{anchor}-01"),
+            ]
+            if pool_start:
+                date_candidates.append(date.fromisoformat(pool_start))
+            earliest = min(d for d in date_candidates if d)
             rows = (
                 self.store.transactions_since(dates.day_start_ms(earliest.isoformat()))
                 if earliest > date(1970, 1, 1)
                 else self.store.rows("transactions", "deleted eq false")
             )
-        history = planner.month_history(rows, plans, trend_months, budget, account=account, cat_key=cat_key, basis=basis)
+        history = planner.month_history(
+            rows, plans, trend_months, budget, account=account, cat_key=cat_key, basis=basis, include_budget=not is_income
+        )
         this_month = history[-1]
 
         period_all = planner.filter_rows(rows, bounds["start"], bounds["end"], account=account)
@@ -1629,14 +1633,34 @@ class WebApi:
             if bounds["prev_start"]
             else []
         )
-        free_anchor = [
-            row
-            for row in rows
-            if row["kind"] == "free"
-            and row["date"].startswith(anchor)
-            and (not account or row.get("account") == account)
-            and (not cat_key or policy.in_category(row.get("category", ""), cat_key))
-        ]
+        if is_income:
+            month_state = self.core.free(now, live_rows=rows)
+            pool_start = month_state.start
+            free_pool = [
+                row
+                for row in month_state.free_rows
+                if (not account or row.get("account") == account)
+                and (not cat_key or policy.in_category(row.get("category", ""), cat_key))
+            ]
+            dash_budget_pt = month_state.budget_pt
+            dash_used_pt = sum(planner.my_share(row) for row in free_pool) if (account or cat_key) else month_state.used_pt
+            dash_remaining_pt = dash_budget_pt - dash_used_pt
+            on_track = planner.spending_pace(free_pool, dash_budget_pt, anchor, today, pool_start=pool_start)
+            series_budget_pt = dash_budget_pt if bounds["range"] == "month" else 0
+        else:
+            free_anchor = [
+                row
+                for row in rows
+                if row["kind"] == "free"
+                and row["date"].startswith(anchor)
+                and (not account or row.get("account") == account)
+                and (not cat_key or policy.in_category(row.get("category", ""), cat_key))
+            ]
+            dash_budget_pt = this_month["budget_pt"]
+            dash_used_pt = this_month["used_pt"]
+            dash_remaining_pt = this_month["budget_pt"] - this_month["used_pt"]
+            on_track = planner.spending_pace(free_anchor, budget, anchor, today)
+            series_budget_pt = budget
         summary = planner.period_summary(
             [row for row in period_all if not cat_key or row["kind"] == "income" or policy.in_category(row.get("category", ""), cat_key)],
             [row for row in prev_rows if not cat_key or row["kind"] == "income" or policy.in_category(row.get("category", ""), cat_key)],
@@ -1644,19 +1668,21 @@ class WebApi:
             kinds,
             basis=basis,
         )
-        series = planner.period_series(period_spend, prev_spend, bounds, budget, basis=basis)
+        series = planner.period_series(period_spend, prev_spend, bounds, series_budget_pt, basis=basis)
 
         return _json(
             {
+                "mode": "income" if is_income else "monthly",
+                "pool_start": pool_start,
                 "month": anchor,
                 "months": select_months[::-1],
-                "budget_pt": this_month["budget_pt"],
-                "used_pt": this_month["used_pt"],
-                "remaining_pt": this_month["budget_pt"] - this_month["used_pt"],
+                "budget_pt": dash_budget_pt,
+                "used_pt": dash_used_pt,
+                "remaining_pt": dash_remaining_pt,
                 "fixed_pt": this_month["fixed_pt"],
                 "goal_pt": this_month["goal_pt"],
                 "income_pt": this_month["income_pt"],
-                "on_track": planner.on_track(free_anchor, budget, anchor, today),
+                "on_track": on_track,
                 "history": history,
                 "top_notes": planner.top_notes(period_spend, basis=basis, limit=limit, sort=sort),
                 "top_items": planner.top_items(period_spend, basis=basis, limit=limit, sort=sort),

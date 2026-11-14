@@ -542,7 +542,7 @@ export function PlannerScreen() {
 
       {/* Active Goals + Monthly Split Plan */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        <Panel className="lg:col-span-7">
+        <Panel className={planner.budget_mode === "income" ? "lg:col-span-12" : "lg:col-span-7"}>
           <PanelHeader
             title={t.goals}
             action={
@@ -637,6 +637,7 @@ export function PlannerScreen() {
           )}
         </Panel>
 
+        {planner.budget_mode !== "income" && (
         <Panel className="lg:col-span-5">
           <PanelHeader title={t.monthlySplit} subtitle={t.monthlySplitDesc} />
           <form onSubmit={savePlan} className="space-y-3.5">
@@ -747,6 +748,7 @@ export function PlannerScreen() {
             </div>
           </form>
         </Panel>
+        )}
       </div>
 
       {/* Income & Runway Stress Paths */}

@@ -44,10 +44,12 @@ export function SettingsScreen() {
   const [error, setError] = useState("");
 
   const [budget, setBudget] = useState("");
+  const [poolOpening, setPoolOpening] = useState("");
   const [profile, setProfile] = useState("");
   const [newAccount, setNewAccount] = useState({ name: "", type: "bank", balance: "" });
   const [catLimits, setCatLimits] = useState({});
   const [savingBudget, setSavingBudget] = useState(false);
+  const [savingPool, setSavingPool] = useState(false);
   const [nukeOpen, setNukeOpen] = useState(false);
   const [nukeConfirm, setNukeConfirm] = useState("");
   const [nuking, setNuking] = useState(false);
@@ -60,6 +62,7 @@ export function SettingsScreen() {
       setSettings(s);
       setLearned(l || { lessons: [], notes: [] });
       setBudget(fromEgpInput(s?.budget_pt));
+      setPoolOpening(s?.pool_opening_pt != null ? String(s.pool_opening_pt / 100) : "");
       setProfile(s?.profile || "");
       const limits = {};
       for (const c of s?.categories || []) {
@@ -88,6 +91,20 @@ export function SettingsScreen() {
       toast.error(t.chatUi.failed);
     } finally {
       setSavingBudget(false);
+    }
+  }
+
+  async function savePoolOpening(e) {
+    e.preventDefault();
+    setSavingPool(true);
+    try {
+      await api("pool/start", { method: "PUT", body: { amount: Number(poolOpening) || 0 } });
+      toast.success(t.saved);
+      load();
+    } catch {
+      toast.error(t.chatUi.failed);
+    } finally {
+      setSavingPool(false);
     }
   }
 
@@ -272,27 +289,53 @@ export function SettingsScreen() {
             ]}
           />
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              saveGeneral({ budget: Number(budget) || 0 });
-            }}
-            className="pt-3 border-t border-rule flex flex-wrap items-end gap-3"
-          >
-            <Field label={`${t.freeBudget} (${t.egp})`} className="flex-1 min-w-[180px]">
-              <Input
-                type="number"
-                step="0.01"
-                inputMode="decimal"
-                value={budget}
-                onChange={(e) => setBudget(e.target.value)}
-                className="num"
-              />
-            </Field>
-            <Button type="submit" variant="primary" disabled={savingBudget}>
-              {savingBudget ? t.saving : t.save}
-            </Button>
-          </form>
+          {data.budget_mode === "income" ? (
+            <form onSubmit={savePoolOpening} className="pt-3 border-t border-rule space-y-3">
+              {data.pool_start && (
+                <div className="flex items-center gap-2 text-xs text-muted">
+                  <Badge tone="neutral">{t.incomeUi.poolSince(data.pool_start)}</Badge>
+                </div>
+              )}
+              <div className="flex flex-wrap items-end gap-3">
+                <Field label={`${t.incomeUi.startingBalance} (${t.egp})`} className="flex-1 min-w-[180px]">
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    inputMode="decimal"
+                    value={poolOpening}
+                    onChange={(e) => setPoolOpening(e.target.value)}
+                    className="num"
+                  />
+                </Field>
+                <Button type="submit" variant="primary" disabled={savingPool}>
+                  {savingPool ? t.saving : t.incomeUi.saveStartingBalance}
+                </Button>
+              </div>
+            </form>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                saveGeneral({ budget: Number(budget) || 0 });
+              }}
+              className="pt-3 border-t border-rule flex flex-wrap items-end gap-3"
+            >
+              <Field label={`${t.freeBudget} (${t.egp})`} className="flex-1 min-w-[180px]">
+                <Input
+                  type="number"
+                  step="0.01"
+                  inputMode="decimal"
+                  value={budget}
+                  onChange={(e) => setBudget(e.target.value)}
+                  className="num"
+                />
+              </Field>
+              <Button type="submit" variant="primary" disabled={savingBudget}>
+                {savingBudget ? t.saving : t.save}
+              </Button>
+            </form>
+          )}
         </div>
       </SettingsRow>
 

@@ -372,8 +372,15 @@ def pool_on_track(free_rows, budget_pt, pool_start, today, min_days=POOL_PACE_DA
     return _build_pace_track(rows, budget_pt, start, today, elapsed, total_days, lambda d: d.strftime("%m-%d"))
 
 
-def month_history(rows, plans, months, default_budget_pt, account="", cat_key="", basis="mine"):
-    budgets = {plan["RowKey"]: plan.get("free_pt", default_budget_pt) for plan in plans}
+def spending_pace(free_rows, budget_pt, month, today, pool_start=""):
+    """Even-spend pace for the active mode: income pool since pool_start, else one calendar month."""
+    if pool_start:
+        return pool_on_track(free_rows, budget_pt, pool_start, today)
+    return on_track(free_rows, budget_pt, month, today)
+
+
+def month_history(rows, plans, months, default_budget_pt, account="", cat_key="", basis="mine", include_budget=True):
+    budgets = {plan["RowKey"]: plan.get("free_pt", default_budget_pt) for plan in plans} if include_budget else {}
     spent = {kind: defaultdict(int) for kind in ("free", "fixed", "goal")}
     income = defaultdict(int)
     for row in rows:
@@ -391,7 +398,7 @@ def month_history(rows, plans, months, default_budget_pt, account="", cat_key=""
             "used_pt": spent["free"][month],
             "fixed_pt": spent["fixed"][month],
             "goal_pt": spent["goal"][month],
-            "budget_pt": budgets.get(month, default_budget_pt),
+            "budget_pt": budgets.get(month, default_budget_pt) if include_budget else None,
             "income_pt": income[month],
         }
         for month in months
