@@ -654,16 +654,24 @@ class Core:
         finally:
             _saved_rows.reset(token)
 
-    def delete_entry(self, row_key):
-        """Soft-delete an entry and the rows logged with it (a shared expense). Returns how many went, 0 if none."""
+    def _set_deleted(self, row_key, deleted):
         row = self.store.get("transactions", row_key)
-        if not row or row.get("deleted"):
+        if not row or bool(row.get("deleted")) == deleted:
             return 0
         group = row.get("group_id")
         together = self.store.rows("transactions", f"group_id eq '{group}'") if group else [row]
-        for each in together:
-            self.store.merge("transactions", each["RowKey"], {"deleted": True})
-        return len(together)
+        targets = [each for each in together if bool(each.get("deleted")) != deleted]
+        for each in targets:
+            self.store.merge("transactions", each["RowKey"], {"deleted": deleted})
+        return len(targets)
+
+    def delete_entry(self, row_key):
+        """Soft-delete an entry and the rows logged with it (a shared expense). Returns how many went, 0 if none."""
+        return self._set_deleted(row_key, True)
+
+    def restore_entry(self, row_key):
+        """Restore a soft-deleted entry and every row in its group_id. Returns how many came back, 0 if none."""
+        return self._set_deleted(row_key, False)
 
     def splits(self, live_rows=None):
         """Applied splits that still count: their income is live, still income, and has the amount it was split at.

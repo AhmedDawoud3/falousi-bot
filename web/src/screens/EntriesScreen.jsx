@@ -26,6 +26,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
   const [entries, setEntries] = useState([]);
   const [accounts, setAccounts] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [people, setPeople] = useState([]);
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState("all");
   const [catFilter, setCatFilter] = useState("all");
@@ -54,6 +55,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
       if (!month && entRes?.month) setMonth(entRes.month);
       if (homeRes?.accounts) setAccounts(homeRes.accounts);
       if (homeRes?.categories) setCategories(homeRes.categories);
+      if (homeRes?.people) setPeople(homeRes.people);
       if (dashRes?.months) setMonthsList(dashRes.months);
     } catch {
       setError(t.loadFailed);
@@ -475,6 +477,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
         accounts={accounts}
         categories={allCategoryChoices}
         merchants={Array.from(new Set(entries.map((e) => e.receipt?.merchant || e.merchant).filter(Boolean)))}
+        people={people}
         onClose={() => setEditingEntry(null)}
       />
     </div>

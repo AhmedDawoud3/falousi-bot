@@ -402,6 +402,7 @@ class WebApi:
             (r"entries/categorize", {"POST": self.categorize_entries}),
             (r"entries/([\w-]+)/categorize", {"POST": self.categorize_entry}),
             (r"entries/([\w-]+)/receipt", {"PATCH": self.patch_receipt}),
+            (r"entries/([\w-]+)/restore", {"POST": self.restore_entry}),
             (r"entries/([\w-]+)", {"GET": self.get_entry, "PATCH": self.edit_entry, "DELETE": self.delete_entry}),
             (r"runs/([\w-]+)/undo", {"POST": self.undo_run}),
             (r"planner", {"GET": self.planner_view}),
@@ -877,33 +878,141 @@ class WebApi:
         month = "all" if raw_month == "all" else _month(raw_month)
         return _json(self.core.categorize_month(month, now))
 
+    def _resolve_person_key(self, data, row):
+        if data.get("person"):
+            return self.core._person(_text(data["person"], "person", 40, True))
+        if "person" in data:
+            raise Invalid("person")
+        raw_shares = data.get("shares")
+        if isinstance(raw_shares, list) and len(raw_shares) == 1 and isinstance(raw_shares[0], dict) and raw_shares[0].get("person"):
+            return self.core._person(_text(raw_shares[0]["person"], "person", 40, True))
+        existing = policy.shares_of(row)
+        if existing:
+            return existing[0]["person"]
+        raise Invalid("person")
+
+    def _parse_edit_shares(self, data, row, eff_amount):
+        if "shares" in data:
+            raw_shares = data["shares"]
+            if not isinstance(raw_shares, list):
+                raise Invalid("shares")
+        else:
+            raw_shares = policy.shares_of(row)
+
+        paid_by = _text(data.get("paid_by", ""), "paid_by", 40)
+        parsed = []
+        for s in raw_shares:
+            if not isinstance(s, dict):
+                raise Invalid("shares")
+            p_name = _text(s.get("person"), "person", 40, True)
+            if s.get("pt") is not None:
+                val = s["pt"]
+                if isinstance(val, bool) or not isinstance(val, int) or abs(val) > policy.MAX_STORED_PT:
+                    raise Invalid("shares")
+                spt = val
+            else:
+                amt = s.get("amount")
+                try:
+                    raw_num = float(amt)
+                except (TypeError, ValueError) as error:
+                    raise Invalid("shares") from error
+                spt = -_pt(-amt, "shares", 0) if raw_num < 0 else _pt(amt, "shares", 0)
+            if spt:
+                parsed.append({"person": self.core._person(p_name), "pt": spt})
+
+        if paid_by and paid_by != "me":
+            payer = parsed[0]["person"] if (paid_by == "other" and parsed) else self.core._person(paid_by if paid_by != "other" else _text(data.get("person"), "person", 40, True))
+            return {"amount_pt": 0, "my_share_pt": eff_amount, "shares": json.dumps([{"person": payer, "pt": -eff_amount}], ensure_ascii=False)}
+
+        if not parsed:
+            return {"amount_pt": eff_amount, "my_share_pt": eff_amount, "shares": ""}
+        if all(s["pt"] < 0 for s in parsed) and (data.get("amount") == 0 or ("amount" not in data and row.get("amount_pt") == 0)):
+            return {"amount_pt": 0, "my_share_pt": sum(-s["pt"] for s in parsed), "shares": json.dumps(parsed, ensure_ascii=False)}
+        if any(s["pt"] < 0 for s in parsed):
+            raise Invalid("shares")
+        others = sum(s["pt"] for s in parsed)
+        if others > eff_amount:
+            raise Invalid("others")
+        return {"amount_pt": eff_amount, "my_share_pt": eff_amount - others, "shares": json.dumps(parsed, ensure_ascii=False)}
+
     def edit_entry(self, row_key, *, body, now, **_):
         data = self._body(body)
         row = self.store.get("transactions", row_key)
         if not row:
             return _empty(404)
         fields = {}
-        if "amount" in data:
-            fields = policy.corrected_fields(row, _pt(data["amount"]))
-            if fields is None:
-                raise Invalid("others")
         if "note" in data:
             fields["note"] = _text(data["note"], "note")
-        if "category" in data:
-            fields["category"] = self.core.category(_text(data["category"], "category", policy.CATEGORY_MAX))
-            fields["category_source"] = "owner" if fields["category"] else ""
         if "date" in data:
             fields["date"] = _date(data["date"])
         if "time" in data:
             fields["time"] = _time(data["time"])
-        if "kind" in data:
-            if data["kind"] not in SPENDING_KINDS and data["kind"] != "income":
-                raise Invalid("kind")
-            fields["kind"] = data["kind"]
         if "account" in data:
             if not self.store.get("accounts", data["account"]):
                 raise Invalid("account")
             fields["account"] = data["account"]
+        if "kind" in data:
+            if data["kind"] not in FORM_KINDS:
+                raise Invalid("kind")
+            fields["kind"] = data["kind"]
+
+        eff_kind = fields.get("kind", row["kind"])
+        eff_account = fields.get("account", row["account"])
+        if "amount" in data:
+            eff_amount = _pt(data["amount"])
+        elif row["amount_pt"] == 0 and row.get("my_share_pt"):
+            eff_amount = row["my_share_pt"]
+        else:
+            eff_amount = row["amount_pt"]
+
+        if "category" in data:
+            if eff_kind in SPENDING_KINDS:
+                fields["category"] = self.core.category(_text(data["category"], "category", policy.CATEGORY_MAX))
+                fields["category_source"] = "owner" if fields["category"] else ""
+            else:
+                fields["category"] = ""
+                fields["category_source"] = ""
+        elif eff_kind not in SPENDING_KINDS and (row.get("category") or row.get("category_source")):
+            fields["category"] = ""
+            fields["category_source"] = ""
+
+        if eff_kind == "transfer":
+            to_acc = _text(data.get("to_account") or "", "to_account", 40) if "to_account" in data else row.get("to_account", "")
+            if not to_acc or to_acc == eff_account or not self.store.get("accounts", to_acc):
+                raise Invalid("to_account")
+            fields["to_account"] = to_acc
+        else:
+            if data.get("to_account"):
+                raise Invalid("to_account")
+            if row.get("to_account") or "to_account" in data:
+                fields["to_account"] = ""
+
+        if eff_kind in ("to_person", "from_person"):
+            person_key = self._resolve_person_key(data, row)
+            sign = 1 if eff_kind == "to_person" else -1
+            fields["amount_pt"] = eff_amount
+            fields["my_share_pt"] = 0
+            fields["shares"] = json.dumps([{"person": person_key, "pt": sign * eff_amount}], ensure_ascii=False)
+        elif eff_kind in ("transfer", "income"):
+            if data.get("shares"):
+                raise Invalid("shares")
+            if "amount" in data or row["amount_pt"] != eff_amount:
+                fields["amount_pt"] = eff_amount
+            fields["my_share_pt"] = eff_amount
+            if row.get("shares") or "shares" in data:
+                fields["shares"] = ""
+        elif "shares" in data or "paid_by" in data or "person" in data:
+            fields |= self._parse_edit_shares(data, row, eff_amount)
+        elif "kind" in fields and row["kind"] in ("to_person", "from_person"):
+            fields["amount_pt"] = eff_amount
+            fields["my_share_pt"] = eff_amount
+            fields["shares"] = ""
+        elif "amount" in data:
+            corrected = policy.corrected_fields(row, eff_amount)
+            if corrected is None:
+                raise Invalid("others")
+            fields |= corrected
+
         if "merchant" in data:
             m = _text(data["merchant"], "merchant")
             fields["merchant"] = m
@@ -997,6 +1106,12 @@ class WebApi:
         if not removed:
             return _empty(404)
         return _json({"ok": True, "removed": removed})
+
+    def restore_entry(self, row_key, **_):
+        restored = self.core.restore_entry(row_key)
+        if not restored:
+            return _empty(404)
+        return _json({"ok": True, "restored": restored})
 
     # Import (history from other apps). The file stays in memory for this call only; rows go back to the screen.
 
@@ -1710,6 +1825,7 @@ class WebApi:
                 "filter_options": {
                     "accounts": [{"id": row["RowKey"], "name": row["name"], "type": row["type"], "archived": bool(row.get("archived"))} for row in accounts],
                     "categories": sorted({row["canonical"] for row in categories_rows}),
+                    "people": [{"key": key, "name": name} for key, name in self._names().items()],
                 },
                 "prefs": self._dashboard_prefs(),
             }

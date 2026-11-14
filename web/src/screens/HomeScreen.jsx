@@ -839,6 +839,7 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
         accounts={data.accounts || []}
         categories={data.categories || []}
         merchants={Array.from(new Set([...(data.merchants || []), ...(data.recent || []).map((e) => e.receipt?.merchant || e.merchant)].filter(Boolean)))}
+        people={data.people || []}
         onClose={() => {
           setEditingEntry(null);
           setEditFocus("");

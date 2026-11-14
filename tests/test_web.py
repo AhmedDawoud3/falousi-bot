@@ -904,3 +904,67 @@ def test_dashboard_uses_bounded_query_except_all_range(web, store, monkeypatch):
     calls.clear()
     assert web.get("dashboard", query={"range": "all"})["summary"]["spend_pt"] == 12000
     assert any(kind == "full" for kind, _ in calls)
+
+
+def test_edit_entry_supports_all_kinds_shares_to_account_and_person(web):
+    web.post("accounts", {"name": "CIB", "type": "bank"})
+    bank = next(acc["id"] for acc in web.get("settings")["accounts"] if acc["type"] == "bank")
+    web.post("entries", {"amount": 500, "note": "خروجة", "account": "cash"})
+    key = web.get("entries")["entries"][0]["id"]
+
+    # Add and edit shared split portions
+    web.post(f"entries/{key}", {"shares": [{"person": "سارة", "amount": 200}]}, method="PATCH")
+    entry = web.get("entries")["entries"][0]
+    assert entry["my_share_pt"] == 30_000
+    assert entry["shares"][0]["pt"] == 20_000
+    assert any(p["balance_pt"] == 20_000 for p in web.get("people")["people"] if p["name"] == "سارة")
+
+    # Reject shares exceeding amount
+    assert web.call("PATCH", f"/api/entries/{key}", {"shares": [{"person": "سارة", "amount": 600}]}).status == 400
+
+    # Clear shares
+    web.post(f"entries/{key}", {"shares": []}, method="PATCH")
+    entry = web.get("entries")["entries"][0]
+    assert (entry["my_share_pt"], entry["shares"]) == (50_000, [])
+
+    # Convert to transfer with to_account
+    assert web.call("PATCH", f"/api/entries/{key}", {"kind": "transfer"}).status == 400
+    assert web.call("PATCH", f"/api/entries/{key}", {"kind": "transfer", "to_account": "cash"}).status == 400
+    web.post(f"entries/{key}", {"kind": "transfer", "to_account": bank}, method="PATCH")
+    entry = web.get("entries")["entries"][0]
+    assert (entry["kind"], entry["to_account"]) == ("transfer", bank)
+
+    # Convert to to_person and from_person
+    web.post(f"entries/{key}", {"kind": "to_person", "person": "عمر", "amount": 150}, method="PATCH")
+    entry = web.get("entries")["entries"][0]
+    assert (entry["kind"], entry["amount_pt"], entry["my_share_pt"], entry["to_account"]) == ("to_person", 15_000, 0, "")
+    assert entry["shares"][0]["pt"] == 15_000
+
+    web.post(f"entries/{key}", {"kind": "from_person", "person": "عمر"}, method="PATCH")
+    entry = web.get("entries")["entries"][0]
+    assert entry["kind"] == "from_person"
+    assert entry["shares"][0]["pt"] == -15_000
+
+    # Paid by other via edit
+    web.post(f"entries/{key}", {"kind": "free", "amount": 150, "paid_by": "other", "shares": [{"person": "عمر", "amount": 150}]}, method="PATCH")
+    entry = web.get("entries")["entries"][0]
+    assert (entry["kind"], entry["amount_pt"], entry["my_share_pt"]) == ("free", 0, 15_000)
+    assert entry["shares"][0]["pt"] == -15_000
+
+
+def test_delete_and_restore_entry_restores_whole_group(web):
+    web.post("entries", {"amount": 250, "note": "أكل", "others": [{"person": "صاحبي", "amount": 100, "paid": True}]})
+    assert len(web.bot.saved()) == 2
+    key = web.get("entries")["entries"][0]["id"]
+
+    assert web.post(f"entries/{key}", method="DELETE") == {"ok": True, "removed": 2}
+    assert web.get("entries")["entries"] == []
+
+    assert web.post(f"entries/{key}/restore") == {"ok": True, "restored": 2}
+    assert len(web.bot.saved()) == 2
+    assert len(web.get("entries")["entries"]) == 2
+
+    # Restoring a non-deleted or missing row fails 404
+    assert web.call("POST", f"/api/entries/{key}/restore").status == 404
+    assert web.call("POST", "/api/entries/missing123/restore").status == 404
+

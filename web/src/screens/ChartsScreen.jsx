@@ -679,6 +679,7 @@ export function ChartsScreen() {
         accounts={accountsList}
         categories={categoriesList}
         merchants={(data?.top_merchants || []).map((m) => m.name).filter(Boolean)}
+        people={data?.filter_options?.people || []}
         onClose={() => setEditingEntry(null)}
       />
     </div>

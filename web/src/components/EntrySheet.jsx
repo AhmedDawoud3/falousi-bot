@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { api, openTrace } from "../lib/api.js";
+import { api, emitEntryRemoved, emitEntrySaved, openTrace } from "../lib/api.js";
 import { useLanguage } from "../lib/i18n.jsx";
 import { egp, entryWhen, fromEgpInput, isoTimeCairo, isoTodayCairo, shortId } from "../lib/money.js";
 import { announceSavedEntry } from "../lib/saveFeedback.js";
@@ -9,6 +9,128 @@ import { IconPlus, IconTrash } from "./Icons.jsx";
 import { Badge, Button, Field, Input, Select, Sheet } from "./ui.jsx";
 
 const KINDS = ["free", "fixed", "goal", "income", "transfer", "to_person", "from_person"];
+
+function ShareListEditor({
+  splitOn,
+  setSplitOn,
+  paidBy,
+  setPaidBy,
+  others,
+  setOthers,
+  parsedAmount,
+  people = [],
+  datalistId,
+  t,
+}) {
+  const othersTotal = others.reduce((acc, o) => acc + (Number(o.amount) || 0), 0);
+  const myShare = paidBy === "other" ? parsedAmount : Math.max(0, parsedAmount - othersTotal);
+
+  return (
+    <div className="pt-2 border-t border-rule space-y-3">
+      <label className="flex items-center gap-2 text-sm text-ink cursor-pointer">
+        <input
+          type="checkbox"
+          checked={splitOn}
+          onChange={(e) => {
+            setSplitOn(e.target.checked);
+            if (e.target.checked && others.length === 0) {
+              setOthers([{ person: "", amount: "", paid: false }]);
+            }
+          }}
+          className="w-4 h-4 accent-brand"
+        />
+        <span>{t.SharedWith}</span>
+      </label>
+
+      {splitOn && (
+        <div className="space-y-2.5 bg-raised/70 border border-rule rounded-panel p-3">
+          <div className="flex items-center justify-between text-xs text-muted">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setPaidBy("me")}
+                className={paidBy === "me" ? "text-ink font-semibold" : "text-faint"}
+              >
+                {t.iPaid}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaidBy("other")}
+                className={paidBy === "other" ? "text-ink font-semibold" : "text-faint"}
+              >
+                {t.theyPaid}
+              </button>
+            </div>
+            <span className="num">
+              {t.myPart}: {egp(Math.round(myShare * 100))} {t.egp}
+            </span>
+          </div>
+
+          {others.map((o, i) => (
+            <div key={i} className="grid grid-cols-12 gap-2 items-center">
+              <div className="col-span-6">
+                <Input
+                  compact
+                  list={datalistId}
+                  placeholder={t.personName}
+                  value={o.person}
+                  onChange={(e) =>
+                    setOthers((prev) =>
+                      prev.map((row, idx) => (idx === i ? { ...row, person: e.target.value } : row))
+                    )
+                  }
+                />
+              </div>
+              <div className="col-span-4">
+                <Input
+                  compact
+                  type="number"
+                  step="0.01"
+                  inputMode="decimal"
+                  placeholder={t.personPart}
+                  value={o.amount}
+                  onChange={(e) =>
+                    setOthers((prev) =>
+                      prev.map((row, idx) => (idx === i ? { ...row, amount: e.target.value } : row))
+                    )
+                  }
+                  className="num"
+                />
+              </div>
+              <div className="col-span-2 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setOthers((prev) => prev.filter((_, idx) => idx !== i))}
+                  className="p-1.5 text-faint hover:text-negative"
+                  aria-label={t.delete}
+                >
+                  <IconTrash />
+                </button>
+              </div>
+            </div>
+          ))}
+
+          <Button
+            type="button"
+            size="xs"
+            variant="secondary"
+            onClick={() => setOthers((prev) => [...prev, { person: "", amount: "", paid: false }])}
+          >
+            <IconPlus className="w-3.5 h-3.5" />
+            <span>{t.addPerson}</span>
+          </Button>
+          {people.length > 0 && datalistId && (
+            <datalist id={datalistId}>
+              {people.map((p) => (
+                <option key={p.key || p.name} value={p.name || p.key} />
+              ))}
+            </datalist>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function EntryFormSheet({
   open,
@@ -60,8 +182,6 @@ export function EntryFormSheet({
   }, [open, defaultAccount, goals, accounts]);
 
   const parsedAmount = Number(amount) || 0;
-  const othersTotal = others.reduce((acc, o) => acc + (Number(o.amount) || 0), 0);
-  const myShare = splitOn && kind === "free" ? Math.max(0, parsedAmount - othersTotal) : parsedAmount;
 
   async function submit(e) {
     e.preventDefault();
@@ -247,101 +367,18 @@ export function EntryFormSheet({
             )}
 
             {kind === "free" && (
-              <div className="pt-2 border-t border-rule space-y-3">
-                <label className="flex items-center gap-2 text-sm text-ink cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={splitOn}
-                    onChange={(e) => {
-                      setSplitOn(e.target.checked);
-                      if (e.target.checked && others.length === 0) {
-                        setOthers([{ person: "", amount: "", paid: false }]);
-                      }
-                    }}
-                    className="w-4 h-4 accent-brand"
-                  />
-                  <span>{t.SharedWith}</span>
-                </label>
-
-                {splitOn && (
-                  <div className="space-y-2.5 bg-raised/70 border border-rule rounded-panel p-3">
-                    <div className="flex items-center justify-between text-xs text-muted">
-                      <div className="flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => setPaidBy("me")}
-                          className={paidBy === "me" ? "text-ink font-semibold" : "text-faint"}
-                        >
-                          {t.iPaid}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPaidBy("other")}
-                          className={paidBy === "other" ? "text-ink font-semibold" : "text-faint"}
-                        >
-                          {t.theyPaid}
-                        </button>
-                      </div>
-                      <span className="num">
-                        {t.myPart}: {egp(Math.round(myShare * 100))} {t.egp}
-                      </span>
-                    </div>
-
-                    {others.map((o, i) => (
-                      <div key={i} className="grid grid-cols-12 gap-2 items-center">
-                        <div className="col-span-6">
-                          <Input
-                            compact
-                            list="falousi-people-suggestions"
-                            placeholder={t.personName}
-                            value={o.person}
-                            onChange={(e) =>
-                              setOthers((prev) =>
-                                prev.map((row, idx) => (idx === i ? { ...row, person: e.target.value } : row))
-                              )
-                            }
-                          />
-                        </div>
-                        <div className="col-span-4">
-                          <Input
-                            compact
-                            type="number"
-                            step="0.01"
-                            inputMode="decimal"
-                            placeholder={t.personPart}
-                            value={o.amount}
-                            onChange={(e) =>
-                              setOthers((prev) =>
-                                prev.map((row, idx) => (idx === i ? { ...row, amount: e.target.value } : row))
-                              )
-                            }
-                            className="num"
-                          />
-                        </div>
-                        <div className="col-span-2 flex justify-end">
-                          <button
-                            type="button"
-                            onClick={() => setOthers((prev) => prev.filter((_, idx) => idx !== i))}
-                            className="p-1.5 text-faint hover:text-negative"
-                            aria-label={t.delete}
-                          >
-                            <IconTrash />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-
-                    <Button
-                      size="xs"
-                      variant="secondary"
-                      onClick={() => setOthers((prev) => [...prev, { person: "", amount: "", paid: false }])}
-                    >
-                      <IconPlus className="w-3.5 h-3.5" />
-                      <span>{t.addPerson}</span>
-                    </Button>
-                  </div>
-                )}
-              </div>
+              <ShareListEditor
+                splitOn={splitOn}
+                setSplitOn={setSplitOn}
+                paidBy={paidBy}
+                setPaidBy={setPaidBy}
+                others={others}
+                setOthers={setOthers}
+                parsedAmount={parsedAmount}
+                people={people}
+                datalistId="falousi-people-suggestions"
+                t={t}
+              />
             )}
           </div>
         )}
@@ -356,6 +393,7 @@ export function EditEntrySheet({
   accounts = [],
   categories = [],
   merchants = [],
+  people = [],
   onClose,
   onSaved,
 }) {
@@ -365,8 +403,13 @@ export function EditEntrySheet({
   const [category, setCategory] = useState("");
   const [kind, setKind] = useState("free");
   const [account, setAccount] = useState("");
+  const [toAccount, setToAccount] = useState("");
+  const [person, setPerson] = useState("");
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
+  const [splitOn, setSplitOn] = useState(false);
+  const [paidBy, setPaidBy] = useState("me");
+  const [shares, setShares] = useState([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [catBusy, setCatBusy] = useState(false);
@@ -375,11 +418,28 @@ export function EditEntrySheet({
 
   useEffect(() => {
     if (!entry) return;
-    setAmount(fromEgpInput(entry.amount_pt));
+    const isPaidByOther = entry.amount_pt === 0 && (entry.my_share_pt || 0) > 0 && Array.isArray(entry.shares) && entry.shares.some((s) => s.pt < 0);
+    setAmount(fromEgpInput(isPaidByOther ? entry.my_share_pt : entry.amount_pt));
     setNote(entry.note || "");
     setCategory(entry.category || "");
-    setKind(entry.kind || "free");
-    setAccount(entry.account || accounts[0]?.id || "");
+    const eKind = entry.kind || "free";
+    const eAcc = entry.account || accounts[0]?.id || "";
+    setKind(eKind);
+    setAccount(eAcc);
+    setToAccount(entry.to_account || accounts.find((a) => a.id !== eAcc && !a.archived)?.id || "");
+    const firstShare = Array.isArray(entry.shares) && entry.shares.length > 0 ? entry.shares[0] : null;
+    setPerson(firstShare ? (firstShare.name || firstShare.person || "") : "");
+    const canSplit = ["free", "fixed", "goal"].includes(eKind) && Array.isArray(entry.shares) && entry.shares.length > 0;
+    setSplitOn(canSplit);
+    setPaidBy(isPaidByOther ? "other" : "me");
+    setShares(
+      canSplit
+        ? entry.shares.map((s) => ({
+            person: s.name || s.person || "",
+            amount: fromEgpInput(Math.abs(s.pt || 0)),
+          }))
+        : []
+    );
     setDate(entry.date || "");
     setTime(entry.time || "");
     setConfirmDelete(false);
@@ -421,17 +481,27 @@ export function EditEntrySheet({
     e.preventDefault();
     setBusy(true);
     try {
+      const canSplit = ["free", "fixed", "goal"].includes(kind);
+      const cleanShares = splitOn
+        ? shares
+            .filter((s) => s.person?.trim() && Number(s.amount) > 0)
+            .map((s) => ({ person: s.person.trim(), amount: Number(s.amount) }))
+        : [];
+      const body = {
+        amount: Number(amount) || 0,
+        note: note.trim(),
+        category: ["free", "fixed", "goal"].includes(kind) ? category.trim() : "",
+        kind,
+        account,
+        date,
+        ...(time ? { time } : {}),
+        ...(kind === "transfer" ? { to_account: toAccount } : {}),
+        ...(kind === "to_person" || kind === "from_person" ? { person: person.trim() } : {}),
+        ...(canSplit ? { shares: cleanShares, paid_by: splitOn ? paidBy : "me" } : {}),
+      };
       await api(`entries/${encodeURIComponent(entry.id)}`, {
         method: "PATCH",
-        body: {
-          amount: Number(amount) || 0,
-          note: note.trim(),
-          category: kind === "free" ? category.trim() : "",
-          kind,
-          account,
-          date,
-          ...(time ? { time } : {}),
-        },
+        body,
       });
       toast.success(t.saved);
       onSaved?.();
@@ -449,9 +519,25 @@ export function EditEntrySheet({
       return;
     }
     setBusy(true);
+    const removedEntry = entry;
     try {
-      await api(`entries/${encodeURIComponent(entry.id)}`, { method: "DELETE" });
-      toast.success(t.deleted || t.saved);
+      await api(`entries/${encodeURIComponent(removedEntry.id)}`, { method: "DELETE" });
+      emitEntryRemoved(removedEntry.id);
+      toast.success(t.deleted || t.saved, {
+        duration: 5000,
+        action: {
+          label: t.undo,
+          onClick: async () => {
+            try {
+              await api(`entries/${encodeURIComponent(removedEntry.id)}/restore`, { method: "POST" });
+              emitEntrySaved(removedEntry);
+              toast.success(t.undone);
+            } catch {
+              toast.error(t.chatUi?.failed || t.retry);
+            }
+          },
+        },
+      });
       onSaved?.();
       onClose?.();
     } catch {
@@ -562,6 +648,38 @@ export function EditEntrySheet({
             </Select>
           </Field>
 
+          {kind === "transfer" && (
+            <Field label={t.toAccount}>
+              <Select value={toAccount} onChange={(e) => setToAccount(e.target.value)}>
+                {accounts
+                  .filter((a) => a.id !== account && !a.archived)
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {tr(a.name)}
+                    </option>
+                  ))}
+              </Select>
+            </Field>
+          )}
+
+          {(kind === "to_person" || kind === "from_person") && (
+            <Field label={t.person}>
+              <Input
+                list="falousi-edit-people-suggestions"
+                value={person}
+                onChange={(e) => setPerson(e.target.value)}
+                placeholder={t.personName}
+              />
+              {people.length > 0 && (
+                <datalist id="falousi-edit-people-suggestions">
+                  {people.map((p) => (
+                    <option key={p.key || p.name} value={p.name || p.key} />
+                  ))}
+                </datalist>
+              )}
+            </Field>
+          )}
+
           <div className="grid grid-cols-2 gap-2.5">
             <Field label={t.date}>
               <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="num" dir="ltr" />
@@ -572,16 +690,19 @@ export function EditEntrySheet({
           </div>
         </div>
 
-        {Array.isArray(entry.shares) && entry.shares.length > 0 && (
-          <div className="border-t border-rule pt-3 space-y-1.5 text-xs">
-            <div className="text-muted font-medium">{t.SharedWith}</div>
-            {entry.shares.map((s, idx) => (
-              <div key={idx} className="flex items-center justify-between text-ink">
-                <span>{tr(s.name || s.person)}</span>
-                <span className="num">{egp(s.pt)} {t.egp}</span>
-              </div>
-            ))}
-          </div>
+        {["free", "fixed", "goal"].includes(kind) && (
+          <ShareListEditor
+            splitOn={splitOn}
+            setSplitOn={setSplitOn}
+            paidBy={paidBy}
+            setPaidBy={setPaidBy}
+            others={shares}
+            setOthers={setShares}
+            parsedAmount={Number(amount) || 0}
+            people={people}
+            datalistId="falousi-edit-people-suggestions"
+            t={t}
+          />
         )}
 
         {entry.receipt && (
