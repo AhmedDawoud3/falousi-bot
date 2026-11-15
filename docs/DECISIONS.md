@@ -552,6 +552,28 @@ The owner is paid on no fixed day, and decided: "each payment, the AI decides ho
   - **Tests / Build:** `777 passed, 5 deselected` (2 new tests in `tests/test_receipt_editor.py`), `ruff check .` clean, `web` build green (`4.33s`).
   - **Deploy:** `gh run` 43657815893 passed (`test` 1m27s + `deploy` 1m44s); `/api/health` 200 (`0.587544s`); all 28 `scripts/smoke_test.py` checks passed (`command` `0.39s`, `text` `2.22s`, `voice` `5.11s`); App Insights 15m exceptions = 0.
 
+### Slice 25 (`fix(prices): track kg/pcs/each units and skip mismatched price lookups`, `bf9c8b8`)
+  - **Decisions:** Added `prices.infer_unit(qty, explicit)` (`kg` for fractional quantities, `pcs` for integer quantities, `each` when quantity is absent) and keyed price rows by `<item_key>|<merchant_key>|<unit>` via `prices.price_row_key`. Stored `unit` on receipt v2 lines in `policy.receipt_v2`, `Core._assemble_spoken_receipt`, and `WebApi.patch_receipt` (captured before missing `qty` defaults to `1`), and filtered `prices.lookup` tiers with `_unit_compatible` (allowing legacy untyped `""` rows for `each`/`pcs` while skipping mismatched `kg` vs `pcs`/`each` rows so lookups fall through cleanly). Updated `SPEC.md`.
+  - **Tests / Build:** `780 passed, 5 deselected` (3 new tests in `tests/test_price_units.py`), `ruff check .` clean, `web` build green (`4.37s`).
+  - **Deploy:** `gh run` 43659231685 passed (`test` 2m0s + `deploy` 1m39s); `/api/health` 200 (`0.472717s`); all 28 `scripts/smoke_test.py` checks passed (`command` `0.42s`, `text` `2.33s`, `voice` `4.62s`); App Insights 15m exceptions = 0.
+
+### Final End-to-End Speed Measurement (`bf9c8b8`)
+  - **Local `func start` + Azurite (`scripts/measure.py`, 120 rows across 90 days, 10 runs/endpoint, throwaway `WEB_PASSWORD_HASH` env var):**
+    - `home`: Wall p50 `111.9 ms` / p95 `180.6 ms`, Srv p50 `105.3 ms` / p95 `151.0 ms`, Store p50 `63.4 ms`, `9` reads (down from Slice 1 `226.3 ms` + separate `129.8 ms` `planner` call).
+    - `dashboard`: Wall p50 `5.5 ms` / p95 `94.2 ms`, Srv p50 `0.1 ms` / p95 `88.3 ms`, Store p50 `0.0 ms`, `4` cold reads / `0` cached (down from Slice 1 `115.6 ms`, `-95.2%`).
+    - `planner`: Wall p50 `100.5 ms` / p95 `122.4 ms`, Srv p50 `94.5 ms` / p95 `107.5 ms`, Store p50 `72.8 ms`, `6` reads (down from Slice 1 `129.8 ms`, `7` reads).
+    - `entries`: Wall p50 `26.6 ms` / p95 `34.5 ms`, Srv p50 `21.1 ms` / p95 `22.3 ms`, Store p50 `20.4 ms`, `2` reads.
+    - `GET /`: `200`, `Content-Encoding: gzip`, `510 B` wire (`1,044 B` decoded), `Cache-Control: no-cache`, `Vary: Accept-Encoding`; main JS chunk `index-B74OKFUh.js` `351,866 B` raw (down from `1,001,028 B` pre-Slice 21).
+    - `python -X importtime -c "import function_app"`: `~307.2 ms` (`316` module lines) vs Slice 1 baseline `2,252 ms` (`1,253` module lines), `-86.4%`.
+  - **Live App Insights (`appi-falousi-<suffix>`, 24h window at `bf9c8b8`):**
+    - `web` 200 (`n=44`): p50 `68.7 ms`, p95 `167.1 ms`, max `177.1 ms` (down from Slice 1 baseline p95 `2,143.5 ms` across mixed requests).
+    - `web` 401 (`n=8`, includes cold-start probes): p50 `17.1 ms`, p95 `1,692.1 ms`.
+    - `health` 200 (`n=12`): p50 `102.1 ms`, p95 `266.9 ms` (baseline p95 `1,497.3 ms`).
+    - `telegram_webhook` 200 (`n=28`): p50 `1,310.6 ms`, p95 `5,012.9 ms`, max `5,532.0 ms`.
+    - `answer_question` (`n=8`): p50 `1,410.5 ms`, p95 `24,701.4 ms`.
+  - **Cold-start recommendation:** Consumption plan cold-start spikes (`~1.4–1.7 s` on first 401/worker spin-up) remain a platform trait and were left untouched per the zero SKU/scale-change policy; evaluate Always Ready or plan tier only if cold starts impact daily phone use.
+
+
 
 
 
