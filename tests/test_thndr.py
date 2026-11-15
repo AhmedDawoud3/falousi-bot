@@ -190,7 +190,7 @@ def test_screenshot_upload_from_the_web(store):
     first = upload("s1")
     assert first.status == 200 and json.loads(first.body)["reply"].startswith("قريت:")
     assert seen == [(b"png-bytes", "image/png")]
-    assert json.loads(upload("s1").body)["reply"] == ""  # a repeat is not read twice
+    assert json.loads(upload("s1").body) == json.loads(first.body)  # a repeat is not read twice and keeps its reply
     assert len(seen) == 1
     assert upload("s2", b"x" * (webapi.MAX_AUDIO_BYTES + 1)).status == 400
     assert upload("s-empty", b"").status == 400

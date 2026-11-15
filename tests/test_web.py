@@ -190,8 +190,9 @@ def test_static_files_cannot_escape_the_build_folder(web, monkeypatch, tmp_path)
 
 def test_message_goes_through_the_same_rules_and_dedupes(web):
     web.bot.scripted = add(50)
-    assert web.post("message", {"id": "m1", "text": "قهوة بخمسين"})["reply"].startswith("تمام. 50 ج")
-    assert web.post("message", {"id": "m1", "text": "قهوة بخمسين"})["reply"] == ""
+    first = web.post("message", {"id": "m1", "text": "قهوة بخمسين"})
+    assert first["reply"].startswith("تمام. 50 ج")
+    assert web.post("message", {"id": "m1", "text": "قهوة بخمسين"}) == first
     assert len(web.bot.saved()) == 1
     row = web.bot.saved()[0]
     assert (row["channel"], row["source"]) == ("web", "text")
@@ -207,7 +208,8 @@ def test_voice_upload(web):
     answer = web.post("voice", raw=b"audio", headers=headers)
     assert answer["heard"] == "قهوة بخمسين"
     assert web.bot.saved()[0]["source"] == "voice"
-    assert web.post("voice", raw=b"audio", headers=headers)["reply"] == ""
+    assert web.post("voice", raw=b"audio", headers=headers) == answer
+    assert len(web.bot.saved()) == 1
 
 
 def test_voice_limits_are_shared_with_telegram(web):

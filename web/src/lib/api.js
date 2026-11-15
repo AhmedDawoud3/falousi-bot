@@ -94,7 +94,7 @@ export async function api(path, options = {}) {
   return result;
 }
 
-export async function sendAudio(blob, seconds) {
+export async function sendAudio(blob, seconds, messageId = shortId()) {
   const lang = typeof localStorage !== "undefined" ? localStorage.getItem("falousi.lang") || "ar" : "ar";
   const mode = getDataMode();
   if (mode) {
@@ -110,7 +110,7 @@ export async function sendAudio(blob, seconds) {
     method: "POST",
     headers: {
       "Content-Type": blob.type || "audio/wav",
-      "X-Message-Id": shortId(),
+      "X-Message-Id": messageId || shortId(),
       "X-Seconds": String(seconds),
       "X-Lang": lang,
     },
@@ -194,7 +194,7 @@ async function prepareImageUpload(file) {
   }
 }
 
-export async function sendImage(file) {
+export async function sendImage(file, messageId = shortId()) {
   const lang = typeof localStorage !== "undefined" ? localStorage.getItem("falousi.lang") || "ar" : "ar";
   const mode = getDataMode();
   if (mode) {
@@ -210,7 +210,7 @@ export async function sendImage(file) {
     method: "POST",
     headers: {
       "Content-Type": prepared.type,
-      "X-Message-Id": shortId(),
+      "X-Message-Id": messageId || shortId(),
     },
     body: prepared.body,
   });

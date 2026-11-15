@@ -33,6 +33,7 @@ from falousi.money import fmt, to_pt
 DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
 GZIP_EXTS = frozenset({".html", ".js", ".mjs", ".css", ".svg", ".json", ".webmanifest", ".txt", ".map"})
 DASHBOARD_CACHE_MAX = 64
+CLAIM_TTL_MINUTES = 10
 MAX_AUDIO_BYTES = 10_000_000
 HISTORY_MONTHS = 12
 RECENT_ENTRIES = 8
@@ -548,12 +549,38 @@ class WebApi:
             }
         )
 
+    def _claimed_reply(self, message_id, now):
+        row = self.store.get("state", f"msg-web-{message_id}") or {}
+        raw = row.get("payload") or ""
+        expires = row.get("expires_at") or ""
+        if not raw or not expires:
+            return {"reply": ""}
+        try:
+            if datetime.fromisoformat(expires) <= now:
+                return {"reply": ""}
+            loaded = json.loads(raw)
+            return loaded if isinstance(loaded, dict) else {"reply": ""}
+        except (TypeError, ValueError):
+            return {"reply": ""}
+
+    def _remember_claim(self, message_id, payload, now):
+        raw = json.dumps(payload, ensure_ascii=False)
+        if len(raw.encode("utf-8")) > 48_000:
+            minimal = {k: payload[k] for k in ("reply", "undo", "question", "choices", "heard") if k in payload}
+            raw = json.dumps(minimal, ensure_ascii=False)
+        self.store.merge(
+            "state",
+            f"msg-web-{message_id}",
+            {"payload": raw, "expires_at": (now + timedelta(minutes=CLAIM_TTL_MINUTES)).isoformat()},
+        )
+        return payload
+
     def message(self, *, body, now, **_):
         data = self._body(body)
         message_id = _text(data.get("id"), "id", 64, True)
         text = _text(data.get("text"), "text", 500, True)
         if not self.store.claim("web", message_id):
-            return _json({"reply": ""})
+            return _json(self._claimed_reply(message_id, now))
         turn = {}
         with self.core.collecting_saved() as saved:
             if text.startswith("/"):
@@ -562,7 +589,8 @@ class WebApi:
                 reply = self.core.handle_text(text, "text", "web", message_id, now, self._on_ask(now, turn))
         meta = (self._audit_saved(saved, now) if saved else {}) | _undo(turn)
         meta |= self._question_meta(reply, saved, meta, now, text=text)
-        return _json({"reply": self._localize_reply(reply, data.get("lang"))} | meta)
+        payload = {"reply": self._localize_reply(reply, data.get("lang"))} | meta
+        return _json(self._remember_claim(message_id, payload, now))
 
     def _question_meta(self, reply, saved, meta, now, text=""):
         if saved or meta:
@@ -625,7 +653,7 @@ class WebApi:
         if not body or len(body) > MAX_AUDIO_BYTES:
             raise Invalid("image")
         if not self.store.claim("web", message_id):
-            return _json({"reply": ""})
+            return _json(self._claimed_reply(message_id, now))
         raw_type = (headers.get("content-type") or "image/jpeg").split(";", 1)[0].strip().lower()
         media_type = "image/jpeg" if raw_type in ("", "image/jpg") or not raw_type.startswith("image/") else raw_type
         result = self.read_screenshot(body, media_type)
@@ -633,7 +661,8 @@ class WebApi:
             reply = self.core.handle_screenshot(result, "web", message_id, now)
         meta = self._audit_saved(saved, now) if saved else {}
         meta |= self._question_meta(reply, saved, meta, now)
-        return _json({"reply": reply} | meta)
+        payload = {"reply": reply} | meta
+        return _json(self._remember_claim(message_id, payload, now))
 
     def _inbound(self, headers, body, now):
         """Forged mail changes nothing: every check answers the same empty 200, and only then is the mail read."""
@@ -689,20 +718,21 @@ class WebApi:
         if len(body) > MAX_AUDIO_BYTES:
             raise Invalid("audio")
         if not self.store.claim("web", message_id):
-            return _json({"reply": ""})
+            return _json(self._claimed_reply(message_id, now))
         seconds = int(float(headers.get("x-seconds") or 0))
         refusal = self.core.voice_refusal(seconds, now)
         if refusal:
-            return _json({"reply": refusal})
+            return _json(self._remember_claim(message_id, {"reply": refusal}, now))
         heard = self.listen(body, headers.get("content-type", "audio/webm")).strip()
         if not heard:
-            return _json({"reply": self.core.failure_text()})
+            return _json(self._remember_claim(message_id, {"reply": self.core.failure_text()}, now))
         turn = {}
         with self.core.collecting_saved() as saved:
             reply = self.core.handle_text(heard, "voice", "web", message_id, now, self._on_ask(now, turn))
         meta = (self._audit_saved(saved, now) if saved else {}) | _undo(turn)
         meta |= self._question_meta(reply, saved, meta, now, text=heard)
-        return _json({"reply": self._localize_reply(reply, headers.get("x-lang")), "heard": heard} | meta)
+        payload = {"reply": self._localize_reply(reply, headers.get("x-lang")), "heard": heard} | meta
+        return _json(self._remember_claim(message_id, payload, now))
 
     # Entries
 

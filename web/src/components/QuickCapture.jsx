@@ -8,6 +8,42 @@ import { startWavRecording, supportsMicRecording } from "../lib/wav.js";
 import { IconCamera, IconClose, IconMic, IconPlus, IconSend } from "./Icons.jsx";
 import { Button } from "./ui.jsx";
 
+const DRAFT_STORAGE_KEY = "falousi.captureDraft";
+
+function loadTextDraft() {
+  try {
+    const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw) return { id: shortId(), text: "" };
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.text === "string" && parsed.text.trim()) {
+      return { id: parsed.id || shortId(), text: parsed.text };
+    }
+    return { id: shortId(), text: "" };
+  } catch {
+    return { id: shortId(), text: "" };
+  }
+}
+
+function saveTextDraft(text, id) {
+  try {
+    if (String(text || "").trim()) {
+      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({ id, text }));
+    } else {
+      localStorage.removeItem(DRAFT_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage unavailability or quota limits.
+  }
+}
+
+function clearTextDraft() {
+  try {
+    localStorage.removeItem(DRAFT_STORAGE_KEY);
+  } catch {
+    // Ignore storage cleanup errors.
+  }
+}
+
 export function QuickCapture({
   pending = "",
   pendingChoices = [],
@@ -18,17 +54,29 @@ export function QuickCapture({
   onAfterAction,
 }) {
   const { lang, t, tr } = useLanguage();
-  const [text, setText] = useState("");
+  const [draft, setDraft] = useState(loadTextDraft);
+  const text = draft.text;
   const [busyMode, setBusyMode] = useState("");
   const busy = Boolean(busyMode);
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
+  const [failedVoice, setFailedVoice] = useState(null);
   const [replyBox, setReplyBox] = useState(null);
   const [missingAmount, setMissingAmount] = useState("");
 
   const recorderRef = useRef(null);
   const fileRef = useRef(null);
+  const actionDraftRef = useRef({ text: "", id: "" });
   const canMic = supportsMicRecording();
+
+  function updateText(nextText) {
+    setDraft((prev) => {
+      if (prev.text === nextText) return prev;
+      const next = { id: shortId(), text: nextText };
+      saveTextDraft(next.text, next.id);
+      return next;
+    });
+  }
 
   function applyResponse(res) {
     if (res?.entry) {
@@ -49,16 +97,30 @@ export function QuickCapture({
     onAfterAction?.(res);
   }
 
-  async function submitText(rawText) {
+  async function submitText(rawText, { fromInput = false } = {}) {
     const clean = String(rawText || "").trim();
     if (!clean || busy) return;
+    let draftId;
+    if (fromInput) {
+      draftId = draft.id;
+    } else {
+      if (actionDraftRef.current.text !== clean) {
+        actionDraftRef.current = { text: clean, id: shortId() };
+      }
+      draftId = actionDraftRef.current.id;
+    }
     setBusyMode("understanding");
     try {
       const res = await api("message", {
         method: "POST",
-        body: { id: shortId(), text: clean, lang },
+        body: { id: draftId, text: clean, lang },
       });
-      setText("");
+      if (fromInput) {
+        clearTextDraft();
+        setDraft({ id: shortId(), text: "" });
+      } else {
+        actionDraftRef.current = { text: "", id: "" };
+      }
       applyResponse(res);
     } catch {
       toast.error(t.chatUi.failed);
@@ -77,6 +139,20 @@ export function QuickCapture({
     await submitText(payload);
   }
 
+  async function retryVoice() {
+    if (!failedVoice || busy) return;
+    setBusyMode("reading");
+    try {
+      const res = await sendAudio(failedVoice.blob, failedVoice.seconds, failedVoice.id);
+      setFailedVoice(null);
+      applyResponse(res);
+    } catch {
+      toast.error(`${t.voiceNotSent} ${t.retry}`);
+    } finally {
+      setBusyMode("");
+    }
+  }
+
   async function toggleRecord() {
     if (busy) return;
     if (recording && recorderRef.current) {
@@ -86,8 +162,15 @@ export function QuickCapture({
         recorderRef.current = null;
         setRecording(false);
         setRecSeconds(0);
-        const res = await sendAudio(blob, seconds);
-        applyResponse(res);
+        const voiceId = shortId();
+        try {
+          const res = await sendAudio(blob, seconds, voiceId);
+          setFailedVoice(null);
+          applyResponse(res);
+        } catch {
+          setFailedVoice({ blob, seconds, id: voiceId });
+          toast.error(`${t.voiceNotSent} ${t.retry}`);
+        }
       } catch {
         toast.error(t.chatUi.failed);
       } finally {
@@ -96,6 +179,7 @@ export function QuickCapture({
       return;
     }
 
+    setFailedVoice(null);
     try {
       setRecSeconds(0);
       const rec = await startWavRecording({
@@ -273,7 +357,7 @@ export function QuickCapture({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            submitText(text);
+            submitText(text, { fromInput: true });
           }}
           className="flex flex-wrap md:flex-nowrap items-center gap-2"
         >
@@ -289,7 +373,7 @@ export function QuickCapture({
             <input
               type="text"
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => updateText(e.target.value)}
               onPaste={(e) => {
                 if (!readsScreenshots) return;
                 const file = Array.from(e.clipboardData?.files || []).find((f) => f.type.startsWith("image/"));
@@ -384,6 +468,27 @@ export function QuickCapture({
           <div className="flex items-center gap-2 mt-1.5 px-1 text-xs font-medium text-brand" role="status">
             <span className="w-1.5 h-1.5 rounded-full bg-brand animate-pulse" />
             <span>{busyMode === "reading" ? t.statusReading : t.statusUnderstanding}</span>
+          </div>
+        )}
+        {failedVoice && !busy && !recording && (
+          <div
+            className="flex items-center justify-between gap-2 mt-2 px-3 py-2 rounded-control border border-negative/30 bg-negative-soft text-negative-ink text-xs"
+            role="alert"
+          >
+            <span>{t.voiceNotSent}</span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Button type="button" size="xs" variant="secondary" onClick={retryVoice}>
+                {t.retry}
+              </Button>
+              <button
+                type="button"
+                onClick={() => setFailedVoice(null)}
+                aria-label={t.close}
+                className="p-1 text-faint hover:text-ink pressable"
+              >
+                <IconClose />
+              </button>
+            </div>
           </div>
         )}
         <div className="hidden sm:flex items-center justify-between mt-1.5 px-1 text-[11px] text-faint">
