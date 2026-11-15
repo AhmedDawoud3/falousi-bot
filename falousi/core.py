@@ -1145,6 +1145,7 @@ class Core:
         for index, sl in enumerate(spoken_lines, 1):
             name = (sl.get("name") or "").strip()[:80]
             qty_raw = sl.get("qty")
+            unit = prices.infer_unit(qty_raw, sl.get("unit") or "")
             qty = 1 if qty_raw is None else (int(qty_raw) if float(qty_raw).is_integer() else float(qty_raw))
             ik = policy.table_key(policy.normalize(name))
             raw_amount = sl.get("amount")
@@ -1159,6 +1160,7 @@ class Core:
                     merchant_key=merchant_key,
                     display_name=name,
                     estimate=self._estimate_price,
+                    unit=unit,
                 )
                 pt = (
                     int((Decimal(unit_pt) * Decimal(str(qty or 1))).quantize(Decimal(1), rounding=ROUND_HALF_UP))
@@ -1172,6 +1174,7 @@ class Core:
                     "original": name,
                     "item_key": ik,
                     "qty": qty,
+                    "unit": unit,
                     "unit_pt": unit_pt,
                     "pt": pt,
                     "category": "",

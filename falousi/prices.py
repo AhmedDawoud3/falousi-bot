@@ -9,15 +9,30 @@ from falousi import policy
 
 MAX_HISTORY = 30
 LEARNABLE_SOURCES = frozenset({"printed", "owner"})
+VALID_UNITS = frozenset({"kg", "pcs", "each"})
 
 
-def price_row_key(item_key, merchant_key=""):
-    """Table-safe composite key `<item_key>|<merchant_key>` (`_` when merchant is unknown)."""
+def infer_unit(qty=None, explicit=""):
+    """Infer price unit: fractional qty -> 'kg', int qty -> 'pcs', missing qty -> 'each'."""
+    if qty is not None and not float(qty).is_integer():
+        return "kg"
+    u = str(explicit or "").strip().lower()
+    if u in VALID_UNITS:
+        return u
+    if qty is None:
+        return "each"
+    return "pcs"
+
+
+def price_row_key(item_key, merchant_key="", unit=""):
+    """Table-safe composite key `<item_key>|<merchant_key>[|<unit>]` (`_` when merchant is unknown)."""
     ik = policy.table_key(policy.normalize(str(item_key or "")))
     if not ik:
         return ""
     mk = policy.table_key(str(merchant_key or "")) or "_"
-    return policy.table_key(f"{ik}|{mk}")[:100]
+    u = policy.table_key(str(unit or "").strip().lower())
+    raw = f"{ik}|{mk}|{u}" if u in VALID_UNITS else f"{ik}|{mk}"
+    return policy.table_key(raw)[:100]
 
 
 def _median_int(values):
@@ -30,9 +45,39 @@ def _median_int(values):
 def _row_keys(row):
     ik = row.get("item_key") or ""
     mk = row.get("merchant_key") or ""
-    if not ik and "|" in str(row.get("RowKey") or ""):
-        ik, mk = str(row["RowKey"]).rsplit("|", 1)
+    raw_rk = str(row.get("RowKey") or "")
+    if not ik and "|" in raw_rk:
+        parts = raw_rk.split("|")
+        ik = parts[0]
+        if not mk and len(parts) >= 2:
+            mk = parts[1]
     return ik, "" if mk == "_" else mk
+
+
+def _row_unit(row):
+    u = str(row.get("unit") or "").strip().lower()
+    if u in VALID_UNITS:
+        return u
+    parts = str(row.get("RowKey") or "").split("|")
+    if len(parts) >= 3 and parts[2] in VALID_UNITS:
+        return parts[2]
+    return ""
+
+
+def _unit_compatible(row, target_unit):
+    if not target_unit:
+        return True
+    ru = _row_unit(row)
+    if ru == target_unit:
+        return True
+    return target_unit in ("each", "pcs") and ru == ""
+
+
+def _prefer_exact_unit(rows, target_unit):
+    if not target_unit:
+        return rows
+    exact = [r for r in rows if _row_unit(r) == target_unit]
+    return exact or rows
 
 
 def _row_value(row):
@@ -43,8 +88,8 @@ def _row_value(row):
     return int(row.get("median_pt") or 0)
 
 
-def lookup(store, item_key, merchant_key="", display_name="", estimate=None):
-    """Look up a unit price in order:
+def lookup(store, item_key, merchant_key="", display_name="", estimate=None, unit=""):
+    """Look up a unit price filtered by compatible unit in order:
     1) same item at same merchant (unit_pt, or median_pt if count >= 3) -> merchant_history
     2) same item at any merchant (median of medians) -> any_merchant
     3) similar item (shared token or difflib >= 0.85), merchant first then any -> similar
@@ -53,27 +98,37 @@ def lookup(store, item_key, merchant_key="", display_name="", estimate=None):
     """
     ik = policy.table_key(policy.normalize(str(item_key or display_name or "")))
     mk = policy.table_key(str(merchant_key or ""))
+    req_unit = str(unit or "").strip().lower()
+    if req_unit not in VALID_UNITS:
+        req_unit = ""
     rows = store.rows("prices") if ik else []
 
     if ik and mk:
-        for row in rows:
-            rik, rmk = _row_keys(row)
-            if rik == ik and rmk == mk:
-                val = _row_value(row)
-                if val > 0:
-                    return val, "merchant_history"
+        matching = [
+            r for r in rows
+            if _row_keys(r) == (ik, mk) and _unit_compatible(r, req_unit) and _row_value(r) > 0
+        ]
+        if matching:
+            return _row_value(_prefer_exact_unit(matching, req_unit)[0]), "merchant_history"
 
     if ik:
-        exact_any = [int(r.get("median_pt") or r.get("unit_pt") or 0) for r in rows if _row_keys(r)[0] == ik]
-        exact_any = [v for v in exact_any if v > 0]
-        if exact_any:
-            return _median_int(exact_any), "any_merchant"
+        exact_rows = [
+            r for r in rows
+            if _row_keys(r)[0] == ik
+            and _unit_compatible(r, req_unit)
+            and int(r.get("median_pt") or r.get("unit_pt") or 0) > 0
+        ]
+        if exact_rows:
+            picked = _prefer_exact_unit(exact_rows, req_unit)
+            return _median_int([int(r.get("median_pt") or r.get("unit_pt") or 0) for r in picked]), "any_merchant"
 
     if ik:
         tokens = set(ik.split())
         merchant_sim = []
         any_sim = []
         for row in rows:
+            if not _unit_compatible(row, req_unit):
+                continue
             rik, rmk = _row_keys(row)
             if not rik:
                 continue
@@ -84,7 +139,8 @@ def lookup(store, item_key, merchant_key="", display_name="", estimate=None):
             val = _row_value(row)
             if val <= 0:
                 continue
-            score = (overlap > 0, overlap, ratio)
+            exact_u = 1 if (req_unit and _row_unit(row) == req_unit) else 0
+            score = (overlap > 0, overlap, ratio, exact_u)
             if mk and rmk == mk:
                 merchant_sim.append((score, val))
             else:
@@ -122,7 +178,8 @@ def record(store, receipt, day, row_key=""):
         ik = policy.table_key(policy.normalize(line.get("item_key") or display))
         if not ik:
             continue
-        rk = price_row_key(ik, key_mk)
+        line_unit = infer_unit(line.get("qty"), line.get("unit") or "")
+        rk = price_row_key(ik, key_mk, line_unit)
         if not rk:
             continue
         existing = store.get("prices", rk) or {}
@@ -144,6 +201,7 @@ def record(store, receipt, day, row_key=""):
             {
                 "item": display or existing.get("item") or ik,
                 "item_key": ik,
+                "unit": line_unit,
                 "merchant": merchant_name or existing.get("merchant") or "",
                 "merchant_key": key_mk,
                 "unit_pt": int(unit_pt),

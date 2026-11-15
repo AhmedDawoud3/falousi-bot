@@ -547,5 +547,11 @@ The owner is paid on no fixed day, and decided: "each payment, the AI decides ho
   - **Tests / Build:** `775 passed, 5 deselected`, `ruff check .` clean, `web` build green (`4.38s`).
   - **Deploy:** `gh run` 43657191077 passed (`test` 1m54s + `deploy` 1m36s); `/api/health` 200 (`0.436784s`); all 28 `scripts/smoke_test.py` checks passed (`command` `0.51s`, `text` `5.07s`, `voice` `4.80s`); App Insights 15m exceptions = 0.
 
+### Slice 24 (`fix(receipts): keep SMS bank total fixed and warn on line mismatch`, `f0c468c`)
+  - **Decisions:** In `WebApi.patch_receipt`, when `row.get("source") == "sms"`, leave `amount_pt`, `my_share_pt`, and `shares` untouched and compute `mismatch_pt` against the bank charge (`int(row["amount_pt"])`). Updated `ReceiptEditor.jsx` and `i18n.jsx` to show the warning `Lines add up to X, the bank charged Y` (and Arabic `مجموع الأصناف X، والبنك خصم Y`) on SMS entries when lines disagree with the bank amount.
+  - **Tests / Build:** `777 passed, 5 deselected` (2 new tests in `tests/test_receipt_editor.py`), `ruff check .` clean, `web` build green (`4.33s`).
+  - **Deploy:** `gh run` 43657815893 passed (`test` 1m27s + `deploy` 1m44s); `/api/health` 200 (`0.587544s`); all 28 `scripts/smoke_test.py` checks passed (`command` `0.39s`, `text` `2.22s`, `voice` `5.11s`); App Insights 15m exceptions = 0.
+
+
 
 

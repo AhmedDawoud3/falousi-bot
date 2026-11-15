@@ -96,12 +96,13 @@ class ReceiptLineInput(BaseModel):
     original: str = ""
     item_key: str = ""
     qty: float = Field(default=1, gt=0)
+    unit: str = ""
     unit_pt: int | None = Field(default=None, ge=0)
     category: str = ""
     category_source: str = ""
     price_source: str = ""
 
-    @field_validator("id", "category_source", "price_source", mode="before")
+    @field_validator("id", "unit", "category_source", "price_source", mode="before")
     @classmethod
     def clip_short(cls, value):
         return (value or "").strip()[:40] if isinstance(value, str) else ""
@@ -1066,6 +1067,7 @@ class WebApi:
 
     def patch_receipt(self, row_key, *, body, now, **_):
         from falousi.audit import Audit
+        from falousi.prices import infer_unit
 
         row = self.store.get("transactions", row_key)
         if not row or row.get("deleted"):
@@ -1094,6 +1096,11 @@ class WebApi:
             else:
                 price_src = prev.get("price_source") or "owner"
             qty = int(item.qty) if float(item.qty).is_integer() else item.qty
+            line_unit = (
+                "kg"
+                if not float(item.qty).is_integer()
+                else ("pcs" if qty != 1 else infer_unit(item.qty, item.unit or prev.get("unit", "")))
+            )
             lines.append(
                 {
                     "id": line_id,
@@ -1101,6 +1108,7 @@ class WebApi:
                     "original": item.original,
                     "item_key": item.item_key or policy.normalize(item.original or item.name)[:80],
                     "qty": qty,
+                    "unit": line_unit,
                     "unit_pt": item.unit_pt,
                     "pt": policy.line_pt({"qty": qty, "unit_pt": item.unit_pt}),
                     "category": cat,

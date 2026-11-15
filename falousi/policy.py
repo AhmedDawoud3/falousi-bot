@@ -607,6 +607,15 @@ def receipt_v2(old):
     for index, raw in enumerate(data.get("lines") or ()):
         item = dict(raw)
         qty_val = item.get("qty")
+        raw_unit = str(item.get("unit") or "").strip().lower()
+        if qty_val is not None and not float(qty_val).is_integer():
+            unit = "kg"
+        elif raw_unit in ("kg", "pcs", "each"):
+            unit = raw_unit
+        elif qty_val is None:
+            unit = "each"
+        else:
+            unit = "pcs"
         qty = 1 if qty_val is None else (int(qty_val) if float(qty_val).is_integer() else float(qty_val))
         if "unit_pt" in item:
             unit_pt = None if item["unit_pt"] is None else int(item["unit_pt"])
@@ -624,6 +633,7 @@ def receipt_v2(old):
                 "original": original,
                 "item_key": item_key,
                 "qty": qty,
+                "unit": unit,
                 "unit_pt": unit_pt,
                 "pt": line_pt({"qty": qty, "unit_pt": unit_pt}),
                 "category": str(item.get("category") or "")[:80],
