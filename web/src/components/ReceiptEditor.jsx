@@ -142,7 +142,11 @@ export function ReceiptEditor({ entry, categories = [], merchants = [], onReceip
         body: payload,
       });
       if (res?.mismatch_pt) {
-        toast.warning(t.receiptUi.mismatchWarning(egp(statedTotalPt)));
+        toast.warning(
+          isSms
+            ? t.receiptUi.bankMismatch(egp(res.entry?.receipt?.total_pt ?? computedTotalPt), egp(res.entry?.amount_pt ?? bankTotalPt))
+            : t.receiptUi.mismatchWarning(egp(statedTotalPt))
+        );
       } else {
         toast.success(t.saved);
       }
@@ -154,7 +158,10 @@ export function ReceiptEditor({ entry, categories = [], merchants = [], onReceip
     }
   }
 
-  const mismatch = statedTotalPt != null && computedTotalPt !== statedTotalPt;
+  const isSms = entry?.source === "sms";
+  const bankTotalPt = isSms ? entry.amount_pt : null;
+  const mismatch = !isSms && statedTotalPt != null && computedTotalPt !== statedTotalPt;
+  const bankMismatch = isSms && bankTotalPt != null && computedTotalPt !== bankTotalPt;
 
   return (
     <div className="border-t border-rule pt-3 space-y-3 text-xs overflow-x-hidden">
@@ -303,8 +310,14 @@ export function ReceiptEditor({ entry, categories = [], merchants = [], onReceip
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-rule text-xs">
         <span className="text-muted font-medium">{t.receiptUi.totalFromLines}</span>
         <div className="flex flex-wrap items-center gap-2">
-          {mismatch && (
-            <span className="text-warning font-medium">{t.receiptUi.receiptSaid(egp(statedTotalPt))}</span>
+          {bankMismatch ? (
+            <span className="text-warning font-medium">
+              {t.receiptUi.bankMismatch(egp(computedTotalPt), egp(bankTotalPt))}
+            </span>
+          ) : (
+            mismatch && (
+              <span className="text-warning font-medium">{t.receiptUi.receiptSaid(egp(statedTotalPt))}</span>
+            )
           )}
           <span className="num font-semibold text-ink" dir="ltr">
             {egp(computedTotalPt)} {t.egp}

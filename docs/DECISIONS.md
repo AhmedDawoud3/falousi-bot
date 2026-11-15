@@ -542,4 +542,10 @@ The owner is paid on no fixed day, and decided: "each payment, the AI decides ho
   - **Tests / Build:** `770 passed, 5 deselected` (live evals), `ruff check .` clean, `web` build green.
   - **Deploy:** `gh run` 43656025517 passed (`test` 1m58s + `deploy` 1m42s); `/api/health` 200 (`0.453357s`); all 28 `scripts/smoke_test.py` checks passed (`command` `0.59s`, `text` `5.65s`, `voice` `4.15s`); App Insights 15m exceptions = 0.
 
+### Slice 23 (`feat(web): preserve capture idempotency, text draft, and voice retry`, `059fbfa`)
+  - **Decisions:** Cached capture responses (text `message`, `screenshot`, and `voice`) in `state` `msg-web-{id}` with a 10-minute `expires_at` TTL so duplicate `x-message-id` requests return the original reply and undo token instead of an empty string (trimming oversized payloads above 48 KB to core reply/undo/question/choices/heard keys). Persisted text-only drafts under `localStorage` key `falousi.captureDraft`, reused draft `messageId` across retries, and retained failed voice blobs in memory with a Retry action and `t.voiceNotSent` alert banner. Updated superseded empty-reply repeat assertions in `tests/test_web.py` and `tests/test_thndr.py`.
+  - **Tests / Build:** `775 passed, 5 deselected`, `ruff check .` clean, `web` build green (`4.38s`).
+  - **Deploy:** `gh run` 43657191077 passed (`test` 1m54s + `deploy` 1m36s); `/api/health` 200 (`0.436784s`); all 28 `scripts/smoke_test.py` checks passed (`command` `0.51s`, `text` `5.07s`, `voice` `4.80s`); App Insights 15m exceptions = 0.
+
+
 

@@ -1122,11 +1122,15 @@ class WebApi:
             "discount_pt": patch.discount_pt,
             "stated_total_pt": patch.stated_total_pt,
         }
+        is_sms = row.get("source") == "sms"
         total_pt = policy.receipt_total(v2)
         v2["total_pt"] = total_pt
-        fields = policy.corrected_fields(row, total_pt)
-        if fields is None:
-            raise Invalid("others")
+        if is_sms:
+            fields = {}
+        else:
+            fields = policy.corrected_fields(row, total_pt)
+            if fields is None:
+                raise Invalid("others")
         fields["receipt"] = json.dumps(v2, ensure_ascii=False)
         if patch.merchant:
             fields["merchant"] = patch.merchant
@@ -1138,7 +1142,7 @@ class WebApi:
         self.core.learn_prices(v2, row["date"], row_key=row_key)
         self.core.record_merchant(v2, row["date"], row.get("category", ""), row_key=row_key)
         updated = self.store.get("transactions", row_key)
-        stated = v2["stated_total_pt"]
+        stated = int(row["amount_pt"]) if is_sms else v2["stated_total_pt"]
         mismatch_pt = total_pt - stated if stated is not None and total_pt != stated else 0
         return _json({"entry": entry_view(updated, self._names()), "mismatch_pt": mismatch_pt, "undo": {"run_id": run_id, "changes": 1}})
 

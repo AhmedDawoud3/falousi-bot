@@ -245,3 +245,67 @@ def test_parser_categorize_receipt_lines_valid_and_invalid():
     except ValidationError as exc:
         err = exc
     assert parser.categorize_receipt_lines(FakeClient(err), "dep", [{"id": "l1", "name": "milk"}], categories=["بقالة"]) == {}
+
+
+def test_patch_receipt_keeps_sms_bank_amount_fixed_and_reports_mismatch(store):
+    core, api = _setup(store)
+    core.category("بقالة")
+    row = transaction_row(
+        NOW,
+        "rc_sms",
+        date="2026-10-15",
+        amount_pt=50_000,
+        my_share_pt=50_000,
+        kind="free",
+        note="Carrefour Maadi",
+        source="sms",
+        channel="telegram",
+        message_id="sms-1",
+        account="bank",
+        receipt=json.dumps({"merchant": "Carrefour", "lines": [{"name": "Milk", "pt": 10_000}], "total_pt": 10_000}),
+    )
+    store.add_transactions([row])
+
+    payload = {
+        "merchant": "Carrefour Maadi",
+        "source": "manual",
+        "lines": [
+            {"id": "l1", "name": "Milk", "qty": 2, "unit_pt": 15_000, "category": "بقالة"},
+            {"id": "l2", "name": "Bread", "qty": 1, "unit_pt": 8_000, "category": "بقالة"},
+        ],
+        "vat_pt": 0,
+        "service_pt": 0,
+        "delivery_pt": 0,
+        "discount_pt": 0,
+        "stated_total_pt": None,
+    }
+    status, body = _call(api, "PATCH", f"/api/entries/{row['RowKey']}/receipt", payload)
+    assert status == 200
+    assert body["entry"]["amount_pt"] == 50_000
+    assert body["entry"]["receipt"]["total_pt"] == 38_000
+    assert body["mismatch_pt"] == 38_000 - 50_000
+
+    saved = store.get("transactions", row["RowKey"])
+    assert saved["amount_pt"] == 50_000
+    assert saved["my_share_pt"] == 50_000
+    assert json.loads(saved["receipt"])["total_pt"] == 38_000
+
+    # Matching lines clear mismatch_pt while still keeping bank total
+    payload["lines"][1]["unit_pt"] = 20_000
+    status2, body2 = _call(api, "PATCH", f"/api/entries/{row['RowKey']}/receipt", payload)
+    assert status2 == 200
+    assert body2["mismatch_pt"] == 0
+    assert body2["entry"]["amount_pt"] == 50_000
+
+
+def test_receipt_editor_shows_bank_charge_mismatch_for_sms():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    editor = (root / "web" / "src" / "components" / "ReceiptEditor.jsx").read_text(encoding="utf-8")
+    i18n = (root / "web" / "src" / "lib" / "i18n.jsx").read_text(encoding="utf-8")
+
+    assert 'entry?.source === "sms"' in editor or "source === \"sms\"" in editor
+    assert "bankMismatch" in editor
+    assert "Lines add up to" in i18n and "the bank charged" in i18n
+
