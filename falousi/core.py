@@ -81,7 +81,7 @@ class Month:
 
     @property
     def used_pt(self):
-        return sum(policy.my_share(row) for row in self.free_rows)
+        return sum(policy.free_delta(row) for row in self.free_rows)
 
     @property
     def remaining_pt(self):
@@ -382,7 +382,7 @@ class Core:
 
     def sms_fields(self, result):
         """The entry fields a read SMS means, or a reply saying why there are none."""
-        kind = SMS_KINDS.get(result.direction)
+        kind = "refund" if (result.kind == "money" and getattr(result, "refund", False)) else SMS_KINDS.get(result.direction)
         if result.kind != "money" or not result.amount or not kind:
             return messages.SMS_IGNORED
         accounts = [row for row in self.read_accounts() if not row.get("archived")]
@@ -406,9 +406,9 @@ class Core:
         if isinstance(fields, str):
             return fields
         kind, amount, account, to_account = fields["kind"], fields["amount_pt"], fields["account"], fields["to_account"]
-        sms_merchant = fields["note"] if kind == "free" else ""
+        sms_merchant = fields["note"] if kind in ("free", "refund") else ""
         matched_m, _cands = self._match_merchant(sms_merchant) if sms_merchant else (None, [])
-        item_cat = (matched_m.get("category") if matched_m else "") or fields["category"]
+        item_cat = "" if kind == "refund" else ((matched_m.get("category") if matched_m else "") or fields["category"])
         item = policy.new_item(
             amount,
             fields["note"],
@@ -427,7 +427,7 @@ class Core:
         )
         today = date.fromisoformat(dates.local_date(now))
         entry = {
-            "action": "add" if kind == "free" else kind,
+            "action": "add" if kind in ("free", "refund") else kind,
             "items": [item],
             "account": account,
             "to_account": to_account,
@@ -445,7 +445,7 @@ class Core:
             entry["duplicate"] = {"earlier": messages.what(amount, earlier["note"]), "date": earlier["date"]}
             return self._ask(entry, now)
         misread = not policy.amounts_match_digits(text, [amount]) or not policy.digit_amounts(text)
-        if misread or result.confidence == "low" or (kind == "free" and amount > MAX_SPENDING_PT):
+        if misread or result.confidence == "low" or (kind in ("free", "refund") and amount > MAX_SPENDING_PT):
             return self._ask(entry, now)
         return messages.join(messages.SMS_FROM, self._commit(entry, now))
 
@@ -756,7 +756,7 @@ class Core:
         today = date.fromisoformat(dates.local_date(now))
         since = (today - timedelta(days=PACE_DAYS - 1)).isoformat()
         rows = live_rows if live_rows is not None else self.store.transactions_since(dates.day_start_ms(since))
-        spent = sum(policy.my_share(row) for row in rows if row["kind"] == "free" and row["date"] >= since)
+        spent = sum(policy.free_delta(row) for row in rows if row["kind"] in ("free", "refund") and row["date"] >= since)
         view = planner.runway(pool.remaining_pt, spent, PACE_DAYS)
         days = view["runway_days"]
         return view | {"until": (today + timedelta(days=days)).isoformat() if days is not None else None}
@@ -1096,7 +1096,7 @@ class Core:
         items = self._items(parsed)
         if items is None:
             return messages.SPLIT_CONFUSED
-        if any(item["kind"] in SPENDING_KINDS and item["amount_pt"] is not None and item["amount_pt"] > MAX_SPENDING_PT for item in items):
+        if any(item["kind"] in SPENDING_KINDS | {"refund"} and item["amount_pt"] is not None and item["amount_pt"] > MAX_SPENDING_PT for item in items):
             return messages.HELP
         accounts = {account["name"]: account for account in self.read_accounts()}
         account = self._account_key(accounts, parsed.account)
@@ -1112,7 +1112,7 @@ class Core:
         big = any(item["amount_pt"] is not None and item["amount_pt"] >= threshold for item in items)
         needs_confirm = parsed.confidence == "low" or suspect or big or _involves_people(items)
         for idx, (parsed_item, item) in enumerate(zip(parsed.items, items, strict=True)):
-            if item["kind"] not in SPENDING_KINDS:
+            if item["kind"] not in SPENDING_KINDS | {"refund"}:
                 continue
             explicit = (getattr(parsed_item, "merchant", None) or "").strip()[:80]
             spoken = explicit or item["note"]
@@ -1291,7 +1291,7 @@ class Core:
         item["merchant_matched"] = True
         if not explicit_merchant and policy.merchant_key(item.get("note", "")) == match["RowKey"]:
             item["note"] = match["name"][:80]
-        if match.get("category") and item.get("category_source") != "owner":
+        if match.get("category") and item.get("category_source") != "owner" and item.get("kind") != "refund":
             item["category"] = match["category"]
             item["category_source"] = "rule"
 
@@ -1352,7 +1352,7 @@ class Core:
         items = []
         for item in parsed.items:
             kind = parsed.intent if parsed.intent in ("income", "transfer") else item.kind
-            if parsed.intent in ("add", "person") and kind not in SPENDING_KINDS | PERSON_KINDS:
+            if parsed.intent in ("add", "person") and kind not in SPENDING_KINDS | PERSON_KINDS | {"refund"}:
                 kind = "free"
             goal = goals.get(item.goal) if kind == "goal" else None
             amount = to_pt(item.amount) if item.amount is not None else None
@@ -1364,7 +1364,7 @@ class Core:
                     "amount_pt": amount,
                     "note": item.note,
                     "kind": kind if goal or kind != "goal" else "free",
-                    "category": item.category,
+                    "category": "" if kind == "refund" else item.category,
                     "goal_id": goal["RowKey"] if goal else "",
                     "goal": goal["name"] if goal else "",
                     "person": (item.person or "") if kind in PERSON_KINDS else "",
@@ -1444,6 +1444,59 @@ class Core:
 
     # Saving
 
+    @staticmethod
+    def _refund_tokens(text):
+        norm = policy.normalize(text or "")
+        stop = {
+            "refund", "return", "returned", "reimburse", "reimbursement", "cashback", "reversal",
+            "استرداد", "مرتجع", "رجعت", "رجعلي", "استرجاع", "استرديت", "من", "علي", "على", "في", "for", "from", "of",
+        }
+        out = set()
+        for tok in norm.split():
+            if len(tok) > 3 and tok.startswith("ال"):
+                tok = tok[2:]
+            if len(tok) >= 2 and tok not in stop:
+                out.add(tok)
+        return out
+
+    def _match_refund_purchase(self, item, day):
+        """Find the most recent non-deleted free purchase within 60 days matching this refund's merchant or note."""
+        target = date.fromisoformat(day)
+        since = (target - timedelta(days=60)).isoformat()
+        m_key = item.get("merchant_key") or (policy.merchant_key(item.get("merchant") or "") if item.get("merchant") else "")
+        note_norm = policy.normalize(item.get("note") or "")
+        note_mk = policy.merchant_key(item.get("note") or "")
+        r_tokens = self._refund_tokens(item.get("note") or "")
+        if not (m_key or note_norm or note_mk or r_tokens):
+            return None
+        rows = self.store.transactions_since(dates.day_start_ms(since))
+        best = None
+        for cand in rows:
+            if cand.get("deleted") or cand.get("kind") != "free":
+                continue
+            c_day = cand.get("date") or ""
+            if not (since <= c_day <= day):
+                continue
+            c_mk = cand.get("merchant_key") or (policy.merchant_key(cand.get("merchant") or "") if cand.get("merchant") else "")
+            c_note = policy.normalize(cand.get("note") or "")
+            c_m = policy.normalize(cand.get("merchant") or "")
+            score = 0
+            if m_key and c_mk and m_key == c_mk:
+                score += 4
+            if note_norm and c_note and note_norm == c_note:
+                score += 3
+            if (note_mk and c_mk and note_mk == c_mk) or (note_norm and c_m and note_norm == c_m) or (m_key and c_m and policy.merchant_key(c_m) == m_key):
+                score += 2
+            c_tokens = self._refund_tokens(cand.get("note") or "")
+            if r_tokens and c_tokens and (r_tokens & c_tokens):
+                score += 1
+            if not score:
+                continue
+            rank = (score, c_day, cand.get("created_utc", ""), cand.get("RowKey", ""))
+            if best is None or rank > best[0]:
+                best = (rank, cand)
+        return best[1] if best else None
+
     def _save_items(self, entry, now):
         items = entry["items"]
         people = _involves_people(items)
@@ -1468,6 +1521,17 @@ class Core:
         rows = []
 
         def add(item, kind, amount_pt, my_share_pt, shares, note=None):
+            refund_of = item.get("refund_of", "")
+            matched = self._match_refund_purchase(item, entry["date"]) if kind == "refund" and not refund_of else None
+            if matched:
+                refund_of = matched["RowKey"]
+                if item.get("category_source") != "owner" and matched.get("category"):
+                    item = item | {"category": matched["category"], "category_source": "rule"}
+                if not item.get("merchant") and matched.get("merchant"):
+                    item = item | {
+                        "merchant": matched["merchant"],
+                        "merchant_key": matched.get("merchant_key") or policy.merchant_key(matched["merchant"]),
+                    }
             short_id = uuid4().hex[:8]
             rows.append(
                 base
@@ -1486,6 +1550,7 @@ class Core:
                     "note": item["note"] if note is None else note,
                     "to_account": entry["to_account"],
                     "goal_id": item["goal_id"],
+                    "refund_of": refund_of,
                     "goal": item["goal"],
                 }
             )
@@ -1564,7 +1629,7 @@ class Core:
 
     def suggest_category(self, row):
         """Suggest a category path using rules first (merchant, lessons, habits, exact note), then one closed model call."""
-        if not row or row.get("kind", "free") != "free":
+        if not row or row.get("kind", "free") not in ("free", "refund"):
             return ""
         merchant_key = row.get("merchant_key") or ""
         if merchant_key and "merchants" in PARTITIONS:
@@ -1618,7 +1683,7 @@ class Core:
         targets = [
             row
             for row in rows
-            if row.get("kind") == "free" and not (row.get("category") or "").strip() and row.get("category_source") != "owner"
+            if row.get("kind") in ("free", "refund") and not (row.get("category") or "").strip() and row.get("category_source") != "owner"
         ]
         run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
         audit = Audit(self.store)
@@ -1759,7 +1824,7 @@ class Core:
         if not row or row.get("deleted"):
             return {"updated": False, "row": row_key}
         patch = {}
-        if row.get("category_source") != "owner" and row.get("kind") == "free" and not row.get("category"):
+        if row.get("category_source") != "owner" and row.get("kind") in ("free", "refund") and not row.get("category"):
             suggested = self.suggest_category(row)
             if suggested:
                 patch["category"] = self.category(suggested)
@@ -1859,6 +1924,8 @@ class Core:
             main = messages.SAVED_TRANSFER.format(amount=fmt(first["amount_pt"]), account=account)
         elif first["kind"] == "goal":
             main = messages.SAVED_GOAL.format(what=messages.what(first["amount_pt"], first["note"]), goal=first["goal"])
+        elif first["kind"] == "refund":
+            main = messages.SAVED_REFUND.format(what=messages.what(first["amount_pt"], first["note"]), **amounts)
         elif action == "balance":
             main = messages.BALANCE_SAVED.format(gap=fmt(first["amount_pt"]), **amounts)
         elif first.get("estimated") and first["kind"] == "free":
@@ -1907,7 +1974,7 @@ class Core:
 
     def _month(self, now, create=True, live_rows=None):
         key = dates.current_month(now)
-        free = [row for row in self._month_rows(key, live_rows=live_rows) if row["kind"] == "free"]
+        free = [row for row in self._month_rows(key, live_rows=live_rows) if row["kind"] in ("free", "refund")]
         return Month(key, free, self._budget(key, create=create))
 
     def _free(self, now, create=True, live_rows=None):
@@ -1918,7 +1985,7 @@ class Core:
         start = config["pool_start"]
         rows = live_rows if live_rows is not None else self.store.transactions_since(dates.day_start_ms(start))
         # ponytail: reads every entry since the pool started; fine for one person, add a running total if it grows slow.
-        free = [row for row in rows if row["kind"] == "free" and row["date"] >= start]
+        free = [row for row in rows if row["kind"] in ("free", "refund") and row["date"] >= start]
         opening = config.get("pool_opening_pt", 0) or 0
         applied = [row for row in self.splits(live_rows=live_rows) if row["date"] >= start]
         split_in = sum(row["free_pt"] for row in applied)

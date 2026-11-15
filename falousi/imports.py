@@ -331,7 +331,7 @@ def read_sms_pile(core, texts, read, today, over_cap):
             skipped.append({"line": index + 1, "reason": "date"})
             continue
         amount = fields["amount_pt"]
-        if amount > (MAX_SPENDING_PT if fields["kind"] == "free" else policy.MAX_STORED_PT):
+        if amount > (MAX_SPENDING_PT if fields["kind"] in ("free", "refund") else policy.MAX_STORED_PT):
             skipped.append({"line": index + 1, "reason": "too_big"})
             continue
         misread = not policy.amounts_match_digits(text, [amount]) or not policy.digit_amounts(text)

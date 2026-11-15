@@ -214,16 +214,22 @@ def budget_alert(used_pt, budget_pt, sent80, sent100):
 
 
 def account_balances(accounts, transactions):
-    """Opening balance + income - spending +- transfers, for non-deleted rows."""
+    """Opening balance + income/refunds - spending +- transfers, for non-deleted rows."""
     balances = {account["RowKey"]: account.get("opening_balance_pt", 0) for account in accounts}
     for row in transactions:
-        if row["kind"] in ("income", "from_person"):
+        if row["kind"] in ("income", "from_person", "refund"):
             balances[row["account"]] += row["amount_pt"]
         else:
             balances[row["account"]] -= row["amount_pt"]
             if row["kind"] == "transfer":
                 balances[row["to_account"]] += row["amount_pt"]
     return balances
+
+
+def free_delta(row):
+    """Signed contribution to free-spending totals: refunds reduce free spend."""
+    share = my_share(row)
+    return -share if row.get("kind") == "refund" else share
 
 
 def within_a_fifth(value_pt, known_pt):

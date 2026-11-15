@@ -70,7 +70,7 @@ class SpokenLine(BaseModel):
 class Item(BaseModel):
     amount: float | None
     note: str
-    kind: Literal["free", "fixed", "goal", "income", "transfer", "to_person", "from_person"]
+    kind: Literal["free", "fixed", "goal", "refund", "income", "transfer", "to_person", "from_person"]
     category: str
     goal: str | None
     person: str | None = None

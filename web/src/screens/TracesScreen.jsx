@@ -38,7 +38,7 @@ const EVAL_INTENTS = [
   "request",
   "unknown",
 ];
-const FORM_KINDS = ["free", "fixed", "goal", "income", "transfer", "to_person", "from_person"];
+const FORM_KINDS = ["free", "fixed", "goal", "refund", "income", "transfer", "to_person", "from_person"];
 
 function statusTone(status) {
   if (status === "error") return "negative";

@@ -40,8 +40,9 @@ SPLITS_SHOWN = 10
 TRACE_PAGE = 50
 TRACE_SNIPPET = 240
 SPENDING_KINDS = ("free", "fixed", "goal")
-FORM_KINDS = (*SPENDING_KINDS, "income", "transfer", "to_person", "from_person")
-IMPORT_KINDS = ("free", "income", "transfer")
+CATEGORY_KINDS = (*SPENDING_KINDS, "refund")
+FORM_KINDS = (*SPENDING_KINDS, "refund", "income", "transfer", "to_person", "from_person")
+IMPORT_KINDS = ("free", "refund", "income", "transfer")
 IMPORT_SOURCES = {"file": "import", "sms": "sms"}
 IMPORT_ID = re.compile(r"[0-9a-f]{12}")
 SECURITY_HEADERS = {
@@ -281,6 +282,7 @@ def entry_view(row, names=None):
         "note": row.get("note", ""),
         "account": row.get("account", ""),
         "to_account": row.get("to_account", ""),
+        "refund_of": row.get("refund_of", ""),
         "source": row.get("source", ""),
         "import_id": row.get("import_id", ""),
         "estimated": row.get("estimated", False),
@@ -973,15 +975,17 @@ class WebApi:
             eff_amount = row["amount_pt"]
 
         if "category" in data:
-            if eff_kind in SPENDING_KINDS:
+            if eff_kind in CATEGORY_KINDS:
                 fields["category"] = self.core.category(_text(data["category"], "category", policy.CATEGORY_MAX))
                 fields["category_source"] = "owner" if fields["category"] else ""
             else:
                 fields["category"] = ""
                 fields["category_source"] = ""
-        elif eff_kind not in SPENDING_KINDS and (row.get("category") or row.get("category_source")):
+        elif eff_kind not in CATEGORY_KINDS and (row.get("category") or row.get("category_source")):
             fields["category"] = ""
             fields["category_source"] = ""
+        if eff_kind != "refund" and row.get("refund_of"):
+            fields["refund_of"] = ""
 
         if eff_kind == "transfer":
             to_acc = _text(data.get("to_account") or "", "to_account", 40) if "to_account" in data else row.get("to_account", "")
@@ -1000,7 +1004,7 @@ class WebApi:
             fields["amount_pt"] = eff_amount
             fields["my_share_pt"] = 0
             fields["shares"] = json.dumps([{"person": person_key, "pt": sign * eff_amount}], ensure_ascii=False)
-        elif eff_kind in ("transfer", "income"):
+        elif eff_kind in ("transfer", "income", "refund"):
             if data.get("shares"):
                 raise Invalid("shares")
             if "amount" in data or row["amount_pt"] != eff_amount:
@@ -1200,7 +1204,7 @@ class WebApi:
         if kind not in IMPORT_KINDS:
             raise Invalid("kind")
         amount = data.get("amount_pt")
-        cap = imports.MAX_SPENDING_PT if kind == "free" else policy.MAX_STORED_PT
+        cap = imports.MAX_SPENDING_PT if kind in ("free", "refund") else policy.MAX_STORED_PT
         if not isinstance(amount, int) or isinstance(amount, bool) or not 0 < amount <= cap:
             raise Invalid("amount")
         try:
@@ -1220,7 +1224,7 @@ class WebApi:
             "amount_pt": amount,
             "kind": kind,
             "note": _text(data.get("note", ""), "note"),
-            "category": _text(data.get("category", ""), "category", policy.CATEGORY_MAX) if kind == "free" else "",
+            "category": _text(data.get("category", ""), "category", policy.CATEGORY_MAX) if kind in ("free", "refund") else "",
             "account": account,
             "to_account": to_account,
             "raw_text": self._sms_raw_text(data.get("raw_text", "")) if source == "sms" else "",
@@ -1760,15 +1764,16 @@ class WebApi:
         )
         this_month = history[-1]
 
+        analytics_kinds = (*kinds, "refund") if "free" in kinds else kinds
         period_all = planner.filter_rows(rows, bounds["start"], bounds["end"], account=account)
-        period_spend = planner.filter_rows(rows, bounds["start"], bounds["end"], kinds=kinds, account=account, cat_key=cat_key)
+        period_spend = planner.filter_rows(rows, bounds["start"], bounds["end"], kinds=analytics_kinds, account=account, cat_key=cat_key)
         prev_rows = (
             planner.filter_rows(rows, bounds["prev_start"], bounds["prev_end"], account=account)
             if bounds["prev_start"]
             else []
         )
         prev_spend = (
-            planner.filter_rows(rows, bounds["prev_start"], bounds["prev_end"], kinds=kinds, account=account, cat_key=cat_key)
+            planner.filter_rows(rows, bounds["prev_start"], bounds["prev_end"], kinds=analytics_kinds, account=account, cat_key=cat_key)
             if bounds["prev_start"]
             else []
         )
@@ -1782,7 +1787,7 @@ class WebApi:
                 and (not cat_key or policy.in_category(row.get("category", ""), cat_key))
             ]
             dash_budget_pt = month_state.budget_pt
-            dash_used_pt = sum(planner.my_share(row) for row in free_pool) if (account or cat_key) else month_state.used_pt
+            dash_used_pt = sum(planner.free_delta(row) for row in free_pool) if (account or cat_key) else month_state.used_pt
             dash_remaining_pt = dash_budget_pt - dash_used_pt
             on_track = planner.spending_pace(free_pool, dash_budget_pt, anchor, today, pool_start=pool_start)
             series_budget_pt = dash_budget_pt if bounds["range"] == "month" else 0
@@ -1790,7 +1795,7 @@ class WebApi:
             free_anchor = [
                 row
                 for row in rows
-                if row["kind"] == "free"
+                if row["kind"] in ("free", "refund")
                 and row["date"].startswith(anchor)
                 and (not account or row.get("account") == account)
                 and (not cat_key or policy.in_category(row.get("category", ""), cat_key))
@@ -1804,7 +1809,7 @@ class WebApi:
             [row for row in period_all if not cat_key or row["kind"] == "income" or policy.in_category(row.get("category", ""), cat_key)],
             [row for row in prev_rows if not cat_key or row["kind"] == "income" or policy.in_category(row.get("category", ""), cat_key)],
             bounds,
-            kinds,
+            analytics_kinds,
             basis=basis,
         )
         series = planner.period_series(period_spend, prev_spend, bounds, series_budget_pt, basis=basis)
@@ -1846,7 +1851,7 @@ class WebApi:
                 "basis_formula": planner.basis_totals(period_spend),
                 "cashflow_formula": planner.cashflow_formula(this_month),
                 "series": series,
-                "by_account": planner.spending_by_account(accounts, period_all, rows, kinds=kinds, cat_key=cat_key, basis=basis),
+                "by_account": planner.spending_by_account(accounts, period_all, rows, kinds=analytics_kinds, cat_key=cat_key, basis=basis),
                 "by_weekday": planner.spending_by_weekday(period_spend, bounds["start"], bounds["end"], basis=basis),
                 "filter_options": {
                     "accounts": [{"id": row["RowKey"], "name": row["name"], "type": row["type"], "archived": bool(row.get("archived"))} for row in accounts],

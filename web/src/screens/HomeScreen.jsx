@@ -678,7 +678,7 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
           {recent.length > 0 ? (
             <div className="divide-y divide-rule flex-1">
               {recent.map((entry) => {
-                const isInflow = entry.kind === "income" || entry.kind === "from_person";
+                const isInflow = entry.kind === "income" || entry.kind === "from_person" || entry.kind === "refund";
                 const myPt = entry.my_share_pt ?? entry.amount_pt;
                 return (
                   <button

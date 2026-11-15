@@ -11,7 +11,7 @@ const ReceiptEditor = lazy(() =>
 );
 import { Badge, Button, Field, Input, Select, Sheet } from "./ui.jsx";
 
-const KINDS = ["free", "fixed", "goal", "income", "transfer", "to_person", "from_person"];
+const KINDS = ["free", "fixed", "goal", "refund", "income", "transfer", "to_person", "from_person"];
 
 function ShareListEditor({
   splitOn,
@@ -198,7 +198,7 @@ export function EntryFormSheet({
           kind,
           amount: parsedAmount,
           note: note.trim(),
-          category: kind === "free" ? category.trim() : "",
+          category: kind === "free" || kind === "refund" ? category.trim() : "",
           goal_id: kind === "goal" ? goalId : "",
           person: kind === "to_person" || kind === "from_person" ? person.trim() : "",
           paid_by: splitOn && kind === "free" ? (paidBy === "other" ? others[0]?.person || "other" : "me") : "me",
@@ -310,7 +310,7 @@ export function EntryFormSheet({
               </Field>
             </div>
 
-            {kind === "free" && (
+            {(kind === "free" || kind === "refund") && (
               <Field label={t.category}>
                 <Input
                   list="falousi-category-suggestions"
@@ -493,7 +493,7 @@ export function EditEntrySheet({
       const body = {
         amount: Number(amount) || 0,
         note: note.trim(),
-        category: ["free", "fixed", "goal"].includes(kind) ? category.trim() : "",
+        category: ["free", "fixed", "goal", "refund"].includes(kind) ? category.trim() : "",
         kind,
         account,
         date,
@@ -621,7 +621,7 @@ export function EditEntrySheet({
         </Field>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          {kind === "free" && (
+          {(kind === "free" || kind === "refund") && (
             <Field label={t.category}>
               <div className="flex items-center gap-2">
                 <Input

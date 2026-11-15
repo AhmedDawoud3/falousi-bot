@@ -100,3 +100,6 @@
 {"id":100,"text":"اشتريت لبن وعيش وبيض من دلتا ب٤٠٠","intent":"add","amounts":[400],"note_hint":["لبن","دلتا"],"date_offset_days":0,"merchant":"دلتا","lines":["لبن","عيش","بيض"]}
 {"id":101,"text":"اشتريت من عماد الدين ب٤٠٠","intent":"add","amounts":[400],"note_hint":["عماد الدين"],"date_offset_days":0,"merchant":"عماد الدين"}
 {"id":102,"text":"عيش ٢٠ ولبن ٤٥ من دلتا","intent":"add","amounts":[20,45],"note_hint":["عيش","دلتا"],"date_offset_days":0,"merchant":"دلتا","lines":["عيش","لبن"]}
+{"id":103,"text":"رجّعت الجزمة وأخدت ٢٠٠","intent":"add","amounts":[200],"kind":"refund","note_hint":["جزمة"],"date_offset_days":0}
+{"id":104,"text":"refund 200 from Amazon","intent":"add","amounts":[200],"kind":"refund","merchant":"Amazon","note_hint":["Amazon"],"date_offset_days":0}
+{"id":105,"text":"استرديت ٢٠٠","intent":"add","amounts":[200],"kind":"refund","date_offset_days":0}

@@ -35,6 +35,7 @@ EMAIL_REVIEW = "إيميل من ثاندر مش واضح. راجع اللي ات
 EMAIL_TRADE = "من ثاندر: {side} {quantity} {ticker} بـ {price} ج."
 SPLIT_CONFUSED = "مفهمتش التقسيمة. قولها تاني بالمبالغ وأسماء الناس."
 SAVED_ONE = "تمام. {what}.\nفاضل {remaining} ج من {budget} ج."
+SAVED_REFUND = "تمام. استرداد {what}.\nفاضل {remaining} ج من {budget} ج."
 SAVED_MANY = "سجلت {n}:\n{lines}\nفاضل {remaining} ج من {budget} ج."
 SAVED_FIXED = "(ثابت، مش من الرقم الحر)"
 SAVED_GOAL = "تمام. {what} من فلوس «{goal}»."

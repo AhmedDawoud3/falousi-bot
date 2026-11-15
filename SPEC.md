@@ -52,7 +52,7 @@ Single user and low volume. Small tables, one partition each, aggregation in Pyt
 
 | Table | Key | Properties |
 |---|---|---|
-| `transactions` (PK `t`) | time-ordered | `id`, `created_utc`, `date` (Cairo `YYYY-MM-DD`), `time` (Cairo `HH:MM`, `""` on older rows), `amount_pt` (integer piasters, never floats), `kind`, `category`, `category_source` (`"owner"`, `"ai"`, `"rule"`, `""`), `merchant` (canonical merchant display name), `merchant_key` (`policy.merchant_key`), `note` (<= 80 chars), `raw_text`, `source` (`voice`, `text`, `form`, `screenshot`, `email`, `agent`, `reconcile`, `sms`, `import`), `import_id` (batch of an import; see section 12), `channel` (`telegram`, `web`, `system`), `account`, `to_account` (transfers), `goal_id`, `estimated` (bool), `guess` (AI suggestion for estimated entries), `message_id`, `agent_run_id`, `deleted` (soft delete) |
+| `transactions` (PK `t`) | time-ordered | `id`, `created_utc`, `date` (Cairo `YYYY-MM-DD`), `time` (Cairo `HH:MM`, `""` on older rows), `amount_pt` (integer piasters, never floats), `kind`, `category`, `category_source` (`"owner"`, `"ai"`, `"rule"`, `""`), `merchant` (canonical merchant display name), `merchant_key` (`policy.merchant_key`), `note` (<= 80 chars), `raw_text`, `source` (`voice`, `text`, `form`, `screenshot`, `email`, `agent`, `reconcile`, `sms`, `import`), `import_id` (batch of an import; see section 12), `channel` (`telegram`, `web`, `system`), `account`, `to_account` (transfers), `goal_id`, `refund_of` (optional matched `free` transaction `RowKey` within 60 days for `refund` rows), `estimated` (bool), `guess` (AI suggestion for estimated entries), `message_id`, `agent_run_id`, `deleted` (soft delete) |
 | `merchants` (PK `m`) | `merchant_key` | `name` (canonical), `aliases` (JSON list of normalized keys heard), `store_type`, `category` (most common), `category_counts` (JSON), `count`, `last_date`, `seen_ids` |
 | `prices` (PK `px`) | `item_key\|merchant_key` | `item`, `item_key`, `merchant`, `merchant_key` (`_` when unknown), `unit_pt`, `median_pt`, `count`, `last_date`, `source` (`printed`/`owner`), `history` (JSON map of up to 30 real samples) |
 | `people` (PK `pe`) | normalized name | `name`. Balances are never stored; code sums them from `shares`. |
@@ -108,7 +108,7 @@ System prompt: `prompts/parse_system.md`. The prompt receives the current catego
 ```
 - `amount` is EGP, positive, up to 2 decimals, or `null` when `lines` supplies item quantities/names so code estimates from `prices`. `date_offset_days` is an integer from -7 to 0, and `time` is optional `HH:MM` (Cairo 24-hour time) when spoken or written explicitly. The model never computes calendar dates or totals; code does.
 - `merchant` names a store or vendor when mentioned; code matches or resolves ambiguous entries against `merchants` (reusing aliases and store type). `lines` holds spoken or receipt items (`{name, qty, amount}`) so code computes or looks up unit prices in `prices`.
-- `kind` is closed: `free`, `fixed`, `goal`, `income`, `transfer`. Only `free` counts against the free-to-spend number. `fixed` needs a named rent, bill or subscription; anything else, including top-ups such as «شحن عداد», is `free`. `category` is a free-form label invented by the model, which should reuse an existing label when one fits.
+- `kind` is closed: `free`, `fixed`, `goal`, `refund`, `income`, `transfer`. `free` counts positively against the free-to-spend number and `refund` subtracts from it while raising the account balance without counting as income; refunds match non-deleted `free` rows from the same merchant or note in the last 60 days to record `refund_of` and copy their category. `fixed` needs a named rent, bill or subscription; anything else, including top-ups such as «شحن عداد», is `free`. `category` is a free-form label invented by the model, which should reuse an existing label when one fits.
 - `trade` is `{side, ticker, quantity, price}` for spoken trades.
 - `others` lists other people's parts of a purchase as `{person, amount, paid}`. `amount` on the item stays the whole price. `paid` is true when their part already came from them; code then logs any part not yet received as a `from_person` row. The owner's share is never in the schema: code computes it.
 - `paid_by` names someone who paid when the owner handed over nothing; the item's `amount` is then only the owner's part.
@@ -172,6 +172,7 @@ CSV: UTF-8 **with BOM** (so Excel shows Arabic correctly), columns `id,date,time
 Money formatting: `1,234` (drop `.00` when the amount is a whole number).
 
 - saved (one item): `تمام. {amount} ج على «{note}».\nفاضل {remaining} ج من {budget} ج.`
+- saved (refund): `تمام. استرداد {what}.\nفاضل {remaining} ج من {budget} ج.`
 - saved (merchant): `سجلت {amount} – {merchant}.\nفاضل {remaining} ج من {budget} ج.`
 - saved (estimated): `تمام. حوالي {what}.\nفاضل {remaining} ج من {budget} ج.`
 - saved (merchant estimated): `سجلت حوالي {amount} – {merchant}.\nفاضل {remaining} ج من {budget} ج.`

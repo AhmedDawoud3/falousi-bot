@@ -123,7 +123,7 @@ export function splitCategoryParts(cat = "") {
 }
 
 export function kindTone(kind) {
-  if (kind === "income" || kind === "from_person") return "positive";
+  if (kind === "income" || kind === "from_person" || kind === "refund") return "positive";
   if (kind === "goal") return "brand";
   if (kind === "fixed") return "warning";
   if (kind === "to_person") return "negative";

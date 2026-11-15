@@ -14,6 +14,7 @@ from falousi.policy import (
     account_balances,
     category_key,
     display_amount,
+    free_delta,
     in_category,
     line_pt,
     merchant_key,
@@ -317,7 +318,7 @@ def _pace_fields(used_pt, pace_pt):
 def _build_pace_track(free_rows, budget_pt, start_date, today, elapsed_days, total_days, label_fn):
     by_day = defaultdict(int)
     for row in free_rows:
-        by_day[row["date"]] += my_share(row)
+        by_day[row["date"]] += free_delta(row)
     total, days = 0, []
     for offset in range(elapsed_days):
         idx = offset + 1
@@ -392,8 +393,8 @@ def day_groups(rows):
         day = row.get("date", "")
         bucket = days.setdefault(day, {"date": day, "free_pt": 0, "count": 0})
         bucket["count"] += 1
-        if row.get("kind") == "free":
-            bucket["free_pt"] += my_share(row)
+        if row.get("kind") in ("free", "refund"):
+            bucket["free_pt"] += free_delta(row)
     return [days[day] for day in sorted(days, reverse=True)]
 
 
@@ -404,10 +405,11 @@ def month_history(rows, plans, months, default_budget_pt, account="", cat_key=""
     for row in rows:
         if account and row.get("account") != account:
             continue
-        if row["kind"] in spent:
+        if row["kind"] in spent or row["kind"] == "refund":
             if cat_key and not in_category(row.get("category", ""), cat_key):
                 continue
-            spent[row["kind"]][row["date"][:7]] += _row_value(row, basis)
+            bucket = "free" if row["kind"] == "refund" else row["kind"]
+            spent[bucket][row["date"][:7]] += _row_value(row, basis)
         elif row["kind"] == "income" and not cat_key:
             income[row["date"][:7]] += row["amount_pt"]
     return [
@@ -424,7 +426,8 @@ def month_history(rows, plans, months, default_budget_pt, account="", cat_key=""
 
 
 def _row_value(row, basis="mine"):
-    return display_amount(row) if basis == "gross" else my_share(row)
+    val = display_amount(row) if basis == "gross" else my_share(row)
+    return -val if row.get("kind") == "refund" else val
 
 
 def _parse_receipt_json(row):
@@ -468,17 +471,19 @@ def top_items(rows, basis="mine", limit=TOP_NOTES, sort="amount"):
     groups = {}
     for row in rows:
         target = _row_value(row, basis)
+        sign = -1 if target < 0 else 1
+        abs_target = abs(target)
         gross = display_amount(row)
         rec = _parse_receipt_json(row)
         lines = (rec.get("lines") or []) if rec else []
         priced = [(ln, pt) for ln in lines if (pt := _receipt_line_pt(ln)) is not None and pt > 0]
         if priced:
-            scale = Decimal(target) / Decimal(gross) if basis == "mine" and gross > 0 and target != gross else None
+            scale = Decimal(abs_target) / Decimal(gross) if basis == "mine" and gross > 0 and abs_target != gross else None
             for ln, raw_pt in priced:
                 name = str(ln.get("name") or ln.get("original") or "").strip()
                 ik = table_key(normalize(ln.get("item_key") or ln.get("original") or name)) or normalize(name) or name or "-"
                 bucket = groups.setdefault(ik, {"key": ik, "name": name or ik, "total_pt": 0, "count": 0})
-                bucket["total_pt"] += _scale_pt(raw_pt, scale)
+                bucket["total_pt"] += sign * _scale_pt(raw_pt, scale)
                 bucket["count"] += 1
                 if not bucket["name"] and name:
                     bucket["name"] = name
@@ -545,6 +550,8 @@ def by_category(free_rows, categories=(), basis="mine", limit=None, sort="amount
     for idx, row in enumerate(free_rows):
         row_id = row.get("RowKey") or idx
         target = _row_value(row, basis)
+        sign = -1 if target < 0 else 1
+        abs_target = abs(target)
         gross = display_amount(row)
         rec = _parse_receipt_json(row)
         lines = (rec.get("lines") or []) if rec else []
@@ -555,28 +562,28 @@ def by_category(free_rows, categories=(), basis="mine", limit=None, sort="amount
             if lcat and lpt is not None and lpt > 0:
                 cat_lines.append((lcat, lpt))
         if cat_lines:
-            scale = Decimal(target) / Decimal(gross) if basis == "mine" and gross > 0 and target != gross else None
+            scale = Decimal(abs_target) / Decimal(gross) if basis == "mine" and gross > 0 and abs_target != gross else None
             line_vals = [(lcat, _scale_pt(lpt, scale)) for lcat, lpt in cat_lines]
             cat_sum = sum(v for _, v in line_vals)
-            if cat_sum > target >= 0 and cat_sum > 0:
+            if cat_sum > abs_target >= 0 and cat_sum > 0:
                 used = 0
                 adj = []
                 for li, (lcat, val) in enumerate(line_vals):
                     if li < len(line_vals) - 1:
-                        sv = min(target - used, int((Decimal(target) * Decimal(val) / Decimal(cat_sum)).quantize(Decimal(1), rounding=ROUND_HALF_UP)))
+                        sv = min(abs_target - used, int((Decimal(abs_target) * Decimal(val) / Decimal(cat_sum)).quantize(Decimal(1), rounding=ROUND_HALF_UP)))
                         used += sv
                     else:
-                        sv = max(0, target - used)
+                        sv = max(0, abs_target - used)
                     adj.append((lcat, sv))
                 line_vals = adj
             attributed = 0
             for lcat, val in line_vals:
                 if val > 0:
-                    credit(row_id, lcat, val)
+                    credit(row_id, lcat, sign * val)
                     attributed += val
-            remainder = target - attributed
+            remainder = abs_target - attributed
             if remainder > 0:
-                credit(row_id, row.get("category"), remainder)
+                credit(row_id, row.get("category"), sign * remainder)
         else:
             credit(row_id, row.get("category"), target)
 
@@ -859,7 +866,7 @@ def spending_by_account(accounts, period_rows, all_rows, kinds=("free",), cat_ke
     counts = defaultdict(int)
     for row in period_rows:
         acc = row.get("account", "")
-        if row["kind"] in kinds:
+        if row["kind"] in kinds or (row["kind"] == "refund" and "free" in kinds):
             if cat_key and not in_category(row.get("category", ""), cat_key):
                 continue
             spend[acc] += _row_value(row, basis)
@@ -920,10 +927,11 @@ def period_summary(period_rows, prev_rows, bounds, kinds, basis="mine"):
     count = 0
     for row in period_rows:
         kind = row.get("kind")
-        if kind in ("free", "fixed", "goal"):
+        if kind in ("free", "fixed", "goal", "refund"):
             val = _row_value(row, basis)
-            by_kind[kind] += val
-            if kind in kinds:
+            bucket = "free" if kind == "refund" else kind
+            by_kind[bucket] += val
+            if kind in kinds or (kind == "refund" and "free" in kinds):
                 spend_pt += val
                 count += 1
         elif kind == "income":
@@ -933,7 +941,7 @@ def period_summary(period_rows, prev_rows, bounds, kinds, basis="mine"):
     prev_income = 0
     if bounds.get("prev_start"):
         for row in prev_rows:
-            if row.get("kind") in kinds:
+            if row.get("kind") in kinds or (row.get("kind") == "refund" and "free" in kinds):
                 prev_spend += _row_value(row, basis)
             elif row.get("kind") == "income":
                 prev_income += row["amount_pt"]

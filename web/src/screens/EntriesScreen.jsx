@@ -43,7 +43,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
   const [categorizing, setCategorizing] = useState(false);
 
   const uncategorizedCount = useMemo(
-    () => entries.filter((e) => e.kind === "free" && !e.category).length,
+    () => entries.filter((e) => (e.kind === "free" || e.kind === "refund") && !e.category).length,
     [entries],
   );
 
@@ -148,7 +148,12 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
   const freeSumPt = useMemo(
     () =>
       filtered.reduce(
-        (sum, e) => (e.kind === "free" ? sum + (e.my_share_pt ?? e.amount_pt ?? 0) : sum),
+        (sum, e) =>
+          e.kind === "refund"
+            ? sum - (e.my_share_pt ?? e.amount_pt ?? 0)
+            : e.kind === "free"
+              ? sum + (e.my_share_pt ?? e.amount_pt ?? 0)
+              : sum,
         0
       ),
     [filtered]
@@ -387,7 +392,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
 
                 <div className="divide-y divide-rule">
                   {group.items.map((entry) => {
-                    const isInflow = entry.kind === "income" || entry.kind === "from_person";
+                    const isInflow = entry.kind === "income" || entry.kind === "from_person" || entry.kind === "refund";
                     const myPt = entry.my_share_pt ?? entry.amount_pt;
                     const timeStr = entryTime(entry);
                     const receiptCount = entry.receipt?.lines?.length || 0;
@@ -445,7 +450,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
                                 className={enrichedIds[entry.id] ? "fade-in" : ""}
                               />
                             ) : (
-                              entry.kind === "free" && (
+                              (entry.kind === "free" || entry.kind === "refund") && (
                                 <button
                                   type="button"
                                   onClick={(ev) => {
