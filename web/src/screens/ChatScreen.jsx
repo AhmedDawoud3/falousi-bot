@@ -146,7 +146,6 @@ export function ChatScreen() {
   async function handleProposal(proposalId, action) {
     try {
       await api(`proposals/${encodeURIComponent(proposalId)}/${action}`, { method: "POST" });
-      toast.success(action === "approve" ? t.chatUi.approved : t.chatUi.rejected);
       loadThreadsAndMessages(threadId);
     } catch {
       toast.error(t.chatUi.failed);
@@ -156,7 +155,6 @@ export function ChatScreen() {
   async function handleUndo(runId) {
     try {
       await api(`runs/${encodeURIComponent(runId)}/undo`, { method: "POST" });
-      toast.success(t.undone);
       loadThreadsAndMessages(threadId);
     } catch {
       toast.error(t.chatUi.failed);

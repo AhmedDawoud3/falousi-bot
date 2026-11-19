@@ -216,8 +216,6 @@ export function EntryFormSheet({
       });
       if (res?.entry) {
         announceSavedEntry(res, t, tr);
-      } else {
-        toast.success(t.saved);
       }
       onSaved?.(res);
       onClose?.();
@@ -506,7 +504,6 @@ export function EditEntrySheet({
         method: "PATCH",
         body,
       });
-      toast.success(t.saved);
       onSaved?.();
       onClose?.();
     } catch {
@@ -527,14 +524,13 @@ export function EditEntrySheet({
       await api(`entries/${encodeURIComponent(removedEntry.id)}`, { method: "DELETE" });
       emitEntryRemoved(removedEntry.id);
       toast.success(t.deleted || t.saved, {
-        duration: 5000,
+        duration: 4500,
         action: {
           label: t.undo,
           onClick: async () => {
             try {
               await api(`entries/${encodeURIComponent(removedEntry.id)}/restore`, { method: "POST" });
               emitEntrySaved(removedEntry);
-              toast.success(t.undone);
             } catch {
               toast.error(t.chatUi?.failed || t.retry);
             }

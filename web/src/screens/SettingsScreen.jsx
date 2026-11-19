@@ -85,7 +85,6 @@ export function SettingsScreen() {
     setSavingBudget(true);
     try {
       await api("settings", { method: "PATCH", body: patch });
-      toast.success(t.saved);
       load();
     } catch {
       toast.error(t.chatUi.failed);
@@ -99,7 +98,6 @@ export function SettingsScreen() {
     setSavingPool(true);
     try {
       await api("pool/start", { method: "PUT", body: { amount: Number(poolOpening) || 0 } });
-      toast.success(t.saved);
       load();
     } catch {
       toast.error(t.chatUi.failed);
@@ -121,7 +119,6 @@ export function SettingsScreen() {
         },
       });
       setNewAccount({ name: "", type: "bank", balance: "" });
-      toast.success(t.saved);
       load();
     } catch {
       toast.error(t.chatUi.failed);
@@ -131,7 +128,6 @@ export function SettingsScreen() {
   async function updateAccount(id, body) {
     try {
       await api(`accounts/${encodeURIComponent(id)}`, { method: "PATCH", body });
-      toast.success(t.saved);
       load();
     } catch {
       toast.error(t.chatUi.failed);
@@ -145,7 +141,6 @@ export function SettingsScreen() {
         method: "PATCH",
         body: { limit: raw === "" ? null : Number(raw) || 0 },
       });
-      toast.success(t.saved);
       load();
     } catch {
       toast.error(t.chatUi.failed);
@@ -155,7 +150,6 @@ export function SettingsScreen() {
   async function forgetLesson(key) {
     try {
       await api(`lessons/${encodeURIComponent(key)}`, { method: "DELETE" });
-      toast.success(t.forgotten);
       load();
     } catch {
       toast.error(t.chatUi.failed);
@@ -165,7 +159,6 @@ export function SettingsScreen() {
   async function forgetNote(id) {
     try {
       await api(`notes/${encodeURIComponent(id)}`, { method: "DELETE" });
-      toast.success(t.forgotten);
       load();
     } catch {
       toast.error(t.chatUi.failed);

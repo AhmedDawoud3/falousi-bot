@@ -80,7 +80,7 @@ export function QuickCapture({
 
   function applyResponse(res) {
     if (res?.entry) {
-      announceSavedEntry(res, t, tr);
+      announceSavedEntry(res, t, tr, { showToast: false });
     }
     if (res?.reply || res?.entry || res?.question) {
       setReplyBox({
@@ -220,7 +220,6 @@ export function QuickCapture({
     try {
       await api(`runs/${encodeURIComponent(runId)}/undo`, { method: "POST" });
       if (entryId) emitEntryRemoved(entryId);
-      toast.success(t.undone);
       setReplyBox((prev) => (prev ? { ...prev, undo: null, undone: true } : null));
       onAfterAction?.();
     } catch {

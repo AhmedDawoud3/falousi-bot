@@ -145,7 +145,6 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
     setSavingOpening(true);
     try {
       await api("pool/start", { method: "PUT", body: { amount: parsed } });
-      toast.success(t.saved);
       setOpeningInput("");
       await load();
     } catch {

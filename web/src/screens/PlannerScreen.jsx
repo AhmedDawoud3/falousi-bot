@@ -48,7 +48,6 @@ function GoalSheet({ open, goal, onClose, onSaved }) {
       } else {
         await api("goals", { method: "POST", body });
       }
-      toast.success(t.saved);
       onSaved?.();
       onClose?.();
     } catch {
@@ -129,7 +128,6 @@ function PathSheet({ open, pathItem, onClose, onSaved }) {
       } else {
         await api("paths", { method: "POST", body });
       }
-      toast.success(t.saved);
       onSaved?.();
       onClose?.();
     } catch {
@@ -234,7 +232,6 @@ function SplitIncomeSheet({ open, incomeItem, goals = [], onClose, onSaved }) {
           goals: cleanGoals,
         },
       });
-      toast.success(t.saved);
       onSaved?.();
       onClose?.();
     } catch {
@@ -380,7 +377,6 @@ export function PlannerScreen() {
           goal_allocations: goalAllocs,
         },
       });
-      toast.success(t.saved);
       load();
     } catch {
       toast.error(t.chatUi.failed);
@@ -395,7 +391,6 @@ export function PlannerScreen() {
         method: "PATCH",
         body: { status: goal.status === "bought" ? "active" : "bought" },
       });
-      toast.success(t.saved);
       load();
     } catch {
       toast.error(t.chatUi.failed);
@@ -405,7 +400,6 @@ export function PlannerScreen() {
   async function deleteGoal(goal) {
     try {
       await api(`goals/${encodeURIComponent(goal.id)}`, { method: "DELETE" });
-      toast.success(t.saved);
       load();
     } catch {
       toast.error(t.chatUi.failed);
@@ -415,7 +409,6 @@ export function PlannerScreen() {
   async function deletePath(pathItem) {
     try {
       await api(`paths/${encodeURIComponent(pathItem.id)}`, { method: "DELETE" });
-      toast.success(t.saved);
       load();
     } catch {
       toast.error(t.chatUi.failed);

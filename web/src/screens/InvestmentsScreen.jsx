@@ -71,7 +71,6 @@ function TradeSheet({ open, accounts = [], onClose, onSaved }) {
         method: "POST",
         body: payload,
       });
-      toast.success(t.saved);
       onSaved?.();
       onClose?.();
     } catch {
@@ -188,7 +187,6 @@ function ValuationSheet({ open, holdings = [], accounts = [], onClose, onSaved }
         method: "POST",
         body: payload,
       });
-      toast.success(t.saved);
       onSaved?.();
       onClose?.();
     } catch {
@@ -294,7 +292,6 @@ export function InvestmentsScreen() {
   async function deleteTrade(id) {
     try {
       await api(`trades/${encodeURIComponent(id)}`, { method: "DELETE" });
-      toast.success(t.saved);
       load();
     } catch {
       toast.error(t.chatUi.failed);

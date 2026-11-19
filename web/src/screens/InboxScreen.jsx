@@ -44,7 +44,6 @@ export function InboxScreen() {
     setBusyId(id);
     try {
       await api(`proposals/${encodeURIComponent(id)}/${action}`, { method: "POST" });
-      toast.success(action === "approve" ? t.chatUi.approved : t.chatUi.rejected);
       load();
     } catch {
       toast.error(t.chatUi.failed);
@@ -57,7 +56,6 @@ export function InboxScreen() {
     setBusyId(id);
     try {
       await api(`runs/${encodeURIComponent(id)}/undo`, { method: "POST" });
-      toast.success(t.undone);
       load();
     } catch {
       toast.error(t.chatUi.failed);
@@ -70,7 +68,6 @@ export function InboxScreen() {
     setBusyId(id);
     try {
       await api(`followups/${encodeURIComponent(id)}`, { method: "DELETE" });
-      toast.success(t.checkInCancelled);
       load();
     } catch {
       toast.error(t.chatUi.failed);
@@ -83,7 +80,6 @@ export function InboxScreen() {
     setBusyId(id);
     try {
       await api(`notes/${encodeURIComponent(id)}`, { method: "DELETE" });
-      toast.success(t.forgotten);
       load();
     } catch {
       toast.error(t.chatUi.failed);

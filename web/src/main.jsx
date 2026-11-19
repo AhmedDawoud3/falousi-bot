@@ -20,7 +20,32 @@ import "@fontsource/ibm-plex-mono/latin-600.css";
 import "./index.css";
 
 import { App } from "./App.jsx";
-import { LanguageProvider } from "./lib/i18n.jsx";
+import { LanguageProvider, useLanguage } from "./lib/i18n.jsx";
+
+function AppToaster() {
+  const { lang } = useLanguage();
+  const dir = lang === "en" ? "ltr" : "rtl";
+  return (
+    <Toaster
+      position={dir === "rtl" ? "top-left" : "top-right"}
+      dir={dir}
+      visibleToasts={2}
+      closeButton
+      duration={2500}
+      offset="12px"
+      toastOptions={{
+        style: {
+          background: "var(--surface)",
+          color: "var(--ink)",
+          border: "1px solid var(--border)",
+          fontFamily: "var(--font-sans, inherit)",
+          fontSize: "13px",
+          padding: "10px 12px",
+        },
+      }}
+    />
+  );
+}
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
@@ -32,17 +57,7 @@ createRoot(document.getElementById("root")).render(
   <StrictMode>
     <LanguageProvider>
       <App />
-      <Toaster
-        position="bottom-center"
-        toastOptions={{
-          style: {
-            background: "var(--surface)",
-            color: "var(--ink)",
-            border: "1px solid var(--border)",
-            fontFamily: "var(--font-sans, inherit)",
-          },
-        }}
-      />
+      <AppToaster />
     </LanguageProvider>
   </StrictMode>
 );

@@ -52,7 +52,6 @@ export function PeopleScreen() {
         method: "POST",
         body: { action },
       });
-      toast.success(t.saved);
       load();
     } catch {
       toast.error(t.chatUi.failed);

@@ -147,8 +147,6 @@ export function ReceiptEditor({ entry, categories = [], merchants = [], onReceip
             ? t.receiptUi.bankMismatch(egp(res.entry?.receipt?.total_pt ?? computedTotalPt), egp(res.entry?.amount_pt ?? bankTotalPt))
             : t.receiptUi.mismatchWarning(egp(statedTotalPt))
         );
-      } else {
-        toast.success(t.saved);
       }
       if (res?.entry) onReceiptSaved?.(res.entry);
     } catch {

@@ -4,10 +4,10 @@ import { getDataMode } from "./fixtures.js";
 import { egp } from "./money.js";
 
 /**
- * Emit an immediate UI list prepend, show a 5s undoable save toast ("Saved: 400 – Delta"),
+ * Emit an immediate UI list prepend, optionally show an undoable save toast ("Saved: 400 – Delta"),
  * and poll GET /api/entries/:id at ~2s and ~6s until background category enrichment lands.
  */
-export function announceSavedEntry(res, t, tr) {
+export function announceSavedEntry(res, t, tr, { showToast = true } = {}) {
   const entry = res?.entry;
   if (!entry?.id) return;
   emitEntrySaved(entry);
@@ -18,23 +18,24 @@ export function announceSavedEntry(res, t, tr) {
   const message = t.savedToast(amountText, label);
   const runId = res?.undo?.run_id;
 
-  toast.success(message, {
-    duration: 5000,
-    action: runId
-      ? {
-          label: t.undo,
-          onClick: async () => {
-            try {
-              await api(`runs/${encodeURIComponent(runId)}/undo`, { method: "POST" });
-              emitEntryRemoved(entry.id);
-              toast.success(t.undone);
-            } catch {
-              toast.error(t.chatUi?.failed || t.retry);
-            }
-          },
-        }
-      : undefined,
-  });
+  if (showToast) {
+    toast.success(message, {
+      duration: runId ? 4500 : 2500,
+      action: runId
+        ? {
+            label: t.undo,
+            onClick: async () => {
+              try {
+                await api(`runs/${encodeURIComponent(runId)}/undo`, { method: "POST" });
+                emitEntryRemoved(entry.id);
+              } catch {
+                toast.error(t.chatUi?.failed || t.retry);
+              }
+            },
+          }
+        : undefined,
+    });
+  }
 
   if (!getDataMode() && !entry.category && entry.kind === "free") {
     let done = false;

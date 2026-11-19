@@ -207,7 +207,6 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
                               onClick: async () => {
                                 try {
                                   await api(`runs/${encodeURIComponent(runId)}/undo`, { method: "POST" });
-                                  toast.success(t.undone);
                                   await load();
                                 } catch {
                                   toast.error(t.chatUi.failed);

@@ -347,7 +347,6 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
           date_offset_days: Number(evalOffset) || 0,
         },
       });
-      toast.success(t.tracesUi.caseSaved);
       setEvalSheetOpen(false);
       await openDetail(detail.trace.id);
       loadList("", false);
@@ -368,7 +367,6 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
     try {
       const removedId = detail.trace.id;
       await api(`traces/${removedId}`, { method: "DELETE" });
-      toast.success(t.tracesUi.deleted);
       setSelectedId("");
       setDetail(null);
       setItems((prev) => prev.filter((item) => item.id !== removedId));
