@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+TIME_OPT_SEC_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$")
 
 TZ = ZoneInfo(os.environ.get("TIMEZONE", "Africa/Cairo"))
 
@@ -51,3 +52,8 @@ def local_time(iso_utc):
 def valid_time(value):
     """Return 24-hour 'HH:MM' if valid, else None."""
     return value if isinstance(value, str) and TIME_RE.fullmatch(value) else None
+
+
+def normalize_time(value):
+    """Accept 'HH:MM' or 'HH:MM:SS' and return 'HH:MM', else None."""
+    return value[:5] if isinstance(value, str) and TIME_OPT_SEC_RE.fullmatch(value) else None

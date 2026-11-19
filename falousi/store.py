@@ -62,6 +62,7 @@ TRANSACTION_DEFAULTS = {
     "time": "", "shares": "", "category": "", "category_source": "", "merchant": "", "merchant_key": "",
     "note": "", "raw_text": "", "to_account": "", "goal_id": "", "refund_of": "", "estimated": False,
     "group_id": "", "guess": "", "agent_run_id": "", "deleted": False,
+    "sms_matched": False, "sms_ref": "", "reimbursed_by": "", "reimbursed_of": "",
 }
 
 

@@ -398,6 +398,31 @@ def day_groups(rows):
     return [days[day] for day in sorted(days, reverse=True)]
 
 
+def entries_summary(rows):
+    """Code-computed totals for a filtered entries slice in integer piasters."""
+    free_pt = fixed_pt = goal_pt = income_pt = 0
+    for row in rows:
+        kind = row.get("kind")
+        if kind in ("free", "refund"):
+            free_pt += free_delta(row)
+        elif kind == "fixed":
+            fixed_pt += my_share(row)
+        elif kind == "goal":
+            goal_pt += my_share(row)
+        elif kind == "income":
+            income_pt += row.get("amount_pt", 0)
+    spent_pt = free_pt + fixed_pt + goal_pt
+    return {
+        "spent_pt": spent_pt,
+        "income_pt": income_pt,
+        "free_pt": free_pt,
+        "fixed_pt": fixed_pt,
+        "goal_pt": goal_pt,
+        "net_pt": income_pt - spent_pt,
+        "count": len(rows),
+    }
+
+
 def month_history(rows, plans, months, default_budget_pt, account="", cat_key="", basis="mine", include_budget=True):
     budgets = {plan["RowKey"]: plan.get("free_pt", default_budget_pt) for plan in plans} if include_budget else {}
     spent = {kind: defaultdict(int) for kind in ("free", "fixed", "goal")}

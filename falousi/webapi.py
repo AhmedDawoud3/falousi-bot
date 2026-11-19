@@ -130,6 +130,7 @@ class ReceiptPatch(BaseModel):
     delivery_pt: int = Field(default=0, ge=0)
     discount_pt: int = Field(default=0, ge=0)
     stated_total_pt: int | None = Field(default=None, ge=0)
+    sync_amount: bool = True
 
     @field_validator("merchant", mode="before")
     @classmethod
@@ -145,9 +146,12 @@ class ReceiptPatch(BaseModel):
     @classmethod
     def clip_time(cls, value):
         text = (value or "").strip()[:16] if isinstance(value, str) else ""
-        if text and not dates.valid_time(text):
+        if not text:
+            return ""
+        norm = dates.normalize_time(text)
+        if not norm:
             raise ValueError("invalid time")
-        return text
+        return norm
 
 
 def _pt(value, name="amount", minimum=1):
@@ -173,7 +177,7 @@ def _date(value):
 
 
 def _time(value):
-    valid = dates.valid_time(value)
+    valid = dates.normalize_time(value)
     if not valid:
         raise Invalid("time")
     return valid
@@ -284,10 +288,15 @@ def entry_view(row, names=None):
         "note": row.get("note", ""),
         "account": row.get("account", ""),
         "to_account": row.get("to_account", ""),
+        "goal_id": row.get("goal_id", ""),
         "refund_of": row.get("refund_of", ""),
+        "reimbursed_by": row.get("reimbursed_by", ""),
+        "reimbursed_of": row.get("reimbursed_of", ""),
         "source": row.get("source", ""),
         "import_id": row.get("import_id", ""),
         "estimated": row.get("estimated", False),
+        "sms_matched": bool(row.get("sms_matched")),
+        "sms_text": row.get("raw_text", "") if row.get("source") == "sms" else "",
         "trace": row.get("trace", ""),
         "shares": [
             {"person": share["person"], "name": names.get(share["person"], share["person"]), "pt": share["pt"]}
@@ -411,6 +420,7 @@ class WebApi:
             (r"imports", {"GET": self.import_history}),
             (r"imports/([\w-]+)", {"DELETE": self.undo_import}),
             (r"entries/categorize", {"POST": self.categorize_entries}),
+            (r"entries/bulk", {"POST": self.bulk_entries}),
             (r"entries/([\w-]+)/categorize", {"POST": self.categorize_entry}),
             (r"entries/([\w-]+)/receipt", {"PATCH": self.patch_receipt}),
             (r"entries/([\w-]+)/restore", {"POST": self.restore_entry}),
@@ -804,9 +814,17 @@ class WebApi:
                 if (rmk and rmk in accepted) or (not accepted and rm == merchant):
                     filtered.append(row)
             rows = filtered
+        source = (query.get("source") or "").strip()
+        if source:
+            rows = [row for row in rows if row.get("source") == source]
         rows = sorted(rows, key=_entry_sort_key, reverse=True)
         names = self._names()
-        return _json({"month": month, "entries": [entry_view(row, names) for row in rows], "days": planner.day_groups(rows)})
+        return _json({
+            "month": month,
+            "entries": [entry_view(row, names) for row in rows],
+            "days": planner.day_groups(rows),
+            "summary": planner.entries_summary(rows),
+        })
 
     def export_csv(self, *, query, now, **_):
         month = query.get("month") or dates.current_month(now)
@@ -975,11 +993,7 @@ class WebApi:
             raise Invalid("others")
         return {"amount_pt": eff_amount, "my_share_pt": eff_amount - others, "shares": json.dumps(parsed, ensure_ascii=False)}
 
-    def edit_entry(self, row_key, *, body, now, **_):
-        data = self._body(body)
-        row = self.store.get("transactions", row_key)
-        if not row:
-            return _empty(404)
+    def _edit_core_fields(self, data, row):
         fields = {}
         if "note" in data:
             fields["note"] = _text(data["note"], "note")
@@ -995,16 +1009,7 @@ class WebApi:
             if data["kind"] not in FORM_KINDS:
                 raise Invalid("kind")
             fields["kind"] = data["kind"]
-
         eff_kind = fields.get("kind", row["kind"])
-        eff_account = fields.get("account", row["account"])
-        if "amount" in data:
-            eff_amount = _pt(data["amount"])
-        elif row["amount_pt"] == 0 and row.get("my_share_pt"):
-            eff_amount = row["my_share_pt"]
-        else:
-            eff_amount = row["amount_pt"]
-
         if "category" in data:
             if eff_kind in CATEGORY_KINDS:
                 fields["category"] = self.core.category(_text(data["category"], "category", policy.CATEGORY_MAX))
@@ -1017,6 +1022,25 @@ class WebApi:
             fields["category_source"] = ""
         if eff_kind != "refund" and row.get("refund_of"):
             fields["refund_of"] = ""
+        if eff_kind == "goal":
+            if "goal_id" in data:
+                gid = _text(data["goal_id"] or "", "goal", 40)
+                if gid and not self.store.get("goals", gid):
+                    raise Invalid("goal")
+                fields["goal_id"] = gid
+        elif row.get("goal_id") or "goal_id" in data:
+            fields["goal_id"] = ""
+        return fields
+
+    def _edit_transfer_and_shares(self, data, row, fields):
+        eff_kind = fields.get("kind", row["kind"])
+        eff_account = fields.get("account", row["account"])
+        if "amount" in data:
+            eff_amount = _pt(data["amount"])
+        elif row["amount_pt"] == 0 and row.get("my_share_pt"):
+            eff_amount = row["my_share_pt"]
+        else:
+            eff_amount = row["amount_pt"]
 
         if eff_kind == "transfer":
             to_acc = _text(data.get("to_account") or "", "to_account", 40) if "to_account" in data else row.get("to_account", "")
@@ -1055,24 +1079,43 @@ class WebApi:
                 raise Invalid("others")
             fields |= corrected
 
-        if "merchant" in data:
-            m = _text(data["merchant"], "merchant")
-            fields["merchant"] = m
-            fields["merchant_key"] = policy.merchant_key(m) if m else ""
-            if m:
-                self.core.record_merchant({"merchant": m}, fields.get("date") or row["date"], category=fields.get("category") or row.get("category", ""))
-        self.store.merge("transactions", row_key, fields)
-        self.core.learn(row, fields, now)
-        return _json({"ok": True})
-
-    def patch_receipt(self, row_key, *, body, now, **_):
-        from falousi.audit import Audit
+    def _build_receipt_line(self, index, item, old_by_id):
         from falousi.prices import infer_unit
 
-        row = self.store.get("transactions", row_key)
-        if not row or row.get("deleted"):
-            return _empty(404)
-        data = self._body(body)
+        line_id = item.id or f"l{index + 1}"
+        prev = old_by_id.get(line_id, {})
+        cat = self.core.category(item.category) if item.category else ""
+        if cat != prev.get("category", ""):
+            cat_src = "owner" if cat else ""
+        else:
+            cat_src = prev.get("category_source") or ("owner" if cat else "")
+        if item.unit_pt is None:
+            price_src = "none"
+        elif item.unit_pt != prev.get("unit_pt") or not prev:
+            price_src = "owner"
+        else:
+            price_src = prev.get("price_source") or "owner"
+        qty = int(item.qty) if float(item.qty).is_integer() else item.qty
+        line_unit = (
+            "kg"
+            if not float(item.qty).is_integer()
+            else ("pcs" if qty != 1 else infer_unit(item.qty, item.unit or prev.get("unit", "")))
+        )
+        return {
+            "id": line_id,
+            "name": item.name,
+            "original": item.original,
+            "item_key": item.item_key or policy.normalize(item.original or item.name)[:80],
+            "qty": qty,
+            "unit": line_unit,
+            "unit_pt": item.unit_pt,
+            "pt": policy.line_pt({"qty": qty, "unit_pt": item.unit_pt}),
+            "category": cat,
+            "category_source": cat_src,
+            "price_source": price_src,
+        }
+
+    def _build_receipt_v2(self, row, data):
         try:
             patch = ReceiptPatch.model_validate(data)
         except ValidationError as error:
@@ -1080,42 +1123,7 @@ class WebApi:
         old_raw = _parse_receipt(row.get("receipt"))
         old = policy.receipt_v2(old_raw) if old_raw else policy.receipt_v2({})
         old_by_id = {line["id"]: line for line in old["lines"]}
-        lines = []
-        for index, item in enumerate(patch.lines):
-            line_id = item.id or f"l{index + 1}"
-            prev = old_by_id.get(line_id, {})
-            cat = self.core.category(item.category) if item.category else ""
-            if cat != prev.get("category", ""):
-                cat_src = "owner" if cat else ""
-            else:
-                cat_src = prev.get("category_source") or ("owner" if cat else "")
-            if item.unit_pt is None:
-                price_src = "none"
-            elif item.unit_pt != prev.get("unit_pt") or not prev:
-                price_src = "owner"
-            else:
-                price_src = prev.get("price_source") or "owner"
-            qty = int(item.qty) if float(item.qty).is_integer() else item.qty
-            line_unit = (
-                "kg"
-                if not float(item.qty).is_integer()
-                else ("pcs" if qty != 1 else infer_unit(item.qty, item.unit or prev.get("unit", "")))
-            )
-            lines.append(
-                {
-                    "id": line_id,
-                    "name": item.name,
-                    "original": item.original,
-                    "item_key": item.item_key or policy.normalize(item.original or item.name)[:80],
-                    "qty": qty,
-                    "unit": line_unit,
-                    "unit_pt": item.unit_pt,
-                    "pt": policy.line_pt({"qty": qty, "unit_pt": item.unit_pt}),
-                    "category": cat,
-                    "category_source": cat_src,
-                    "price_source": price_src,
-                }
-            )
+        lines = [self._build_receipt_line(index, item, old_by_id) for index, item in enumerate(patch.lines)]
         v2 = {
             "v": 2,
             "merchant": patch.merchant,
@@ -1130,10 +1138,88 @@ class WebApi:
             "discount_pt": patch.discount_pt,
             "stated_total_pt": patch.stated_total_pt,
         }
-        is_sms = row.get("source") == "sms"
         total_pt = policy.receipt_total(v2)
         v2["total_pt"] = total_pt
-        if is_sms:
+        has_priced = any(line.get("pt") is not None for line in lines)
+        return v2, total_pt, has_priced, patch
+
+    def _edit_receipt_and_merchant(self, data, row, fields):
+        built_v2 = None
+        if "merchant" in data:
+            m = _text(data["merchant"], "merchant")
+            fields["merchant"] = m
+            fields["merchant_key"] = policy.merchant_key(m) if m else ""
+        if "receipt" in data:
+            raw_rec = data["receipt"]
+            if raw_rec is None:
+                fields["receipt"] = ""
+            elif isinstance(raw_rec, dict):
+                rec_in = dict(raw_rec)
+                if "merchant" in fields:
+                    rec_in["merchant"] = fields["merchant"]
+                elif row.get("merchant") and "merchant" not in rec_in:
+                    rec_in["merchant"] = row["merchant"]
+                if "time" in fields:
+                    rec_in["time"] = fields["time"]
+                built_v2, _, _, _ = self._build_receipt_v2(row, rec_in)
+                fields["receipt"] = json.dumps(built_v2, ensure_ascii=False)
+                if built_v2.get("merchant") and "merchant" not in fields:
+                    fields["merchant"] = built_v2["merchant"]
+                    fields["merchant_key"] = policy.merchant_key(built_v2["merchant"])
+            else:
+                raise Invalid("receipt")
+        elif "merchant" in fields and row.get("receipt"):
+            existing = _parse_receipt(row.get("receipt"))
+            if existing:
+                existing["merchant"] = fields["merchant"]
+                built_v2 = policy.receipt_v2(existing)
+                fields["receipt"] = json.dumps(built_v2, ensure_ascii=False)
+        return built_v2
+
+    def edit_entry(self, row_key, *, body, now, **_):
+        from falousi.audit import Audit
+
+        data = self._body(body)
+        row = self.store.get("transactions", row_key)
+        if not row:
+            return _empty(404)
+        fields = self._edit_core_fields(data, row)
+        self._edit_transfer_and_shares(data, row, fields)
+        built_v2 = self._edit_receipt_and_merchant(data, row, fields)
+        run_id = ""
+        if fields:
+            run_id = store_mod.time_key(dates.epoch_ms(now), uuid4().hex[:8])
+            Audit(self.store).write(run_id, "transactions", row_key, "edit", fields, now)
+            self.core.learn(row, fields, now)
+        day = fields.get("date") or row["date"]
+        cat = fields.get("category") if "category" in fields else row.get("category", "")
+        if built_v2:
+            self.core.learn_prices(built_v2, day, row_key=row_key)
+            if built_v2.get("merchant"):
+                self.core.record_merchant(built_v2, day, category=cat, row_key=row_key)
+        elif fields.get("merchant"):
+            self.core.record_merchant({"merchant": fields["merchant"]}, day, category=cat, row_key=row_key)
+        updated = self.store.get("transactions", row_key)
+        view = entry_view(updated, self._names())
+        rec = view.get("receipt")
+        rec_total = rec.get("total_pt") if rec else None
+        has_priced = bool(rec and any(ln.get("pt") is not None for ln in (rec.get("lines") or ())))
+        mismatch = (rec_total - view["amount_pt"]) if (rec and (has_priced or rec_total) and rec_total != view["amount_pt"]) else 0
+        out = {"ok": True, "entry": view, "receipt_total_pt": rec_total, "mismatch_pt": mismatch}
+        if run_id:
+            out["undo"] = {"run_id": run_id, "changes": 1}
+        return _json(out)
+
+    def patch_receipt(self, row_key, *, body, now, **_):
+        from falousi.audit import Audit
+
+        row = self.store.get("transactions", row_key)
+        if not row or row.get("deleted"):
+            return _empty(404)
+        data = self._body(body)
+        v2, total_pt, has_priced, patch = self._build_receipt_v2(row, data)
+        is_sms = row.get("source") == "sms"
+        if is_sms or not patch.sync_amount or not has_priced:
             fields = {}
         else:
             fields = policy.corrected_fields(row, total_pt)
@@ -1150,9 +1236,58 @@ class WebApi:
         self.core.learn_prices(v2, row["date"], row_key=row_key)
         self.core.record_merchant(v2, row["date"], row.get("category", ""), row_key=row_key)
         updated = self.store.get("transactions", row_key)
-        stated = int(row["amount_pt"]) if is_sms else v2["stated_total_pt"]
-        mismatch_pt = total_pt - stated if stated is not None and total_pt != stated else 0
+        stated = int(row["amount_pt"]) if (is_sms or not patch.sync_amount or not has_priced) else v2["stated_total_pt"]
+        mismatch_pt = total_pt - stated if stated is not None and (has_priced or total_pt > 0) and total_pt != stated else 0
         return _json({"entry": entry_view(updated, self._names()), "mismatch_pt": mismatch_pt, "undo": {"run_id": run_id, "changes": 1}})
+
+    def _bulk_delete_ids(self, audit, run_id, ids, now):
+        seen, count = set(), 0
+        for row_key in ids:
+            row = self.store.get("transactions", row_key)
+            if not row or row.get("deleted") or row_key in seen:
+                continue
+            group = row.get("group_id")
+            targets = self.store.rows("transactions", f"group_id eq '{group}'") if group else [row]
+            for target in targets:
+                tk = target["RowKey"]
+                if target.get("deleted") or tk in seen:
+                    continue
+                seen.add(tk)
+                audit.write(run_id, "transactions", tk, "delete", {"deleted": True}, now)
+                count += 1
+        return count
+
+    def _bulk_categorize_ids(self, audit, run_id, ids, canonical, now):
+        seen, count = set(), 0
+        for row_key in ids:
+            row = self.store.get("transactions", row_key)
+            if not row or row.get("deleted") or row_key in seen or row.get("kind") not in CATEGORY_KINDS:
+                continue
+            seen.add(row_key)
+            audit.write(run_id, "transactions", row_key, "edit", {"category": canonical, "category_source": "owner"}, now)
+            count += 1
+        return count
+
+    def bulk_entries(self, *, body, now, **_):
+        from falousi.audit import Audit
+
+        data = self._body(body)
+        action = data.get("action")
+        if action not in ("delete", "categorize"):
+            raise Invalid("action")
+        raw_ids = data.get("ids")
+        if not isinstance(raw_ids, list) or not 1 <= len(raw_ids) <= 100 or not all(isinstance(x, str) and x.strip() for x in raw_ids):
+            raise Invalid("ids")
+        ids = [x.strip()[:64] for x in raw_ids]
+        run_id = store_mod.time_key(dates.epoch_ms(now), uuid4().hex[:8])
+        audit = Audit(self.store)
+        if action == "delete":
+            count = self._bulk_delete_ids(audit, run_id, ids, now)
+        else:
+            cat_raw = _text(data.get("category"), "category", policy.CATEGORY_MAX, required=True)
+            canonical = self.core.category(cat_raw)
+            count = self._bulk_categorize_ids(audit, run_id, ids, canonical, now)
+        return _json({"ok": True, "count": count, "undo": {"run_id": run_id, "changes": count} if count else None})
 
     def delete_entry(self, row_key, **_):
         removed = self.core.delete_entry(row_key)
