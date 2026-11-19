@@ -384,3 +384,42 @@ def suggest_budget_split(client, deployment, context, *, lang="ar", on_usage=Non
         on_usage(completion.usage)
     parsed = completion.choices[0].message.parsed
     return parsed.model_dump() if parsed else None
+
+
+class MerchantAliasMatch(BaseModel):
+    merchant_key: str
+    confidence: Literal["high", "low"]
+
+
+def match_merchant_alias(client, deployment, spoken, known_merchants, on_usage=None):
+    """One closed call matching a raw merchant/payee string (e.g. Latin POS) to a known merchant row key."""
+    import json
+
+    import openai
+
+    if not spoken or not known_merchants:
+        return None
+    prompt = (
+        "Match a raw merchant or payment descriptor (which may be transliterated English, truncated, "
+        "or prefixed by a payment processor) to one of the known Egyptian merchants below.\n"
+        "Return exact merchant_key and confidence='high' ONLY if clearly the same merchant; "
+        "otherwise return merchant_key='' and confidence='low'."
+    )
+    payload = {"spoken": str(spoken)[:80], "known": list(known_merchants[:40])}
+    try:
+        completion = client.chat.completions.parse(
+            model=deployment,
+            messages=[{"role": "system", "content": prompt}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
+            response_format=MerchantAliasMatch,
+            timeout=15,
+        )
+    except (ValidationError, openai.LengthFinishReasonError, openai.ContentFilterFinishReasonError):
+        return None
+    except openai.BadRequestError as error:
+        if error.code == "content_filter":
+            return None
+        raise
+    if on_usage:
+        on_usage(completion.usage)
+    parsed = completion.choices[0].message.parsed
+    return parsed.model_dump() if parsed else None

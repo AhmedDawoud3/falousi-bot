@@ -192,6 +192,21 @@ def build(http):
     def send_document(filename, data):
         telegram.send_document(chat_id, filename, data)
 
+    def match_merchant_alias(spoken, known):
+        from falousi import parser as parser_mod
+
+        if usage.over_cap(store, datetime.now(UTC)):
+            return None
+        trace.searchable(spoken)
+        call = lambda: parser_mod.match_merchant_alias(
+            foundry(),
+            deployment,
+            spoken,
+            known,
+            on_usage=counted(deployment),
+        )
+        return model_step("match_merchant_alias", deployment, {"spoken": spoken, "candidates": len(known)}, call)
+
     core = Core(
         store,
         parse,
@@ -203,6 +218,7 @@ def build(http):
         categorize=categorize,
         categorize_lines=categorize_lines,
         estimate_price=estimate_price,
+        match_merchant_alias=match_merchant_alias,
     )
 
     agent = None

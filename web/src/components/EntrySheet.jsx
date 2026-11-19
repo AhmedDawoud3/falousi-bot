@@ -436,6 +436,7 @@ export function EditEntrySheet({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [catBusy, setCatBusy] = useState(false);
+  const [merchantRule, setMerchantRule] = useState("");
   const loadedIdRef = useRef("");
   const formRef = useRef(null);
   const receiptRef = useRef(null);
@@ -485,6 +486,7 @@ export function EditEntrySheet({
     setSmsTextOpen(false);
     setConfirmDelete(false);
     setCatBusy(false);
+    setMerchantRule("");
   }, [entry, accounts, focusField]);
 
   useEffect(() => {
@@ -556,6 +558,7 @@ export function EditEntrySheet({
         date,
         ...(time ? { time } : {}),
         ...(canSpendMeta ? { merchant: merchant.trim() } : {}),
+        ...(canSpendMeta && merchantRule && merchant.trim() ? { merchant_rule: merchantRule } : {}),
         ...(kind === "goal" ? { goal_id: goalId } : {}),
         ...(kind === "transfer" ? { to_account: toAccount } : {}),
         ...(kind === "to_person" || kind === "from_person" ? { person: person.trim() } : {}),
@@ -738,6 +741,30 @@ export function EditEntrySheet({
                 ))}
               </datalist>
             </Field>
+          )}
+
+          {canSpendMeta && merchant.trim() && category.trim() && (
+            <div className="sm:col-span-2 flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-muted">{t.merchantRulesUi.rememberLabel}:</span>
+              {[
+                ["", t.merchantRulesUi.ruleNone],
+                ["always", t.merchantRulesUi.ruleAlways],
+                ["amount", t.merchantRulesUi.ruleAmount],
+              ].map(([val, label]) => (
+                <button
+                  key={val || "none"}
+                  type="button"
+                  onClick={() => setMerchantRule(val)}
+                  className={`px-2 py-0.5 rounded-full border transition-colors ${
+                    merchantRule === val
+                      ? "bg-brand text-brand-ink border-brand"
+                      : "bg-ground text-muted border-border hover:text-ink"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           )}
 
           {kind === "goal" && goals.length > 0 && (

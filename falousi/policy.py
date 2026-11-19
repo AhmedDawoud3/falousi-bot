@@ -45,7 +45,8 @@ def normalize(text):
 _TABLE_UNSAFE = re.compile(r"[/\\#?\x00-\x1f\x7f-\x9f]")
 _MERCHANT_DIACRITICS = re.compile(r"[\u064b-\u065f\u0670\u0640]")
 _MERCHANT_FORMS = str.maketrans("أإآٱىة", "اااايه")
-_MERCHANT_SEP = re.compile(r"[-_./\\|'\",:;!?#()&+\s]+")
+_MERCHANT_SEP = re.compile(r"[-_./\\|'\",:;!?#()&+*\s]+")
+_GATEWAY_PREFIX = re.compile(r"^\s*(?:fawry|paymob|geidea|mpgs|instapay)\s*[*:/-]\s*|^\s*pos\s+", re.IGNORECASE)
 _MERCHANT_STOP_WORDS = frozenset({
     "market",
     "supermarket",
@@ -71,8 +72,11 @@ def table_key(text):
 
 
 def merchant_key(name):
-    """Canonical lookup key for a merchant name across Arabic and English spelling variants."""
-    cleaned = _MERCHANT_DIACRITICS.sub("", str(name or "")).lower().translate(_MERCHANT_FORMS)
+    """Canonical lookup key for a merchant name across Arabic, English, and gateway-prefixed variants."""
+    raw = str(name or "")
+    stripped = _GATEWAY_PREFIX.sub("", raw)
+    target = stripped if stripped.strip() else raw
+    cleaned = _MERCHANT_DIACRITICS.sub("", target).lower().translate(_MERCHANT_FORMS)
     cleaned = _MERCHANT_SEP.sub(" ", cleaned)
     cleaned = re.sub(r"[^\w\s]", "", cleaned)
     tokens = [tok for tok in cleaned.split() if tok]
@@ -81,6 +85,78 @@ def merchant_key(name):
     filtered = [tok for tok in tokens if tok not in _MERCHANT_STOP_WORDS]
     chosen = filtered or tokens
     return table_key("".join(chosen))
+
+
+MERCHANT_RULE_MODES = ("auto", "fixed", "variable")
+AMOUNT_RULE_TOLERANCE_PT = 200
+
+
+def merchant_amount_rules(row):
+    """Return parsed price-keyed rules [{pt, category, kind, note}] from a merchant row."""
+    raw = (row or {}).get("amount_rules")
+    if not raw:
+        return []
+    try:
+        items = raw if isinstance(raw, list) else json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(items, list):
+        return []
+    out = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        pt = int(item.get("pt") or 0)
+        if pt > 0:
+            out.append(
+                {
+                    "pt": pt,
+                    "category": str(item.get("category") or ""),
+                    "kind": str(item.get("kind") or ""),
+                    "note": str(item.get("note") or ""),
+                }
+            )
+    return out
+
+
+def upsert_amount_rule(rules, amount_pt, category, kind="", note=""):
+    """Insert or update a price-keyed rule around amount_pt (keeps latest 20 entries)."""
+    if amount_pt <= 0 or not (category or note):
+        return list(rules)
+    cleaned = [dict(r) for r in rules if abs(int(r.get("pt") or 0) - amount_pt) > 50]
+    cleaned.append({"pt": int(amount_pt), "category": category, "kind": kind or "free", "note": (note or "")[:80]})
+    return cleaned[-20:]
+
+
+def resolve_merchant_defaults(row, amount_pt=0):
+    """Resolve (category, default_kind, default_note) respecting fixed vs per-amount vs auto mode."""
+    if not row:
+        return "", "", ""
+    mode = (row.get("rule_mode") or "auto").strip()
+    if mode not in MERCHANT_RULE_MODES:
+        mode = "auto"
+    cat = row.get("category") or ""
+    dkind = row.get("default_kind") or ""
+    dnote = row.get("default_note") or ""
+    if mode == "fixed":
+        return cat, dkind, dnote
+    rules = merchant_amount_rules(row)
+    best_rule = None
+    if amount_pt > 0 and rules:
+        matches = [r for r in rules if abs(r["pt"] - amount_pt) <= AMOUNT_RULE_TOLERANCE_PT]
+        if matches:
+            best_rule = min(matches, key=lambda r: abs(r["pt"] - amount_pt))
+    if best_rule:
+        return best_rule["category"] or cat, best_rule["kind"] or dkind, best_rule["note"] or dnote
+    if mode == "variable":
+        return "", "", ""
+    try:
+        counts = json.loads(row.get("category_counts") or "{}")
+        if isinstance(counts, dict) and len(counts) > 1:
+            return "", "", ""
+    except (TypeError, ValueError):
+        pass
+    return cat, dkind, dnote
 
 
 def merchant_aliases(row):

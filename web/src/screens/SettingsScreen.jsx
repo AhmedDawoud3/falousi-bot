@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { IconAlertTriangle, IconDownload, IconPlus, IconSend, IconTrash } from "../components/Icons.jsx";
+
+const MerchantRulesPanel = lazy(() =>
+  import("../components/MerchantRulesPanel.jsx").then((m) => ({ default: m.MerchantRulesPanel })),
+);
 import {
   Badge,
   Button,
@@ -536,6 +540,12 @@ export function SettingsScreen({ onNavigate }) {
             )}
           </div>
         </div>
+      </SettingsRow>
+
+      <SettingsRow title={t.merchantRulesUi.title} description={t.merchantRulesUi.desc}>
+        <Suspense fallback={<p className="text-xs text-faint">…</p>}>
+          <MerchantRulesPanel />
+        </Suspense>
       </SettingsRow>
 
       <SettingsRow title={t.backupUi.title} description={t.backupUi.desc}>

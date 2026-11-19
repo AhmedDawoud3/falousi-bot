@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
 from uuid import uuid4
 
 from azure.core.exceptions import ResourceNotFoundError
@@ -446,6 +446,9 @@ class WebApi:
             (r"categories/(.+)", {"PATCH": self.edit_category}),
             (r"learned", {"GET": self.learned}),
             (r"lessons/(.+)", {"DELETE": self.delete_lesson}),
+            (r"merchants", {"GET": self.merchants_list}),
+            (r"merchants/(.+)/amount-rules/(\d+)", {"DELETE": self.delete_merchant_rule}),
+            (r"merchants/(.+)", {"PATCH": self.patch_merchant}),
             (r"people", {"GET": self.people}),
             (r"people/(.+)/settle", {"POST": self.settle_person}),
             (r"dashboard", {"GET": self.dashboard}),
@@ -1195,12 +1198,19 @@ class WebApi:
             self.core.learn(row, fields, now)
         day = fields.get("date") or row["date"]
         cat = fields.get("category") if "category" in fields else row.get("category", "")
+        eff_kind = fields.get("kind", row["kind"])
+        eff_note = fields.get("note", row.get("note", ""))
+        eff_amt = fields.get("amount_pt", row.get("amount_pt", 0))
+        eff_merchant = (built_v2.get("merchant") if built_v2 else "") or fields.get("merchant", row.get("merchant", ""))
         if built_v2:
             self.core.learn_prices(built_v2, day, row_key=row_key)
             if built_v2.get("merchant"):
-                self.core.record_merchant(built_v2, day, category=cat, row_key=row_key)
-        elif fields.get("merchant"):
-            self.core.record_merchant({"merchant": fields["merchant"]}, day, category=cat, row_key=row_key)
+                self.core.record_merchant(built_v2, day, category=cat, row_key=row_key, amount_pt=eff_amt, kind=eff_kind, note=eff_note)
+        elif eff_merchant:
+            self.core.record_merchant({"merchant": eff_merchant}, day, category=cat, row_key=row_key, amount_pt=eff_amt, kind=eff_kind, note=eff_note)
+        rule_choice = data.get("merchant_rule")
+        if rule_choice in ("always", "amount") and eff_merchant:
+            self.core.set_merchant_rule(eff_merchant, rule_choice, amount_pt=eff_amt, category=cat, kind=eff_kind, note=eff_note, day=day, row_key=row_key)
         updated = self.store.get("transactions", row_key)
         view = entry_view(updated, self._names())
         rec = view.get("receipt")
@@ -1816,6 +1826,79 @@ class WebApi:
     def delete_lesson(self, key, **_):
         self.core.forget_lesson(key)
         return _json({"ok": True})
+
+    @staticmethod
+    def _merchant_view(row):
+        return {
+            "key": row["RowKey"],
+            "name": row.get("name") or row["RowKey"],
+            "store_type": row.get("store_type", ""),
+            "category": row.get("category", ""),
+            "rule_mode": row.get("rule_mode") or "auto",
+            "default_kind": row.get("default_kind", ""),
+            "default_note": row.get("default_note", ""),
+            "aliases": policy.merchant_aliases(row),
+            "amount_rules": policy.merchant_amount_rules(row),
+            "count": int(row.get("count") or 0),
+            "last_date": row.get("last_date", ""),
+        }
+
+    def merchants_list(self, **_):
+        rows = sorted(
+            self.store.rows("merchants"),
+            key=lambda r: (-(int(r.get("count") or 0)), r.get("name", "")),
+        )
+        return _json({"merchants": [self._merchant_view(r) for r in rows]})
+
+    def patch_merchant(self, raw_key, *, body, **_):
+        key = unquote(raw_key)
+        row = self.store.get("merchants", key)
+        if not row:
+            return _empty(404)
+        data = self._body(body)
+        patch = {}
+        if "rule_mode" in data:
+            mode = str(data["rule_mode"] or "auto")
+            if mode not in policy.MERCHANT_RULE_MODES:
+                raise Invalid("rule_mode")
+            patch["rule_mode"] = mode
+        if "category" in data:
+            cat = _text(data["category"] or "", "category", policy.CATEGORY_MAX)
+            patch["category"] = self.core.category(cat) if cat else ""
+        if "default_kind" in data:
+            dk = str(data["default_kind"] or "")
+            if dk and dk not in ("free", "fixed"):
+                raise Invalid("default_kind")
+            patch["default_kind"] = dk
+        if "default_note" in data:
+            patch["default_note"] = _text(data["default_note"] or "", "default_note", 80)
+        if "name" in data:
+            patch["name"] = _text(data["name"], "name", 80, True)
+        if "aliases" in data and isinstance(data["aliases"], list):
+            clean = []
+            for a in data["aliases"]:
+                ak = policy.merchant_key(str(a))
+                if ak and ak not in clean:
+                    clean.append(ak)
+            patch["aliases"] = json.dumps(clean, ensure_ascii=False)
+        if patch:
+            self.store.merge("merchants", key, patch)
+        updated = self.store.get("merchants", key)
+        return _json({"ok": True, "merchant": self._merchant_view(updated)})
+
+    def delete_merchant_rule(self, raw_key, idx_str, **_):
+        key = unquote(raw_key)
+        row = self.store.get("merchants", key)
+        if not row:
+            return _empty(404)
+        idx = int(idx_str)
+        rules = policy.merchant_amount_rules(row)
+        if idx < 0 or idx >= len(rules):
+            return _empty(404)
+        rules.pop(idx)
+        self.store.merge("merchants", key, {"amount_rules": json.dumps(rules, ensure_ascii=False)})
+        updated = self.store.get("merchants", key)
+        return _json({"ok": True, "merchant": self._merchant_view(updated)})
 
     # People
 

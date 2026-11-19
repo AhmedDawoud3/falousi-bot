@@ -182,6 +182,7 @@ class Core:
         categorize=None,
         categorize_lines=None,
         estimate_price=None,
+        match_merchant_alias=None,
     ):
         self.store = store
         self.parse = parse
@@ -192,6 +193,7 @@ class Core:
         self._categorize = categorize
         self._categorize_lines = categorize_lines
         self._estimate_price = estimate_price
+        self._match_merchant_alias = match_merchant_alias
         self._pending_restore = None
         self._learned = None  # (monotonic time, lessons, habits), see examples()
         if seed:
@@ -408,13 +410,17 @@ class Core:
         kind, amount, account, to_account = fields["kind"], fields["amount_pt"], fields["account"], fields["to_account"]
         sms_merchant = fields["note"] if kind in ("free", "refund") else ""
         matched_m, _cands = self._match_merchant(sms_merchant) if sms_merchant else (None, [])
-        item_cat = "" if kind == "refund" else ((matched_m.get("category") if matched_m else "") or fields["category"])
+        cat, m_kind, m_note = policy.resolve_merchant_defaults(matched_m, amount) if matched_m else ("", "", "")
+        if matched_m and m_kind in ("free", "fixed") and kind == "free":
+            kind = m_kind
+        note_text = m_note[:80] if (matched_m and m_note) else fields["note"]
+        item_cat = "" if kind == "refund" else (cat or fields["category"])
         item = policy.new_item(
             amount,
-            fields["note"],
+            note_text,
             kind,
             category=item_cat,
-            category_source="rule" if matched_m and item_cat else "",
+            category_source="rule" if matched_m and cat else "",
             merchant=matched_m["name"] if matched_m else sms_merchant,
             merchant_key=matched_m["RowKey"] if matched_m else (policy.merchant_key(sms_merchant) if sms_merchant else ""),
             merchant_detail=(
@@ -1283,6 +1289,21 @@ class Core:
         if ambiguous:
             cands = [cand for _, cand in policy.merchant_candidates(spoken, merchants)[:2]]
             return None, cands
+        if row is None and merchants and self._match_merchant_alias:
+            compact = [
+                {"key": m["RowKey"], "name": m.get("name", ""), "store_type": m.get("store_type", "")}
+                for m in merchants[:40]
+            ]
+            guess = self._match_merchant_alias(spoken, compact)
+            if isinstance(guess, dict) and guess.get("confidence") == "high" and guess.get("merchant_key"):
+                hit = next((m for m in merchants if m["RowKey"] == guess["merchant_key"]), None)
+                if hit:
+                    aliases = policy.merchant_aliases(hit)
+                    vk = policy.merchant_key(spoken)
+                    if vk and vk not in aliases:
+                        aliases.append(vk)
+                        self.store.merge("merchants", hit["RowKey"], {"aliases": json.dumps(aliases, ensure_ascii=False)})
+                    return hit, []
         return row, []
 
     @staticmethod
@@ -1292,10 +1313,15 @@ class Core:
         item["merchant_detail"] = match.get("store_type") or (match.get("category") or "").split(policy.CATEGORY_SEP)[-1]
         item["merchant_spoken"] = spoken
         item["merchant_matched"] = True
-        if not explicit_merchant and policy.merchant_key(item.get("note", "")) == match["RowKey"]:
+        cat, m_kind, m_note = policy.resolve_merchant_defaults(match, item.get("amount_pt") or 0)
+        if m_note and (not item.get("note") or policy.merchant_key(item.get("note", "")) == match["RowKey"]):
+            item["note"] = m_note[:80]
+        elif not explicit_merchant and policy.merchant_key(item.get("note", "")) == match["RowKey"]:
             item["note"] = match["name"][:80]
-        if match.get("category") and item.get("category_source") != "owner" and item.get("kind") != "refund":
-            item["category"] = match["category"]
+        if m_kind in ("free", "fixed") and item.get("kind") in ("free", ""):
+            item["kind"] = m_kind
+        if cat and item.get("category_source") != "owner" and item.get("kind") != "refund":
+            item["category"] = cat
             item["category_source"] = "rule"
 
     @staticmethod
@@ -1604,6 +1630,9 @@ class Core:
                         category=row["category"],
                         spoken=src_item.get("merchant_spoken", ""),
                         row_key=row["RowKey"],
+                        amount_pt=row["amount_pt"],
+                        kind=row["kind"],
+                        note=row["note"],
                     )
                 self.learn_prices(receipt_dict, row["date"], row_key=row["RowKey"])
             elif row.get("merchant"):
@@ -1613,6 +1642,9 @@ class Core:
                     category=row["category"],
                     spoken=src_item.get("merchant_spoken", ""),
                     row_key=row["RowKey"],
+                    amount_pt=row["amount_pt"],
+                    kind=row["kind"],
+                    note=row["note"],
                 )
         saved_out = _saved_rows.get()
         if saved_out is not None:
@@ -1637,8 +1669,10 @@ class Core:
         merchant_key = row.get("merchant_key") or ""
         if merchant_key and "merchants" in PARTITIONS:
             merchant = self.store.get("merchants", merchant_key)
-            if merchant and merchant.get("category"):
-                return merchant["category"]
+            if merchant:
+                resolved_cat, _, _ = policy.resolve_merchant_defaults(merchant, row.get("amount_pt") or 0)
+                if resolved_cat:
+                    return resolved_cat
         note_raw = (row.get("note") or "").strip()
         note_norm = policy.normalize(note_raw)
         if note_norm:
@@ -1706,7 +1740,7 @@ class Core:
             return 0
         return prices.record(self.store, receipt, day, row_key=row_key)
 
-    def record_merchant(self, receipt, day, category="", spoken="", row_key=""):
+    def record_merchant(self, receipt, day, category="", spoken="", row_key="", amount_pt=0, kind="", note=""):
         """Create or update canonical merchant memory when a merchant entry or receipt is saved or edited."""
         if "merchants" not in PARTITIONS or not isinstance(receipt, dict):
             return ""
@@ -1757,6 +1791,9 @@ class Core:
                 "count": int(match.get("count") or 0) + 1,
                 "last_date": max(match.get("last_date") or "", day),
             }
+            if amount_pt > 0 and (cat or note) and match.get("rule_mode") != "fixed" and (len(cat_counts) > 1 or match.get("rule_mode") == "variable"):
+                rules = policy.upsert_amount_rule(policy.merchant_amount_rules(match), amount_pt, cat, kind, note)
+                patch["amount_rules"] = json.dumps(rules, ensure_ascii=False)
             if seen_ids:
                 patch["seen_ids"] = json.dumps(seen_ids, ensure_ascii=False)
             self.store.merge("merchants", key, patch)
@@ -1782,6 +1819,36 @@ class Core:
         if row_key:
             new_row["seen_ids"] = json.dumps([row_key], ensure_ascii=False)
         self.store.merge("merchants", key, new_row)
+        return key
+
+    def set_merchant_rule(self, merchant_name, mode, *, amount_pt=0, category="", kind="", note="", day="", row_key=""):
+        """Explicitly set rule_mode ('always' -> fixed, 'amount' -> variable + amount_rule) for a merchant."""
+        key = self.record_merchant({"merchant": merchant_name}, day or "2026-01-01", category=category, row_key="")
+        if not key:
+            return ""
+        row = self.store.get("merchants", key) or {}
+        cat = self.category(category) if category else row.get("category", "")
+        if mode == "always":
+            patch = {
+                "rule_mode": "fixed",
+                "category": cat,
+                "default_kind": kind if kind in SPENDING_KINDS else row.get("default_kind", ""),
+                "default_note": (note or row.get("default_note") or "")[:80],
+            }
+            self.store.merge("merchants", key, patch)
+        elif mode == "amount":
+            rules = policy.upsert_amount_rule(
+                policy.merchant_amount_rules(row),
+                amount_pt,
+                cat,
+                kind,
+                note,
+            )
+            patch = {
+                "rule_mode": "variable",
+                "amount_rules": json.dumps(rules, ensure_ascii=False),
+            }
+            self.store.merge("merchants", key, patch)
         return key
 
     def backfill_prices_and_merchants(self):
