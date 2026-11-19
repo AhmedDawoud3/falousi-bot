@@ -91,6 +91,20 @@ MERCHANT_RULE_MODES = ("auto", "fixed", "variable")
 AMOUNT_RULE_TOLERANCE_PT = 200
 
 
+def _parse_amount_rule(item):
+    if not isinstance(item, dict):
+        return None
+    pt = int(item.get("pt") or 0)
+    if pt <= 0:
+        return None
+    return {
+        "pt": pt,
+        "category": str(item.get("category") or ""),
+        "kind": str(item.get("kind") or ""),
+        "note": str(item.get("note") or ""),
+    }
+
+
 def merchant_amount_rules(row):
     """Return parsed price-keyed rules [{pt, category, kind, note}] from a merchant row."""
     raw = (row or {}).get("amount_rules")
@@ -102,21 +116,7 @@ def merchant_amount_rules(row):
         return []
     if not isinstance(items, list):
         return []
-    out = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        pt = int(item.get("pt") or 0)
-        if pt > 0:
-            out.append(
-                {
-                    "pt": pt,
-                    "category": str(item.get("category") or ""),
-                    "kind": str(item.get("kind") or ""),
-                    "note": str(item.get("note") or ""),
-                }
-            )
-    return out
+    return [rule for rule in (_parse_amount_rule(item) for item in items) if rule is not None]
 
 
 def upsert_amount_rule(rules, amount_pt, category, kind="", note=""):
@@ -128,34 +128,35 @@ def upsert_amount_rule(rules, amount_pt, category, kind="", note=""):
     return cleaned[-20:]
 
 
+def _best_amount_rule(row, amount_pt):
+    rules = merchant_amount_rules(row)
+    if amount_pt <= 0 or not rules:
+        return None
+    matches = [r for r in rules if abs(r["pt"] - amount_pt) <= AMOUNT_RULE_TOLERANCE_PT]
+    return min(matches, key=lambda r: abs(r["pt"] - amount_pt)) if matches else None
+
+
+def _has_conflicting_categories(row):
+    try:
+        counts = json.loads((row or {}).get("category_counts") or "{}")
+        return isinstance(counts, dict) and len(counts) > 1
+    except (TypeError, ValueError):
+        return False
+
+
 def resolve_merchant_defaults(row, amount_pt=0):
     """Resolve (category, default_kind, default_note) respecting fixed vs per-amount vs auto mode."""
     if not row:
         return "", "", ""
     mode = (row.get("rule_mode") or "auto").strip()
-    if mode not in MERCHANT_RULE_MODES:
-        mode = "auto"
-    cat = row.get("category") or ""
-    dkind = row.get("default_kind") or ""
-    dnote = row.get("default_note") or ""
+    cat, dkind, dnote = row.get("category") or "", row.get("default_kind") or "", row.get("default_note") or ""
     if mode == "fixed":
         return cat, dkind, dnote
-    rules = merchant_amount_rules(row)
-    best_rule = None
-    if amount_pt > 0 and rules:
-        matches = [r for r in rules if abs(r["pt"] - amount_pt) <= AMOUNT_RULE_TOLERANCE_PT]
-        if matches:
-            best_rule = min(matches, key=lambda r: abs(r["pt"] - amount_pt))
-    if best_rule:
-        return best_rule["category"] or cat, best_rule["kind"] or dkind, best_rule["note"] or dnote
-    if mode == "variable":
+    best = _best_amount_rule(row, amount_pt)
+    if best:
+        return best["category"] or cat, best["kind"] or dkind, best["note"] or dnote
+    if mode == "variable" or _has_conflicting_categories(row):
         return "", "", ""
-    try:
-        counts = json.loads(row.get("category_counts") or "{}")
-        if isinstance(counts, dict) and len(counts) > 1:
-            return "", "", ""
-    except (TypeError, ValueError):
-        pass
     return cat, dkind, dnote
 
 
@@ -858,27 +859,30 @@ def looks_like_money_sms(text):
     return bool(_SMS_PREFILTER_ALLOW.search(raw))
 
 
+def _row_time_parts(row):
+    raw_t = str(row.get("time") or "").strip()
+    if not raw_t and " " in str(row.get("logged") or ""):
+        raw_t = str(row["logged"]).split(" ", 1)[1][:5]
+    if re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", raw_t):
+        return int(raw_t[:2]), int(raw_t[3:5])
+    return 12, 0
+
+
 def _entry_ts(row):
-    day_s = str(row.get("date") or "")[:10]
     try:
-        d = date.fromisoformat(day_s)
+        d = date.fromisoformat(str(row.get("date") or "")[:10])
     except ValueError:
         return None
-    raw_t = str(row.get("time") or "").strip()
-    if not raw_t:
-        logged = str(row.get("logged") or "").strip()
-        if " " in logged:
-            raw_t = logged.split(" ", 1)[1][:5]
-    hh, mm = 12, 0
-    if re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", raw_t):
-        hh, mm = int(raw_t[:2]), int(raw_t[3:5])
+    hh, mm = _row_time_parts(row)
     return datetime(d.year, d.month, d.day, hh, mm)
 
 
+def _keys_similar(ka, kb):
+    return bool(ka and kb and (ka == kb or (len(ka) >= 3 and len(kb) >= 3 and (ka in kb or kb in ka))))
+
+
 def _text_overlap(a, b):
-    ka = merchant_key(a)
-    kb = merchant_key(b)
-    if ka and kb and (ka == kb or (len(ka) >= 3 and len(kb) >= 3 and (ka in kb or kb in ka))):
+    if _keys_similar(merchant_key(a), merchant_key(b)):
         return True
     na = set(normalize(str(a or "")).split())
     nb = set(normalize(str(b or "")).split())
@@ -886,111 +890,92 @@ def _text_overlap(a, b):
 
 
 def _match_score(target, row, amt_diff, hours_diff):
-    score = 0
-    if amt_diff == 0:
-        score += 45
-    elif amt_diff <= 200:
-        score += 30
-    elif amt_diff <= 500:
-        score += 20
-    else:
-        score += 5
+    amt_pts = 45 if amt_diff == 0 else 30 if amt_diff <= 200 else 20 if amt_diff <= 500 else 5
     tk = target.get("merchant_key") or merchant_key(target.get("merchant") or "")
     rk = row.get("merchant_key") or merchant_key(row.get("merchant") or "")
-    if tk and rk and (tk == rk or (len(tk) >= 3 and len(rk) >= 3 and (tk in rk or rk in tk))):
-        score += 40
+    if _keys_similar(tk, rk):
+        text_pts = 40
     elif _text_overlap(target.get("note") or target.get("merchant"), row.get("note") or row.get("merchant") or row.get("category")):
-        score += 25
-    if hours_diff <= 4:
-        score += 15
-    elif hours_diff <= 24:
-        score += 8
-    return score
+        text_pts = 25
+    else:
+        text_pts = 0
+    time_pts = 15 if hours_diff <= 4 else 8 if hours_diff <= 24 else 0
+    return amt_pts + text_pts + time_pts
+
+
+def _hours_apart(ts_a, row):
+    r_ts = _entry_ts(row)
+    if r_ts is None:
+        return None
+    return abs((ts_a - r_ts).total_seconds()) / 3600.0
+
+
+def _sms_cand_if_valid(target, row, amt, max_diff, t_ts, compat, t_src, tolerance_hours):
+    if row.get("deleted") or row.get("sms_matched") or row.get("kind") not in compat:
+        return None
+    if (row.get("source") == "sms") == (t_src == "sms"):
+        return None
+    amt_diff = abs(int(row.get("amount_pt") or 0) - amt)
+    if amt_diff > max_diff:
+        return None
+    hours = _hours_apart(t_ts, row)
+    if hours is None or hours > tolerance_hours:
+        return None
+    return {"row": row, "amt_diff_pt": amt_diff, "hours_diff": hours, "score": _match_score(target, row, amt_diff, hours)}
 
 
 def sms_match_candidates(target, rows, tolerance_hours=48):
     """Find live entries matching target within ±48h and max(10 EGP, 10%), ranked by confidence."""
     amt = int(target.get("amount_pt") or 0)
-    if amt <= 0:
+    t_ts = _entry_ts(target)
+    if amt <= 0 or t_ts is None:
         return []
     t_kind = target.get("kind") or "free"
     t_src = target.get("source") or ""
-    t_ts = _entry_ts(target)
-    if t_ts is None:
-        return []
+    compat = {"free", "fixed", "goal"} if t_kind in {"free", "fixed", "goal"} else {t_kind}
     max_diff = max(1000, round(amt * 0.10))
-    spend_group = {"free", "fixed", "goal"}
-    compat = spend_group if t_kind in spend_group else {t_kind}
-    cands = []
-    for row in rows:
-        if row.get("deleted") or row.get("sms_matched"):
-            continue
-        if row.get("kind") not in compat:
-            continue
-        if t_src == "sms" and row.get("source") == "sms":
-            continue
-        if t_src != "sms" and row.get("source") != "sms":
-            continue
-        r_amt = int(row.get("amount_pt") or 0)
-        amt_diff = abs(r_amt - amt)
-        if amt_diff > max_diff:
-            continue
-        r_ts = _entry_ts(row)
-        if r_ts is None:
-            continue
-        hours = abs((t_ts - r_ts).total_seconds()) / 3600.0
-        if hours > tolerance_hours:
-            continue
-        score = _match_score(target, row, amt_diff, hours)
-        cands.append({"row": row, "amt_diff_pt": amt_diff, "hours_diff": hours, "score": score})
+    cands = [
+        cand
+        for cand in (_sms_cand_if_valid(target, r, amt, max_diff, t_ts, compat, t_src, tolerance_hours) for r in rows)
+        if cand is not None
+    ]
     cands.sort(key=lambda c: (-c["score"], c["amt_diff_pt"], c["hours_diff"], str(c["row"].get("RowKey") or "")))
+    for c in cands:
+        c["confident"] = False
     if len(cands) == 1:
         top = cands[0]
         top["confident"] = top["amt_diff_pt"] == 0 or (top["amt_diff_pt"] <= 500 and top["hours_diff"] <= 24) or top["score"] >= 50
     elif len(cands) > 1:
-        top, nxt = cands[0], cands[1]
-        for c in cands:
-            c["confident"] = False
-        top["confident"] = (top["score"] - nxt["score"]) >= 20 and top["score"] >= 60
+        cands[0]["confident"] = (cands[0]["score"] - cands[1]["score"]) >= 20 and cands[0]["score"] >= 60
     return cands
+
+
+def _reimburse_pair_spec(target):
+    t_kind = target.get("kind") or ""
+    if t_kind in ("free", "fixed") and not target.get("reimbursed_by"):
+        return {"income", "from_person"}, "reimbursed_of"
+    if t_kind in ("income", "from_person") and not target.get("reimbursed_of"):
+        return {"free", "fixed"}, "reimbursed_by"
+    return None, ""
 
 
 def reimbursement_candidates(target, rows, tolerance_hours=72, tolerance_pt=200):
     """Find opposite-direction expense <-> inbound transfer pairs within ±72h and ±2 EGP."""
     amt = int(target.get("amount_pt") or 0)
-    if amt <= 0:
-        return []
-    t_kind = target.get("kind") or ""
     t_ts = _entry_ts(target)
-    if t_ts is None:
+    want_kinds, block_field = _reimburse_pair_spec(target)
+    if amt <= 0 or t_ts is None or not want_kinds:
         return []
-    if t_kind in ("free", "fixed"):
-        if target.get("reimbursed_by"):
-            return []
-        want_kinds = {"income", "from_person"}
-        block_field = "reimbursed_of"
-    elif t_kind in ("income", "from_person"):
-        if target.get("reimbursed_of"):
-            return []
-        want_kinds = {"free", "fixed"}
-        block_field = "reimbursed_by"
-    else:
-        return []
+    t_key = target.get("RowKey")
     cands = []
     for row in rows:
         if row.get("deleted") or row.get("kind") not in want_kinds or row.get(block_field):
             continue
-        if row.get("RowKey") and row.get("RowKey") == target.get("RowKey"):
+        if t_key and row.get("RowKey") == t_key:
             continue
         diff = abs(int(row.get("amount_pt") or 0) - amt)
-        if diff > tolerance_pt:
-            continue
-        r_ts = _entry_ts(row)
-        if r_ts is None:
-            continue
-        hours = abs((t_ts - r_ts).total_seconds()) / 3600.0
-        if hours > tolerance_hours:
-            continue
-        cands.append({"row": row, "amt_diff_pt": diff, "hours_diff": hours})
+        hours = _hours_apart(t_ts, row) if diff <= tolerance_pt else None
+        if hours is not None and hours <= tolerance_hours:
+            cands.append({"row": row, "amt_diff_pt": diff, "hours_diff": hours})
     cands.sort(key=lambda c: (c["amt_diff_pt"], c["hours_diff"], str(c["row"].get("RowKey") or "")))
     return cands

@@ -343,12 +343,33 @@ BUDGET_SPLIT_PROMPT = (
 )
 
 
-def suggest_budget_split(client, deployment, context, *, lang="ar", on_usage=None):
-    """One closed call returning a suggested budget allocation dict, or None on model failure."""
+def _parse_closed(client, deployment, system_prompt, user_payload, schema, *, timeout=15, on_usage=None):
     import json
 
     import openai
 
+    user_str = user_payload if isinstance(user_payload, str) else json.dumps(user_payload, ensure_ascii=False)
+    try:
+        completion = client.chat.completions.parse(
+            model=deployment,
+            messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_str}],
+            response_format=schema,
+            timeout=timeout,
+        )
+    except (ValidationError, openai.LengthFinishReasonError, openai.ContentFilterFinishReasonError):
+        return None
+    except openai.BadRequestError as error:
+        if error.code == "content_filter":
+            return None
+        raise
+    if on_usage:
+        on_usage(completion.usage)
+    parsed = completion.choices[0].message.parsed
+    return parsed.model_dump() if parsed else None
+
+
+def suggest_budget_split(client, deployment, context, *, lang="ar", on_usage=None):
+    """One closed call returning a suggested budget allocation dict, or None on model failure."""
     compact_ctx = {
         "income_egp": round(context["income_pt"] / 100, 2),
         "mode": context["mode"],
@@ -364,26 +385,7 @@ def suggest_budget_split(client, deployment, context, *, lang="ar", on_usage=Non
         "guidance": context.get("note", ""),
         "explanation_language": "English" if lang == "en" else "Egyptian Arabic",
     }
-    try:
-        completion = client.chat.completions.parse(
-            model=deployment,
-            messages=[
-                {"role": "system", "content": BUDGET_SPLIT_PROMPT},
-                {"role": "user", "content": json.dumps(compact_ctx, ensure_ascii=False)},
-            ],
-            response_format=BudgetSplitSuggestion,
-            timeout=20,
-        )
-    except (ValidationError, openai.LengthFinishReasonError, openai.ContentFilterFinishReasonError):
-        return None
-    except openai.BadRequestError as error:
-        if error.code == "content_filter":
-            return None
-        raise
-    if on_usage:
-        on_usage(completion.usage)
-    parsed = completion.choices[0].message.parsed
-    return parsed.model_dump() if parsed else None
+    return _parse_closed(client, deployment, BUDGET_SPLIT_PROMPT, compact_ctx, BudgetSplitSuggestion, timeout=20, on_usage=on_usage)
 
 
 class MerchantAliasMatch(BaseModel):
@@ -393,10 +395,6 @@ class MerchantAliasMatch(BaseModel):
 
 def match_merchant_alias(client, deployment, spoken, known_merchants, on_usage=None):
     """One closed call matching a raw merchant/payee string (e.g. Latin POS) to a known merchant row key."""
-    import json
-
-    import openai
-
     if not spoken or not known_merchants:
         return None
     prompt = (
@@ -406,23 +404,7 @@ def match_merchant_alias(client, deployment, spoken, known_merchants, on_usage=N
         "otherwise return merchant_key='' and confidence='low'."
     )
     payload = {"spoken": str(spoken)[:80], "known": list(known_merchants[:40])}
-    try:
-        completion = client.chat.completions.parse(
-            model=deployment,
-            messages=[{"role": "system", "content": prompt}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
-            response_format=MerchantAliasMatch,
-            timeout=15,
-        )
-    except (ValidationError, openai.LengthFinishReasonError, openai.ContentFilterFinishReasonError):
-        return None
-    except openai.BadRequestError as error:
-        if error.code == "content_filter":
-            return None
-        raise
-    if on_usage:
-        on_usage(completion.usage)
-    parsed = completion.choices[0].message.parsed
-    return parsed.model_dump() if parsed else None
+    return _parse_closed(client, deployment, prompt, payload, MerchantAliasMatch, on_usage=on_usage)
 
 
 class SmsMatchDecision(BaseModel):
@@ -432,10 +414,6 @@ class SmsMatchDecision(BaseModel):
 
 def match_sms_candidate(client, deployment, incoming, candidates, on_usage=None):
     """One closed call deciding if an incoming entry matches an existing approximate candidate."""
-    import json
-
-    import openai
-
     if not candidates:
         return None
     prompt = (
@@ -444,20 +422,4 @@ def match_sms_candidate(client, deployment, incoming, candidates, on_usage=None)
         "otherwise return match_id='' and confidence='low'."
     )
     payload = {"incoming": incoming, "candidates": candidates[:5]}
-    try:
-        completion = client.chat.completions.parse(
-            model=deployment,
-            messages=[{"role": "system", "content": prompt}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
-            response_format=SmsMatchDecision,
-            timeout=15,
-        )
-    except (ValidationError, openai.LengthFinishReasonError, openai.ContentFilterFinishReasonError):
-        return None
-    except openai.BadRequestError as error:
-        if error.code == "content_filter":
-            return None
-        raise
-    if on_usage:
-        on_usage(completion.usage)
-    parsed = completion.choices[0].message.parsed
-    return parsed.model_dump() if parsed else None
+    return _parse_closed(client, deployment, prompt, payload, SmsMatchDecision, on_usage=on_usage)

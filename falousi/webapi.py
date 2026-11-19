@@ -756,16 +756,10 @@ class WebApi:
         payload = {"trades": trades, "balance_pt": balance, "ref": reference}
         proposals.save(self.store, "email_review", payload, messages.EMAIL_REVIEW, "", now)
 
-    def _inbound_sms(self, headers, body, now):
-        """iOS Shortcut / webhook SMS endpoint: authenticates secret, runs $0 pre-filter, discards non-money."""
-        given = headers.get("x-sms-secret", "")
-        if not self.inbound_sms_secret or not hmac.compare_digest(given.encode(), self.inbound_sms_secret.encode()):
-            trace.outsider("bad_secret")
-            return _empty(200)
+    @staticmethod
+    def _extract_sms_payload(body):
         raw_str = body.decode("utf-8", errors="replace") if isinstance(body, (bytes, bytearray)) else str(body or "")
-        sender = ""
-        received_at = ""
-        text = raw_str
+        sender, received_at, text = "", "", raw_str
         try:
             parsed = json.loads(raw_str)
             if isinstance(parsed, dict):
@@ -774,7 +768,15 @@ class WebApi:
                 received_at = str(parsed.get("received_at") or "")[:40]
         except ValueError:
             pass
-        text = text.strip()[:2000]
+        return text.strip()[:2000], sender, received_at
+
+    def _inbound_sms(self, headers, body, now):
+        """iOS Shortcut / webhook SMS endpoint: authenticates secret, runs $0 pre-filter, discards non-money."""
+        given = headers.get("x-sms-secret", "")
+        if not self.inbound_sms_secret or not hmac.compare_digest(given.encode(), self.inbound_sms_secret.encode()):
+            trace.outsider("bad_secret")
+            return _empty(200)
+        text, sender, received_at = self._extract_sms_payload(body)
         if not text or not policy.looks_like_money_sms(text):
             trace.drop()
             return _json({"ok": True, "status": "ignored"})
@@ -782,14 +784,7 @@ class WebApi:
             return _empty(503)
         if usage.over_cap(self.store, now):
             return _json({"ok": False, "error": "ai_cap"}, 429)
-        out = self.core.ingest_sms(
-            text,
-            sender=sender,
-            received_at=received_at,
-            read_sms=self.read_sms,
-            notify=self.notify,
-            now=now,
-        )
+        out = self.core.ingest_sms(text, sender=sender, received_at=received_at, read_sms=self.read_sms, notify=self.notify, now=now)
         if out.get("status") == "ignored":
             trace.drop()
         return _json(out)
@@ -1969,12 +1964,7 @@ class WebApi:
         )
         return _json({"merchants": [self._merchant_view(r) for r in rows]})
 
-    def patch_merchant(self, raw_key, *, body, **_):
-        key = unquote(raw_key)
-        row = self.store.get("merchants", key)
-        if not row:
-            return _empty(404)
-        data = self._body(body)
+    def _build_merchant_patch(self, data):
         patch = {}
         if "rule_mode" in data:
             mode = str(data["rule_mode"] or "auto")
@@ -1994,16 +1984,17 @@ class WebApi:
         if "name" in data:
             patch["name"] = _text(data["name"], "name", 80, True)
         if "aliases" in data and isinstance(data["aliases"], list):
-            clean = []
-            for a in data["aliases"]:
-                ak = policy.merchant_key(str(a))
-                if ak and ak not in clean:
-                    clean.append(ak)
-            patch["aliases"] = json.dumps(clean, ensure_ascii=False)
+            patch["aliases"] = json.dumps(list(dict.fromkeys(ak for ak in (policy.merchant_key(str(a)) for a in data["aliases"]) if ak)), ensure_ascii=False)
+        return patch
+
+    def patch_merchant(self, raw_key, *, body, **_):
+        key = unquote(raw_key)
+        if not self.store.get("merchants", key):
+            return _empty(404)
+        patch = self._build_merchant_patch(self._body(body))
         if patch:
             self.store.merge("merchants", key, patch)
-        updated = self.store.get("merchants", key)
-        return _json({"ok": True, "merchant": self._merchant_view(updated)})
+        return _json({"ok": True, "merchant": self._merchant_view(self.store.get("merchants", key))})
 
     def delete_merchant_rule(self, raw_key, idx_str, **_):
         key = unquote(raw_key)

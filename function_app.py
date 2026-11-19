@@ -192,34 +192,22 @@ def build(http):
     def send_document(filename, data):
         telegram.send_document(chat_id, filename, data)
 
+    def _capped_match_step(step_name, fn, meta, *args):
+        if usage.over_cap(store, datetime.now(UTC)):
+            return None
+        call = lambda: fn(foundry(), deployment, *args, on_usage=counted(deployment))
+        return model_step(step_name, deployment, meta, call)
+
     def match_merchant_alias(spoken, known):
         from falousi import parser as parser_mod
 
-        if usage.over_cap(store, datetime.now(UTC)):
-            return None
         trace.searchable(spoken)
-        call = lambda: parser_mod.match_merchant_alias(
-            foundry(),
-            deployment,
-            spoken,
-            known,
-            on_usage=counted(deployment),
-        )
-        return model_step("match_merchant_alias", deployment, {"spoken": spoken, "candidates": len(known)}, call)
+        return _capped_match_step("match_merchant_alias", parser_mod.match_merchant_alias, {"spoken": spoken, "candidates": len(known)}, spoken, known)
 
     def match_sms_candidate(incoming, candidates):
         from falousi import parser as parser_mod
 
-        if usage.over_cap(store, datetime.now(UTC)):
-            return None
-        call = lambda: parser_mod.match_sms_candidate(
-            foundry(),
-            deployment,
-            incoming,
-            candidates,
-            on_usage=counted(deployment),
-        )
-        return model_step("match_sms_candidate", deployment, {"incoming": incoming, "candidates": len(candidates)}, call)
+        return _capped_match_step("match_sms_candidate", parser_mod.match_sms_candidate, {"incoming": incoming, "candidates": len(candidates)}, incoming, candidates)
 
     core = Core(
         store,

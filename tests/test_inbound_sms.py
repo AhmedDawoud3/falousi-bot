@@ -7,7 +7,7 @@ from datetime import timedelta
 from helpers import NOW, Bot, add, item, result
 from test_web import BASE, SECRET, STORED_HASH
 
-from falousi import auth, policy, telegram, trace, webapi
+from falousi import auth, parser, policy, telegram, trace, webapi
 from falousi.readers import SmsResult
 
 
@@ -361,3 +361,53 @@ def test_manual_reimburse_undo_and_telegram_proposal_buttons(store):
         NOW,
     )
     assert store.get("proposals", pid2)["status"] == "rejected"
+
+
+def test_parser_closed_helpers_cover_alias_match_and_budget():
+    seen = []
+
+    class FakeMsg:
+        def __init__(self, parsed):
+            self.parsed = parsed
+
+    class FakeChoice:
+        def __init__(self, parsed):
+            self.message = FakeMsg(parsed)
+
+    class FakeComp:
+        def __init__(self, parsed):
+            self.choices = [FakeChoice(parsed)]
+            self.usage = {"tokens": 10}
+
+    class FakeCompletions:
+        def parse(self, **kwargs):
+            seen.append(kwargs)
+            schema = kwargs["response_format"]
+            if schema is parser.MerchantAliasMatch:
+                return FakeComp(schema(merchant_key="alnour", confidence="high"))
+            if schema is parser.SmsMatchDecision:
+                return FakeComp(schema(match_id="m1", confidence="high"))
+            return FakeComp(schema(free_egp=100, fixed_egp=50, invest_egp=20, safety_egp=30, goals=[], explanation="ok"))
+
+    class FakeChat:
+        def __init__(self):
+            self.completions = FakeCompletions()
+
+    class FakeClient:
+        def __init__(self):
+            self.chat = FakeChat()
+
+    usages = []
+    client = FakeClient()
+    m_res = parser.match_merchant_alias(client, "dep", "FAWRY*ALNOUR", [{"key": "alnour", "name": "النور"}], on_usage=usages.append)
+    s_res = parser.match_sms_candidate(client, "dep", {"amount": 86}, [{"id": "m1", "amount": 85}], on_usage=usages.append)
+    b_res = parser.suggest_budget_split(
+        client,
+        "dep",
+        {"income_pt": 200_00, "mode": "monthly", "avg_fixed_pt": 50_00, "avg_free_pt": 50_00, "cash_pt": 100_00, "investments_pt": 0, "goals": []},
+        on_usage=usages.append,
+    )
+    assert m_res == {"merchant_key": "alnour", "confidence": "high"}
+    assert s_res == {"match_id": "m1", "confidence": "high"}
+    assert b_res["free_egp"] == 100
+    assert len(usages) == 3 and len(seen) == 3

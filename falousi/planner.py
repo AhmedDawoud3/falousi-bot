@@ -1079,6 +1079,20 @@ def budget_calculator_context(store, income_pt, mode, now, note="", splits=None)
     }
 
 
+def _extract_goal_allocs(raw, active_goals):
+    goal_caps = {g["id"]: max(0, int(g.get("left_pt") or 0)) for g in active_goals}
+    out = {}
+    for item in raw.get("goals") or ():
+        is_d = isinstance(item, dict)
+        gid = str(item.get("id") or "") if is_d else str(getattr(item, "id", "") or "")
+        amt = float((item.get("amount_egp") if is_d else getattr(item, "amount_egp", 0)) or 0)
+        if gid in goal_caps and amt > 0:
+            pt = min(goal_caps[gid], to_pt(round(amt, 2)))
+            if pt > 0:
+                out[gid] = pt
+    return out
+
+
 def normalize_budget_suggestion(raw, income_pt, active_goals):
     """Clamp negatives, cap active goals at remaining cost, and scale proportionally in integer piasters."""
     raw = raw or {}
@@ -1086,16 +1100,7 @@ def normalize_budget_suggestion(raw, income_pt, active_goals):
         f"{name}_pt": to_pt(round(max(0.0, float(raw.get(f"{name}_egp") or 0)), 2))
         for name in SPLIT_BUCKETS
     }
-    goal_caps = {g["id"]: max(0, int(g.get("left_pt") or 0)) for g in active_goals}
-    goal_allocs = {}
-    for item in raw.get("goals") or ():
-        gid = str(item.get("id") or "") if isinstance(item, dict) else str(getattr(item, "id", "") or "")
-        amt = (item.get("amount_egp") if isinstance(item, dict) else getattr(item, "amount_egp", 0)) or 0
-        if gid not in goal_caps or amt <= 0:
-            continue
-        pt = min(goal_caps[gid], to_pt(round(max(0.0, float(amt)), 2)))
-        if pt > 0:
-            goal_allocs[gid] = pt
+    goal_allocs = _extract_goal_allocs(raw, active_goals)
     total = sum(buckets.values()) + sum(goal_allocs.values())
     if total > income_pt > 0:
         buckets = {k: (v * income_pt) // total for k, v in buckets.items()}
