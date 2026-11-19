@@ -3,29 +3,7 @@
  * Every object shape intentionally matches the exact backend JSON schema from falousi/webapi.py and falousi/agent.py.
  */
 
-export function getDataMode() {
-  if (typeof window === "undefined") return null;
-  const param = new URLSearchParams(window.location.search).get("data");
-  if (param === "live") return null;
-  if (param === "demo" || param === "worst" || param === "empty") return param;
-  const saved = sessionStorage.getItem("falousi.dataMode");
-  if (saved === "demo" || saved === "worst" || saved === "empty") return saved;
-  return null;
-}
-
-export function setDataMode(mode) {
-  if (typeof window === "undefined") return;
-  const url = new URL(window.location.href);
-  if (!mode || mode === "live") {
-    url.searchParams.delete("data");
-    sessionStorage.removeItem("falousi.dataMode");
-  } else {
-    url.searchParams.set("data", mode);
-    sessionStorage.setItem("falousi.dataMode", mode);
-  }
-  window.history.replaceState({}, "", url.toString());
-  window.dispatchEvent(new CustomEvent("falousi:data-changed"));
-}
+export { getDataMode, setDataMode } from "./dataMode.js";
 
 const DEMO_ENTRIES = [
   { id: "tx-01", date: "2026-11-18", logged: "2026-11-18 21:14", amount_pt: 54000, my_share_pt: 27000, kind: "free", category: "أكل وشرب › عشاء", note: "عشاء مشترك في المعادي", account: "cib", to_account: "", source: "voice", import_id: "", estimated: false, trace: "trc-voice-01", shares: [{ person: "أحمد", name: "أحمد طارق", pt: 27000 }] },

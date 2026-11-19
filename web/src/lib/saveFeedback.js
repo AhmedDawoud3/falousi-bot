@@ -1,6 +1,6 @@
 import { toast } from "sonner";
 import { api, emitEntryEnriched, emitEntryRemoved, emitEntrySaved } from "./api.js";
-import { getDataMode } from "./fixtures.js";
+import { getDataMode } from "./dataMode.js";
 import { egp } from "./money.js";
 
 /**

@@ -2,9 +2,24 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, emitEntryRemoved, emitEntrySaved, openTrace } from "../lib/api.js";
 import { useLanguage } from "../lib/i18n.jsx";
-import { egp, entrySavedAt, entryWhen, fromEgpInput, isoTimeCairo, isoTodayCairo, shortId } from "../lib/money.js";
+import {
+  egp,
+  entrySavedAt,
+  entryWhen,
+  fromEgpInput,
+  isoTimeCairo,
+  isoTodayCairo,
+  shortId,
+} from "../lib/money.js";
+import {
+  buildReceiptPayload,
+  computeReceiptTotalPt,
+  receiptFromEntry,
+  receiptHasContent,
+  receiptHasPricedOrFees,
+} from "../lib/receiptDraft.js";
 import { announceSavedEntry } from "../lib/saveFeedback.js";
-import { IconPlus, IconTrash } from "./Icons.jsx";
+import { IconChevron, IconPlus, IconTrash } from "./Icons.jsx";
 
 const ReceiptEditor = lazy(() =>
   import("./ReceiptEditor.jsx").then((m) => ({ default: m.ReceiptEditor })),
@@ -395,14 +410,17 @@ export function EditEntrySheet({
   categories = [],
   merchants = [],
   people = [],
+  goals = [],
   onClose,
   onSaved,
 }) {
   const { t, tr } = useLanguage();
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
+  const [merchant, setMerchant] = useState("");
   const [category, setCategory] = useState("");
   const [kind, setKind] = useState("free");
+  const [goalId, setGoalId] = useState("");
   const [account, setAccount] = useState("");
   const [toAccount, setToAccount] = useState("");
   const [person, setPerson] = useState("");
@@ -411,25 +429,42 @@ export function EditEntrySheet({
   const [splitOn, setSplitOn] = useState(false);
   const [paidBy, setPaidBy] = useState("me");
   const [shares, setShares] = useState([]);
+  const [receiptDraft, setReceiptDraft] = useState(() => receiptFromEntry(null));
+  const [receiptOpen, setReceiptOpen] = useState(false);
+  const [receiptTouched, setReceiptTouched] = useState(false);
+  const [smsTextOpen, setSmsTextOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [catBusy, setCatBusy] = useState(false);
+  const loadedIdRef = useRef("");
   const formRef = useRef(null);
   const receiptRef = useRef(null);
 
   useEffect(() => {
-    if (!entry) return;
-    const isPaidByOther = entry.amount_pt === 0 && (entry.my_share_pt || 0) > 0 && Array.isArray(entry.shares) && entry.shares.some((s) => s.pt < 0);
+    if (!entry) {
+      loadedIdRef.current = "";
+      return;
+    }
+    if (entry.id === loadedIdRef.current) return;
+    loadedIdRef.current = entry.id;
+
+    const isPaidByOther =
+      entry.amount_pt === 0 &&
+      (entry.my_share_pt || 0) > 0 &&
+      Array.isArray(entry.shares) &&
+      entry.shares.some((s) => s.pt < 0);
     setAmount(fromEgpInput(isPaidByOther ? entry.my_share_pt : entry.amount_pt));
     setNote(entry.note || "");
+    setMerchant(entry.merchant || entry.receipt?.merchant || "");
     setCategory(entry.category || "");
     const eKind = entry.kind || "free";
     const eAcc = entry.account || accounts[0]?.id || "";
     setKind(eKind);
+    setGoalId(entry.goal_id || "");
     setAccount(eAcc);
     setToAccount(entry.to_account || accounts.find((a) => a.id !== eAcc && !a.archived)?.id || "");
     const firstShare = Array.isArray(entry.shares) && entry.shares.length > 0 ? entry.shares[0] : null;
-    setPerson(firstShare ? (firstShare.name || firstShare.person || "") : "");
+    setPerson(firstShare ? firstShare.name || firstShare.person || "" : "");
     const canSplit = ["free", "fixed", "goal"].includes(eKind) && Array.isArray(entry.shares) && entry.shares.length > 0;
     setSplitOn(canSplit);
     setPaidBy(isPaidByOther ? "other" : "me");
@@ -439,28 +474,45 @@ export function EditEntrySheet({
             person: s.name || s.person || "",
             amount: fromEgpInput(Math.abs(s.pt || 0)),
           }))
-        : []
+        : [],
     );
     setDate(entry.date || "");
     setTime(entry.time || "");
+    const initialReceipt = receiptFromEntry(entry);
+    setReceiptDraft(initialReceipt);
+    setReceiptOpen(Boolean(entry.receipt?.lines?.length || receiptHasContent(initialReceipt) || focusField === "receipt"));
+    setReceiptTouched(false);
+    setSmsTextOpen(false);
     setConfirmDelete(false);
     setCatBusy(false);
-  }, [entry, accounts]);
+  }, [entry, accounts, focusField]);
 
   useEffect(() => {
     if (!entry || !focusField) return;
     const timer = window.setTimeout(() => {
-      if ((focusField === "merchant" || focusField === "receipt") && receiptRef.current) {
-        receiptRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        receiptRef.current.querySelector("input")?.focus();
+      if (focusField === "receipt") {
+        setReceiptOpen(true);
+        receiptRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        const lineInput = receiptRef.current?.querySelector('[data-receipt-line-name="first"], input');
+        lineInput?.focus();
       } else {
         formRef.current?.querySelector(`[data-edit-field="${focusField}"]`)?.focus();
       }
-    }, 50);
+    }, 60);
     return () => window.clearTimeout(timer);
-  }, [entry, focusField]);
+  }, [entry?.id, focusField]);
+
+  const receiptTotalPt = useMemo(() => computeReceiptTotalPt(receiptDraft), [receiptDraft]);
+  const receiptHasPriced = useMemo(() => receiptHasPricedOrFees(receiptDraft), [receiptDraft]);
 
   if (!entry) return null;
+
+  const canSpendMeta = ["free", "fixed", "goal", "refund"].includes(kind);
+
+  function handleReceiptChange(nextDraft) {
+    setReceiptDraft(nextDraft);
+    setReceiptTouched(true);
+  }
 
   async function suggestCategory() {
     setCatBusy(true);
@@ -479,7 +531,12 @@ export function EditEntrySheet({
   }
 
   async function save(e) {
-    e.preventDefault();
+    e?.preventDefault?.();
+    const lines = receiptDraft?.lines || [];
+    if ((receiptTouched || entry.receipt) && lines.some((l) => !(Number(l.qty) > 0))) {
+      toast.error(t.chatUi.failed);
+      return;
+    }
     setBusy(true);
     try {
       const canSplit = ["free", "fixed", "goal"].includes(kind);
@@ -488,23 +545,40 @@ export function EditEntrySheet({
             .filter((s) => s.person?.trim() && Number(s.amount) > 0)
             .map((s) => ({ person: s.person.trim(), amount: Number(s.amount) }))
         : [];
+      const includeReceipt =
+        canSpendMeta && (Boolean(entry.receipt) || receiptTouched || receiptHasContent(receiptDraft));
       const body = {
         amount: Number(amount) || 0,
         note: note.trim(),
-        category: ["free", "fixed", "goal", "refund"].includes(kind) ? category.trim() : "",
+        category: canSpendMeta ? category.trim() : "",
         kind,
         account,
         date,
         ...(time ? { time } : {}),
+        ...(canSpendMeta ? { merchant: merchant.trim() } : {}),
+        ...(kind === "goal" ? { goal_id: goalId } : {}),
         ...(kind === "transfer" ? { to_account: toAccount } : {}),
         ...(kind === "to_person" || kind === "from_person" ? { person: person.trim() } : {}),
         ...(canSplit ? { shares: cleanShares, paid_by: splitOn ? paidBy : "me" } : {}),
+        ...(includeReceipt
+          ? { receipt: buildReceiptPayload(receiptDraft, merchant, time, entry.receipt) }
+          : {}),
       };
-      await api(`entries/${encodeURIComponent(entry.id)}`, {
+      const res = await api(`entries/${encodeURIComponent(entry.id)}`, {
         method: "PATCH",
         body,
       });
-      onSaved?.();
+      if (res?.entry) emitEntrySaved(res.entry);
+      if (res?.mismatch_pt) {
+        const recTotal = res.receipt_total_pt ?? receiptTotalPt;
+        const entryPt = res.entry?.amount_pt ?? Math.round((Number(amount) || 0) * 100);
+        toast.warning(
+          entry?.source === "sms"
+            ? t.receiptUi.bankMismatch(egp(recTotal), egp(entryPt))
+            : t.receiptUi.mismatchWarning(egp(receiptDraft?.statedTotalPt ?? entryPt)),
+        );
+      }
+      onSaved?.(res?.entry);
       onClose?.();
     } catch {
       toast.error(t.chatUi.failed);
@@ -546,8 +620,14 @@ export function EditEntrySheet({
     }
   }
 
+  const lineCount = (receiptDraft?.lines || []).filter(
+    (l) => l.name?.trim() || l.unitInput !== "",
+  ).length;
+
   return (
     <Sheet
+      variant="drawer"
+      size="lg"
       open={Boolean(entry)}
       onClose={onClose}
       title={t.edit}
@@ -571,7 +651,10 @@ export function EditEntrySheet({
     >
       <form ref={formRef} onSubmit={save} className="space-y-4">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge tone="neutral">{t.kinds[entry.kind] || entry.kind}</Badge>
+          <Badge tone="neutral">{t.kinds[kind] || kind}</Badge>
+          {entry.source === "sms" && <Badge tone="brand">{t.bankSmsBadge}</Badge>}
+          {entry.sms_matched && <Badge tone="positive">{t.matchedBadge}</Badge>}
+          {(entry.reimbursed_by || entry.reimbursed_of) && <Badge tone="positive">{t.reimbursedBadge}</Badge>}
           {entry.estimated && <Badge tone="warning">{t.estimated}</Badge>}
           {entry.import_id && <Badge tone="neutral">{t.importUi.imported_badge}</Badge>}
           {entry.trace && (
@@ -598,6 +681,7 @@ export function EditEntrySheet({
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
               className="num"
+              dir="ltr"
             />
           </Field>
 
@@ -612,12 +696,30 @@ export function EditEntrySheet({
           </Field>
         </div>
 
-        <Field label={t.note}>
-          <Input value={note} onChange={(e) => setNote(e.target.value)} />
-        </Field>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <Field label={t.note}>
+            <Input data-edit-field="note" value={note} onChange={(e) => setNote(e.target.value)} />
+          </Field>
+
+          {canSpendMeta && (
+            <Field label={t.receiptUi.merchant}>
+              <Input
+                data-edit-field="merchant"
+                list="falousi-edit-merchants"
+                value={merchant}
+                onChange={(e) => setMerchant(e.target.value)}
+              />
+              <datalist id="falousi-edit-merchants">
+                {merchants.map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
+            </Field>
+          )}
+        </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          {(kind === "free" || kind === "refund") && (
+          {canSpendMeta && (
             <Field label={t.category}>
               <div className="flex items-center gap-2">
                 <Input
@@ -635,6 +737,19 @@ export function EditEntrySheet({
                   <option key={c} value={c} />
                 ))}
               </datalist>
+            </Field>
+          )}
+
+          {kind === "goal" && goals.length > 0 && (
+            <Field label={t.goalLabel}>
+              <Select value={goalId} onChange={(e) => setGoalId(e.target.value)}>
+                <option value="">{t.noGoal}</option>
+                {goals.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {tr(g.name)}
+                  </option>
+                ))}
+              </Select>
             </Field>
           )}
 
@@ -705,19 +820,62 @@ export function EditEntrySheet({
           />
         )}
 
-        {entry.receipt && (
-          <div ref={receiptRef}>
-            <Suspense fallback={<div className="py-4 text-xs text-muted">…</div>}>
-              <ReceiptEditor
-                entry={entry}
-                categories={categories}
-                merchants={merchants}
-                onReceiptSaved={(updated) => {
-                  if (updated?.amount_pt != null) setAmount(fromEgpInput(updated.amount_pt));
-                  onSaved?.();
-                }}
+        {canSpendMeta && (
+          <div ref={receiptRef} className="rounded-panel border border-border bg-ground/40">
+            <button
+              type="button"
+              onClick={() => setReceiptOpen((v) => !v)}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-start hover:bg-raised/50 rounded-panel"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-sm font-medium text-ink">{t.receiptUi.title}</span>
+                {lineCount > 0 ? (
+                  <Badge tone="neutral">{t.itemsCount(lineCount)}</Badge>
+                ) : (
+                  <span className="text-xs text-faint">{t.receiptUi.toggleAdd}</span>
+                )}
+                {receiptHasPriced && (
+                  <span className="text-xs text-muted num" dir="ltr">
+                    {egp(receiptTotalPt)} {t.egp}
+                  </span>
+                )}
+              </div>
+              <IconChevron
+                className={`w-4 h-4 text-muted transition-transform ${receiptOpen ? "rotate-180" : ""}`}
               />
-            </Suspense>
+            </button>
+            {receiptOpen && (
+              <div className="px-3.5 pb-3.5 pt-2 border-t border-border">
+                <Suspense fallback={<div className="py-4 text-xs text-muted">…</div>}>
+                  <ReceiptEditor
+                    entry={entry}
+                    value={receiptDraft}
+                    onChange={handleReceiptChange}
+                    entryAmountPt={Math.round((Number(amount) || 0) * 100)}
+                    onSyncAmount={(pt) => setAmount(fromEgpInput(pt))}
+                    categories={categories}
+                  />
+                </Suspense>
+              </div>
+            )}
+          </div>
+        )}
+
+        {entry.sms_text && (
+          <div className="rounded-panel border border-border bg-ground/40">
+            <button
+              type="button"
+              onClick={() => setSmsTextOpen((v) => !v)}
+              className="w-full px-3.5 py-2 flex items-center justify-between text-xs text-muted hover:text-ink"
+            >
+              <span>{t.originalSms}</span>
+              <IconChevron className={`w-3.5 h-3.5 transition-transform ${smsTextOpen ? "rotate-180" : ""}`} />
+            </button>
+            {smsTextOpen && (
+              <div className="px-3.5 pb-3 pt-1 text-xs text-ink whitespace-pre-wrap break-words border-t border-border" dir="auto">
+                {entry.sms_text}
+              </div>
+            )}
           </div>
         )}
       </form>

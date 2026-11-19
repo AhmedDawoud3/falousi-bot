@@ -1,14 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { IconDownload, IconImport, IconPlus, IconSearch } from "../components/Icons.jsx";
-
-const EditEntrySheet = lazy(() =>
-  import("../components/EntrySheet.jsx").then((m) => ({ default: m.EditEntrySheet })),
-);
+import { IconCheck, IconDownload, IconImport, IconPlus, IconSearch, IconSliders, IconTrash } from "../components/Icons.jsx";
 import {
   Badge,
   Button,
   CategoryPath,
+  DividedStrip,
   EmptyState,
   ErrorBlock,
   Input,
@@ -18,9 +15,42 @@ import {
   Select,
   SkeletonRows,
 } from "../components/ui.jsx";
-import { api, onDataChanged, onEntryEnriched, onEntryRemoved, onEntrySaved } from "../lib/api.js";
+import { api, emitEntryRemoved, emitEntrySaved, onDataChanged, onEntryEnriched, onEntryRemoved, onEntrySaved } from "../lib/api.js";
 import { useLanguage } from "../lib/i18n.jsx";
-import { egp, entryTime, kindTone } from "../lib/money.js";
+import { egp, entryTime, formatNumber, kindTone } from "../lib/money.js";
+
+const EditEntrySheet = lazy(() =>
+  import("../components/EntrySheet.jsx").then((m) => ({ default: m.EditEntrySheet })),
+);
+const BulkActionBar = lazy(() =>
+  import("../components/EntriesExtras.jsx").then((m) => ({ default: m.BulkActionBar })),
+);
+const InlineCategoryPopover = lazy(() =>
+  import("../components/EntriesExtras.jsx").then((m) => ({ default: m.InlineCategoryPopover })),
+);
+const InlineReceiptPreview = lazy(() =>
+  import("../components/EntriesExtras.jsx").then((m) => ({ default: m.InlineReceiptPreview })),
+);
+
+function matchesSourceFilter(entry, sourceFilter) {
+  if (sourceFilter === "all") return true;
+  if (sourceFilter === "sms") return entry.source === "sms" || Boolean(entry.sms_matched);
+  if (sourceFilter === "screenshot") return entry.source === "screenshot";
+  if (sourceFilter === "import") return Boolean(entry.import_id);
+  return !entry.import_id && entry.source !== "sms" && entry.source !== "screenshot";
+}
+
+function matchesQuickFilter(entry, quick) {
+  if (quick === "all") return true;
+  if (quick === "uncategorized") {
+    return ["free", "fixed", "goal", "refund"].includes(entry.kind) && !entry.category;
+  }
+  if (quick === "expenses") return ["free", "fixed", "goal"].includes(entry.kind);
+  if (quick === "income") return entry.kind === "income";
+  if (quick === "receipt") return (entry.receipt?.lines?.length || 0) > 0;
+  if (quick === "sms") return entry.source === "sms" || Boolean(entry.sms_matched);
+  return true;
+}
 
 export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
   const { t, tr } = useLanguage();
@@ -31,16 +61,26 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
   const [accounts, setAccounts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [people, setPeople] = useState([]);
+  const [goals, setGoals] = useState([]);
   const [search, setSearch] = useState("");
+  const [quickFilter, setQuickFilter] = useState("all");
   const [kindFilter, setKindFilter] = useState("all");
   const [catFilter, setCatFilter] = useState("all");
   const [accountFilter, setAccountFilter] = useState("all");
+  const [sourceFilter, setSourceFilter] = useState("all");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [editingEntry, setEditingEntry] = useState(null);
   const [editFocus, setEditFocus] = useState("");
   const [enrichedIds, setEnrichedIds] = useState({});
   const [categorizing, setCategorizing] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [expandedIds, setExpandedIds] = useState({});
+  const [catEditId, setCatEditId] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState("");
 
   const uncategorizedCount = useMemo(
     () => entries.filter((e) => (e.kind === "free" || e.kind === "refund") && !e.category).length,
@@ -62,6 +102,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
       if (homeRes?.accounts) setAccounts(homeRes.accounts);
       if (homeRes?.categories) setCategories(homeRes.categories);
       if (homeRes?.people) setPeople(homeRes.people);
+      if (homeRes?.goals) setGoals(homeRes.goals);
       if (dashRes?.months) setMonthsList(dashRes.months);
     } catch {
       setError(t.loadFailed);
@@ -77,7 +118,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
 
   useEffect(() => {
     const unsubSave = onEntrySaved((entry) => {
-      if (month && entry.date && !entry.date.startsWith(month)) return;
+      if (month && month !== "all" && entry.date && !entry.date.startsWith(month)) return;
       setEntries((prev) => [entry, ...prev.filter((e) => e.id !== entry.id)]);
     });
     const unsubEnrich = onEntryEnriched((entry) => {
@@ -103,7 +144,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
 
   const accountMap = useMemo(
     () => Object.fromEntries(accounts.map((a) => [a.id, a.name])),
-    [accounts]
+    [accounts],
   );
 
   const allCategoryChoices = useMemo(() => {
@@ -117,8 +158,10 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return entries.filter((e) => {
+      if (!matchesQuickFilter(e, quickFilter)) return false;
       if (kindFilter !== "all" && e.kind !== kindFilter) return false;
       if (accountFilter !== "all" && e.account !== accountFilter && e.to_account !== accountFilter) return false;
+      if (!matchesSourceFilter(e, sourceFilter)) return false;
       if (catFilter !== "all") {
         if (catFilter === "__none__") {
           if (e.category) return false;
@@ -130,6 +173,8 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
         const hay = [
           e.note,
           tr(e.note),
+          e.merchant,
+          tr(e.merchant),
           e.category,
           tr(e.category),
           accountMap[e.account],
@@ -143,23 +188,44 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
       }
       return true;
     });
-  }, [entries, kindFilter, accountFilter, catFilter, search, accountMap, tr]);
+  }, [entries, quickFilter, kindFilter, accountFilter, sourceFilter, catFilter, search, accountMap, tr]);
 
-  const freeSumPt = useMemo(
-    () =>
-      filtered.reduce(
-        (sum, e) =>
-          e.kind === "refund"
-            ? sum - (e.my_share_pt ?? e.amount_pt ?? 0)
-            : e.kind === "free"
-              ? sum + (e.my_share_pt ?? e.amount_pt ?? 0)
-              : sum,
-        0
-      ),
-    [filtered]
-  );
+  const summary = useMemo(() => {
+    let spentPt = 0;
+    let incomePt = 0;
+    let freePt = 0;
+    for (const e of filtered) {
+      const share = e.my_share_pt ?? e.amount_pt ?? 0;
+      if (e.kind === "income") {
+        incomePt += e.amount_pt ?? 0;
+      } else if (e.kind === "refund") {
+        spentPt -= share;
+        freePt -= share;
+      } else if (e.kind === "free") {
+        spentPt += share;
+        freePt += share;
+      } else if (e.kind === "fixed" || e.kind === "goal") {
+        spentPt += share;
+      }
+    }
+    return { spentPt, incomePt, freePt, count: filtered.length };
+  }, [filtered]);
 
-  const hasFilters = Boolean(search || kindFilter !== "all" || catFilter !== "all" || accountFilter !== "all");
+  const advancedActiveCount =
+    (kindFilter !== "all" ? 1 : 0) +
+    (catFilter !== "all" ? 1 : 0) +
+    (accountFilter !== "all" ? 1 : 0) +
+    (sourceFilter !== "all" ? 1 : 0);
+  const hasFilters = Boolean(search || quickFilter !== "all" || advancedActiveCount > 0);
+
+  function clearAllFilters() {
+    setSearch("");
+    setQuickFilter("all");
+    setKindFilter("all");
+    setCatFilter("all");
+    setAccountFilter("all");
+    setSourceFilter("all");
+  }
 
   const groupedDays = useMemo(() => {
     const groups = new Map();
@@ -176,8 +242,125 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
       }));
   }, [filtered]);
 
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+
+  function toggleSelected(id) {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  }
+
+  function showUndoToast(label, runId) {
+    if (!runId) return;
+    toast.success(label, {
+      duration: 5000,
+      action: {
+        label: t.undo,
+        onClick: async () => {
+          try {
+            await api(`runs/${encodeURIComponent(runId)}/undo`, { method: "POST" });
+            await load();
+          } catch {
+            toast.error(t.chatUi.failed);
+          }
+        },
+      },
+    });
+  }
+
+  async function quickDelete(entry) {
+    if (confirmDeleteId !== entry.id) {
+      setConfirmDeleteId(entry.id);
+      return;
+    }
+    setConfirmDeleteId("");
+    try {
+      await api(`entries/${encodeURIComponent(entry.id)}`, { method: "DELETE" });
+      emitEntryRemoved(entry.id);
+      toast.success(t.deleted || t.saved, {
+        duration: 4500,
+        action: {
+          label: t.undo,
+          onClick: async () => {
+            try {
+              await api(`entries/${encodeURIComponent(entry.id)}/restore`, { method: "POST" });
+              emitEntrySaved(entry);
+            } catch {
+              toast.error(t.chatUi?.failed || t.retry);
+            }
+          },
+        },
+      });
+    } catch {
+      toast.error(t.chatUi.failed);
+    }
+  }
+
+  async function saveInlineCategory(entry, category) {
+    try {
+      const res = await api(`entries/${encodeURIComponent(entry.id)}`, {
+        method: "PATCH",
+        body: { category },
+      });
+      if (res?.entry) emitEntrySaved(res.entry);
+      setCatEditId("");
+    } catch {
+      toast.error(t.chatUi.failed);
+    }
+  }
+
+  async function handleBulkCategorize(category) {
+    if (!selectedIds.length) return;
+    setBulkBusy(true);
+    try {
+      const res = await api("entries/bulk", {
+        method: "POST",
+        body: { action: "categorize", ids: selectedIds, category },
+      });
+      setSelectedIds([]);
+      setSelectMode(false);
+      await load();
+      showUndoToast(t.entriesUi.bulkCategorizeDone(res?.updated || 0), res?.undo?.run_id);
+    } catch {
+      toast.error(t.chatUi.failed);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleBulkDelete() {
+    if (!selectedIds.length) return;
+    setBulkBusy(true);
+    try {
+      const res = await api("entries/bulk", {
+        method: "POST",
+        body: { action: "delete", ids: selectedIds },
+      });
+      setSelectedIds([]);
+      setSelectMode(false);
+      await load();
+      showUndoToast(t.entriesUi.bulkDeleteDone(res?.deleted || 0), res?.undo?.run_id);
+    } catch {
+      toast.error(t.chatUi.failed);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  const quickChips = [
+    ["all", t.entriesUi.quick.all],
+    ["uncategorized", t.entriesUi.quick.uncategorized],
+    ["expenses", t.entriesUi.quick.expenses],
+    ["income", t.entriesUi.quick.income],
+    ["receipt", t.entriesUi.quick.withReceipt],
+    ["sms", t.entriesUi.quick.sms],
+  ];
+
+  const merchantsList = useMemo(
+    () => Array.from(new Set(entries.map((e) => e.receipt?.merchant || e.merchant).filter(Boolean))),
+    [entries],
+  );
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <PageHeader
         title={t.nav.entries}
         subtitle={t.navDesc.entries}
@@ -197,24 +380,8 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
                       body: month ? { month } : {},
                     });
                     await load();
-                    const runId = res?.undo?.run_id;
                     if (res?.count > 0) {
-                      toast.success(t.categorizedCount(res.count), {
-                        duration: 5000,
-                        action: runId
-                          ? {
-                              label: t.undo,
-                              onClick: async () => {
-                                try {
-                                  await api(`runs/${encodeURIComponent(runId)}/undo`, { method: "POST" });
-                                  await load();
-                                } catch {
-                                  toast.error(t.chatUi.failed);
-                                }
-                              },
-                            }
-                          : undefined,
-                      });
+                      showUndoToast(t.categorizedCount(res.count), res?.undo?.run_id);
                     } else {
                       toast.message(t.categorizeNone);
                     }
@@ -228,11 +395,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
                 <span>{t.categorizeCount(uncategorizedCount)}</span>
               </Button>
             )}
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => onNavigate("import")}
-            >
+            <Button size="sm" variant="secondary" onClick={() => onNavigate("import")}>
               <IconImport className="w-4 h-4" />
               <span>{t.importUi.open}</span>
             </Button>
@@ -254,10 +417,19 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
         }
       />
 
-      {/* Filter Bar + Filtered Summary */}
-      <Panel padding="p-3.5">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-center">
-          <div className="lg:col-span-4 relative">
+      <DividedStrip
+        items={[
+          { label: t.entriesUi.spentLabel, value: `${egp(summary.spentPt)} ${t.egp}`, tone: "ink" },
+          { label: t.entriesUi.incomeLabel, value: `${egp(summary.incomePt)} ${t.egp}`, tone: "positive" },
+          { label: t.entriesUi.freeLabel, value: `${egp(summary.freePt)} ${t.egp}`, tone: "ink" },
+          { label: t.entriesUi.countLabel, value: formatNumber(summary.count), tone: "muted" },
+        ]}
+      />
+
+      {/* Compact Filter Bar + Quick Chips */}
+      <Panel padding="p-3.5" className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex-1 min-w-[200px] relative">
             <IconSearch className="w-4 h-4 text-faint absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
             <Input
               compact
@@ -268,7 +440,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
             />
           </div>
 
-          <div className="lg:col-span-2">
+          <div className="w-36 sm:w-40">
             <Select compact value={month || "all"} onChange={(e) => setMonth(e.target.value)}>
               <option value="all">{t.allMonths}</option>
               {monthsList.map((m) => (
@@ -279,7 +451,62 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
             </Select>
           </div>
 
-          <div className="lg:col-span-2">
+          <Button
+            size="sm"
+            variant={filtersOpen || advancedActiveCount > 0 ? "secondary" : "ghost"}
+            onClick={() => setFiltersOpen((v) => !v)}
+          >
+            <IconSliders className="w-4 h-4" />
+            <span>{t.entriesUi.filters}</span>
+            {advancedActiveCount > 0 && <Badge tone="brand">{advancedActiveCount}</Badge>}
+          </Button>
+
+          <Button
+            size="sm"
+            variant={selectMode ? "secondary" : "ghost"}
+            onClick={() => {
+              setSelectMode((v) => !v);
+              setSelectedIds([]);
+            }}
+          >
+            <span>{selectMode ? t.entriesUi.cancelSelect : t.entriesUi.select}</span>
+          </Button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {quickChips.map(([id, label]) => {
+              const active = quickFilter === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setQuickFilter(id)}
+                  className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors border ${
+                    active
+                      ? "bg-brand text-brand-ink border-brand"
+                      : "bg-ground text-muted border-border hover:text-ink"
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+
+          {hasFilters && (
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="text-xs text-brand hover:underline font-medium"
+            >
+              {t.clearFilters}
+            </button>
+          )}
+        </div>
+
+        {(filtersOpen || advancedActiveCount > 0) && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2.5 border-t border-rule">
             <Select compact value={kindFilter} onChange={(e) => setKindFilter(e.target.value)}>
               <option value="all">{t.allKinds}</option>
               {Object.entries(t.kinds).map(([k, label]) => (
@@ -288,9 +515,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
                 </option>
               ))}
             </Select>
-          </div>
 
-          <div className="lg:col-span-2">
             <Select compact value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
               <option value="all">{t.allCategories}</option>
               <option value="__none__">{t.uncategorized}</option>
@@ -300,9 +525,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
                 </option>
               ))}
             </Select>
-          </div>
 
-          <div className="lg:col-span-2">
             <Select compact value={accountFilter} onChange={(e) => setAccountFilter(e.target.value)}>
               <option value="all">{t.allAccounts}</option>
               {accounts.map((a) => (
@@ -311,33 +534,33 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
                 </option>
               ))}
             </Select>
-          </div>
-        </div>
 
-        <div className="mt-3 pt-2.5 border-t border-rule flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-4 text-muted">
-            <span>{t.filteredCount(filtered.length)}</span>
-            <span className="inline-flex items-center gap-1.5">
-              <span>{t.filteredFreeSum}:</span>
-              <MoneyValue pt={freeSumPt} className="font-semibold text-ink" />
-            </span>
+            <Select compact value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)}>
+              <option value="all">{t.entriesUi.sources.all}</option>
+              <option value="sms">{t.entriesUi.sources.sms}</option>
+              <option value="manual">{t.entriesUi.sources.manual}</option>
+              <option value="screenshot">{t.entriesUi.sources.screenshot}</option>
+              <option value="import">{t.entriesUi.sources.import}</option>
+            </Select>
           </div>
-          {hasFilters && (
-            <button
-              type="button"
-              onClick={() => {
-                setSearch("");
-                setKindFilter("all");
-                setCatFilter("all");
-                setAccountFilter("all");
-              }}
-              className="text-brand hover:underline font-medium"
-            >
-              {t.clearFilters}
-            </button>
-          )}
-        </div>
+        )}
       </Panel>
+
+      {selectMode && selectedIds.length > 0 && (
+        <Suspense fallback={null}>
+          <BulkActionBar
+            selectedCount={selectedIds.length}
+            categories={allCategoryChoices}
+            onBulkCategorize={handleBulkCategorize}
+            onBulkDelete={handleBulkDelete}
+            onClearSelection={() => {
+              setSelectedIds([]);
+              setSelectMode(false);
+            }}
+            busy={bulkBusy}
+          />
+        </Suspense>
+      )}
 
       {error && <ErrorBlock message={error} onRetry={load} />}
 
@@ -350,15 +573,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
           message={hasFilters ? t.noMatches : t.noEntries}
           action={
             hasFilters ? (
-              <Button
-                size="sm"
-                onClick={() => {
-                  setSearch("");
-                  setKindFilter("all");
-                  setCatFilter("all");
-                  setAccountFilter("all");
-                }}
-              >
+              <Button size="sm" onClick={clearAllFilters}>
                 {t.clearFilters}
               </Button>
             ) : (
@@ -402,97 +617,188 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
                     const toLabel = entry.to_account
                       ? ` → ${tr(accountMap[entry.to_account] || entry.to_account)}`
                       : "";
-                    return (
-                      <div
-                        key={entry.id}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => {
-                          setEditFocus("");
-                          setEditingEntry(entry);
-                        }}
-                        onKeyDown={(ev) => {
-                          if (ev.key === "Enter" || ev.key === " ") {
-                            ev.preventDefault();
-                            setEditFocus("");
-                            setEditingEntry(entry);
-                          }
-                        }}
-                        className="w-full px-4 py-3 text-start flex items-start justify-between gap-3 hover:bg-raised/60 transition-colors cursor-pointer pressable"
-                      >
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            {timeStr && (
-                              <span className="text-xs text-faint num shrink-0" dir="ltr">
-                                {timeStr}
-                              </span>
-                            )}
-                            <span className="text-sm font-medium text-ink truncate">
-                              {primaryLabel}
-                            </span>
-                            {merchant && note && merchant.toLowerCase() !== note.toLowerCase() && (
-                              <Badge tone="neutral">{merchant}</Badge>
-                            )}
-                            {entry.kind !== "free" && (
-                              <Badge tone={kindTone(entry.kind)}>{t.kinds[entry.kind] || entry.kind}</Badge>
-                            )}
-                            {receiptCount > 0 && (
-                              <Badge tone="neutral">{t.itemsCount(receiptCount)}</Badge>
-                            )}
-                          </div>
+                    const canCategorize = ["free", "fixed", "goal", "refund"].includes(entry.kind);
+                    const isChecked = selectedSet.has(entry.id);
+                    const isExpanded = Boolean(expandedIds[entry.id]);
+                    const isEditingCat = catEditId === entry.id;
+                    const isConfirmDel = confirmDeleteId === entry.id;
 
-                          <div className="text-xs text-faint flex flex-wrap items-center gap-x-2 gap-y-1">
-                            {entry.category ? (
-                              <CategoryPath
-                                value={entry.category}
-                                translate={tr}
-                                className={enrichedIds[entry.id] ? "fade-in" : ""}
-                              />
-                            ) : (
-                              (entry.kind === "free" || entry.kind === "refund") && (
+                    return (
+                      <div key={entry.id} className="px-4 py-3 hover:bg-raised/40 transition-colors">
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => {
+                            if (selectMode) {
+                              toggleSelected(entry.id);
+                            } else {
+                              setConfirmDeleteId("");
+                              setEditFocus("");
+                              setEditingEntry(entry);
+                            }
+                          }}
+                          onKeyDown={(ev) => {
+                            if (ev.key === "Enter" || ev.key === " ") {
+                              ev.preventDefault();
+                              if (selectMode) {
+                                toggleSelected(entry.id);
+                              } else {
+                                setConfirmDeleteId("");
+                                setEditFocus("");
+                                setEditingEntry(entry);
+                              }
+                            }
+                          }}
+                          className="w-full text-start flex items-start justify-between gap-3 cursor-pointer"
+                        >
+                          {selectMode && (
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleSelected(entry.id)}
+                              onClick={(ev) => ev.stopPropagation()}
+                              className="mt-1 w-4 h-4 accent-brand shrink-0"
+                            />
+                          )}
+
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {timeStr && (
+                                <span className="text-xs text-faint num shrink-0" dir="ltr">
+                                  {timeStr}
+                                </span>
+                              )}
+                              <span className="text-sm font-medium text-ink truncate">
+                                {primaryLabel}
+                              </span>
+                              {merchant && note && merchant.toLowerCase() !== note.toLowerCase() && (
+                                <Badge tone="neutral">{merchant}</Badge>
+                              )}
+                              {entry.kind !== "free" && (
+                                <Badge tone={kindTone(entry.kind)}>{t.kinds[entry.kind] || entry.kind}</Badge>
+                              )}
+                              {entry.source === "sms" && <Badge tone="brand">{t.bankSmsBadge}</Badge>}
+                              {entry.sms_matched && <Badge tone="positive">{t.matchedBadge}</Badge>}
+                              {(entry.reimbursed_by || entry.reimbursed_of) && (
+                                <Badge tone="positive">{t.reimbursedBadge}</Badge>
+                              )}
+                              {entry.shares?.length > 0 && <Badge tone="neutral">{t.splitBadge}</Badge>}
+                              {receiptCount > 0 && (
                                 <button
                                   type="button"
                                   onClick={(ev) => {
                                     ev.stopPropagation();
-                                    setEditFocus("category");
-                                    setEditingEntry(entry);
+                                    setExpandedIds((prev) => ({ ...prev, [entry.id]: !prev[entry.id] }));
                                   }}
-                                  className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border border-dashed border-brand/50 text-brand hover:bg-brand/10"
+                                  className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border border-border bg-ground hover:border-brand text-muted hover:text-brand"
                                 >
-                                  {t.uncategorized}
+                                  {t.itemsCount(receiptCount)}
                                 </button>
-                              )
-                            )}
-                            {accountLabel && (
-                              <span>
-                                {entry.category || entry.kind === "free" ? "· " : ""}
-                                {accountLabel}
-                                {toLabel}
-                              </span>
-                            )}
-                            {entry.shares?.length > 0 && (
-                              <span>
-                                · {entry.shares.map((s) => tr(s.name || s.person)).join(" · ")}
-                              </span>
+                              )}
+                            </div>
+
+                            <div className="text-xs text-faint flex flex-wrap items-center gap-x-2 gap-y-1">
+                              {entry.category ? (
+                                <button
+                                  type="button"
+                                  onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    if (!canCategorize) return;
+                                    setCatEditId((cur) => (cur === entry.id ? "" : entry.id));
+                                  }}
+                                  className="hover:text-brand text-start"
+                                >
+                                  <CategoryPath
+                                    value={entry.category}
+                                    translate={tr}
+                                    className={enrichedIds[entry.id] ? "fade-in" : ""}
+                                  />
+                                </button>
+                              ) : (
+                                canCategorize && (
+                                  <button
+                                    type="button"
+                                    onClick={(ev) => {
+                                      ev.stopPropagation();
+                                      setCatEditId((cur) => (cur === entry.id ? "" : entry.id));
+                                    }}
+                                    className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border border-dashed border-brand/50 text-brand hover:bg-brand/10"
+                                  >
+                                    {t.uncategorized}
+                                  </button>
+                                )
+                              )}
+                              {accountLabel && (
+                                <span>
+                                  {entry.category || canCategorize ? "· " : ""}
+                                  {accountLabel}
+                                  {toLabel}
+                                </span>
+                              )}
+                              {entry.shares?.length > 0 && (
+                                <span>
+                                  · {entry.shares.map((s) => tr(s.name || s.person)).join(" · ")}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-start gap-2 shrink-0">
+                            <div className="text-end">
+                              <div
+                                className={`num text-sm font-semibold ${
+                                  isInflow ? "text-positive" : "text-ink"
+                                }`}
+                                dir="ltr"
+                              >
+                                {isInflow ? `+${egp(myPt)}` : egp(myPt)}
+                              </div>
+                              {myPt !== entry.amount_pt && (
+                                <div className="text-[11px] text-faint num" dir="ltr">
+                                  / {egp(entry.amount_pt)}
+                                </div>
+                              )}
+                            </div>
+
+                            {!selectMode && (
+                              <button
+                                type="button"
+                                aria-label={isConfirmDel ? t.confirmDelete : t.delete}
+                                title={isConfirmDel ? t.entriesUi.confirmQuickDelete : t.delete}
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  quickDelete(entry);
+                                }}
+                                className={`h-7 px-1.5 inline-flex items-center justify-center rounded-control transition-colors ${
+                                  isConfirmDel
+                                    ? "bg-negative text-white text-[11px] font-medium"
+                                    : "text-faint hover:text-negative hover:bg-raised"
+                                }`}
+                              >
+                                {isConfirmDel ? <IconCheck className="w-3.5 h-3.5" /> : <IconTrash className="w-3.5 h-3.5" />}
+                              </button>
                             )}
                           </div>
                         </div>
 
-                        <div className="text-end shrink-0">
-                          <div
-                            className={`num text-sm font-semibold ${
-                              isInflow ? "text-positive" : "text-ink"
-                            }`}
-                            dir="ltr"
-                          >
-                            {isInflow ? `+${egp(myPt)}` : egp(myPt)}
-                          </div>
-                          {myPt !== entry.amount_pt && (
-                            <div className="text-[11px] text-faint num" dir="ltr">
-                              / {egp(entry.amount_pt)}
-                            </div>
-                          )}
-                        </div>
+                        {isExpanded && entry.receipt && (
+                          <Suspense fallback={null}>
+                            <InlineReceiptPreview receipt={entry.receipt} tr={tr} t={t} />
+                          </Suspense>
+                        )}
+
+                        {isEditingCat && (
+                          <Suspense fallback={null}>
+                            <InlineCategoryPopover
+                              entry={entry}
+                              categories={allCategoryChoices}
+                              tr={tr}
+                              t={t}
+                              onPick={(cat) => saveInlineCategory(entry, cat)}
+                              onClose={() => setCatEditId("")}
+                            />
+                          </Suspense>
+                        )}
                       </div>
                     );
                   })}
@@ -510,8 +816,9 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
             focusField={editFocus}
             accounts={accounts}
             categories={allCategoryChoices}
-            merchants={Array.from(new Set(entries.map((e) => e.receipt?.merchant || e.merchant).filter(Boolean)))}
+            merchants={merchantsList}
             people={people}
+            goals={goals}
             onClose={() => {
               setEditingEntry(null);
               setEditFocus("");

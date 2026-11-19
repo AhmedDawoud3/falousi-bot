@@ -358,7 +358,7 @@ export function SkeletonRows({ rows = 4 }) {
   );
 }
 
-export function Sheet({ open, onClose, title, subtitle, footer, children, size = "md" }) {
+export function Sheet({ open, onClose, title, subtitle, footer, children, size = "md", variant = "modal" }) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e) => {
@@ -370,11 +370,25 @@ export function Sheet({ open, onClose, title, subtitle, footer, children, size =
 
   if (!open) return null;
 
-  const widthClass = size === "lg" ? "sm:max-w-2xl" : size === "sm" ? "sm:max-w-md" : "sm:max-w-lg";
+  const isDrawer = variant === "drawer";
+  const widthClass = isDrawer
+    ? size === "lg"
+      ? "sm:max-w-2xl"
+      : size === "sm"
+        ? "sm:max-w-md"
+        : "sm:max-w-xl"
+    : size === "lg"
+      ? "sm:max-w-2xl"
+      : size === "sm"
+        ? "sm:max-w-md"
+        : "sm:max-w-lg";
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 p-0 sm:p-4"
+      className={clsx(
+        "fixed inset-0 z-50 flex bg-black/55",
+        isDrawer ? "items-end sm:items-stretch sm:justify-end p-0" : "items-end sm:items-center justify-center p-0 sm:p-4"
+      )}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose?.();
       }}
@@ -383,7 +397,10 @@ export function Sheet({ open, onClose, title, subtitle, footer, children, size =
     >
       <div
         className={clsx(
-          "w-full bg-surface border border-border rounded-t-[14px] sm:rounded-panel flex flex-col max-h-[90dvh]",
+          "w-full bg-surface border border-border flex flex-col",
+          isDrawer
+            ? "rounded-t-[14px] sm:rounded-none sm:border-s sm:border-t-0 sm:border-b-0 sm:border-e-0 max-h-[92dvh] sm:max-h-full sm:h-full"
+            : "rounded-t-[14px] sm:rounded-panel max-h-[90dvh]",
           widthClass
         )}
         style={{ boxShadow: "var(--shadow-float)" }}
@@ -404,7 +421,12 @@ export function Sheet({ open, onClose, title, subtitle, footer, children, size =
         </div>
         <div className="p-5 overflow-y-auto scroll-contain flex-1">{children}</div>
         {footer && (
-          <div className="px-5 py-3.5 border-t border-border bg-ground/60 rounded-b-panel pb-safe shrink-0">
+          <div
+            className={clsx(
+              "px-5 py-3.5 border-t border-border bg-ground/60 pb-safe shrink-0",
+              !isDrawer && "rounded-b-panel"
+            )}
+          >
             {footer}
           </div>
         )}

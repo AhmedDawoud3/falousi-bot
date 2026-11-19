@@ -1,4 +1,4 @@
-import { getDataMode, mockApiResponse } from "./fixtures.js";
+import { getDataMode } from "./dataMode.js";
 import { shortId } from "./money.js";
 
 export function notifyDataChanged() {
@@ -68,6 +68,7 @@ export async function api(path, options = {}) {
   const endpoint = String(path || "").replace(/^\/?(?:api\/)?/, "");
   const mode = getDataMode();
   if (mode) {
+    const { mockApiResponse } = await import("./fixtures.js");
     const res = mockApiResponse(mode, endpoint, options);
     if (options.method && options.method !== "GET" && endpoint !== "translate") {
       notifyDataChanged();

@@ -693,6 +693,7 @@ export function ChartsScreen() {
         categories={categoriesList}
         merchants={(data?.top_merchants || []).map((m) => m.name).filter(Boolean)}
         people={data?.filter_options?.people || []}
+        goals={data?.goals || []}
         onClose={() => setEditingEntry(null)}
       />
     </div>
