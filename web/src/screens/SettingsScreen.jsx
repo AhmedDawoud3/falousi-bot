@@ -51,6 +51,8 @@ export function SettingsScreen({ onNavigate }) {
   const [poolOpening, setPoolOpening] = useState("");
   const [profile, setProfile] = useState("");
   const [newAccount, setNewAccount] = useState({ name: "", type: "bank", balance: "" });
+  const [editingAcc, setEditingAcc] = useState(null);
+  const [savingAccId, setSavingAccId] = useState("");
   const [catLimits, setCatLimits] = useState({});
   const [savingBudget, setSavingBudget] = useState(false);
   const [savingPool, setSavingPool] = useState(false);
@@ -133,8 +135,37 @@ export function SettingsScreen({ onNavigate }) {
     try {
       await api(`accounts/${encodeURIComponent(id)}`, { method: "PATCH", body });
       load();
+      return true;
     } catch {
       toast.error(t.chatUi.failed);
+      return false;
+    }
+  }
+
+  function startEditAccount(acc) {
+    setEditingAcc({
+      id: acc.id,
+      name: acc.name || "",
+      openingBalance: acc.opening_balance_pt != null ? String(acc.opening_balance_pt / 100) : "0",
+    });
+  }
+
+  async function saveEditAccount(e) {
+    e.preventDefault();
+    if (!editingAcc) return;
+    const trimmedName = editingAcc.name.trim();
+    const rawBal = String(editingAcc.openingBalance ?? "").trim();
+    const parsedBal = rawBal === "" ? 0 : Number(rawBal);
+    if (!trimmedName || !Number.isFinite(parsedBal) || parsedBal < 0) return;
+    setSavingAccId(editingAcc.id);
+    try {
+      const ok = await updateAccount(editingAcc.id, {
+        name: trimmedName,
+        opening_balance: parsedBal,
+      });
+      if (ok) setEditingAcc(null);
+    } finally {
+      setSavingAccId("");
     }
   }
 
@@ -362,36 +393,115 @@ export function SettingsScreen({ onNavigate }) {
         <div className="space-y-4">
           {accounts.length > 0 && (
             <div className="divide-y divide-rule">
-              {accounts.map((acc) => (
-                <div key={acc.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3 text-sm">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className={`font-medium ${acc.archived ? "text-faint line-through" : "text-ink"}`}>
-                      {tr(acc.name)}
-                    </span>
-                    <Badge tone="neutral">{t.chatUi.accountTypes[acc.type] || acc.type}</Badge>
-                    {acc.is_default && <Badge tone="brand">{t.defaultAccount}</Badge>}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {acc.type === "investment" && acc.has_valuation === false ? (
-                      <span className="text-xs text-faint">—</span>
-                    ) : (
-                      <MoneyValue pt={acc.value_pt ?? acc.balance_pt ?? acc.opening_balance_pt ?? 0} className="font-semibold text-ink" />
+              {accounts.map((acc) => {
+                const isEditing = editingAcc?.id === acc.id;
+                const editTrimmedName = isEditing ? editingAcc.name.trim() : "";
+                const editRawBal = isEditing ? String(editingAcc.openingBalance ?? "").trim() : "";
+                const editParsedBal = editRawBal === "" ? 0 : Number(editRawBal);
+                const editInvalid =
+                  !editTrimmedName || !Number.isFinite(editParsedBal) || editParsedBal < 0;
+                return (
+                  <div key={acc.id} className="py-2.5 space-y-2.5 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className={`font-medium ${acc.archived ? "text-faint line-through" : "text-ink"}`}>
+                            {tr(acc.name)}
+                          </span>
+                          <Badge tone="neutral">{t.chatUi.accountTypes[acc.type] || acc.type}</Badge>
+                          {acc.is_default && <Badge tone="brand">{t.defaultAccount}</Badge>}
+                        </div>
+                        {!isEditing && acc.type !== "investment" && (acc.opening_balance_pt || 0) > 0 && (
+                          <div className="text-[11px] text-faint mt-0.5 flex items-center gap-1">
+                            <span>{t.openingBalance}:</span>
+                            <MoneyValue pt={acc.opening_balance_pt} className="text-muted font-normal" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {acc.type === "investment" && acc.has_valuation === false ? (
+                          <span className="text-xs text-faint">—</span>
+                        ) : (
+                          <MoneyValue pt={acc.value_pt ?? acc.balance_pt ?? acc.opening_balance_pt ?? 0} className="font-semibold text-ink" />
+                        )}
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => (isEditing ? setEditingAcc(null) : startEditAccount(acc))}
+                        >
+                          {isEditing ? t.cancel : t.edit}
+                        </Button>
+                        {!acc.is_default && !acc.archived && (
+                          <Button size="xs" variant="ghost" onClick={() => updateAccount(acc.id, { is_default: true })}>
+                            {t.setDefault}
+                          </Button>
+                        )}
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => updateAccount(acc.id, { archived: !acc.archived })}
+                        >
+                          {acc.archived ? t.expand : t.archive}
+                        </Button>
+                      </div>
+                    </div>
+
+                    {isEditing && (
+                      <form
+                        onSubmit={saveEditAccount}
+                        className="rounded-control bg-ground border border-border p-3 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+                      >
+                        <div className="sm:col-span-5">
+                          <Field label={t.accountName}>
+                            <Input
+                              compact
+                              required
+                              maxLength={40}
+                              value={editingAcc.name}
+                              onChange={(e) => setEditingAcc((cur) => cur && { ...cur, name: e.target.value })}
+                            />
+                          </Field>
+                        </div>
+                        <div className="sm:col-span-4">
+                          <Field label={`${t.openingBalance} (${t.egp})`}>
+                            <Input
+                              compact
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              inputMode="decimal"
+                              value={editingAcc.openingBalance}
+                              onChange={(e) =>
+                                setEditingAcc((cur) => cur && { ...cur, openingBalance: e.target.value })
+                              }
+                              className="num"
+                            />
+                          </Field>
+                        </div>
+                        <div className="sm:col-span-3 flex items-center justify-end gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={savingAccId === acc.id}
+                            onClick={() => setEditingAcc(null)}
+                          >
+                            {t.cancel}
+                          </Button>
+                          <Button
+                            type="submit"
+                            size="sm"
+                            variant="primary"
+                            disabled={savingAccId === acc.id || editInvalid}
+                          >
+                            {savingAccId === acc.id ? t.saving : t.save}
+                          </Button>
+                        </div>
+                      </form>
                     )}
-                    {!acc.is_default && !acc.archived && (
-                      <Button size="xs" variant="ghost" onClick={() => updateAccount(acc.id, { is_default: true })}>
-                        {t.setDefault}
-                      </Button>
-                    )}
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      onClick={() => updateAccount(acc.id, { archived: !acc.archived })}
-                    >
-                      {acc.archived ? t.expand : t.archive}
-                    </Button>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 

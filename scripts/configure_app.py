@@ -54,7 +54,8 @@ def app_settings():
     settings["AzureWebJobsStorage__accountName"] = STORAGE
     settings["WEB_BASE_URL"] = f"https://{FUNCTION_APP}.azurewebsites.net"
     settings["ANALYSIS_DEPLOYMENT"] = os.environ["PARSE_DEPLOYMENT"]
-    settings["AGENT_REASONING_EFFORT"] = os.environ.get("AGENT_REASONING_EFFORT", "medium")  # "off" for Kimi, DeepSeek
+    if os.environ.get("AGENT_REASONING_EFFORT"):
+        settings["AGENT_REASONING_EFFORT"] = os.environ["AGENT_REASONING_EFFORT"]  # "off" for Kimi, DeepSeek
     settings["VISION_DEPLOYMENT"] = os.environ["PARSE_DEPLOYMENT"]  # screenshots passed Gate G1b; emails have not
     return settings
 
@@ -84,6 +85,7 @@ def write_app_settings(http, credential, subscription, settings):
     current = http.post(f"{site}/list", params=params, headers=headers)
     current.raise_for_status()
     merged = current.json()["properties"] | settings
+    merged.setdefault("AGENT_REASONING_EFFORT", "medium")
     merged.pop("AzureWebJobsStorage", None)
     http.put(site, params=params, headers=headers, json={"properties": merged}).raise_for_status()
     return merged

@@ -252,16 +252,7 @@ class Agent:
                 status = "time_limit"
                 break
             try:
-                # Tools with reasoning need the Responses API here. store=False keeps financial data off the service.
-                response = self.client.responses.create(
-                    model=self.deployment,
-                    instructions=instructions,
-                    input=history,
-                    tools=schemas,
-                    store=False,
-                    timeout=min(MODEL_TIMEOUT_SECONDS, left),
-                    **self._reasoning(),
-                )
+                response = self._create_response(openai, instructions, history, schemas, min(MODEL_TIMEOUT_SECONDS, left))
             except openai.OpenAIError as error:
                 log.error("agent run failed: %s", type(error).__name__)
                 status = "failed"
@@ -283,9 +274,34 @@ class Agent:
         )
         return final
 
+    def _create_response(self, openai, instructions, history, schemas, timeout):
+        # Tools with reasoning need the Responses API here. store=False keeps financial data off the service.
+        kwargs = {
+            "model": self.deployment,
+            "instructions": instructions,
+            "input": history,
+            "tools": schemas,
+            "store": False,
+            "timeout": timeout,
+        }
+        reasoning = self._reasoning()
+        try:
+            return self.client.responses.create(**kwargs, **reasoning)
+        except openai.BadRequestError as error:
+            if not reasoning or not self._reasoning_unsupported(error):
+                raise
+            self.reasoning_effort = "off"
+            return self.client.responses.create(**kwargs)
+
+    @staticmethod
+    def _reasoning_unsupported(error):
+        param = str(getattr(error, "param", "") or "")
+        code = str(getattr(error, "code", "") or "")
+        return param.startswith("reasoning") or (code == "unsupported_parameter" and "reasoning" in str(error).lower())
+
     def _reasoning(self):
         """Partner models (Kimi, DeepSeek) refuse the reasoning settings; "off" leaves them out."""
-        if self.reasoning_effort == "off":
+        if not self.reasoning_effort or self.reasoning_effort.strip().lower() == "off":
             return {}
         return {"reasoning": {"effort": self.reasoning_effort}, "include": ["reasoning.encrypted_content"]}
 

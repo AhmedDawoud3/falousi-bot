@@ -2,6 +2,8 @@
 Raw text never leaves here: only validated fields reach the model. Every write goes through the audit log."""
 
 import json
+import re
+from datetime import date as date_cls
 from typing import Literal
 from uuid import uuid4
 
@@ -12,6 +14,16 @@ from falousi.money import fmt, to_pt
 from falousi.store import transaction_row
 
 QUERY_LIMIT = 200
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _valid_iso_date(value):
+    if not isinstance(value, str) or not _ISO_DATE.fullmatch(value):
+        return None
+    try:
+        return date_cls.fromisoformat(value).isoformat()
+    except ValueError:
+        return None
 
 
 # Read tools
@@ -123,7 +135,8 @@ class AddTransaction(BaseModel):
     note: str = Field(max_length=80)
     kind: Literal["free", "fixed", "income"]
     category: str = Field(max_length=policy.CATEGORY_MAX, description="A path such as «أكل › قهوة»; reuse an existing one")
-    date: str | None = Field(description="YYYY-MM-DD, or null for today")
+    date: str | None = Field(default=None, description="YYYY-MM-DD, or null for today")
+    account: str | None = Field(default=None, description="Account name or id, or null for default")
     reason: str
 
 
@@ -131,9 +144,12 @@ class EditTransaction(BaseModel):
     """Change one entry. Use null for anything that stays the same."""
 
     id: str
-    amount: float | None = Field(gt=0, le=100000)
-    note: str | None = Field(max_length=80)
-    category: str | None = Field(max_length=policy.CATEGORY_MAX)
+    amount: float | None = Field(default=None, gt=0, le=100000)
+    note: str | None = Field(default=None, max_length=80)
+    category: str | None = Field(default=None, max_length=policy.CATEGORY_MAX)
+    kind: Literal["free", "fixed", "income"] | None = None
+    date: str | None = Field(default=None, description="YYYY-MM-DD, or null to keep unchanged")
+    account: str | None = Field(default=None, description="Account name or id, or null to keep unchanged")
     reason: str
 
 
@@ -559,12 +575,105 @@ class Toolbox:
 
     # Write tools
 
+    def _resolve_account(self, given):
+        needle = (given or "").strip()
+        if not needle:
+            return None
+        needle_low = needle.casefold()
+        needle_norm = policy.normalize(needle)
+        active = [row for row in self.core.read_accounts() if not row.get("archived")]
+        for row in active:
+            if row["RowKey"].casefold() == needle_low:
+                return row["RowKey"]
+        for row in active:
+            name = row.get("name", "")
+            if name.casefold() == needle_low or (needle_norm and policy.normalize(name) == needle_norm):
+                return row["RowKey"]
+        return None
+
+    @staticmethod
+    def _apply_income_edit(row, args, fields):
+        if args.amount is not None:
+            eff_amount = to_pt(args.amount)
+        elif row["amount_pt"] == 0 and row.get("my_share_pt"):
+            eff_amount = row["my_share_pt"]
+        else:
+            eff_amount = row["amount_pt"]
+        if args.amount is not None or row["amount_pt"] != eff_amount:
+            fields["amount_pt"] = eff_amount
+        if "kind" in fields or args.amount is not None:
+            fields["my_share_pt"] = eff_amount
+        if "kind" in fields:
+            fields |= {
+                "category": "",
+                "category_source": "",
+                "goal_id": "",
+                "refund_of": "",
+                "to_account": "",
+                "shares": "",
+            }
+        elif args.category is not None:
+            fields |= {"category": "", "category_source": ""}
+
+    def _apply_edit_kind_and_amount(self, row, args, fields, run_id, now):
+        if args.kind is not None and args.kind != row["kind"]:
+            if row["kind"] in ("to_person", "from_person"):
+                return "Can't change kind of a person transfer."
+            fields["kind"] = args.kind
+        eff_kind = args.kind or row["kind"]
+        if eff_kind == "income":
+            self._apply_income_edit(row, args, fields)
+            return None
+        if args.amount is not None:
+            corrected = policy.corrected_fields(row, to_pt(args.amount))
+            if corrected is None:
+                return "Other people's parts no longer fit in that amount."
+            fields |= corrected
+        if args.category is not None:
+            fields["category"] = self.core.category(args.category, self._writer(run_id, now))
+        if "kind" in fields:
+            for key in ("goal_id", "refund_of", "to_account"):
+                if row.get(key):
+                    fields[key] = ""
+        return None
+
+    def _edit_fields(self, row, args, run_id, now):
+        fields = {}
+        if args.date is not None:
+            valid_date = _valid_iso_date(args.date)
+            if not valid_date:
+                return None, "Invalid date; use YYYY-MM-DD."
+            fields["date"] = valid_date
+        if args.account is not None:
+            resolved_acc = self._resolve_account(args.account)
+            if not resolved_acc:
+                return None, f"Unknown account: {args.account}."
+            fields["account"] = resolved_acc
+        if args.note is not None:
+            fields["note"] = args.note
+        err = self._apply_edit_kind_and_amount(row, args, fields, run_id, now)
+        if err:
+            return None, err
+        return fields, None
+
     def _tool_AddTransaction(self, args, run_id, now):
+        if args.date is not None:
+            date = _valid_iso_date(args.date)
+            if not date:
+                return {"error": "Invalid date; use YYYY-MM-DD."}
+        else:
+            date = dates.local_date(now)
+        if args.account is not None:
+            account = self._resolve_account(args.account)
+            if not account:
+                return {"error": f"Unknown account: {args.account}."}
+        else:
+            account = self.core.default_account()
         guard = self._guard(run_id)
         refused = guard.refuse()
         if refused:
             return refused
-        date = args.date or dates.local_date(now)
+        category = "" if args.kind == "income" else self.core.category(args.category, self._writer(run_id, now))
         fields = {"PartitionKey": "t"} | transaction_row(
             now,
             uuid4().hex[:8],
@@ -572,11 +681,11 @@ class Toolbox:
             amount_pt=to_pt(args.amount),
             my_share_pt=to_pt(args.amount),
             kind=args.kind,
-            category=self.core.category(args.category, self._writer(run_id, now)),
+            category=category,
             note=args.note,
             source="agent",
             channel="system",
-            account=self.core.default_account(),
+            account=account,
             message_id=run_id,
             agent_run_id=run_id,
         )
@@ -593,15 +702,9 @@ class Toolbox:
         refused = self._guard(run_id).refuse(entry_id=args.id)
         if refused:
             return refused
-        fields = {}
-        if args.amount is not None:
-            fields = policy.corrected_fields(row, to_pt(args.amount))
-            if fields is None:
-                return {"error": "Other people's parts no longer fit in that amount."}
-        if args.note is not None:
-            fields["note"] = args.note
-        if args.category is not None:
-            fields["category"] = self.core.category(args.category, self._writer(run_id, now))
+        fields, err = self._edit_fields(row, args, run_id, now)
+        if err:
+            return {"error": err}
         self.audit.write(run_id, "transactions", args.id, "edit", fields, now)
         self._guard(run_id).done()
         return {"ok": True}

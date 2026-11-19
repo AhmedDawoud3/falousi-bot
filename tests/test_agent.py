@@ -8,7 +8,7 @@ import pytest
 from helpers import NOW, Bot, add, item, result
 from test_web import BASE, SECRET
 
-from falousi import planner, usage, webapi
+from falousi import messages, planner, usage, webapi
 from falousi.agent import CHAT_TOOLS, READ_TOOLS, WRITE_TOOLS, Agent, guess_unlogged
 from falousi.auth import session_cookie
 from falousi.money import fmt
@@ -634,3 +634,153 @@ def test_a_model_without_reasoning_settings_gets_none(store):
     assert model.calls[0]["reasoning"] == {"effort": "medium"}
     Agent(bot.core, model, "parse", [].append, reasoning_effort="off").chat("إزيك", NOW)
     assert "reasoning" not in model.calls[1] and "include" not in model.calls[1]
+
+
+def _bad_request(param, code, message):
+    import httpx
+    import openai
+
+    body = {"message": message, "type": "invalid_request_error", "param": param, "code": code}
+    response = httpx.Response(400, request=httpx.Request("POST", "https://example.test/responses"), json={"error": body})
+    return openai.BadRequestError(message, response=response, body=body)
+
+
+def test_agent_falls_back_when_model_rejects_reasoning_effort(store):
+    bot = Bot(store)
+    model = Model("أهلاً", "تمام")
+    real_create = model.create
+    fail_once = [True]
+
+    def flaky_create(**kwargs):
+        if fail_once[0]:
+            model.calls.append(kwargs)
+            fail_once[0] = False
+            raise _bad_request(
+                "reasoning.effort",
+                "unsupported_parameter",
+                "Unsupported parameter: 'reasoning.effort' is not supported with this model.",
+            )
+        return real_create(**kwargs)
+
+    model.responses = SimpleNamespace(create=flaky_create)
+    agent = Agent(bot.core, model, "parse", [].append, reasoning_effort="medium")
+    assert agent.chat("إزيك", NOW) == "أهلاً"
+    assert model.calls[0]["reasoning"] == {"effort": "medium"}
+    assert "reasoning" not in model.calls[1] and "include" not in model.calls[1]
+    assert agent.reasoning_effort == "off"
+    assert agent.chat("عامل إيه", NOW) == "تمام"
+    assert len(model.calls) == 3
+    assert "reasoning" not in model.calls[2] and "include" not in model.calls[2]
+
+
+def test_agent_does_not_retry_non_reasoning_bad_request(store):
+    bot = Bot(store)
+    model = Model("مش هيوصل")
+
+    def bad_tools(**kwargs):
+        model.calls.append(kwargs)
+        raise _bad_request("tools", "invalid_request_error", "Invalid tools schema.")
+
+    model.responses = SimpleNamespace(create=bad_tools)
+    agent = Agent(bot.core, model, "parse", [].append, reasoning_effort="medium")
+    assert agent.chat("إزيك", NOW) == messages.ASK_FAILED
+    assert agent.reasoning_effort == "medium"
+    assert len(model.calls) == 1
+    assert store.rows("agentruns")[-1]["status"] == "failed"
+
+
+def test_edit_transaction_updates_kind_date_account_and_undoes(setup):
+    setup.store.merge("accounts", "bank1", {"name": "CIB Bank", "type": "bank", "is_default": False, "opening_balance_pt": 0, "archived": False})
+    setup.bot.say("قهوة", add(500, category="قهوة"))
+    entry = setup.bot.saved()[0]
+    setup.store.merge(
+        "transactions",
+        entry["RowKey"],
+        {
+            "my_share_pt": 30000,
+            "shares": json.dumps([{"person": "علي", "pt": 20000}]),
+            "goal_id": "g1",
+            "refund_of": "r1",
+            "to_account": "bank1",
+        },
+    )
+    orig_date = entry["date"]
+    orig_account = entry["account"]
+    orig_cat = entry["category"]
+
+    edit_to_income = (
+        "EditTransaction",
+        {
+            "id": entry["RowKey"],
+            "kind": "income",
+            "date": "2026-09-25",
+            "account": "cib bank",
+            "reason": "مرتب متأخر",
+        },
+    )
+    agent, _ = setup.make([query_alone("قهوة")], [edit_to_income], "حولته لدخل في CIB")
+    turn = agent.chat_turn("خلي القهوة دخل على CIB بتاريخ 2026-09-25", NOW)
+    assert turn["changes"] == 1 and turn["run_id"]
+    updated = setup.store.get("transactions", entry["RowKey"])
+    assert updated["kind"] == "income"
+    assert updated["date"] == "2026-09-25"
+    assert updated["account"] == "bank1"
+    assert updated["my_share_pt"] == updated["amount_pt"] == 50000
+    assert (updated["category"], updated["category_source"]) == ("", "")
+    assert (updated["shares"], updated["goal_id"], updated["refund_of"], updated["to_account"]) == ("", "", "", "")
+
+    # Switch account back using id and verify undo restores original fields cleanly.
+    edit_by_id = ("EditTransaction", {"id": entry["RowKey"], "account": "cash", "reason": "تصحيح حساب"})
+    agent2, _ = setup.make([query_alone("قهوة")], [edit_by_id], "رجعته للكاش")
+    turn2 = agent2.chat_turn("خليه على الكاش", NOW)
+    assert setup.store.get("transactions", entry["RowKey"])["account"] == "cash"
+    assert agent2.undo_run(turn2["run_id"]) == 1
+    assert setup.store.get("transactions", entry["RowKey"])["account"] == "bank1"
+
+    assert agent.undo_run(turn["run_id"]) == 1
+    restored = setup.store.get("transactions", entry["RowKey"])
+    assert restored["kind"] == "free"
+    assert restored["date"] == orig_date
+    assert restored["account"] == orig_account
+    assert restored["category"] == orig_cat
+    assert restored["my_share_pt"] == 30000
+    assert restored["shares"] != ""
+
+
+def test_edit_transaction_rejects_invalid_date_unknown_account_and_person_transfer(setup):
+    setup.store.merge("accounts", "arch1", {"name": "Old Wallet", "type": "wallet", "is_default": False, "opening_balance_pt": 0, "archived": True})
+    setup.bot.say("قهوة", add(50, category="قهوة"))
+    entry = setup.bot.saved()[0]
+    setup.store.merge("transactions", "p1", {"date": "2026-10-15", "amount_pt": 10000, "my_share_pt": 0, "kind": "to_person", "note": "سلف", "account": "cash", "deleted": False})
+
+    bad_calls = [
+        ("EditTransaction", {"id": entry["RowKey"], "date": "2026-02-30", "reason": "تاريخ غلط"}),
+        ("EditTransaction", {"id": entry["RowKey"], "date": "bad", "reason": "صيغة غلط"}),
+        ("EditTransaction", {"id": entry["RowKey"], "account": "NoSuchAccount", "reason": "حساب مش موجود"}),
+        ("EditTransaction", {"id": entry["RowKey"], "account": "Old Wallet", "reason": "حساب مؤرشف"}),
+        ("EditTransaction", {"id": "p1", "kind": "income", "reason": "تغيير نوع تحويل شخص"}),
+    ]
+    agent, model = setup.make(bad_calls, "تمام")
+    agent.run("daily", "check", NOW)
+    results = tool_results(model)
+    assert all("error" in res for res in results)
+    unchanged = setup.store.get("transactions", entry["RowKey"])
+    assert (unchanged["date"], unchanged["account"], unchanged["kind"]) == (entry["date"], "cash", "free")
+    assert setup.store.get("transactions", "p1")["kind"] == "to_person"
+
+
+def test_add_transaction_targets_named_account_and_rejects_unknown(setup):
+    setup.store.merge("accounts", "bank1", {"name": "البنك الأهلي", "type": "bank", "is_default": False, "opening_balance_pt": 0, "archived": False})
+    good = ("AddTransaction", {"amount": 5000, "note": "بونص", "kind": "income", "category": "مرتب", "date": "2026-09-30", "account": "البنك الاهلي", "reason": "دخل"})
+    bad = ("AddTransaction", {"amount": 100, "note": "قهوة", "kind": "free", "category": "قهوة", "date": None, "account": "غير موجود", "reason": "اختبار"})
+    agent, model = setup.make([good, bad], "تمام")
+    agent.run("daily", "add", NOW)
+    res_good, res_bad = tool_results(model)
+    assert res_good["ok"] is True
+    assert "error" in res_bad
+    saved = setup.bot.saved()
+    assert len(saved) == 1
+    assert saved[0]["account"] == "bank1"
+    assert saved[0]["date"] == "2026-09-30"
+    assert saved[0]["kind"] == "income"
+    assert saved[0]["category"] == ""

@@ -435,6 +435,11 @@ def test_budget_profile_accounts_and_limits(web):
     assert accounts[key]["balance_pt"] == 25000
     assert accounts[key]["is_default"]
     assert not accounts["cash"]["is_default"]
+    web.post(f"accounts/{key}", {"name": "محفظة جديدة", "opening_balance": 0}, method="PATCH")
+    edited_acc = {row["id"]: row for row in web.get("settings")["accounts"]}[key]
+    assert (edited_acc["name"], edited_acc["opening_balance_pt"], edited_acc["balance_pt"]) == ("محفظة جديدة", 0, 0)
+    assert web.call("PATCH", f"/api/accounts/{key}", {"opening_balance": -5}).status == 400
+    assert web.call("PATCH", f"/api/accounts/{key}", {"name": "   "}).status == 400
     web.bot.say("قهوة", add(50, category="قهوة"))
     web.post("categories/قهوه", {"limit": 40}, method="PATCH")
     assert web.get("settings")["categories"][0]["limit_pt"] == 4000
