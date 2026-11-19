@@ -227,6 +227,25 @@ def build(http):
                 step.output = tr_mod.translate_texts(foundry(), translator, texts, target, store=store, on_usage=counted(translator))
             return step.output
 
+    def suggest_budget(ctx, *, lang="ar"):
+        from falousi import parser as parser_mod
+
+        budget_model = analysis or deployment
+        trace.searchable(ctx.get("note", ""))
+        call = lambda: parser_mod.suggest_budget_split(
+            foundry(),
+            budget_model,
+            ctx,
+            lang=lang,
+            on_usage=counted(budget_model),
+        )
+        return model_step(
+            "suggest_budget",
+            budget_model,
+            {"income_pt": ctx["income_pt"], "mode": ctx["mode"], "note": ctx.get("note", "")},
+            call,
+        )
+
     web_api = webapi.WebApi(
         core,
         os.environ.get("WEB_SESSION_SECRET", ""),
@@ -242,6 +261,7 @@ def build(http):
         traces=traces,
         read_sms=read_sms,
         read_mapping=read_mapping,
+        suggest_budget=suggest_budget,
     )
     return Deps(
         core=core,

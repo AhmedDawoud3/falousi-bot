@@ -179,8 +179,80 @@ function PathSheet({ open, pathItem, onClose, onSaved }) {
   );
 }
 
+function AiBudgetHelper({ incomeEgp, mode, lang, onApply }) {
+  const { t } = useLanguage();
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [explanation, setExplanation] = useState("");
+
+  async function calculate() {
+    const val = Number(incomeEgp) || 0;
+    if (val <= 0) {
+      toast.message(t.plannerUi.enterIncomeFirst);
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api("planner/suggest", {
+        method: "POST",
+        body: { income: val, mode, note: note.trim(), lang },
+      });
+      onApply?.(res);
+      if (res?.explanation) setExplanation(res.explanation);
+    } catch (err) {
+      toast.error(err?.message === "ai_cap" ? t.plannerUi.aiCapReached : t.chatUi.failed);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button type="button" size="xs" variant="secondary" disabled={busy} onClick={calculate}>
+          {busy ? t.plannerUi.calculating : t.plannerUi.calcWithAi}
+        </Button>
+        <button
+          type="button"
+          onClick={() => setNoteOpen((v) => !v)}
+          className="text-xs text-muted hover:text-ink underline-offset-2 hover:underline"
+        >
+          + {t.plannerUi.notes}
+        </button>
+      </div>
+
+      {noteOpen && (
+        <Input
+          compact
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder={t.plannerUi.calcNotePlaceholder}
+        />
+      )}
+
+      {explanation && (
+        <div className="rounded-control border border-brand/30 bg-brand/5 px-3 py-2 text-xs text-ink flex items-start justify-between gap-2">
+          <div>
+            <div className="font-medium text-brand mb-0.5">{t.plannerUi.aiExplanation}</div>
+            <p className="text-muted leading-relaxed">{explanation}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setExplanation("")}
+            aria-label={t.cancel}
+            className="text-faint hover:text-ink shrink-0"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SplitIncomeSheet({ open, incomeItem, goals = [], onClose, onSaved }) {
-  const { t, tr } = useLanguage();
+  const { lang, t, tr } = useLanguage();
   const [free, setFree] = useState("");
   const [fixed, setFixed] = useState("");
   const [invest, setInvest] = useState("");
@@ -266,6 +338,22 @@ function SplitIncomeSheet({ open, incomeItem, goals = [], onClose, onSaved }) {
       }
     >
       <form onSubmit={save} className="space-y-4">
+        <AiBudgetHelper
+          incomeEgp={totalIncome}
+          mode="income"
+          lang={lang}
+          onApply={(res) => {
+            setFree(fromEgpInput(res.free_pt));
+            setFixed(fromEgpInput(res.fixed_pt));
+            setInvest(fromEgpInput(res.invest_pt));
+            setSafety(fromEgpInput(res.safety_pt));
+            const nextGoals = {};
+            for (const g of goals) {
+              nextGoals[g.id] = fromEgpInput(res.goal_allocations?.[g.id] || 0);
+            }
+            setGoalAmounts(nextGoals);
+          }}
+        />
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <Field label={t.freeBudget}>
             <Input type="number" step="0.01" inputMode="decimal" value={free} onChange={(e) => setFree(e.target.value)} className="num" />
@@ -308,7 +396,7 @@ function SplitIncomeSheet({ open, incomeItem, goals = [], onClose, onSaved }) {
 }
 
 export function PlannerScreen() {
-  const { t, tr } = useLanguage();
+  const { lang, t, tr } = useLanguage();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -646,6 +734,25 @@ export function PlannerScreen() {
                 className="num"
               />
             </Field>
+            <AiBudgetHelper
+              incomeEgp={Number(planForm.income) || 0}
+              mode="monthly"
+              lang={lang}
+              onApply={(res) => {
+                const nextAllocs = {};
+                for (const g of activeGoals) {
+                  nextAllocs[g.id] = fromEgpInput(res.goal_allocations?.[g.id] || 0);
+                }
+                setPlanForm((f) => ({
+                  ...f,
+                  free: fromEgpInput(res.free_pt),
+                  fixed: fromEgpInput(res.fixed_pt),
+                  invest: fromEgpInput(res.invest_pt),
+                  safety: fromEgpInput(res.safety_pt),
+                  goal_allocations: nextAllocs,
+                }));
+              }}
+            />
             <div className="grid grid-cols-2 gap-3">
               <Field label={t.freeBudget}>
                 <Input

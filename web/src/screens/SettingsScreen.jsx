@@ -36,7 +36,7 @@ function SettingsRow({ title, description, panelClassName = "", children }) {
   );
 }
 
-export function SettingsScreen() {
+export function SettingsScreen({ onNavigate }) {
   const { lang, setLang, theme, setTheme, t, tr } = useLanguage();
   const [settings, setSettings] = useState(null);
   const [learned, setLearned] = useState({ lessons: [], notes: [] });
@@ -328,6 +328,16 @@ export function SettingsScreen() {
                 {savingBudget ? t.saving : t.save}
               </Button>
             </form>
+          )}
+
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate("planner")}
+              className="text-xs font-medium text-brand hover:underline"
+            >
+              {t.plannerUi.openCalculator}
+            </button>
           )}
         </div>
       </SettingsRow>

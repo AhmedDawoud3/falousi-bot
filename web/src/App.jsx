@@ -173,7 +173,7 @@ export function App() {
           />
         );
       case "settings":
-        return <SettingsScreen />;
+        return <SettingsScreen onNavigate={navigate} />;
       default:
         return (
           <HomeScreen

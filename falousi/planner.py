@@ -6,9 +6,10 @@ from collections import defaultdict
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
+from falousi import dates
 from falousi import investments as investments_mod
 from falousi.dates import TZ
-from falousi.money import fmt
+from falousi.money import fmt, to_pt
 from falousi.policy import (
     CATEGORY_SEP,
     account_balances,
@@ -1019,4 +1020,89 @@ def cashflow_formula(month_row):
         "goal_pt": goal_pt,
         "spent_pt": spent_pt,
         "net_pt": income_pt - spent_pt,
+    }
+
+
+def _trailing_averages(rows, month):
+    recent = set(recent_months(month, 3))
+    by_month = defaultdict(lambda: [0, 0])
+    for row in rows:
+        m = (row.get("date") or "")[:7]
+        if m not in recent or row.get("deleted"):
+            continue
+        val = my_share(row)
+        if row.get("kind") == "fixed":
+            by_month[m][0] += val
+        elif row.get("kind") == "free":
+            by_month[m][1] += val
+    count = len(by_month)
+    if not count:
+        return 0, 0
+    return sum(v[0] for v in by_month.values()) // count, sum(v[1] for v in by_month.values()) // count
+
+
+def budget_calculator_context(store, income_pt, mode, now, note="", splits=None):
+    """Assemble strictly bounded household planning context for the AI budget calculator."""
+    month = dates.current_month(now)
+    config = store.get("state", "config") or {}
+    plans = store.rows("plans")
+    txs = store.rows("transactions", "deleted eq false")
+    if splits is None:
+        splits = store.rows("allocations")
+    accounts = store.rows("accounts")
+    valuations = store.rows("valuations")
+    trades = store.rows("trades")
+    goals = [
+        goal_view(g, plans, month, splits)
+        for g in store.rows("goals")
+        if g.get("status", "active") == "active"
+    ]
+    goals.sort(key=lambda g: (g.get("priority", 0), g.get("id", "")))
+    active_goals = [
+        {"id": g["id"], "name": g["name"], "left_pt": g["left_pt"], "priority": g["priority"]}
+        for g in goals
+        if g["left_pt"] > 0
+    ]
+    avg_fixed_pt, avg_free_pt = _trailing_averages(txs, month)
+    money = money_now(accounts, txs, valuations, trades)
+    return {
+        "income_pt": income_pt,
+        "mode": mode,
+        "month": month,
+        "profile": str(config.get("profile") or "")[:1200],
+        "note": str(note or "")[:400],
+        "avg_fixed_pt": avg_fixed_pt,
+        "avg_free_pt": avg_free_pt,
+        "cash_pt": money["cash_pt"],
+        "investments_pt": money["investments_pt"],
+        "goals": active_goals,
+    }
+
+
+def normalize_budget_suggestion(raw, income_pt, active_goals):
+    """Clamp negatives, cap active goals at remaining cost, and scale proportionally in integer piasters."""
+    raw = raw or {}
+    buckets = {
+        f"{name}_pt": to_pt(round(max(0.0, float(raw.get(f"{name}_egp") or 0)), 2))
+        for name in SPLIT_BUCKETS
+    }
+    goal_caps = {g["id"]: max(0, int(g.get("left_pt") or 0)) for g in active_goals}
+    goal_allocs = {}
+    for item in raw.get("goals") or ():
+        gid = str(item.get("id") or "") if isinstance(item, dict) else str(getattr(item, "id", "") or "")
+        amt = (item.get("amount_egp") if isinstance(item, dict) else getattr(item, "amount_egp", 0)) or 0
+        if gid not in goal_caps or amt <= 0:
+            continue
+        pt = min(goal_caps[gid], to_pt(round(max(0.0, float(amt)), 2)))
+        if pt > 0:
+            goal_allocs[gid] = pt
+    total = sum(buckets.values()) + sum(goal_allocs.values())
+    if total > income_pt > 0:
+        buckets = {k: (v * income_pt) // total for k, v in buckets.items()}
+        goal_allocs = {k: (v * income_pt) // total for k, v in goal_allocs.items() if (v * income_pt) // total > 0}
+        total = sum(buckets.values()) + sum(goal_allocs.values())
+    return buckets | {
+        "goal_allocations": goal_allocs,
+        "unallocated_pt": max(0, income_pt - total),
+        "explanation": str(raw.get("explanation") or "").strip()[:500],
     }

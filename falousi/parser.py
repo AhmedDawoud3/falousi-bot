@@ -316,3 +316,71 @@ def estimate_unit_price(client, deployment, item_name, city="Cairo", on_usage=No
     if not parsed or parsed.unit_price is None or parsed.unit_price <= 0:
         return None
     return to_pt(round(parsed.unit_price, 2))
+
+
+class BudgetGoalAlloc(BaseModel):
+    id: str
+    amount_egp: float
+
+
+class BudgetSplitSuggestion(BaseModel):
+    free_egp: float
+    fixed_egp: float
+    invest_egp: float
+    safety_egp: float
+    goals: list[BudgetGoalAlloc]
+    explanation: str
+
+
+BUDGET_SPLIT_PROMPT = (
+    "You suggest a practical Egyptian household budget split in EGP across buckets "
+    "(free spending, fixed bills, investments, safety buffer) and active savings goals.\n"
+    "Rules:\n"
+    "- Total of free_egp + fixed_egp + invest_egp + safety_egp + sum(goals) must NOT exceed income_egp.\n"
+    "- Base fixed_egp on historical fixed spending if present, or owner guidance.\n"
+    "- Never allocate more than a goal's left_egp, and only use goal IDs given in context.\n"
+    "- Give a concise 1-2 sentence explanation in the requested language."
+)
+
+
+def suggest_budget_split(client, deployment, context, *, lang="ar", on_usage=None):
+    """One closed call returning a suggested budget allocation dict, or None on model failure."""
+    import json
+
+    import openai
+
+    compact_ctx = {
+        "income_egp": round(context["income_pt"] / 100, 2),
+        "mode": context["mode"],
+        "avg_fixed_egp": round(context["avg_fixed_pt"] / 100, 2),
+        "avg_free_egp": round(context["avg_free_pt"] / 100, 2),
+        "cash_egp": round(context["cash_pt"] / 100, 2),
+        "investments_egp": round(context["investments_pt"] / 100, 2),
+        "goals": [
+            {"id": g["id"], "name": g["name"], "left_egp": round(g["left_pt"] / 100, 2), "priority": g["priority"]}
+            for g in context.get("goals", ())
+        ],
+        "profile": context.get("profile", ""),
+        "guidance": context.get("note", ""),
+        "explanation_language": "English" if lang == "en" else "Egyptian Arabic",
+    }
+    try:
+        completion = client.chat.completions.parse(
+            model=deployment,
+            messages=[
+                {"role": "system", "content": BUDGET_SPLIT_PROMPT},
+                {"role": "user", "content": json.dumps(compact_ctx, ensure_ascii=False)},
+            ],
+            response_format=BudgetSplitSuggestion,
+            timeout=20,
+        )
+    except (ValidationError, openai.LengthFinishReasonError, openai.ContentFilterFinishReasonError):
+        return None
+    except openai.BadRequestError as error:
+        if error.code == "content_filter":
+            return None
+        raise
+    if on_usage:
+        on_usage(completion.usage)
+    parsed = completion.choices[0].message.parsed
+    return parsed.model_dump() if parsed else None

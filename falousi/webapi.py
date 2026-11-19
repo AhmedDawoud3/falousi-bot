@@ -313,10 +313,11 @@ def entry_view(row, names=None):
 
 
 class WebApi:
-    def __init__(self, core, secret, base_url, listen, agent=None, inbound_secret="", read_email=None, read_screenshot=None, notify=None, password_hash="", translate=None, traces=None, read_sms=None, read_mapping=None):
+    def __init__(self, core, secret, base_url, listen, agent=None, inbound_secret="", read_email=None, read_screenshot=None, notify=None, password_hash="", translate=None, traces=None, read_sms=None, read_mapping=None, suggest_budget=None):
         self.core = core
         self.read_sms = read_sms
         self.read_mapping = read_mapping
+        self.suggest_budget = suggest_budget
         self.store = core.store
         self.secret = secret
         self.base_url = base_url.rstrip("/")
@@ -427,6 +428,7 @@ class WebApi:
             (r"entries/([\w-]+)", {"GET": self.get_entry, "PATCH": self.edit_entry, "DELETE": self.delete_entry}),
             (r"runs/([\w-]+)/undo", {"POST": self.undo_run}),
             (r"planner", {"GET": self.planner_view}),
+            (r"planner/suggest", {"POST": self.suggest_budget_view}),
             (r"goals", {"POST": self.add_goal}),
             (r"goals/([\w-]+)", {"PATCH": self.edit_goal, "DELETE": self.delete_goal}),
             (r"plans/(\d{4}-\d{2})", {"PUT": self.save_plan}),
@@ -1496,6 +1498,25 @@ class WebApi:
         return {"id": row["RowKey"], "date": row["date"], "income_pt": row["income_pt"], "unassigned_pt": row["unassigned_pt"], "source": row.get("source", ""), "goals": json.loads(row["goals"])} | {
             f"{name}_pt": row[f"{name}_pt"] for name in planner.SPLIT_BUCKETS
         }
+
+    def suggest_budget_view(self, *, body, now, **_):
+        data = self._body(body)
+        income_pt = _pt(data.get("income"), "income")
+        config = self.core._config(create=False)
+        mode = data.get("mode") or config.get("budget_mode", "monthly")
+        if mode not in ("monthly", "income"):
+            raise Invalid("mode")
+        note = _text(data.get("note") or "", "note", 400)
+        lang = "en" if data.get("lang") == "en" else "ar"
+        if usage.over_cap(self.store, now):
+            return _json({"error": "ai_cap"}, 429)
+        splits = self.core.splits()
+        ctx = planner.budget_calculator_context(self.store, income_pt, mode, now, note=note, splits=splits)
+        raw = self.suggest_budget(ctx, lang=lang) if self.suggest_budget else None
+        if raw is None:
+            return _json({"error": "unavailable"}, 503)
+        norm = planner.normalize_budget_suggestion(raw, income_pt, ctx["goals"])
+        return _json({"ok": True, "income_pt": income_pt} | norm)
 
     def split_income(self, income_key, *, body, now, **_):
         """The owner's own split of one income, typed in the Planner. Amounts in pounds, like the monthly split."""
