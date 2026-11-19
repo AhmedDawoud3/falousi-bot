@@ -163,3 +163,70 @@ def test_income_mode_uses_pool_in_dashboard_and_never_exposes_monthly_budget(sto
     for name, payload in (("home", home), ("dashboard", dash), ("settings", settings), ("planner", plan_view), ("last_month", last_m)):
         assert "876500" not in json.dumps(payload), f"monthly budget leaked in {name}"
 
+
+def test_on_track_and_pool_on_track_support_custom_pace_start():
+    # Monthly mode with spending before Oct 10 subtracted from remaining budget across Oct 10..31 (22 days)
+    rows = [
+        {"date": "2026-10-02", "kind": "free", "amount_pt": 150_000, "my_share_pt": 150_000},
+        {"date": "2026-10-08", "kind": "free", "amount_pt": 50_000, "my_share_pt": 50_000},
+        {"date": "2026-10-12", "kind": "free", "amount_pt": 100_000, "my_share_pt": 100_000},
+    ]
+    today = date(2026, 10, 15)
+    track = planner.on_track(rows, 1_000_000, "2026-10", today, pace_start="2026-10-10")
+    assert track["start_date"] == "2026-10-10"
+    assert track["default_start_date"] == "2026-10-01"
+    assert track["custom_start"] is True
+    assert track["budget_pt"] == 800_000
+    assert track["days_in_period"] == 22
+    assert len(track["days"]) == 6
+    assert track["days"][0]["used_pt"] == 0
+    assert track["days"][-1]["used_pt"] == 100_000
+    assert track["days"][-1]["pace_pt"] == 800_000 * 6 // 22
+
+    # Out-of-range or invalid custom dates fall back to default month start
+    for bad in ("2026-09-15", "2026-10-01", "2026-10-20", "bad-date"):
+        fb = planner.on_track(rows, 1_000_000, "2026-10", today, pace_start=bad)
+        assert fb["start_date"] == "2026-10-01" and fb["custom_start"] is False and fb["budget_pt"] == 1_000_000
+
+    # Income mode pool pace from custom date after pool_start
+    pool_rows = [
+        {"date": "2026-09-28", "kind": "free", "amount_pt": 50_000, "my_share_pt": 50_000},
+        {"date": "2026-10-03", "kind": "free", "amount_pt": 40_000, "my_share_pt": 40_000},
+    ]
+    p_track = planner.pool_on_track(pool_rows, 300_000, "2026-09-25", date(2026, 10, 5), pace_start="2026-10-01")
+    assert p_track["start_date"] == "2026-10-01"
+    assert p_track["default_start_date"] == "2026-09-25"
+    assert p_track["custom_start"] is True
+    assert p_track["budget_pt"] == 250_000
+    assert p_track["days_in_period"] == 30
+    assert len(p_track["days"]) == 5
+    assert p_track["days"][-1]["used_pt"] == 40_000
+
+
+def test_settings_pace_start_updates_home_and_dashboard(store):
+    web = Client(store)
+    oct_15 = datetime(2026, 10, 15, 12, tzinfo=UTC)
+    web.post("settings", {"budget": 10000}, method="PATCH", at=oct_15)
+    web.post("entries", {"amount": 2000, "note": "أكل", "date": "2026-10-05"}, at=oct_15)
+    web.post("entries", {"amount": 500, "note": "قهوة", "date": "2026-10-12"}, at=oct_15)
+
+    assert web.call("PATCH", "/api/settings", {"pace_start": "2026-02-30"}, at=oct_15).status == 400
+
+    web.post("settings", {"pace_start": "2026-10-10"}, method="PATCH", at=oct_15)
+    assert web.get("settings", at=oct_15)["pace_start"] == "2026-10-10"
+
+    home = web.get("home", at=oct_15)
+    dash = web.get("dashboard", at=oct_15)
+    assert home["pace_start"] == "2026-10-10"
+    assert home["on_track"]["start_date"] == "2026-10-10"
+    assert home["on_track"]["custom_start"] is True
+    assert home["on_track"]["budget_pt"] == 800_000
+    assert home["on_track"]["days"][-1]["used_pt"] == 50_000
+    assert dash["on_track"] == home["on_track"]
+
+    web.post("settings", {"pace_start": ""}, method="PATCH", at=oct_15)
+    reset_home = web.get("home", at=oct_15)
+    assert reset_home["pace_start"] == ""
+    assert reset_home["on_track"]["custom_start"] is False
+    assert reset_home["on_track"]["start_date"] == "2026-10-01"
+

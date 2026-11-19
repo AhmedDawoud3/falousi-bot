@@ -485,7 +485,7 @@ def habits(rows):
     spelled = {}
     for row in rows:
         note, category = (row.get("note") or "").strip(), row.get("category") or ""
-        if row.get("kind") in LEARN_KINDS and note and category and row.get("source") != "agent":
+        if row.get("kind") in LEARN_KINDS and note and category and row.get("source") != "agent" and row.get("category_source") != "ai":
             key = normalize(note)
             seen[key][(category, row["kind"])] += 1
             spelled.setdefault(key, note)
@@ -502,9 +502,9 @@ def habit_line(habit):
     return f"«{clean_example(habit['note'])}» → category «{path}», kind {habit['kind']} ({habit['count']} times)"
 
 
-def relevant_examples(text, lessons, usual, limit=EXAMPLES_MAX):
-    """Lessons, then habits, that share a word with the text come first; the rest fill up to the limit by recency and
-    frequency. A habit already covered by a lesson is left out, since the correction is newer."""
+def relevant_examples(text, lessons, usual, limit=EXAMPLES_MAX, only_matching=False):
+    """Lessons, then habits, that share a word with the text come first; when `only_matching` is set, only
+    matching examples are returned so unrelated habits never bias classification."""
     words = {word for word in normalize(text).split() if len(word) > 1}
 
     def hits(trigger):
@@ -513,6 +513,8 @@ def relevant_examples(text, lessons, usual, limit=EXAMPLES_MAX):
     taught = {normalize(row.get("was") or row["note"]) for row in lessons}
     ranked = [(hits(row.get("was") or row["note"]), 1, row.get("updated_utc", ""), lesson_line(row)) for row in lessons]
     ranked += [(hits(habit["note"]), 0, f"{habit['count']:06d}", habit_line(habit)) for habit in usual if habit["key"] not in taught]
+    if only_matching:
+        ranked = [entry for entry in ranked if entry[0] > 0]
     ranked.sort(key=lambda entry: (entry[0] > 0, entry[1], entry[2]), reverse=True)
     return [entry[3] for entry in ranked[:limit]]
 

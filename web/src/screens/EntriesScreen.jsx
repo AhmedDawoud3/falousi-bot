@@ -83,7 +83,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
   const [confirmDeleteId, setConfirmDeleteId] = useState("");
 
   const uncategorizedCount = useMemo(
-    () => entries.filter((e) => (e.kind === "free" || e.kind === "refund") && !e.category).length,
+    () => entries.filter((e) => ["free", "fixed", "goal", "refund"].includes(e.kind) && !e.category).length,
     [entries],
   );
 
@@ -318,7 +318,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
       setSelectedIds([]);
       setSelectMode(false);
       await load();
-      showUndoToast(t.entriesUi.bulkCategorizeDone(res?.updated || 0), res?.undo?.run_id);
+      showUndoToast(t.entriesUi.bulkCategorizeDone(res?.count ?? res?.updated ?? 0), res?.undo?.run_id);
     } catch {
       toast.error(t.chatUi.failed);
     } finally {
@@ -337,7 +337,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
       setSelectedIds([]);
       setSelectMode(false);
       await load();
-      showUndoToast(t.entriesUi.bulkDeleteDone(res?.deleted || 0), res?.undo?.run_id);
+      showUndoToast(t.entriesUi.bulkDeleteDone(res?.count ?? res?.deleted ?? 0), res?.undo?.run_id);
     } catch {
       toast.error(t.chatUi.failed);
     } finally {
@@ -377,7 +377,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
                   try {
                     const res = await api("entries/categorize", {
                       method: "POST",
-                      body: month ? { month } : {},
+                      body: { month: month || "all" },
                     });
                     await load();
                     if (res?.count > 0) {

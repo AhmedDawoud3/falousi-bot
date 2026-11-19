@@ -46,6 +46,8 @@ const TEXT = {
       `فاضل تصرفه = الميزانية ${budget} − اللي اتصرف ${spent} = ${remaining}`,
     paceFormulaExplain: ({ budget, days }) =>
       `خط الصرف بالتساوي = ${budget} ÷ ${days} يوم`,
+    paceStartFrom: "من تاريخ",
+    paceReset: "إعادة ضبط",
     homeAccountsFormulaExplain: ({ breakdown, total }) =>
       `حسابات الكاش والبنك = ${breakdown} = ${total}`,
     homeInsightFormulaExplain: ({ spent, budget, remaining, days }) =>
@@ -802,6 +804,8 @@ const TEXT = {
       `Left to spend = budget ${budget} − spent ${spent} = ${remaining}`,
     paceFormulaExplain: ({ budget, days }) =>
       `Even-spend line = ${budget} ÷ ${days} days`,
+    paceStartFrom: "From",
+    paceReset: "Reset",
     homeAccountsFormulaExplain: ({ breakdown, total }) =>
       `Cash & bank accounts = ${breakdown} = ${total}`,
     homeInsightFormulaExplain: ({ spent, budget, remaining, days }) =>

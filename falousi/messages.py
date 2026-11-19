@@ -114,8 +114,11 @@ def what(amount_pt, note):
     return f"{fmt(amount_pt)} ج على «{note}»" if note else f"{fmt(amount_pt)} ج"
 
 
-def item_line(amount_pt, note):
-    return f"• {fmt(amount_pt)} ج: {note}" if note else f"• {fmt(amount_pt)} ج"
+def item_line(amount_pt, note, estimated=False):
+    if amount_pt is None:
+        return f"• ؟ ج: {note}" if note else "• ؟ ج"
+    prefix = "حوالي " if estimated else ""
+    return f"• {prefix}{fmt(amount_pt)} ج: {note}" if note else f"• {prefix}{fmt(amount_pt)} ج"
 
 
 def last_line(date, amount_pt, note):

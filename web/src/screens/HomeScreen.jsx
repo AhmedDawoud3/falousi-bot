@@ -138,6 +138,15 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
     );
   }
 
+  async function setPaceStart(val) {
+    try {
+      await api("settings", { method: "PATCH", body: { pace_start: val || "" } });
+      await load();
+    } catch {
+      toast.error(t.chatUi.failed);
+    }
+  }
+
   async function handleStartingBalance(e) {
     e.preventDefault();
     const parsed = Number(openingInput);
@@ -179,8 +188,8 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
       });
   const paceHelpText = !isEmptyPool
     ? t.paceFormulaExplain({
-        budget: `${egp(formula.budget_pt ?? budgetPt)} ${t.egp}`,
-        days: formula.days_in_period ?? data.on_track?.days_in_period ?? data.on_track?.days_in_month ?? 30,
+        budget: `${egp(data.on_track?.budget_pt ?? formula.budget_pt ?? budgetPt)} ${t.egp}`,
+        days: data.on_track?.days_in_period ?? formula.days_in_period ?? data.on_track?.days_in_month ?? 30,
       })
     : "";
   const lastsHelpText =
@@ -537,14 +546,36 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
                 ...(!isEmptyPool ? [{ label: t.budgetPaceLine, color: "var(--muted)", dashed: true }] : []),
               ]}
             />
-            {!isEmptyPool && paceHelpText && (
-              <HelpPopover
-                open={openHelp === "pace"}
-                onToggle={() => setOpenHelp((prev) => (prev === "pace" ? "" : "pace"))}
-                title={t.budgetPaceLine}
-                body={paceHelpText}
-              />
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {!isEmptyPool && data.on_track?.start_date && (
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-muted">
+                  <span>{t.paceStartFrom}</span>
+                  <input
+                    type="date"
+                    dir="ltr"
+                    value={data.on_track.start_date}
+                    min={data.on_track.default_start_date || undefined}
+                    max={data.on_track.today_date || undefined}
+                    onChange={(e) => setPaceStart(e.target.value)}
+                    aria-label={t.paceStartFrom}
+                    className="h-7 px-1.5 rounded-control border border-control bg-surface text-ink text-[11px] num"
+                  />
+                </label>
+              )}
+              {!isEmptyPool && data.on_track?.custom_start && (
+                <Button size="xs" variant="ghost" onClick={() => setPaceStart("")}>
+                  {t.paceReset}
+                </Button>
+              )}
+              {!isEmptyPool && paceHelpText && (
+                <HelpPopover
+                  open={openHelp === "pace"}
+                  onToggle={() => setOpenHelp((prev) => (prev === "pace" ? "" : "pace"))}
+                  title={t.budgetPaceLine}
+                  body={paceHelpText}
+                />
+              )}
+            </div>
           </div>
           {burnSeries.length > 0 ? (
             <Suspense fallback={<div className="h-[220px] w-full animate-pulse rounded-control bg-subtle" />}>

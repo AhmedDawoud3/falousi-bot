@@ -360,31 +360,73 @@ def _build_pace_track(free_rows, budget_pt, start_date, today, elapsed_days, tot
     } | _pace_fields(last["used_pt"], last["pace_pt"])
 
 
-def on_track(free_rows, budget_pt, month, today):
-    """Spending so far day by day, against an even-spend line, for one calendar month."""
+def _parse_pace_start(pace_start, low, high):
+    if not pace_start or not isinstance(pace_start, str):
+        return None
+    try:
+        candidate = date.fromisoformat(pace_start)
+    except ValueError:
+        return None
+    return candidate if low < candidate <= high else None
+
+
+def on_track(free_rows, budget_pt, month, today, pace_start=""):
+    """Spending so far day by day, against an even-spend line, for one calendar month (or custom start date)."""
     year, number = map(int, month.split("-"))
     days_in_month = calendar.monthrange(year, number)[1]
-    start = date(year, number, 1)
-    elapsed = today.day if today.strftime("%Y-%m") == month else days_in_month
-    rows = [row for row in free_rows if row.get("date", "").startswith(month)]
-    return _build_pace_track(rows, budget_pt, start, today, elapsed, days_in_month, lambda d: str(d.day))
+    default_start = date(year, number, 1)
+    month_end = date(year, number, days_in_month)
+    cap = min(today, month_end) if today.strftime("%Y-%m") == month else month_end
+    month_rows = [row for row in free_rows if row.get("date", "").startswith(month)]
+    custom = _parse_pace_start(pace_start, default_start, cap)
+    if custom:
+        start = custom
+        start_str = start.isoformat()
+        spent_before = sum(free_delta(row) for row in month_rows if row.get("date", "") < start_str)
+        eff_budget = max(0, budget_pt - spent_before)
+        total_days = (month_end - start).days + 1
+        elapsed = min(total_days, (today - start).days + 1) if today.strftime("%Y-%m") == month else total_days
+        rows = [row for row in month_rows if row.get("date", "") >= start_str]
+    else:
+        start = default_start
+        eff_budget = budget_pt
+        total_days = days_in_month
+        elapsed = today.day if today.strftime("%Y-%m") == month else days_in_month
+        rows = month_rows
+    return _build_pace_track(rows, eff_budget, start, today, elapsed, total_days, lambda d: str(d.day)) | {
+        "default_start_date": default_start.isoformat(),
+        "custom_start": bool(custom),
+    }
 
 
-def pool_on_track(free_rows, budget_pt, pool_start, today, min_days=POOL_PACE_DAYS):
-    """Spending day by day since pool_start, against an even-spend line across the pool period."""
-    start = date.fromisoformat(pool_start)
+def pool_on_track(free_rows, budget_pt, pool_start, today, min_days=POOL_PACE_DAYS, pace_start=""):
+    """Spending day by day since pool_start (or custom start date), against an even-spend line."""
+    default_start = date.fromisoformat(pool_start)
+    end_str = today.isoformat()
+    custom = _parse_pace_start(pace_start, default_start, today)
+    if custom:
+        start = custom
+        start_str = start.isoformat()
+        spent_before = sum(free_delta(row) for row in free_rows if pool_start <= row.get("date", "") < start_str)
+        eff_budget = max(0, budget_pt - spent_before)
+        rows = [row for row in free_rows if start_str <= row.get("date", "") <= end_str]
+    else:
+        start = default_start
+        eff_budget = budget_pt
+        rows = [row for row in free_rows if pool_start <= row.get("date", "") <= end_str]
     elapsed = max(1, (today - start).days + 1)
     total_days = max(min_days, elapsed)
-    end_str = today.isoformat()
-    rows = [row for row in free_rows if pool_start <= row.get("date", "") <= end_str]
-    return _build_pace_track(rows, budget_pt, start, today, elapsed, total_days, lambda d: d.strftime("%m-%d"))
+    return _build_pace_track(rows, eff_budget, start, today, elapsed, total_days, lambda d: d.strftime("%m-%d")) | {
+        "default_start_date": default_start.isoformat(),
+        "custom_start": bool(custom),
+    }
 
 
-def spending_pace(free_rows, budget_pt, month, today, pool_start=""):
+def spending_pace(free_rows, budget_pt, month, today, pool_start="", pace_start=""):
     """Even-spend pace for the active mode: income pool since pool_start, else one calendar month."""
     if pool_start:
-        return pool_on_track(free_rows, budget_pt, pool_start, today)
-    return on_track(free_rows, budget_pt, month, today)
+        return pool_on_track(free_rows, budget_pt, pool_start, today, pace_start=pace_start)
+    return on_track(free_rows, budget_pt, month, today, pace_start=pace_start)
 
 
 def day_groups(rows):

@@ -536,7 +536,10 @@ export function EditEntrySheet({
   async function suggestCategory() {
     setCatBusy(true);
     try {
-      const res = await api(`entries/${encodeURIComponent(entry.id)}/categorize`, { method: "POST" });
+      const res = await api(`entries/${encodeURIComponent(entry.id)}/categorize`, {
+        method: "POST",
+        body: { note: note.trim(), merchant: merchant.trim(), kind },
+      });
       if (res?.category) {
         setCategory(res.category);
       } else {

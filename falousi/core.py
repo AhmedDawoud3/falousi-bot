@@ -12,9 +12,10 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from statistics import median
 from uuid import uuid4
 
-from falousi import dates, messages, planner, policy, prices, proposals
+from falousi import dates, messages, planner, policy, prices, proposals, usage
 from falousi.audit import Audit
 from falousi.money import fmt, to_pt
 from falousi.store import PARTITIONS, time_key, transaction_row
@@ -32,6 +33,7 @@ LESSONS_MAX = 200
 HABIT_ROWS = 150  # recent entries the habits are read from
 HABITS_SECONDS = 600  # lessons and habits are cached this long per instance; a lesson write refreshes them at once
 SPENDING_KINDS = {"free", "fixed", "goal"}
+CATEGORIZABLE_KINDS = ("free", "fixed", "goal", "refund")
 PERSON_KINDS = {"to_person", "from_person"}
 SMS_KINDS = {"spend": "free", "income": "income", "own_transfer": "transfer"}
 EXPORT_MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
@@ -108,6 +110,67 @@ def _involves_people(items):
     return any(item["kind"] in PERSON_KINDS or item.get("paid_by") or item.get("others") for item in items)
 
 
+_FARE_STOPWORDS = frozenset(
+    {
+        "من", "الي", "الى", "ل", "في", "علي", "على", "عن",
+        "رايح", "جاي", "ذهاب", "وعودة", "عودة", "مشوار",
+        "to", "from", "and", "the", "for", "at",
+    }
+)
+
+
+def _history_fare_pt(item, recent_rows):
+    note = (item.get("note") or "").strip()
+    note_norm = policy.normalize(note)
+    mk = item.get("merchant_key") or (policy.merchant_key(item.get("merchant") or "") if item.get("merchant") else "")
+    tokens = _fare_tokens(note)
+    if not (note_norm or mk or tokens):
+        return None
+    best_rank = None
+    best_pts = []
+    for cand in recent_rows:
+        if cand.get("deleted") or cand.get("kind") not in SPENDING_KINDS or cand.get("estimated"):
+            continue
+        amt = int(cand.get("amount_pt") or 0)
+        if amt <= 0:
+            continue
+        c_mk = cand.get("merchant_key") or (policy.merchant_key(cand.get("merchant") or "") if cand.get("merchant") else "")
+        c_note = policy.normalize(cand.get("note") or "")
+        c_tokens = _fare_tokens(cand.get("note") or "")
+        overlap = len(tokens & c_tokens) if (tokens and c_tokens) else 0
+        same_m = bool(mk and c_mk and c_mk == mk)
+        exact = bool(note_norm and c_note == note_norm)
+        if same_m and (exact or overlap > 0):
+            rank = (4, overlap)
+        elif exact:
+            rank = (3, overlap)
+        elif overlap > 0:
+            rank = (2, overlap)
+        elif same_m and not tokens:
+            rank = (1, 0)
+        else:
+            continue
+        if best_rank is None or rank > best_rank:
+            best_rank = rank
+            best_pts = [amt]
+        elif rank == best_rank:
+            best_pts.append(amt)
+    if not best_pts:
+        return None
+    return int(Decimal(str(median(best_pts))).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+def _fare_tokens(text):
+    norm = policy.normalize(text or "")
+    tokens = set()
+    for tok in norm.split():
+        if len(tok) > 3 and tok.startswith(("ال", "لل")):
+            tok = tok[2:]
+        if len(tok) >= 2 and tok not in _FARE_STOPWORDS:
+            tokens.add(tok)
+    return tokens
+
+
 def _question(entry):
     if entry["action"] == "merchant":
         choices = entry.get("merchant_choices") or []
@@ -132,11 +195,22 @@ def _question(entry):
         guess = messages.BALANCE_GUESS.format(guess=entry["guess"]) if entry.get("guess") else ""
         return messages.join(question, guess)
     if len(items) > 1:
-        lines = "\n".join(messages.item_line(item["amount_pt"], item["note"]) for item in items)
-        return messages.ASK_MANY.format(n=len(items), lines=lines)
+        lines = "\n".join(
+            messages.item_line(item.get("amount_pt"), item["note"], estimated=bool(item.get("estimated")))
+            for item in items
+        )
+        if all(item.get("amount_pt") is not None for item in items):
+            if any(item.get("estimated") for item in items):
+                total_pt = sum(item["amount_pt"] for item in items)
+                lines += f"\nالمجموع: حوالي {fmt(total_pt)} ج"
+            return messages.ASK_MANY.format(n=len(items), lines=lines)
+        return f"سمعت {len(items)}:\n{lines}\nابعت المبلغ الصح أو قول «لأ»."
     if len(items) == 1 and items[0].get("amount_pt") is None:
         return messages.ASK_ONE.format(what=items[0].get("note") or "المشتريات")
-    return messages.ASK_ONE.format(what=messages.what(items[0]["amount_pt"], items[0]["note"]))
+    what_str = messages.what(items[0]["amount_pt"], items[0]["note"])
+    if items[0].get("estimated"):
+        what_str = f"حوالي {what_str}"
+    return messages.ASK_ONE.format(what=what_str)
 
 
 def _trade_fields(trade):
@@ -168,6 +242,7 @@ _new_income = ContextVar("new_income", default=None)  # the income keys one requ
 _new_spending = ContextVar("new_spending", default=None)  # the free-spending keys one request saved, for the entry check
 _new_enrich = ContextVar("new_enrich", default=None)  # newly saved keys queued for background enrichment
 _saved_rows = ContextVar("saved_rows", default=None)  # stored transaction rows created during one web call
+_suggest_now = ContextVar("suggest_now", default=None)  # ambient clock for 1-arg suggest_category callers
 
 
 class Core:
@@ -325,11 +400,13 @@ class Core:
         )
         receipt = json.dumps(policy.receipt_fields(result, canonical_merchant), ensure_ascii=False)
         logged = [row for row in self._same_amount(total, day) if row.get("source") == "sms" and not row.get("receipt")]
+        resolved_cat = policy.resolve_merchant_defaults(matched_merchant, total)[0] if matched_merchant else ""
         category = (
-            (matched_merchant.get("category") if matched_merchant else "")
+            resolved_cat
             or result.receipt_category
             or (getattr(result, "receipt_store_type", None) or "")
         )
+        cat_src = "rule" if matched_merchant and resolved_cat else ""
         if logged:
             row = logged[0]
             fields = {"receipt": receipt, "note": note}
@@ -340,12 +417,15 @@ class Core:
                 fields["time"] = rt
             if category:
                 fields["category"] = self.category(category)
+                if cat_src:
+                    fields["category_source"] = cat_src
             self.store.merge("transactions", row["RowKey"], fields)
             self.record_merchant(
                 json.loads(receipt),
                 row["date"],
                 category=fields.get("category") or row.get("category") or "",
                 spoken=merchant,
+                category_source=fields.get("category_source") or row.get("category_source") or "",
             )
             self._remember_receipt(row["RowKey"], now)
             return messages.RECEIPT_ATTACHED.format(what=messages.what(total, note))
@@ -354,7 +434,7 @@ class Core:
             note,
             "free",
             category=category,
-            category_source="rule" if matched_merchant and category else "",
+            category_source=cat_src,
             merchant=canonical_merchant if merchant and merchant != messages.SCREENSHOT_NOTE else "",
             merchant_key=merchant_key,
             merchant_detail=merchant_detail,
@@ -839,6 +919,11 @@ class Core:
         lead, live = self._live_pending(now)
         if not live:
             return lead
+        if live.get("action") == "merchant" or (
+            live.get("action") not in ("trade", "screenshot")
+            and any(item.get("amount_pt") is None for item in live.get("items", []))
+        ):
+            return messages.join(lead, _question(live))
         self.store.delete("state", "pending")
         return messages.join(lead, self._commit(live, now))
 
@@ -1099,6 +1184,74 @@ class Core:
             case _:
                 return messages.HELP
 
+    def _lookup_item_price(self, item, recent_rows, est_cache):
+        """Three-tier price lookup for standalone amount-less entries: past transactions -> prices table -> AI estimate."""
+        pt = _history_fare_pt(item, recent_rows)
+        if pt and pt > 0:
+            return pt, "tx_history"
+        note = (item.get("note") or "").strip()
+        mk = item.get("merchant_key") or (policy.merchant_key(item.get("merchant") or "") if item.get("merchant") else "")
+        ik = policy.table_key(policy.normalize(note))
+        if ik or note:
+            table_pt, _ = prices.lookup(self.store, ik or note, merchant_key=mk, display_name=note, estimate=None)
+            if table_pt and table_pt > 0:
+                return int(table_pt), "price_history"
+        tokens = _fare_tokens(note)
+        cache_key = (frozenset(tokens) if tokens else policy.normalize(note), mk)
+        if cache_key in est_cache:
+            cached = est_cache[cache_key]
+            return (int(cached), "estimate") if cached and cached > 0 else (None, "none")
+        if self._estimate_price and (note or item.get("merchant")):
+            merchant = (item.get("merchant") or "").strip()
+            query = f"{note} ({merchant})" if (note and merchant and merchant not in note) else (note or merchant)
+            est_pt = self._estimate_price(query)
+            est_cache[cache_key] = est_pt
+            if est_pt and est_pt > 0:
+                return int(est_pt), "estimate"
+        return None, "none"
+
+    def _prepare_log_items(self, parsed, items, origin):
+        need_history = any(item["kind"] in SPENDING_KINDS and item["amount_pt"] is None and not item.get("lines") for item in items)
+        recent_rows = self.store.newest_transactions(500) if need_history else []
+        est_cache = {}
+        had_omitted = False
+        pending_choice = None
+        for idx, (parsed_item, item) in enumerate(zip(parsed.items, items, strict=True)):
+            if item["kind"] not in SPENDING_KINDS | {"refund"}:
+                continue
+            explicit = (getattr(parsed_item, "merchant", None) or "").strip()[:80]
+            spoken = explicit or item["note"]
+            cands = []
+            if spoken:
+                match, cands = self._match_merchant(spoken)
+                if cands and pending_choice is None:
+                    pending_choice = (idx, spoken, cands)
+                elif match:
+                    self._apply_merchant_to_item(item, match, spoken, explicit_merchant=bool(explicit))
+                elif explicit:
+                    item["merchant"] = explicit
+                    item["merchant_key"] = policy.merchant_key(explicit)
+                    item["merchant_matched"] = False
+            if item["kind"] in SPENDING_KINDS and item["amount_pt"] is None and not item.get("lines"):
+                had_omitted = True
+                pt, src = self._lookup_item_price(item, recent_rows, est_cache)
+                if pt:
+                    item["amount_pt"] = pt
+                    item["estimated"] = True
+                    item["price_source"] = src
+            if not cands and item["kind"] in SPENDING_KINDS and (item.get("lines") or explicit):
+                if item.get("lines") and item["amount_pt"] is None:
+                    had_omitted = True
+                rec = self._assemble_spoken_receipt(
+                    item,
+                    origin,
+                    item.get("merchant") or "",
+                    item.get("merchant_key") or "",
+                    item.get("merchant_detail") or "",
+                )
+                item["receipt"] = json.dumps(rec, ensure_ascii=False)
+        return pending_choice, had_omitted
+
     def _log(self, parsed, suspect, origin, now):
         if not parsed.items:
             return messages.NO_AMOUNT
@@ -1114,34 +1267,36 @@ class Core:
             to_account = accounts[parsed.to_account]["RowKey"] if parsed.to_account in accounts else ""
             if not to_account or to_account == account:
                 return messages.HELP
-        if len(parsed.items) == 1 and items[0]["kind"] in SPENDING_KINDS and (items[0].get("merchant") or items[0].get("lines")):
+        if (
+            len(parsed.items) == 1
+            and items[0]["kind"] in SPENDING_KINDS
+            and (items[0].get("merchant") or items[0].get("lines"))
+            and (items[0]["amount_pt"] is not None or items[0].get("lines"))
+        ):
             return self._spoken_receipt(items[0], parsed, suspect, account, to_account, origin, now)
         entry = origin | {"action": parsed.intent, "items": items, "account": account, "to_account": to_account}
+        pending_choice, had_omitted = self._prepare_log_items(parsed, items, origin)
+        if any(item["kind"] in SPENDING_KINDS | {"refund"} and item["amount_pt"] is not None and item["amount_pt"] > MAX_SPENDING_PT for item in items):
+            return messages.HELP
         threshold = self.settings.confirm_threshold_pt
         big = any(item["amount_pt"] is not None and item["amount_pt"] >= threshold for item in items)
-        needs_confirm = parsed.confidence == "low" or suspect or big or _involves_people(items)
-        for idx, (parsed_item, item) in enumerate(zip(parsed.items, items, strict=True)):
-            if item["kind"] not in SPENDING_KINDS | {"refund"}:
-                continue
-            explicit = (getattr(parsed_item, "merchant", None) or "").strip()[:80]
-            spoken = explicit or item["note"]
-            if not spoken:
-                continue
-            match, cands = self._match_merchant(spoken)
-            if cands:
-                entry["action"] = "merchant"
-                entry["merchant_prev_action"] = parsed.intent
-                entry["merchant_choices"] = self._choice_dicts(cands)
-                entry["merchant_item"] = idx
-                entry["merchant_spoken"] = spoken
-                entry["needs_confirm"] = needs_confirm
-                return self._ask(entry, now)
-            if match:
-                self._apply_merchant_to_item(item, match, spoken, explicit_merchant=bool(explicit))
-            elif explicit:
-                item["merchant"] = explicit
-                item["merchant_key"] = policy.merchant_key(explicit)
-                item["merchant_matched"] = False
+        needs_confirm = (
+            had_omitted
+            or any(item["kind"] in SPENDING_KINDS | {"refund"} and item["amount_pt"] is None for item in items)
+            or parsed.confidence == "low"
+            or suspect
+            or big
+            or _involves_people(items)
+        )
+        if pending_choice:
+            idx, spoken, cands = pending_choice
+            entry["action"] = "merchant"
+            entry["merchant_prev_action"] = parsed.intent
+            entry["merchant_choices"] = self._choice_dicts(cands)
+            entry["merchant_item"] = idx
+            entry["merchant_spoken"] = spoken
+            entry["needs_confirm"] = needs_confirm
+            return self._ask(entry, now)
         if needs_confirm:
             return self._ask(entry, now)
         return self._commit(entry, now)
@@ -1193,7 +1348,7 @@ class Core:
             )
         mismatch = False
         final_total_pt = stated_total_pt
-        estimated = False
+        estimated = bool(item.get("estimated"))
         if built_lines:
             built_lines, final_total_pt, mismatch = policy.reconcile_spoken_lines(built_lines, stated_total_pt)
             if stated_total_pt is None and final_total_pt is not None:
@@ -1348,9 +1503,16 @@ class Core:
             item = items[idx]
             explicit = bool(item.get("merchant") and policy.merchant_key(item.get("note", "")) != policy.merchant_key(item["merchant"]))
             self._apply_merchant_to_item(item, chosen, spoken, explicit_merchant=explicit)
-        if pending.get("receipt"):
+            if item["kind"] in SPENDING_KINDS and item.get("amount_pt") is None and not item.get("lines"):
+                pt, src = self._lookup_item_price(item, self.store.newest_transactions(500), {})
+                if pt:
+                    item["amount_pt"] = pt
+                    item["estimated"] = True
+                    item["price_source"] = src
+        raw_rec = (items[idx].get("receipt") if 0 <= idx < len(items) else "") or pending.get("receipt")
+        if raw_rec:
             try:
-                parsed_receipt = json.loads(pending["receipt"])
+                parsed_receipt = json.loads(raw_rec)
                 parsed_receipt["merchant"] = chosen["name"]
                 if chosen.get("store_type") and not parsed_receipt.get("store_type"):
                     parsed_receipt["store_type"] = chosen["store_type"]
@@ -1363,9 +1525,13 @@ class Core:
                         chosen["RowKey"],
                         items[idx].get("merchant_detail") or parsed_receipt.get("store_type") or "",
                     )
-                    pending["receipt"] = json.dumps(rebuilt, ensure_ascii=False)
+                    updated_rec = json.dumps(rebuilt, ensure_ascii=False)
                 else:
-                    pending["receipt"] = json.dumps(parsed_receipt, ensure_ascii=False)
+                    updated_rec = json.dumps(parsed_receipt, ensure_ascii=False)
+                if 0 <= idx < len(items) and items[idx].get("receipt"):
+                    items[idx]["receipt"] = updated_rec
+                else:
+                    pending["receipt"] = updated_rec
             except ValueError:
                 pass
         pending["action"] = pending.pop("merchant_prev_action", "add")
@@ -1373,7 +1539,8 @@ class Core:
         threshold = self.settings.confirm_threshold_pt
         needs_amount = any(item.get("amount_pt") is None for item in items)
         big = any(item.get("amount_pt") is not None and item["amount_pt"] >= threshold for item in items)
-        needs_confirm = pending.pop("needs_confirm", False) or needs_amount or big or _involves_people(items)
+        had_est = any(item.get("estimated") for item in items)
+        needs_confirm = pending.pop("needs_confirm", False) or needs_amount or big or had_est or _involves_people(items)
         if needs_confirm:
             return self._ask(pending, now)
         self.store.delete("state", "pending")
@@ -1553,8 +1720,6 @@ class Core:
             "reimbursed_of": "",
             "deleted": False,
         }
-        if entry.get("receipt"):
-            base["receipt"] = entry["receipt"]
         rows = []
 
         def add(item, kind, amount_pt, my_share_pt, shares, note=None):
@@ -1570,7 +1735,8 @@ class Core:
                         "merchant_key": matched.get("merchant_key") or policy.merchant_key(matched["merchant"]),
                     }
             short_id = uuid4().hex[:8]
-            rows.append(
+            rec_str = item.get("receipt") or (entry.get("receipt") if len(items) == 1 else "") or ""
+            row_doc = (
                 base
                 | {
                     "RowKey": time_key(dates.epoch_ms(now) + len(rows), short_id),
@@ -1591,6 +1757,9 @@ class Core:
                     "goal": item["goal"],
                 }
             )
+            if rec_str:
+                row_doc["receipt"] = rec_str
+            rows.append(row_doc)
             for share in shares:
                 balances[share["person"]] = balances.get(share["person"], 0) + share["pt"]
 
@@ -1627,37 +1796,38 @@ class Core:
             and stored_rows[0]["kind"] in SPENDING_KINDS
             and not stored_rows[0].get("shares")
         ):
-            merged_sms = self._try_reverse_sms_match(stored_rows[0], entry, receipt_json=entry.get("receipt", ""), now=now)
+            single_rec = stored_rows[0].get("receipt") or ""
+            merged_sms = self._try_reverse_sms_match(stored_rows[0], entry, receipt_json=single_rec, now=now)
             if merged_sms:
                 src_item = row_items[0] or {}
-                if entry.get("receipt"):
+                if single_rec:
                     try:
-                        rec_d = json.loads(entry["receipt"])
+                        rec_d = json.loads(single_rec)
                         self.learn_prices(rec_d, merged_sms["date"], row_key=merged_sms["RowKey"])
                         if rec_d.get("merchant"):
-                            self.record_merchant(rec_d, merged_sms["date"], category=merged_sms.get("category", ""), spoken=src_item.get("merchant_spoken", ""), row_key=merged_sms["RowKey"], amount_pt=merged_sms["amount_pt"], kind=merged_sms["kind"], note=merged_sms.get("note", ""))
+                            self.record_merchant(rec_d, merged_sms["date"], category=merged_sms.get("category", ""), spoken=src_item.get("merchant_spoken", ""), row_key=merged_sms["RowKey"], amount_pt=merged_sms["amount_pt"], kind=merged_sms["kind"], note=merged_sms.get("note", ""), category_source=merged_sms.get("category_source", ""))
                     except ValueError:
                         pass
                 elif merged_sms.get("merchant"):
-                    self.record_merchant({"merchant": merged_sms["merchant"]}, merged_sms["date"], category=merged_sms.get("category", ""), spoken=src_item.get("merchant_spoken", ""), row_key=merged_sms["RowKey"], amount_pt=merged_sms["amount_pt"], kind=merged_sms["kind"], note=merged_sms.get("note", ""))
+                    self.record_merchant({"merchant": merged_sms["merchant"]}, merged_sms["date"], category=merged_sms.get("category", ""), spoken=src_item.get("merchant_spoken", ""), row_key=merged_sms["RowKey"], amount_pt=merged_sms["amount_pt"], kind=merged_sms["kind"], note=merged_sms.get("note", ""), category_source=merged_sms.get("category_source", ""))
                 saved_out = _saved_rows.get()
                 if saved_out is not None:
                     saved_out.append(merged_sms)
                 return [merged_sms], None
         self.store.add_transactions(stored_rows)
-        receipt_dict = None
-        if entry.get("receipt"):
-            try:
-                receipt_dict = json.loads(entry["receipt"])
-            except ValueError:
-                receipt_dict = None
         for row, src_item in zip(stored_rows, row_items, strict=True):
             if src_item is None or row["kind"] not in SPENDING_KINDS:
                 continue
-            if receipt_dict:
-                if receipt_dict.get("merchant"):
+            row_receipt = None
+            if row.get("receipt"):
+                try:
+                    row_receipt = json.loads(row["receipt"])
+                except ValueError:
+                    row_receipt = None
+            if isinstance(row_receipt, dict):
+                if row_receipt.get("merchant"):
                     self.record_merchant(
-                        receipt_dict,
+                        row_receipt,
                         row["date"],
                         category=row["category"],
                         spoken=src_item.get("merchant_spoken", ""),
@@ -1665,8 +1835,9 @@ class Core:
                         amount_pt=row["amount_pt"],
                         kind=row["kind"],
                         note=row["note"],
+                        category_source=row.get("category_source", ""),
                     )
-                self.learn_prices(receipt_dict, row["date"], row_key=row["RowKey"])
+                self.learn_prices(row_receipt, row["date"], row_key=row["RowKey"])
             elif row.get("merchant"):
                 self.record_merchant(
                     {"merchant": row["merchant"], "store_type": src_item.get("merchant_detail", "")},
@@ -1677,6 +1848,7 @@ class Core:
                     amount_pt=row["amount_pt"],
                     kind=row["kind"],
                     note=row["note"],
+                    category_source=row.get("category_source", ""),
                 )
         saved_out = _saved_rows.get()
         if saved_out is not None:
@@ -1690,8 +1862,9 @@ class Core:
         if collected is not None and self.mode() == "income":
             skip_ids = {reimb_prop["transfer_id"]} if reimb_prop else set()
             collected += [row["RowKey"] for row in rows if row["kind"] == "income" and row["amount_pt"] > 0 and row["RowKey"] not in skip_ids]
-        if entry.get("receipt") and rows:
-            self._remember_receipt(rows[0]["RowKey"], now)
+        rec_rows = [row for row in rows if row.get("receipt")]
+        if rec_rows:
+            self._remember_receipt(rec_rows[-1]["RowKey"], now)
         spending = _new_spending.get()
         if spending is not None:
             spending += [row["RowKey"] for row in rows if row["kind"] == "free" and row["amount_pt"] > 0]
@@ -1700,9 +1873,72 @@ class Core:
             enrich += [row["RowKey"] for row in stored_rows if row.get("category_source") != "owner"]
         return rows, balances if people else None
 
-    def suggest_category(self, row):
-        """Suggest a category path using rules first (merchant, lessons, habits, exact note), then one closed model call."""
-        if not row or row.get("kind", "free") not in ("free", "refund"):
+    @staticmethod
+    def _receipt_item_names(row):
+        raw = (row or {}).get("receipt")
+        if not raw:
+            return ()
+        try:
+            rec = json.loads(raw) if isinstance(raw, str) else raw
+        except (TypeError, ValueError):
+            return ()
+        if not isinstance(rec, dict):
+            return ()
+        names = [
+            str(ln.get("name") or ln.get("original") or "").strip()
+            for ln in (rec.get("lines") or ())
+            if isinstance(ln, dict) and str(ln.get("name") or ln.get("original") or "").strip()
+        ]
+        return tuple(names[:10])
+
+    def _rule_category(self, row):
+        row_kind = (row or {}).get("kind", "free")
+        rule_kind = "free" if row_kind == "refund" else row_kind
+        note_raw = (row.get("note") or "").strip()
+        note_norm = policy.normalize(note_raw)
+        if not note_norm:
+            return ""
+        lessons, habits = self._learned_data()
+        matching_lessons = [
+            lesson
+            for lesson in lessons
+            if lesson.get("category")
+            and (lesson.get("kind", "free") == row_kind or (row_kind == "refund" and lesson.get("kind", "free") == "free"))
+            and note_norm in {policy.normalize(x) for x in (lesson.get("was") or "", lesson.get("note") or "") if x}
+        ]
+        if matching_lessons:
+            return max(matching_lessons, key=lambda item: item.get("updated_utc", ""))["category"]
+        for habit in habits:
+            if habit["key"] == note_norm and habit.get("kind") == rule_kind and habit.get("category"):
+                return habit["category"]
+        past = [
+            other
+            for other in self.store.newest_transactions(HABIT_ROWS)
+            if other.get("RowKey") != row.get("RowKey")
+            and not other.get("deleted")
+            and other.get("kind") == rule_kind
+            and other.get("category")
+            and other.get("category_source") != "ai"
+            and other.get("source") != "agent"
+            and policy.normalize(other.get("note") or "") == note_norm
+        ]
+        if past:
+            best = max(past, key=lambda other: (other.get("category_source") == "owner", other.get("date", ""), other.get("created_utc", "")))
+            return best["category"]
+        return ""
+
+    def _call_suggest_category(self, row, now=None):
+        """Pass `now` out-of-band so 1-arg suggest_category test doubles stay compatible."""
+        token = _suggest_now.set(now)
+        try:
+            return self.suggest_category(row)
+        finally:
+            _suggest_now.reset(token)
+
+    def suggest_category(self, row, now=None):
+        """Suggest a category path using rules first (merchant, lessons, habits, non-AI past notes), then one closed model call."""
+        row_kind = (row or {}).get("kind", "free")
+        if not row or row_kind not in CATEGORIZABLE_KINDS:
             return ""
         merchant_key = row.get("merchant_key") or ""
         if merchant_key and "merchants" in PARTITIONS:
@@ -1711,60 +1947,54 @@ class Core:
                 resolved_cat, _, _ = policy.resolve_merchant_defaults(merchant, row.get("amount_pt") or 0)
                 if resolved_cat:
                     return resolved_cat
+        ruled = self._rule_category(row)
+        if ruled:
+            return ruled
         note_raw = (row.get("note") or "").strip()
-        note_norm = policy.normalize(note_raw)
-        if note_norm:
-            lessons, habits = self._learned_data()
-            matching_lessons = [
-                lesson
-                for lesson in lessons
-                if lesson.get("category")
-                and lesson.get("kind", "free") == "free"
-                and note_norm in {policy.normalize(x) for x in (lesson.get("was") or "", lesson.get("note") or "") if x}
-            ]
-            if matching_lessons:
-                return max(matching_lessons, key=lambda item: item.get("updated_utc", ""))["category"]
-            for habit in habits:
-                if habit["key"] == note_norm and habit.get("kind") == "free" and habit.get("category"):
-                    return habit["category"]
-            past = [
-                other
-                for other in self.store.newest_transactions(HABIT_ROWS)
-                if other.get("RowKey") != row.get("RowKey")
-                and not other.get("deleted")
-                and other.get("kind") == "free"
-                and other.get("category")
-                and policy.normalize(other.get("note") or "") == note_norm
-            ]
-            if past:
-                best = max(past, key=lambda other: (other.get("category_source") == "owner", other.get("date", ""), other.get("created_utc", "")))
-                return best["category"]
-        if not self._categorize or not (note_raw or row.get("merchant")):
+        merchant_name = (row.get("merchant") or "").strip()
+        if not self._categorize or not (note_raw or merchant_name):
             return ""
-        tree = self.category_tree()
-        if not tree:
+        effective_now = _suggest_now.get() if now is None else now
+        if effective_now is not None and usage.over_cap(self.store, effective_now):
             return ""
-        chosen = (self._categorize(note=note_raw, categories=tree, examples=self.examples(note_raw), merchant=row.get("merchant") or "") or "").strip()
+        all_cats = self.all_categories()
+        query = f"{note_raw} {merchant_name}".strip()
+        chosen = (
+            self._categorize(
+                note=note_raw,
+                categories=all_cats,
+                examples=self.examples(query, only_matching=True),
+                merchant=merchant_name,
+                kind=row_kind,
+                amount=round(row["amount_pt"] / 100, 2) if row.get("amount_pt") else None,
+                items=self._receipt_item_names(row),
+            )
+            or ""
+        ).strip()
         if not chosen:
             return ""
-        by_key = {policy.category_key(c): c for c in tree}
-        return by_key.get(policy.category_key(chosen), "")
+        by_key = {policy.category_key(c): c for c in all_cats}
+        existing = by_key.get(policy.category_key(chosen))
+        if existing:
+            return existing
+        cleaned = policy.category_path(chosen)
+        return cleaned if policy.category_key(cleaned) else ""
 
     def categorize_month(self, month, now):
-        """Auto-categorize uncategorized free entries for a month (or 'all'), recording one undoable audit run."""
+        """Auto-categorize uncategorized spending entries for a month (or 'all'), recording one undoable audit run."""
         from falousi.audit import Audit
 
         rows = self.store.rows("transactions", "deleted eq false") if month == "all" else self.month_rows(month)
         targets = [
             row
             for row in rows
-            if row.get("kind") in ("free", "refund") and not (row.get("category") or "").strip() and row.get("category_source") != "owner"
+            if row.get("kind") in CATEGORIZABLE_KINDS and not (row.get("category") or "").strip() and row.get("category_source") != "owner"
         ]
         run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
         audit = Audit(self.store)
         count = 0
         for row in targets:
-            suggested = self.suggest_category(row)
+            suggested = self._call_suggest_category(row, now)
             if not suggested:
                 continue
             canonical = self.category(suggested)
@@ -1778,7 +2008,7 @@ class Core:
             return 0
         return prices.record(self.store, receipt, day, row_key=row_key)
 
-    def record_merchant(self, receipt, day, category="", spoken="", row_key="", amount_pt=0, kind="", note=""):
+    def record_merchant(self, receipt, day, category="", spoken="", row_key="", amount_pt=0, kind="", note="", category_source=""):
         """Create or update canonical merchant memory when a merchant entry or receipt is saved or edited."""
         if "merchants" not in PARTITIONS or not isinstance(receipt, dict):
             return ""
@@ -1790,7 +2020,7 @@ class Core:
         if match is None and ambiguous:
             exact_key = policy.merchant_key(raw_name)
             match = next((m for m in merchants if m["RowKey"] == exact_key), None)
-        cat = self.category(category) if category else ""
+        cat = "" if category_source == "ai" else (self.category(category) if category else "")
         store_type = (receipt.get("store_type") or "").strip()[:80]
         if match:
             key = match["RowKey"]
@@ -1912,6 +2142,7 @@ class Core:
                         row.get("date") or "",
                         category=row.get("category") or "",
                         row_key=rk,
+                        category_source=row.get("category_source") or "",
                     )
                     if mk:
                         merchant_keys.add(mk)
@@ -1921,6 +2152,7 @@ class Core:
                     row.get("date") or "",
                     category=row.get("category") or "",
                     row_key=rk,
+                    category_source=row.get("category_source") or "",
                 )
                 if mk:
                     merchant_keys.add(mk)
@@ -1932,12 +2164,12 @@ class Core:
         if not row or row.get("deleted"):
             return {"updated": False, "row": row_key}
         patch = {}
-        if row.get("category_source") != "owner" and row.get("kind") in ("free", "refund") and not row.get("category"):
-            suggested = self.suggest_category(row)
+        if row.get("category_source") != "owner" and row.get("kind") in CATEGORIZABLE_KINDS and not row.get("category"):
+            suggested = self._call_suggest_category(row, now)
             if suggested:
                 patch["category"] = self.category(suggested)
                 patch["category_source"] = "ai"
-        if row.get("receipt") and self._categorize_lines:
+        if row.get("receipt") and self._categorize_lines and not usage.over_cap(self.store, now):
             try:
                 raw_receipt = json.loads(row["receipt"])
             except ValueError:
@@ -1946,13 +2178,14 @@ class Core:
                 v2 = policy.receipt_v2(raw_receipt)
                 pending_lines = [line for line in v2["lines"] if not line.get("category") and line.get("category_source") != "owner"]
                 if pending_lines:
-                    tree = self.category_tree()
-                    if tree:
-                        by_key = {policy.category_key(c): c for c in tree}
+                    cats = self.all_categories()
+                    if cats:
+                        by_key = {policy.category_key(c): c for c in cats}
+                        query = f"{row.get('note') or ''} {v2.get('merchant') or ''}".strip()
                         chosen = self._categorize_lines(
                             lines=pending_lines,
-                            categories=tree,
-                            examples=self.examples(row.get("note") or v2.get("merchant") or ""),
+                            categories=cats,
+                            examples=self.examples(query, only_matching=True),
                             merchant=v2.get("merchant") or "",
                         )
                         changed = False
@@ -2281,6 +2514,10 @@ class Core:
         """Every category path, deepest only, as the readers see the tree."""
         return policy.category_leaves(sorted(row["canonical"] for row in self.store.rows("categories")))
 
+    def all_categories(self):
+        """Every stored category path (parents and leaves), sorted."""
+        return sorted(row["canonical"] for row in self.store.rows("categories"))
+
     def _labels(self, text=""):
         return {
             "categories": self.category_tree(),
@@ -2302,11 +2539,11 @@ class Core:
             )
         return learned[1], learned[2]
 
-    def examples(self, text):
+    def examples(self, text, only_matching=False):
         """The corrections and habits most relevant to this text, as capped lines for a reader's prompt.
         Lessons and habits are read once per HABITS_SECONDS, so a message's SMS reader and parser share one read."""
         lessons, habits = self._learned_data()
-        return policy.relevant_examples(text, lessons, habits)
+        return policy.relevant_examples(text, lessons, habits, only_matching=only_matching)
 
     def forget_lesson(self, key):
         if self.store.get("lessons", key):

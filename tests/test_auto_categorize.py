@@ -110,7 +110,7 @@ def test_rules_beat_model_for_lessons_habits_and_exact_past_note(store):
 
 
 def test_model_fallback_and_invalid_output_returns_empty(store):
-    responses = iter(["MadeUp › Invalid", "قهوة"])
+    responses = iter(["› / >", "مواصلات › تاكسي", "قهوة"])
     calls = []
 
     def model_cat(**kwargs):
@@ -137,11 +137,14 @@ def test_model_fallback_and_invalid_output_returns_empty(store):
     )
     store.add_transactions([row])
 
-    # Invalid output from model must be rejected to ""
+    # Separator-only / blank output from model is rejected to ""
     assert core.suggest_category(row) == ""
     assert len(calls) == 1
 
-    # Valid output from category tree succeeds on enrich_entry and sets category_source="ai"
+    # Clean new Arabic category path is allowed when nothing existing fits
+    assert core.suggest_category(row) == "مواصلات › تاكسي"
+
+    # Valid output from existing category tree succeeds on enrich_entry and sets category_source="ai"
     res = core.enrich_entry(row["RowKey"], NOW)
     assert res["updated"] is True
     saved = store.get("transactions", row["RowKey"])
@@ -281,25 +284,28 @@ def test_bulk_categorize_respects_month_and_owner_and_undo_restores(store):
 
     status, bulk = _call(api, "POST", "/api/entries/categorize", {"month": "2026-10"})
     assert status == 200
-    assert bulk["count"] == 2
-    assert bulk["undo"]["changes"] == 2
+    assert bulk["count"] == 3
+    assert bulk["undo"]["changes"] == 3
     run_id = bulk["undo"]["run_id"]
 
     assert store.get("transactions", uncat_rule["RowKey"])["category"] == "أكل بره"
     assert store.get("transactions", uncat_rule["RowKey"])["category_source"] == "ai"
     assert store.get("transactions", uncat_ai["RowKey"])["category"] == "قهوة"
     assert store.get("transactions", uncat_ai["RowKey"])["category_source"] == "ai"
-    assert store.get("transactions", fixed_row["RowKey"])["category"] == ""
+    assert store.get("transactions", fixed_row["RowKey"])["category"] == "قهوة"
+    assert store.get("transactions", fixed_row["RowKey"])["category_source"] == "ai"
     assert store.get("transactions", owner_empty["RowKey"])["category"] == ""
     assert store.get("transactions", other_month["RowKey"])["category"] == ""
 
     status, undone = _call(api, "POST", f"/api/runs/{run_id}/undo")
     assert status == 200
-    assert undone["undone"] == 2
+    assert undone["undone"] == 3
     assert store.get("transactions", uncat_rule["RowKey"])["category"] == ""
     assert store.get("transactions", uncat_rule["RowKey"])["category_source"] == ""
     assert store.get("transactions", uncat_ai["RowKey"])["category"] == ""
     assert store.get("transactions", uncat_ai["RowKey"])["category_source"] == ""
+    assert store.get("transactions", fixed_row["RowKey"])["category"] == ""
+    assert store.get("transactions", fixed_row["RowKey"])["category_source"] == ""
 
 
 def test_parser_categorize_entry_handles_valid_and_validation_error():
@@ -323,3 +329,200 @@ def test_parser_categorize_entry_handles_valid_and_validation_error():
         err = exc
     assert parser.categorize_entry(FakeClient(err), "dep", "latte", categories=["قهوة"]) == ""
     assert parser.categorize_entry(FakeClient(None), "dep", "latte", categories=["قهوة"]) == ""
+
+
+def test_ai_categorized_rows_do_not_poison_habits_or_past_note_lookup(store):
+    calls = []
+
+    def model_cat(**kwargs):
+        calls.append(kwargs["note"])
+        return "مواصلات › أوبر"
+
+    core, _ = _setup(store, categorize=model_cat)
+    # Seed 3 prior AI-categorized rows wrongly put under Food & Beverages.
+    for idx in range(3):
+        store.add_transactions(
+            [
+                transaction_row(
+                    NOW - timedelta(days=idx + 1),
+                    f"ai{idx}",
+                    date="2026-10-12",
+                    amount_pt=5000,
+                    my_share_pt=5000,
+                    kind="free",
+                    category="أكل ومشروبات",
+                    category_source="ai",
+                    note="مشوار أوبر",
+                    source="form",
+                    channel="web",
+                    message_id=f"ai{idx}",
+                    account="cash",
+                )
+            ]
+        )
+
+    assert policy.habits(store.rows("transactions", "deleted eq false")) == []
+    assert core.suggest_category({"note": "مشوار أوبر", "kind": "free", "amount_pt": 6000}) == "مواصلات › أوبر"
+    assert calls == ["مشوار أوبر"]
+
+
+def test_suggest_category_sends_matching_only_examples_context_and_empty_tree(store):
+    captured = []
+
+    def model_cat(**kwargs):
+        captured.append(kwargs)
+        return "صحة › جيم"
+
+    core, _ = _setup(store, categorize=model_cat)
+    # Seed frequent unrelated coffee habits, plus parent & leaf categories when present.
+    for idx in range(4):
+        store.add_transactions(
+            [
+                transaction_row(
+                    NOW - timedelta(days=idx + 1),
+                    f"cof{idx}",
+                    date="2026-10-11",
+                    amount_pt=5000,
+                    my_share_pt=5000,
+                    kind="free",
+                    category="أكل › قهوة",
+                    category_source="owner",
+                    note="قهوة",
+                    source="form",
+                    channel="web",
+                    message_id=f"cof{idx}",
+                    account="cash",
+                )
+            ]
+        )
+
+    # Works even with completely empty categories table and never leaks unrelated coffee habits.
+    rec = json.dumps({"v": 2, "lines": [{"name": "اشتراك شهري"}]})
+    out = core.suggest_category({"note": "اشتراك الجيم", "kind": "fixed", "amount_pt": 40000, "merchant": "Gold Gym", "receipt": rec})
+    assert out == "صحة › جيم"
+    assert len(captured) == 1
+    assert captured[0]["examples"] == []
+    assert captured[0]["kind"] == "fixed"
+    assert captured[0]["amount"] == 400.0
+    assert captured[0]["items"] == ("اشتراك شهري",)
+
+    # With categories populated, both parent and leaf nodes are sent.
+    core.category("أكل › قهوة › بن")
+    core.suggest_category({"note": "بن برازيلي", "kind": "free", "amount_pt": 15000})
+    assert "أكل" in captured[-1]["categories"]
+    assert "أكل › قهوة › بن" in captured[-1]["categories"]
+
+
+def test_per_entry_categorize_uses_unsaved_draft_fields_without_saving(store):
+    seen = []
+
+    def model_cat(**kwargs):
+        seen.append((kwargs["note"], kwargs["merchant"], kwargs["kind"]))
+        return "مواصلات › تاكسي"
+
+    _, api = _setup(store, categorize=model_cat)
+    row = transaction_row(
+        NOW,
+        "dr1",
+        date="2026-10-15",
+        amount_pt=6000,
+        my_share_pt=6000,
+        kind="free",
+        category="",
+        category_source="",
+        note="مشوار",
+        source="form",
+        channel="web",
+        message_id="dr1",
+        account="cash",
+    )
+    store.add_transactions([row])
+
+    status, body = _call(
+        api,
+        "POST",
+        f"/api/entries/{row['RowKey']}/categorize",
+        {"note": "تاكسي للجامعة", "merchant": "Careem", "kind": "fixed"},
+    )
+    assert status == 200
+    assert body["category"] == "مواصلات › تاكسي"
+    assert seen == [("تاكسي للجامعة", "Careem", "fixed")]
+    assert store.get("transactions", row["RowKey"])["note"] == "مشوار"
+
+
+def test_bulk_categorize_records_lessons_and_respects_ai_cap(store, monkeypatch):
+    calls = []
+    core, api = _setup(store, categorize=lambda **kw: calls.append(kw) or "مواصلات")
+    r1 = transaction_row(
+        NOW,
+        "bk1",
+        date="2026-10-15",
+        amount_pt=7000,
+        my_share_pt=7000,
+        kind="free",
+        category="أكل ومشروبات",
+        category_source="ai",
+        note="تاكسي المطار",
+        source="form",
+        channel="web",
+        message_id="bk1",
+        account="cash",
+    )
+    store.add_transactions([r1])
+    status, res = _call(api, "POST", "/api/entries/bulk", {"action": "categorize", "ids": [r1["RowKey"]], "category": "مواصلات"})
+    assert status == 200 and res["count"] == 1
+    assert store.get("lessons", policy.normalize("تاكسي المطار"))["category"] == "مواصلات"
+
+    # When over AI monthly cap, model call is skipped.
+    monkeypatch.setenv("AI_MONTHLY_CAP_USD", "0")
+    r2 = transaction_row(
+        NOW,
+        "bk2",
+        date="2026-10-15",
+        amount_pt=9000,
+        my_share_pt=9000,
+        kind="free",
+        category="",
+        category_source="",
+        note="شيء جديد",
+        source="form",
+        channel="web",
+        message_id="bk2",
+        account="cash",
+    )
+    assert core.suggest_category(r2, now=NOW) == ""
+    assert calls == []
+
+
+def test_save_receipt_respects_variable_merchant_rule_mode(store):
+    from falousi.readers import ScreenshotResult
+
+    store.merge(
+        "merchants",
+        "وفرها",
+        {
+            "name": "وفرها",
+            "category": "أكل › قهوة",
+            "category_counts": json.dumps({"أكل › قهوة": 2, "أكل › مطاعم": 2}, ensure_ascii=False),
+            "rule_mode": "variable",
+            "count": 4,
+        },
+    )
+    bot = _setup(store)[0]
+    bot._config()
+    shot = ScreenshotResult(
+        doc_type="receipt",
+        holdings=[],
+        balance=None,
+        receipt_amount=140.0,
+        receipt_merchant="وفرها",
+        receipt_store_type="مطعم",
+        receipt_note="كشري",
+        receipt_lines=[],
+        receipt_category="أكل › مطاعم",
+        trade=None,
+        confidence="high",
+    )
+    bot.handle_screenshot(shot, "telegram", "rec-var-1", NOW)
+    saved = store.rows("transactions", "deleted eq false")[0]
+    assert saved["category"] == "أكل › مطاعم"

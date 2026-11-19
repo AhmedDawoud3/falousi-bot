@@ -70,12 +70,12 @@ def test_parser_accepts_spoken_lines_and_merchant_and_openai_strict_schema():
     assert parsed_no_total.items[0].amount is None
     assert parsed_no_total.items[0].lines[0].amount == 20
 
-    # Amount=None without lines still fails validation
+    # Amount=None without lines/note/merchant still fails validation
     with pytest.raises(ValidationError):
         ParseResult.model_validate(
             {
                 "intent": "add",
-                "items": [{"amount": None, "note": "قهوة", "kind": "free", "category": "", "goal": None}],
+                "items": [{"amount": None, "note": "", "kind": "free", "category": "", "goal": None}],
                 "account": None,
                 "to_account": None,
                 "trade": None,
@@ -83,6 +83,20 @@ def test_parser_accepts_spoken_lines_and_merchant_and_openai_strict_schema():
                 "confidence": "high",
             }
         )
+
+    # Amount=None WITH a named note or merchant succeeds so fare/price lookup can resolve it
+    parsed_no_amt = ParseResult.model_validate(
+        {
+            "intent": "add",
+            "items": [{"amount": None, "note": "تاكسي للجامعة", "kind": "free", "category": "مواصلات › تاكسي", "goal": None}],
+            "account": None,
+            "to_account": None,
+            "trade": None,
+            "date_offset_days": 0,
+            "confidence": "medium",
+        }
+    )
+    assert parsed_no_amt.items[0].amount is None
 
     assert parsing.type_to_response_format_param(ParseResult)["json_schema"]["strict"] is True
     assert parsing.type_to_response_format_param(parser.UnitPriceEstimate)["json_schema"]["strict"] is True
@@ -351,3 +365,82 @@ def test_prices_learn_only_printed_or_owner_and_backfill_idempotent(store):
 
     dumped = json.loads(gzip.decompress(export.dump(store)).decode())
     assert "prices" in dumped["tables"]
+
+
+def test_round_trip_without_amount_uses_past_tx_history_and_confirms(store):
+    from helpers import add
+
+    bot = Bot(store)
+    bot.say("تاكسي للجامعة ب45", add(45, "تاكسي للجامعة", category="مواصلات › تاكسي"))
+    assert len(bot.saved()) == 1
+
+    round_trip = result(
+        items=[
+            Item(amount=None, note="تاكسي للجامعة", kind="free", category="مواصلات › تاكسي", goal=None),
+            Item(amount=None, note="تاكسي من الجامعة", kind="free", category="مواصلات › تاكسي", goal=None),
+        ],
+        confidence="medium",
+    )
+    ask = bot.say("تاكسي رايح جاي للجامعة", round_trip)
+    assert "سمعت 2:" in ask
+    assert "تاكسي للجامعة" in ask and "تاكسي من الجامعة" in ask
+    assert "حوالي 45 ج" in ask and "المجموع: حوالي 90 ج" in ask
+    assert len(bot.saved()) == 1
+
+    confirm_reply = bot.say("أيوه")
+    assert "سجلت 2:" in confirm_reply
+    saved = bot.saved()
+    assert len(saved) == 3
+    trips = [r for r in saved if r.get("estimated")]
+    assert [(r["note"], r["amount_pt"], r["estimated"]) for r in sorted(trips, key=lambda r: r["note"])] == [
+        ("تاكسي للجامعة", 4500, True),
+        ("تاكسي من الجامعة", 4500, True),
+    ]
+
+
+def test_round_trip_without_history_caches_ai_estimate_and_allows_cancel(store):
+    est_calls = []
+
+    bot = Bot(store)
+    bot.core._estimate_price = lambda name: (est_calls.append(name) or 5500)
+    round_trip = result(
+        items=[
+            Item(amount=None, note="تاكسي للجامعة", kind="free", category="مواصلات › تاكسي", goal=None),
+            Item(amount=None, note="تاكسي من الجامعة", kind="free", category="مواصلات › تاكسي", goal=None),
+        ],
+        confidence="medium",
+    )
+    ask = bot.say("تاكسي رايح جاي للجامعة", round_trip)
+    assert est_calls == ["تاكسي للجامعة"]
+    assert "حوالي 55 ج" in ask and "المجموع: حوالي 110 ج" in ask
+    assert len(bot.saved()) == 0
+
+    cancel = bot.say("لأ")
+    assert "لغيت" in cancel and len(bot.saved()) == 0
+
+
+def test_multi_item_note_saves_separate_transactions_and_matches_merchant(store):
+    store.merge(
+        "merchants",
+        "كوستا",
+        {"name": "كوستا", "aliases": '["كوستا"]', "store_type": "كافيه", "category": "أكل › قهوة", "rule_mode": "fixed", "count": 2},
+    )
+    bot = Bot(store)
+    multi = result(
+        items=[
+            Item(amount=40, note="تاكسي للجامعة", kind="free", category="مواصلات › تاكسي", goal=None),
+            Item(amount=50, note="قهوة من كوستا", kind="free", category="", goal=None, merchant="كوستا"),
+        ],
+    )
+    reply = bot.say("خدت تاكسي للجامعة ب40 وبعدين جبت قهوة من كوستا ب50", multi)
+    assert "سجلت 2:" in reply
+    saved = bot.saved()
+    assert len(saved) == 2
+    by_note = {r["note"]: r for r in saved}
+    assert by_note["تاكسي للجامعة"]["amount_pt"] == 4000
+    assert by_note["تاكسي للجامعة"]["category"] == "مواصلات › تاكسي"
+    assert by_note["تاكسي للجامعة"]["merchant"] == ""
+    assert by_note["قهوة من كوستا"]["amount_pt"] == 5000
+    assert by_note["قهوة من كوستا"]["merchant"] == "كوستا"
+    assert by_note["قهوة من كوستا"]["category"] == "أكل › قهوة"
+    assert json.loads(by_note["قهوة من كوستا"]["receipt"])["merchant"] == "كوستا"

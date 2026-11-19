@@ -88,7 +88,7 @@ def build(http):
         call = lambda: parse_text(foundry(), deployment, text, on_usage=counted(deployment), **labels)
         return model_step("parse", deployment, {"text": text, **labels}, call, lambda out: out.intent == "unknown")
 
-    def categorize(note, categories=(), examples=(), merchant=""):
+    def categorize(note, categories=(), examples=(), merchant="", kind="free", amount=None, items=()):
         from falousi.parser import categorize_entry
 
         trace.searchable(note)
@@ -99,9 +99,12 @@ def build(http):
             categories=categories,
             examples=examples,
             merchant=merchant,
+            kind=kind,
+            amount=amount,
+            items=items,
             on_usage=counted(deployment),
         )
-        return model_step("categorize", deployment, {"note": note, "merchant": merchant}, call, lambda out: not out)
+        return model_step("categorize", deployment, {"note": note, "merchant": merchant, "kind": kind}, call, lambda out: not out)
 
     def categorize_lines(lines, categories=(), examples=(), merchant=""):
         from falousi.parser import categorize_receipt_lines

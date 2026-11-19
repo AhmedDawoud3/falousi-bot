@@ -99,8 +99,8 @@ class Item(BaseModel):
 
     @model_validator(mode="after")
     def amount_or_lines(self):
-        if self.amount is None and not self.lines:
-            raise ValueError("amount required unless lines are provided")
+        if self.amount is None and not self.lines and not self.note and not self.merchant:
+            raise ValueError("amount, note, merchant, or lines required")
         return self
 
 
@@ -211,17 +211,40 @@ class CategoryChoice(BaseModel):
     category: str
 
 
-def categorize_entry(client, deployment, note, categories=(), examples=(), merchant="", on_usage=None):
-    """One closed call choosing a category path from the tree. Invalid model output returns ''."""
+def categorize_entry(
+    client, deployment, note, categories=(), examples=(), merchant="", kind="free", amount=None, items=(), on_usage=None
+):
+    """One closed call choosing or naming an Arabic category path for an entry. Invalid model output returns ''."""
     import openai
 
     prompt = (
-        "Pick the single best category path from this list for an Egyptian household expense. "
-        "Return an exact path from the list, or an empty string if none fits.\n"
-        f"Categories: {', '.join(categories) or '(none)'}\n"
-        f"Owner examples: {'; '.join(examples) or '(none)'}"
+        "Assign the single most accurate Arabic category path for one Egyptian household transaction.\n"
+        "Format: 1 to 3 short Arabic parts joined by ' › ' "
+        "(e.g. 'أكل › قهوة', 'مواصلات › تاكسي', 'فواتير › إنترنت', 'صحة › جيم', 'تسوق › ملابس').\n"
+        "Rules:\n"
+        "- Reuse an existing path (parent or child) from the list when it genuinely fits.\n"
+        "- NEVER force-fit non-food items (transport, rides, bills, subscriptions, gym, pharmacy, shopping, services) "
+        "into Food/Beverages (أكل / مشروبات) or any wrong existing category just because it is in the list.\n"
+        "- When no existing path fits genuinely, return a clean new Arabic path (or add a child under a fitting existing parent).\n"
+        "- Return '' ONLY if the description itself is completely ambiguous/unidentifiable (e.g. a raw unknown bank code).\n"
+        "- If matching owner examples appear below, follow them.\n"
+        f"Existing categories: {', '.join(categories) or '(none yet)'}\n"
+        f"Matching owner examples: {'; '.join(examples) or '(none)'}"
     )
-    user = f"Merchant: {merchant}\nNote: {note}" if merchant else f"Note: {note}"
+    parts = []
+    if merchant:
+        parts.append(f"Merchant: {merchant}")
+    if note:
+        parts.append(f"Note: {note}")
+    if kind and kind != "free":
+        parts.append(f"Kind: {kind}")
+    if amount is not None:
+        parts.append(f"Amount: {amount} EGP")
+    if items:
+        item_names = ", ".join(str(x).strip() for x in list(items)[:10] if str(x).strip())
+        if item_names:
+            parts.append(f"Receipt items: {item_names}")
+    user = "\n".join(parts) or "Note: (empty)"
     try:
         completion = client.chat.completions.parse(
             model=deployment,
@@ -258,7 +281,9 @@ def categorize_receipt_lines(client, deployment, lines, categories=(), examples=
         return {}
     prompt = (
         "Assign the best category path from this list to each receipt line by id. "
-        "Use exact paths from the list, or empty string if unsure.\n"
+        "Use exact paths from the list ONLY when they genuinely fit — never force non-food items "
+        "(household, pharmacy, cleaning, electronics, bills) into Food/Beverages (أكل / مشروبات). "
+        "Return empty string if unsure or nothing fits.\n"
         f"Categories: {', '.join(categories) or '(none)'}\n"
         f"Owner examples: {'; '.join(examples) or '(none)'}"
     )
@@ -294,7 +319,7 @@ def estimate_unit_price(client, deployment, item_name, city="Cairo", on_usage=No
     if not item_name:
         return None
     prompt = (
-        f"Give a rough typical retail unit price in EGP in {city} for one unit of this item. "
+        f"Give a rough typical retail, fare, or service price in EGP in {city} for one unit or trip of this item. "
         "Respond with null if unknown. Never sum multiple items."
     )
     try:

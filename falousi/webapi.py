@@ -490,7 +490,7 @@ class WebApi:
 
     # Home and logging
 
-    def home(self, *, now, **_):
+    def home(self, *, query=None, now, **_):
         rows_live = self.store.rows("transactions", "deleted eq false")
         month = self.core.free(now, live_rows=rows_live)
         rows = sorted(rows_live, key=_entry_sort_key, reverse=True)[:RECENT_ENTRIES]
@@ -498,7 +498,9 @@ class WebApi:
         pending = self.core.pending_question(now)
         unsplit = self.core.unsplit_income(now, live_rows=rows_live)
         today = now.astimezone(dates.TZ).date()
-        on_track = planner.spending_pace(month.free_rows, month.budget_pt, month.key, today, pool_start=month.start)
+        config = self.core._config(create=False)
+        pace_start = (query or {}).get("pace_start") or config.get("pace_start", "")
+        on_track = planner.spending_pace(month.free_rows, month.budget_pt, month.key, today, pool_start=month.start, pace_start=pace_start)
         if month.start:
             pool_state = "empty" if (month.budget_pt == 0 and month.split_count == 0) else "active"
             formula = planner.pool_formula_inputs(
@@ -559,6 +561,7 @@ class WebApi:
             {
                 "mode": "income" if month.start else "monthly",
                 "pool_start": month.start,
+                "pace_start": config.get("pace_start", ""),
                 "pool_state": pool_state,
                 "pool_opening_pt": month.opening_pt,
                 "split_in_pt": month.split_in_pt,
@@ -1038,11 +1041,22 @@ class WebApi:
             return _empty(404)
         return _json({"entry": entry_view(row, self._names())})
 
-    def categorize_entry(self, row_key, **_):
+    def categorize_entry(self, row_key, *, body=b"", now, **_):
         row = self.store.get("transactions", row_key)
         if not row or row.get("deleted"):
             return _empty(404)
-        return _json({"category": self.core.suggest_category(row)})
+        draft = dict(row)
+        if body:
+            data = self._body(body)
+            if "note" in data:
+                draft["note"] = _text(data.get("note", ""), "note")
+            if "merchant" in data:
+                m = _text(data.get("merchant", ""), "merchant")
+                draft["merchant"] = m
+                draft["merchant_key"] = policy.merchant_key(m) if m else ""
+            if "kind" in data and data["kind"] in CATEGORY_KINDS:
+                draft["kind"] = data["kind"]
+        return _json({"category": self.core._call_suggest_category(draft, now)})
 
     def categorize_entries(self, *, body, now, **_):
         data = self._body(body)
@@ -1311,12 +1325,13 @@ class WebApi:
         eff_note = fields.get("note", row.get("note", ""))
         eff_amt = fields.get("amount_pt", row.get("amount_pt", 0))
         eff_merchant = (built_v2.get("merchant") if built_v2 else "") or fields.get("merchant", row.get("merchant", ""))
+        eff_cat_src = "owner" if ("category" in fields or row.get("category_source") == "owner") else row.get("category_source", "")
         if built_v2:
             self.core.learn_prices(built_v2, day, row_key=row_key)
             if built_v2.get("merchant"):
-                self.core.record_merchant(built_v2, day, category=cat, row_key=row_key, amount_pt=eff_amt, kind=eff_kind, note=eff_note)
+                self.core.record_merchant(built_v2, day, category=cat, row_key=row_key, amount_pt=eff_amt, kind=eff_kind, note=eff_note, category_source=eff_cat_src)
         elif eff_merchant:
-            self.core.record_merchant({"merchant": eff_merchant}, day, category=cat, row_key=row_key, amount_pt=eff_amt, kind=eff_kind, note=eff_note)
+            self.core.record_merchant({"merchant": eff_merchant}, day, category=cat, row_key=row_key, amount_pt=eff_amt, kind=eff_kind, note=eff_note, category_source=eff_cat_src)
         rule_choice = data.get("merchant_rule")
         if rule_choice in ("always", "amount") and eff_merchant:
             self.core.set_merchant_rule(eff_merchant, rule_choice, amount_pt=eff_amt, category=cat, kind=eff_kind, note=eff_note, day=day, row_key=row_key)
@@ -1355,7 +1370,7 @@ class WebApi:
         run_id = store_mod.time_key(dates.epoch_ms(now), uuid4().hex[:8])
         Audit(self.store).write(run_id, "transactions", row_key, "edit", fields, now)
         self.core.learn_prices(v2, row["date"], row_key=row_key)
-        self.core.record_merchant(v2, row["date"], row.get("category", ""), row_key=row_key)
+        self.core.record_merchant(v2, row["date"], row.get("category", ""), row_key=row_key, category_source=row.get("category_source", ""))
         updated = self.store.get("transactions", row_key)
         stated = int(row["amount_pt"]) if (is_sms or not patch.sync_amount or not has_priced) else v2["stated_total_pt"]
         mismatch_pt = total_pt - stated if stated is not None and (has_priced or total_pt > 0) and total_pt != stated else 0
@@ -1386,6 +1401,7 @@ class WebApi:
                 continue
             seen.add(row_key)
             audit.write(run_id, "transactions", row_key, "edit", {"category": canonical, "category_source": "owner"}, now)
+            self.core.learn(row, {"category": canonical}, now)
             count += 1
         return count
 
@@ -1786,6 +1802,7 @@ class WebApi:
                 "budget_pt": None if mode == "income" else self.core.budget(dates.current_month(now)),
                 "budget_mode": mode,
                 "pool_start": config.get("pool_start", ""),
+                "pace_start": config.get("pace_start", ""),
                 "pool_opening_pt": config.get("pool_opening_pt", 0),
                 "profile": config.get("profile", ""),
                 "sms_notify": self.core.sms_notify_mode(),
@@ -1822,6 +1839,17 @@ class WebApi:
             if data["sms_notify"] not in ("all", "confirm", "off"):
                 raise Invalid("sms_notify")
             self.store.merge("state", "config", {"sms_notify": data["sms_notify"]})
+        if "pace_start" in data:
+            raw_ps = data["pace_start"]
+            if not raw_ps:
+                ps = ""
+            else:
+                ps = _date(raw_ps)
+                try:
+                    date.fromisoformat(ps)
+                except ValueError as err:
+                    raise Invalid("pace_start") from err
+            self.store.merge("state", "config", {"pace_start": ps})
         return _json({"ok": True})
 
     def set_pool_start(self, *, body, now, **_):
@@ -2168,6 +2196,7 @@ class WebApi:
             if bounds["prev_start"]
             else []
         )
+        pace_start = query.get("pace_start") or config.get("pace_start", "")
         if is_income:
             month_state = self.core.free(now, live_rows=rows)
             pool_start = month_state.start
@@ -2180,7 +2209,7 @@ class WebApi:
             dash_budget_pt = month_state.budget_pt
             dash_used_pt = sum(planner.free_delta(row) for row in free_pool) if (account or cat_key) else month_state.used_pt
             dash_remaining_pt = dash_budget_pt - dash_used_pt
-            on_track = planner.spending_pace(free_pool, dash_budget_pt, anchor, today, pool_start=pool_start)
+            on_track = planner.spending_pace(free_pool, dash_budget_pt, anchor, today, pool_start=pool_start, pace_start=pace_start)
             series_budget_pt = dash_budget_pt if bounds["range"] == "month" else 0
         else:
             free_anchor = [
@@ -2194,7 +2223,7 @@ class WebApi:
             dash_budget_pt = this_month["budget_pt"]
             dash_used_pt = this_month["used_pt"]
             dash_remaining_pt = this_month["budget_pt"] - this_month["used_pt"]
-            on_track = planner.spending_pace(free_anchor, budget, anchor, today)
+            on_track = planner.spending_pace(free_anchor, budget, anchor, today, pace_start=pace_start)
             series_budget_pt = budget
         summary = planner.period_summary(
             [row for row in period_all if not cat_key or row["kind"] == "income" or policy.in_category(row.get("category", ""), cat_key)],
