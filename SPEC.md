@@ -123,6 +123,13 @@ Input: one image, from Telegram or web. Output: `doc_type` (`holdings`, `balance
 ### Thndr email reader
 Input: one email body and attachments, after the checks in section 10. Output: trades and statement balances as typed fields, and `confidence`. The exact schema, and how attachments are read, is fixed at Gate G1b.
 
+### Bank SMS & iOS Shortcut pipeline
+Input: SMS or app notification via `POST /api/inbound/sms` (authenticated by `X-Sms-Secret` matching `INBOUND_SMS_SECRET`; mismatches return empty `200` and log an outsider trace). A `$0` pre-filter (`policy.looks_like_money_sms`) rejects non-money texts, OTPs, and declined alerts with zero AI calls and calls `trace.drop()` so non-money SMS leaves zero trace or storage rows; AI `not_money` classifications also call `trace.drop()`.
+- `SmsResult` extends `kind`, `direction`, `refund`, `amount`, `merchant`, `account`, `to_account`, `category`, `day/month/year`, `balance`, `confidence` with `currency`, `payee`, `time`, `reference`, `card_last4`, and `kind_hint`. Non-EGP alerts create persistent `sms_confirm` proposals in Inbox.
+- **Merchant & payee memory (`merchants`):** `policy.merchant_key` strips payment processor prefixes (`FAWRY*`, `PAYMOB*`, `GEIDEA*`, `MPGS*`, `INSTAPAY*`, `POS `); optional `match_merchant_alias` links transliterated/Latin descriptors to existing Arabic merchants and stores aliases for subsequent `$0` deterministic hits. Merchants support `rule_mode` (`auto`, `fixed`, `variable`) and price-keyed `amount_rules` (±2 EGP tolerance) configurable via `GET/PATCH /api/merchants*` or directly on entry save.
+- **Bidirectional matching & reimbursements:** Entries and inbound bank SMS match across both arrival orders within ±48h and `max(10 EGP, 10%)`; high-confidence pairs auto-merge onto one row keeping exact bank decimals, user notes/category/items, and 1-tap Audit undo, while uncertain pairs create `sms_match` Inbox proposals. Outbound expenses (`free`/`fixed`) paired with inbound transfers within ±72h and ±2 EGP suppress Income Mode auto-splits and create `sms_reimburse` proposals (plus manual `GET/POST /api/entries/:id/reimburse`) linking both rows to net 0 cost and 0 person balance.
+- **Bank snapshot & notifications:** Parsed bank balances persist only in `state/bank_snapshot` (never altering account balances), surfacing a read-only estimated-cash vs bank footnote in Home; single-account ATM cash withdrawals update the snapshot (`balance_only`) with no spend logged. `sms_notify` (`all` | `confirm` | `off`) in Settings controls Telegram pushes and inline `prop_yes`/`prop_no` proposal buttons.
+
 ## 5. Policy (code, not model)
 All amount limits apply to spending items; a spending amount above 100,000 is `unknown`.
 
@@ -296,14 +303,14 @@ In `income` mode the free number is a **pool**:
 React + Vite + Tailwind in `web/`, built to static files served by the Function App. Arabic (right-to-left) and English toggle. Installable, with a service worker that caches the shell so screens appear instantly during a cold start.
 
 Screens:
-- Home: liquid accounts separated from investment valuations (`liquid_pt`, `investments_pt`, `net_worth_pt`), free number (or empty-pool setup card in income mode), guidance, pace chart with `(i)` formula popovers, quick capture box with text, mic, screenshot upload, live `"reading…"` / `"understanding…"` status, interactive `"understood"` chips, and a 5-second undoable save toast, plus a quick form (`More` collapses optional fields).
-- Entries: table with edit, delete, receipt line-item editor, merchant & time fields (`HH:MM` Cairo).
+- Home: liquid accounts separated from investment valuations (`liquid_pt`, `investments_pt`, `net_worth_pt`), optional read-only `bank_snapshot` cash vs bank footnote, free number (or empty-pool setup card in income mode), guidance, pace chart with `(i)` formula popovers, quick capture box with text, mic, screenshot upload, live `"reading…"` / `"understanding…"` status, interactive `"understood"` chips, and a quick form (`More` collapses optional fields). Routine saves update UI inline; non-intrusive top-end toasts appear only for errors, warnings, Undo actions, or explicit batch results.
+- Entries: summary strip, compact search/quick-filter bar with collapsible source/kind/category/account filters, inline category & receipt-item preview toggles, quick undoable delete, multi-select bulk categorize/delete (`POST /api/entries/bulk`), and a unified slide-over `EditEntrySheet` + `ReceiptEditor` drawer submitting one atomic `PATCH /api/entries/:id` with top-level merchant, category (`free`/`fixed`/`goal`/`refund`), goal selector, expandable receipt breakdown without silently overwriting `amount_pt`, reimbursement linking, and 1-tap merchant rule memory.
 - Import: history from other apps. A CSV or .xlsx file (5 MB, 2,000 rows): a closed model call proposes which column is which from the header and 20 sample rows, the owner can change every choice, and code reads every date and amount. Or a pasted pile of old bank SMS (500), each read by the closed SMS reader, stopping at the AI cap. A preview marks possible duplicates (same amount within a day, or the same SMS text) unticked; the import endpoint checks every row again. Each import is one batch (`import_id`) that can be undone in one tap. Imports fire no budget alerts and no split proposals, and do not count toward the agent's entry trigger.
 - Dashboards: on-track (monthly or pool), month history, top notes, categories, top items and top merchants (price medians & store spending), net worth, insights. Charts are hand-drawn SVG.
-- Planner: goals, monthly split, paths.
+- Planner: goals, monthly split & income split with an on-demand AI Income Budget Calculator (`POST /api/planner/suggest`) respecting `AI_MONTHLY_CAP_USD` and enforcing integer-piaster caps/sums in code, plus paths.
 - Investments: trades, holdings, profit and loss.
-- Inbox and agent activity: proposals, runs, undo.
-- Settings: budget, accounts, categories and limits, profile, agent notes and settings, AI usage, language.
+- Inbox and agent activity: proposals (including `sms_match`, `sms_reimburse`, `sms_confirm` with or without agent enabled), runs, undo.
+- Settings: budget mode (with link to Planner AI calculator), Telegram SMS notification toggle (`all` / `confirm` / `off`), accounts, categories and limits, merchant/payee rules (`MerchantRulesPanel`), profile, agent notes and settings, AI usage, language.
 
 Login:
 - One password, with no link to Telegram. `scripts/set_web_password.py` sets it from the owner's own terminal, so it never enters a chat or a log. Only a salted scrypt hash is stored, in Key Vault.
@@ -321,7 +328,7 @@ Security:
 ## 13. Configuration
 Secrets come from Key Vault references in Azure and from `local.settings.json` locally (never committed). See `local.settings.json.example`.
 
-`TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `ALLOWED_CHAT_ID`, `WEB_SESSION_SECRET`, `WEB_PASSWORD_HASH`, `WEB_BASE_URL`, `INBOUND_EMAIL_SECRET`, `FOUNDRY_BASE_URL`, `FOUNDRY_API_KEY`, `PARSE_DEPLOYMENT`, `ANALYSIS_DEPLOYMENT`, `VISION_DEPLOYMENT`, `TABLES_CONNECTION` (local Azurite) or `TABLES_ACCOUNT_URL` (production, managed identity), `THNDR_READER_ENABLED` (off until Gate G1b), `MONTHLY_FREE_BUDGET_DEFAULT` (8000), `CONFIRM_AMOUNT_THRESHOLD` (2000), `MAX_VOICE_SECONDS` (60), `DAILY_VOICE_LIMIT` (60), `AI_MONTHLY_CAP_USD` (75), `AGENT_MAX_STEPS` (20), `AGENT_EVERY_N_ENTRIES` (20), `AGENT_MAX_MESSAGES_PER_DAY` (3), `TIMEZONE` (Africa/Cairo).
+`TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `ALLOWED_CHAT_ID`, `WEB_SESSION_SECRET`, `WEB_PASSWORD_HASH`, `WEB_BASE_URL`, `INBOUND_EMAIL_SECRET`, `INBOUND_SMS_SECRET`, `FOUNDRY_BASE_URL`, `FOUNDRY_API_KEY`, `PARSE_DEPLOYMENT`, `ANALYSIS_DEPLOYMENT`, `VISION_DEPLOYMENT`, `TABLES_CONNECTION` (local Azurite) or `TABLES_ACCOUNT_URL` (production, managed identity), `THNDR_READER_ENABLED` (off until Gate G1b), `MONTHLY_FREE_BUDGET_DEFAULT` (8000), `CONFIRM_AMOUNT_THRESHOLD` (2000), `MAX_VOICE_SECONDS` (60), `DAILY_VOICE_LIMIT` (60), `AI_MONTHLY_CAP_USD` (75), `AGENT_MAX_STEPS` (20), `AGENT_EVERY_N_ENTRIES` (20), `AGENT_MAX_MESSAGES_PER_DAY` (3), `TIMEZONE` (Africa/Cairo).
 
 Foundry: check current documentation for the correct OpenAI-compatible base URL and whether an API version parameter is needed. Do not guess the endpoint format.
 
