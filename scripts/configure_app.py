@@ -22,6 +22,9 @@ SECRETS = {
     "inbound-email-secret": "INBOUND_EMAIL_SECRET",
     "foundry-api-key": "FOUNDRY_API_KEY",
 }
+OPTIONAL_SECRETS = {
+    "inbound-sms-secret": "INBOUND_SMS_SECRET",
+}
 COPIED = (
     "ALLOWED_CHAT_ID",
     "FOUNDRY_BASE_URL",
@@ -42,6 +45,9 @@ def app_settings():
     settings = {name: os.environ[name] for name in COPIED}
     for secret, name in SECRETS.items():
         settings[name] = f"@Microsoft.KeyVault(SecretUri=https://{VAULT}.vault.azure.net/secrets/{secret}/)"
+    for secret, name in OPTIONAL_SECRETS.items():
+        if os.environ.get(name):
+            settings[name] = f"@Microsoft.KeyVault(SecretUri=https://{VAULT}.vault.azure.net/secrets/{secret}/)"
     # Set by scripts/set_web_password.py. Until then this reference matches no password, so nobody can sign in.
     settings["WEB_PASSWORD_HASH"] = f"@Microsoft.KeyVault(SecretUri=https://{VAULT}.vault.azure.net/secrets/web-password-hash/)"
     settings["TABLES_ACCOUNT_URL"] = f"https://{STORAGE}.table.core.windows.net"
@@ -93,6 +99,10 @@ def main():
     for secret, name in SECRETS.items():
         put_secret(http, token, secret, os.environ[name])
         print(f"vault: {secret} stored")
+    for secret, name in OPTIONAL_SECRETS.items():
+        if os.environ.get(name):
+            put_secret(http, token, secret, os.environ[name])
+            print(f"vault: {secret} stored")
     merged = write_app_settings(http, credential, sys.argv[1], app_settings())
     print(f"app settings written: {', '.join(sorted(merged))}")
 

@@ -44,8 +44,12 @@ class Telegram:
         )
 
 
-BUTTON = re.compile(r"(undo|del|keep|restore|cancel_restore):([\w-]{1,40})")
+BUTTON = re.compile(r"(undo|del|keep|restore|cancel_restore|prop_yes|prop_no):([\w-]{1,40})")
 BACKUP_DOCUMENT = re.compile(r"^falousi-backup-.*\.json(\.gz)?$", re.IGNORECASE)
+
+
+def proposal_buttons(proposal_id):
+    return messages.proposal_buttons(proposal_id)
 
 
 def restore_buttons(token):
@@ -75,7 +79,7 @@ def duplicate_buttons(row_key):
 def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, read_photo=None, read_sms=None, on_button=None):
     """`listen` turns audio into a transcript. Other chats and repeats are ignored without a word."""
     if "callback_query" in update:
-        return _handle_button(update["callback_query"], telegram, chat_id, on_button, core=core)
+        return _handle_button(update["callback_query"], telegram, chat_id, on_button, core=core, now=now)
     if "message_reaction" in update:
         return _handle_reaction(update["message_reaction"], core, telegram, chat_id, now)
     message = update.get("message")
@@ -126,8 +130,8 @@ def _handle_reaction(reaction, core, telegram, chat_id, now):
     log.info("reaction %s handled", message_id)
 
 
-def _handle_button(query, telegram, chat_id, on_button, core=None):
-    """A pressed button (Undo, Delete, Keep, Restore). A press from another chat, or with data we did not send, is ignored.
+def _handle_button(query, telegram, chat_id, on_button, core=None, now=None):
+    """A pressed button (Undo, Delete, Keep, Restore, Proposal). A press from another chat, or with data we did not send, is ignored.
     `on_button(action, id)` does it and returns the reply, or "" for none."""
     message = query.get("message") or {}
     if message.get("chat", {}).get("id") != chat_id:
@@ -142,6 +146,10 @@ def _handle_button(query, telegram, chat_id, on_button, core=None):
         reply = core.confirm_telegram_restore(target_id, telegram.download)
     elif action == "cancel_restore" and core:
         reply = core.cancel_telegram_restore(target_id)
+    elif action == "prop_yes" and core:
+        reply = core.apply_proposal(target_id, now)
+    elif action == "prop_no" and core:
+        reply = core.reject_proposal(target_id)
     elif on_button:
         reply = on_button(action, target_id)
     elif action == "del" and core:

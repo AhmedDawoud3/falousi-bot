@@ -566,5 +566,48 @@ export function ProposalDetails({ proposal }) {
     );
   }
 
+  if (type === "sms_match") {
+    return (
+      <div className="grid grid-cols-2 gap-2 text-xs bg-raised/70 border border-rule rounded-control p-2.5">
+        <div>
+          <span className="text-faint block">{t.smsUi.loggedAmount}</span>
+          <span className="text-ink font-medium">{tr(payload.target_note || "—")}</span>
+          <MoneyValue pt={payload.target_amt_pt || 0} className="block text-muted" />
+        </div>
+        <div>
+          <span className="text-faint block">{t.smsUi.smsAmount}</span>
+          <span className="text-ink font-medium">{tr(payload.sms?.merchant || payload.sms?.note || "—")}</span>
+          <MoneyValue pt={payload.sms_amt_pt || payload.sms?.amount_pt || 0} className="block text-brand font-medium" />
+        </div>
+      </div>
+    );
+  }
+
+  if (type === "sms_reimburse") {
+    return (
+      <div className="grid grid-cols-2 gap-2 text-xs bg-raised/70 border border-rule rounded-control p-2.5">
+        <div>
+          <span className="text-faint block">{tr(payload.expense_note || t.kinds.free)}</span>
+          <MoneyValue pt={payload.amount_pt || 0} className="text-ink font-medium" />
+        </div>
+        <div>
+          <span className="text-faint block">{tr(payload.person || payload.transfer_note || t.kinds.income)}</span>
+          <MoneyValue pt={payload.transfer_pt || payload.amount_pt || 0} className="text-positive font-medium" />
+        </div>
+      </div>
+    );
+  }
+
+  if (type === "sms_confirm") {
+    return (
+      <div className="text-xs bg-raised/70 border border-rule rounded-control p-2.5 flex items-center justify-between gap-2">
+        <span className="text-ink font-medium">{tr(payload.entry?.items?.[0]?.merchant || "—")}</span>
+        <span className="num font-semibold text-brand" dir="ltr">
+          {payload.amount} {payload.currency}
+        </span>
+      </div>
+    );
+  }
+
   return null;
 }

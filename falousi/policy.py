@@ -834,3 +834,163 @@ def split_balances(parts, paid):
     people = (set(parts) | set(paid)) - {ME}
     owed = {person: parts.get(person, 0) - paid.get(person, 0) for person in sorted(people)}
     return paid.get(ME, 0), parts[ME], {person: pt for person, pt in owed.items() if pt}
+
+
+_SMS_PREFILTER_REJECT = re.compile(
+    r"\b(?:otp|one[- ]time|verification\s+code|declined|canceled|cancelled|insufficient\s+funds)\b"
+    r"|رمز\s*التحقق|كود\s*التحقق|تم\s*رفض|رصيد\s*غير\s*كاف",
+    re.IGNORECASE,
+)
+_SMS_PREFILTER_ALLOW = re.compile(
+    r"\b(?:egp|usd|eur|gbp|sar|aed|debited|credited|purchase|withdrawal|deposited|transfer|instapay|spend|spent|paid)\b"
+    r"|جم|ج\.?م|جنيه|انستا ?باي|إنستا ?باي|تم\s*(?:خصم|إضافة|اضافة|تحويل|سحب|شراء|إيداع|ايداع)|رصيد|بطاقتك|بطاقة\s*رقم|حسابك|رقم\s*مرجعي|[x*#]{2,}\d{3,4}",
+    re.IGNORECASE,
+)
+
+
+def looks_like_money_sms(text):
+    """$0 pre-filter before calling AI: rejects chat/OTPs/declined texts while passing plausible bank alerts."""
+    raw = str(text or "").strip().translate(EASTERN_DIGITS)
+    if len(raw) < 12 or not re.search(r"\d", raw):
+        return False
+    if _SMS_PREFILTER_REJECT.search(raw):
+        return False
+    return bool(_SMS_PREFILTER_ALLOW.search(raw))
+
+
+def _entry_ts(row):
+    day_s = str(row.get("date") or "")[:10]
+    try:
+        d = date.fromisoformat(day_s)
+    except ValueError:
+        return None
+    raw_t = str(row.get("time") or "").strip()
+    if not raw_t:
+        logged = str(row.get("logged") or "").strip()
+        if " " in logged:
+            raw_t = logged.split(" ", 1)[1][:5]
+    hh, mm = 12, 0
+    if re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", raw_t):
+        hh, mm = int(raw_t[:2]), int(raw_t[3:5])
+    return datetime(d.year, d.month, d.day, hh, mm)
+
+
+def _text_overlap(a, b):
+    ka = merchant_key(a)
+    kb = merchant_key(b)
+    if ka and kb and (ka == kb or (len(ka) >= 3 and len(kb) >= 3 and (ka in kb or kb in ka))):
+        return True
+    na = set(normalize(str(a or "")).split())
+    nb = set(normalize(str(b or "")).split())
+    return bool(na & nb)
+
+
+def _match_score(target, row, amt_diff, hours_diff):
+    score = 0
+    if amt_diff == 0:
+        score += 45
+    elif amt_diff <= 200:
+        score += 30
+    elif amt_diff <= 500:
+        score += 20
+    else:
+        score += 5
+    tk = target.get("merchant_key") or merchant_key(target.get("merchant") or "")
+    rk = row.get("merchant_key") or merchant_key(row.get("merchant") or "")
+    if tk and rk and (tk == rk or (len(tk) >= 3 and len(rk) >= 3 and (tk in rk or rk in tk))):
+        score += 40
+    elif _text_overlap(target.get("note") or target.get("merchant"), row.get("note") or row.get("merchant") or row.get("category")):
+        score += 25
+    if hours_diff <= 4:
+        score += 15
+    elif hours_diff <= 24:
+        score += 8
+    return score
+
+
+def sms_match_candidates(target, rows, tolerance_hours=48):
+    """Find live entries matching target within ±48h and max(10 EGP, 10%), ranked by confidence."""
+    amt = int(target.get("amount_pt") or 0)
+    if amt <= 0:
+        return []
+    t_kind = target.get("kind") or "free"
+    t_src = target.get("source") or ""
+    t_ts = _entry_ts(target)
+    if t_ts is None:
+        return []
+    max_diff = max(1000, round(amt * 0.10))
+    spend_group = {"free", "fixed", "goal"}
+    compat = spend_group if t_kind in spend_group else {t_kind}
+    cands = []
+    for row in rows:
+        if row.get("deleted") or row.get("sms_matched"):
+            continue
+        if row.get("kind") not in compat:
+            continue
+        if t_src == "sms" and row.get("source") == "sms":
+            continue
+        if t_src != "sms" and row.get("source") != "sms":
+            continue
+        r_amt = int(row.get("amount_pt") or 0)
+        amt_diff = abs(r_amt - amt)
+        if amt_diff > max_diff:
+            continue
+        r_ts = _entry_ts(row)
+        if r_ts is None:
+            continue
+        hours = abs((t_ts - r_ts).total_seconds()) / 3600.0
+        if hours > tolerance_hours:
+            continue
+        score = _match_score(target, row, amt_diff, hours)
+        cands.append({"row": row, "amt_diff_pt": amt_diff, "hours_diff": hours, "score": score})
+    cands.sort(key=lambda c: (-c["score"], c["amt_diff_pt"], c["hours_diff"], str(c["row"].get("RowKey") or "")))
+    if len(cands) == 1:
+        top = cands[0]
+        top["confident"] = top["amt_diff_pt"] == 0 or (top["amt_diff_pt"] <= 500 and top["hours_diff"] <= 24) or top["score"] >= 50
+    elif len(cands) > 1:
+        top, nxt = cands[0], cands[1]
+        for c in cands:
+            c["confident"] = False
+        top["confident"] = (top["score"] - nxt["score"]) >= 20 and top["score"] >= 60
+    return cands
+
+
+def reimbursement_candidates(target, rows, tolerance_hours=72, tolerance_pt=200):
+    """Find opposite-direction expense <-> inbound transfer pairs within ±72h and ±2 EGP."""
+    amt = int(target.get("amount_pt") or 0)
+    if amt <= 0:
+        return []
+    t_kind = target.get("kind") or ""
+    t_ts = _entry_ts(target)
+    if t_ts is None:
+        return []
+    if t_kind in ("free", "fixed"):
+        if target.get("reimbursed_by"):
+            return []
+        want_kinds = {"income", "from_person"}
+        block_field = "reimbursed_of"
+    elif t_kind in ("income", "from_person"):
+        if target.get("reimbursed_of"):
+            return []
+        want_kinds = {"free", "fixed"}
+        block_field = "reimbursed_by"
+    else:
+        return []
+    cands = []
+    for row in rows:
+        if row.get("deleted") or row.get("kind") not in want_kinds or row.get(block_field):
+            continue
+        if row.get("RowKey") and row.get("RowKey") == target.get("RowKey"):
+            continue
+        diff = abs(int(row.get("amount_pt") or 0) - amt)
+        if diff > tolerance_pt:
+            continue
+        r_ts = _entry_ts(row)
+        if r_ts is None:
+            continue
+        hours = abs((t_ts - r_ts).total_seconds()) / 3600.0
+        if hours > tolerance_hours:
+            continue
+        cands.append({"row": row, "amt_diff_pt": diff, "hours_diff": hours})
+    cands.sort(key=lambda c: (c["amt_diff_pt"], c["hours_diff"], str(c["row"].get("RowKey") or "")))
+    return cands

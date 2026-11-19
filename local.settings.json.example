@@ -10,6 +10,7 @@
     "WEB_SESSION_SECRET": "",
     "WEB_BASE_URL": "http://localhost:7071",
     "INBOUND_EMAIL_SECRET": "",
+    "INBOUND_SMS_SECRET": "",
     "FOUNDRY_BASE_URL": "",
     "FOUNDRY_API_KEY": "",
     "PARSE_DEPLOYMENT": "",

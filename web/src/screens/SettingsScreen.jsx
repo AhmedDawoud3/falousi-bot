@@ -275,6 +275,18 @@ export function SettingsScreen({ onNavigate }) {
         />
       </SettingsRow>
 
+      <SettingsRow title={t.smsUi.notifyTitle} description={t.smsUi.notifyDesc}>
+        <Segmented
+          value={data.sms_notify || "all"}
+          onChange={(mode) => saveGeneral({ sms_notify: mode })}
+          items={[
+            { value: "all", label: t.smsUi.notifyAll },
+            { value: "confirm", label: t.smsUi.notifyConfirm },
+            { value: "off", label: t.smsUi.notifyOff },
+          ]}
+        />
+      </SettingsRow>
+
       <SettingsRow title={t.incomeUi.modeTitle} description={t.incomeUi.modeDesc}>
         <div className="space-y-4">
           <Segmented

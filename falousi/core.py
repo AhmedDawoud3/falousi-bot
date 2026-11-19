@@ -14,7 +14,8 @@ from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import uuid4
 
-from falousi import dates, messages, planner, policy, prices
+from falousi import dates, messages, planner, policy, prices, proposals
+from falousi.audit import Audit
 from falousi.money import fmt, to_pt
 from falousi.store import PARTITIONS, time_key, transaction_row
 
@@ -183,6 +184,7 @@ class Core:
         categorize_lines=None,
         estimate_price=None,
         match_merchant_alias=None,
+        match_sms_candidate=None,
     ):
         self.store = store
         self.parse = parse
@@ -194,6 +196,7 @@ class Core:
         self._categorize_lines = categorize_lines
         self._estimate_price = estimate_price
         self._match_merchant_alias = match_merchant_alias
+        self._match_sms_candidate = match_sms_candidate
         self._pending_restore = None
         self._learned = None  # (monotonic time, lessons, habits), see examples()
         if seed:
@@ -1543,6 +1546,11 @@ class Core:
             "group_id": uuid4().hex[:8] if people else "",
             "guess": entry.get("guess", ""),
             "agent_run_id": "",
+            "sms_matched": bool(entry.get("sms_matched")),
+            "sms_ref": entry.get("sms_ref", ""),
+            "sms_text": entry.get("sms_text", ""),
+            "reimbursed_by": "",
+            "reimbursed_of": "",
             "deleted": False,
         }
         if entry.get("receipt"):
@@ -1612,6 +1620,30 @@ class Core:
                 add(item, item["kind"], amount, amount - sum(share["pt"] for share in shares), shares)
                 row_items.append(item)
         stored_rows = [{key: value for key, value in row.items() if key != "goal"} for row in rows]
+        if (
+            entry.get("source") != "sms"
+            and entry.get("action") != "balance"
+            and len(stored_rows) == 1
+            and stored_rows[0]["kind"] in SPENDING_KINDS
+            and not stored_rows[0].get("shares")
+        ):
+            merged_sms = self._try_reverse_sms_match(stored_rows[0], entry, receipt_json=entry.get("receipt", ""), now=now)
+            if merged_sms:
+                src_item = row_items[0] or {}
+                if entry.get("receipt"):
+                    try:
+                        rec_d = json.loads(entry["receipt"])
+                        self.learn_prices(rec_d, merged_sms["date"], row_key=merged_sms["RowKey"])
+                        if rec_d.get("merchant"):
+                            self.record_merchant(rec_d, merged_sms["date"], category=merged_sms.get("category", ""), spoken=src_item.get("merchant_spoken", ""), row_key=merged_sms["RowKey"], amount_pt=merged_sms["amount_pt"], kind=merged_sms["kind"], note=merged_sms.get("note", ""))
+                    except ValueError:
+                        pass
+                elif merged_sms.get("merchant"):
+                    self.record_merchant({"merchant": merged_sms["merchant"]}, merged_sms["date"], category=merged_sms.get("category", ""), spoken=src_item.get("merchant_spoken", ""), row_key=merged_sms["RowKey"], amount_pt=merged_sms["amount_pt"], kind=merged_sms["kind"], note=merged_sms.get("note", ""))
+                saved_out = _saved_rows.get()
+                if saved_out is not None:
+                    saved_out.append(merged_sms)
+                return [merged_sms], None
         self.store.add_transactions(stored_rows)
         receipt_dict = None
         if entry.get("receipt"):
@@ -1649,9 +1681,15 @@ class Core:
         saved_out = _saved_rows.get()
         if saved_out is not None:
             saved_out.extend(stored_rows)
+        reimb_prop = None
+        if len(stored_rows) == 1 and stored_rows[0]["kind"] in ("free", "fixed", "income", "from_person"):
+            reimb_prop = self._check_reimbursement(stored_rows[0], now)
+            if reimb_prop:
+                entry["_reimburse_proposal"] = reimb_prop
         collected = _new_income.get()
         if collected is not None and self.mode() == "income":
-            collected += [row["RowKey"] for row in rows if row["kind"] == "income" and row["amount_pt"] > 0]
+            skip_ids = {reimb_prop["transfer_id"]} if reimb_prop else set()
+            collected += [row["RowKey"] for row in rows if row["kind"] == "income" and row["amount_pt"] > 0 and row["RowKey"] not in skip_ids]
         if entry.get("receipt") and rows:
             self._remember_receipt(rows[0]["RowKey"], now)
         spending = _new_spending.get()
@@ -2403,3 +2441,364 @@ class Core:
         lessons = sorted(self.store.rows("lessons"), key=lambda row: row.get("updated_utc", ""), reverse=True)
         for row in lessons[LESSONS_MAX:]:
             self.store.delete("lessons", row["RowKey"])
+
+    # Inbound SMS endpoint, smart matching, reimbursements, and proposals
+
+    def sms_notify_mode(self):
+        mode = (self._config(create=False).get("sms_notify") or "all").strip()
+        return mode if mode in ("all", "confirm", "off") else "all"
+
+    def save_bank_snapshot(self, balance_pt, *, card_last4="", day="", sms_time="", now=None):
+        """Record latest bank SMS balance as a read-only footnote without touching account balances."""
+        if balance_pt is None or balance_pt < 0:
+            return
+        self.store.merge(
+            "state",
+            "bank_snapshot",
+            {
+                "balance_pt": int(balance_pt),
+                "card_last4": str(card_last4 or "")[:4],
+                "date": day or "",
+                "time": sms_time or "",
+                "updated_utc": now.isoformat() if now else "",
+            },
+        )
+
+    def _has_single_combined_cash_account(self):
+        liquid = [
+            a for a in self.read_accounts()
+            if not a.get("archived") and a.get("type") in ("cash", "bank", "wallet")
+        ]
+        types = {a.get("type") for a in liquid}
+        return len(liquid) <= 1 or not ({"cash", "bank"} <= types)
+
+    def _recent_live_rows(self, day_str, days=5):
+        ref_day = date.fromisoformat(day_str)
+        low = (ref_day - timedelta(days=days)).isoformat()
+        high = (ref_day + timedelta(days=days)).isoformat()
+        return self.store.rows("transactions", f"deleted eq false and date ge '{low}' and date le '{high}'")
+
+    def _find_sms_duplicate(self, sms_ref, raw_text, day_str):
+        recent = self._recent_live_rows(day_str, days=7)
+        norm = policy.normalize(raw_text)
+        for row in recent:
+            if sms_ref and row.get("sms_ref") == sms_ref:
+                return row
+            if row.get("source") == "sms" and row.get("sms_text") and policy.normalize(row["sms_text"]) == norm:
+                return row
+            if row.get("source") == "sms" and row.get("raw_text") and policy.normalize(row["raw_text"]) == norm:
+                return row
+        return None
+
+    def apply_proposal(self, key, now):
+        row = self.store.get("proposals", key)
+        if not row or row.get("status") != "open":
+            return messages.PROPOSAL_GONE
+        proposals.apply(self, row["type"], json.loads(row["payload"]), now)
+        self.store.merge("proposals", key, {"status": "approved"})
+        return messages.PROPOSAL_APPROVED
+
+    def reject_proposal(self, key):
+        row = self.store.get("proposals", key)
+        if not row or row.get("status") != "open":
+            return messages.PROPOSAL_GONE
+        self.store.merge("proposals", key, {"status": "rejected"})
+        return messages.PROPOSAL_REJECTED
+
+    def commit_confirmed_sms(self, payload, now):
+        entry = payload.get("entry")
+        if not entry:
+            raise ValueError("missing sms entry")
+        rows, _ = self._save_items(entry, now)
+        return rows[0] if rows else None
+
+    def merge_sms_match(self, target_key, sms_fields, now):
+        """Merge bank SMS authority fields onto a manually logged entry (undoable)."""
+        target = self.store.get("transactions", target_key)
+        if not target or target.get("deleted"):
+            raise ValueError("target not found")
+        new_amt = int(sms_fields.get("amount_pt") or target["amount_pt"])
+        shares = policy.shares_of(target)
+        if target["amount_pt"] == 0 and target.get("my_share_pt", 0) > 0 and any(s["pt"] < 0 for s in shares):
+            new_my = target["my_share_pt"]
+        elif shares:
+            new_my = max(0, new_amt - sum(s["pt"] for s in shares))
+        else:
+            new_my = new_amt
+        patch = {
+            "amount_pt": new_amt,
+            "my_share_pt": new_my,
+            "sms_matched": True,
+            "source": "sms",
+            "sms_ref": sms_fields.get("sms_ref", ""),
+            "sms_text": sms_fields.get("sms_text", ""),
+        }
+        if sms_fields.get("time") and not target.get("time"):
+            patch["time"] = sms_fields["time"]
+        if sms_fields.get("note") and not (target.get("note") or "").strip():
+            patch["note"] = sms_fields["note"][:80]
+        if sms_fields.get("category") and not (target.get("category") or "").strip():
+            patch["category"] = self.category(sms_fields["category"])
+            patch["category_source"] = "rule"
+        if sms_fields.get("merchant") and not (target.get("merchant") or "").strip():
+            patch["merchant"] = sms_fields["merchant"][:80]
+            patch["merchant_key"] = sms_fields.get("merchant_key") or policy.merchant_key(sms_fields["merchant"])
+        run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
+        Audit(self.store).write(run_id, "transactions", target_key, "merge", patch, now)
+        return self.store.get("transactions", target_key)
+
+    def _try_reverse_sms_match(self, candidate_row, entry, *, receipt_json="", now=None):
+        """When manual/voice/receipt is logged after a bank SMS, match and merge onto the SMS row."""
+        recent = self._recent_live_rows(entry["date"], days=2)
+        cands = policy.sms_match_candidates(candidate_row, recent)
+        if not cands:
+            return None
+        chosen = cands[0]["row"] if cands[0].get("confident") else None
+        if chosen is None and self._match_sms_candidate:
+            summary = [
+                {"id": c["row"]["RowKey"], "amount": c["row"]["amount_pt"] / 100, "merchant": c["row"].get("merchant", ""), "note": c["row"].get("note", ""), "date": c["row"].get("date", "")}
+                for c in cands[:5]
+            ]
+            guess = self._match_sms_candidate(
+                {"amount": candidate_row["amount_pt"] / 100, "merchant": candidate_row.get("merchant", ""), "note": candidate_row.get("note", ""), "date": candidate_row.get("date", "")},
+                summary,
+            )
+            if isinstance(guess, dict) and guess.get("confidence") == "high" and guess.get("match_id"):
+                chosen = next((c["row"] for c in cands if c["row"]["RowKey"] == guess["match_id"]), None)
+        if chosen is None:
+            return None
+        patch = {"sms_matched": True}
+        if (candidate_row.get("note") or "").strip():
+            patch["note"] = candidate_row["note"][:80]
+        if (candidate_row.get("category") or "").strip() and (candidate_row.get("category_source") == "owner" or not chosen.get("category")):
+            patch["category"] = candidate_row["category"]
+            patch["category_source"] = candidate_row.get("category_source") or "owner"
+        if (candidate_row.get("merchant") or "").strip() and not (chosen.get("merchant") or "").strip():
+            patch["merchant"] = candidate_row["merchant"][:80]
+            patch["merchant_key"] = candidate_row.get("merchant_key") or policy.merchant_key(candidate_row["merchant"])
+        if receipt_json:
+            patch["receipt"] = receipt_json
+        run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
+        Audit(self.store).write(run_id, "transactions", chosen["RowKey"], "merge", patch, now)
+        return self.store.get("transactions", chosen["RowKey"])
+
+    def link_reimbursement(self, expense_key, transfer_key, person_name="", now=None):
+        """Link an expense (free or fixed) with a reimbursing inbound transfer so net cost is zero."""
+        exp = self.store.get("transactions", expense_key)
+        trf = self.store.get("transactions", transfer_key)
+        if not exp or exp.get("deleted") or not trf or trf.get("deleted"):
+            raise ValueError("entry not found")
+        if exp.get("kind") not in ("free", "fixed"):
+            raise ValueError("expense kind invalid")
+        if trf.get("kind") not in ("income", "from_person"):
+            raise ValueError("transfer kind invalid")
+        inferred = person_name or trf.get("merchant") or trf.get("note") or "تعويض"
+        person_key = self._person(str(inferred)[:40])
+        run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
+        audit = Audit(self.store)
+        audit.write(
+            run_id,
+            "transactions",
+            expense_key,
+            "reimburse",
+            {
+                "my_share_pt": 0,
+                "shares": json.dumps([{"person": person_key, "pt": exp["amount_pt"]}], ensure_ascii=False),
+                "reimbursed_by": transfer_key,
+            },
+            now,
+        )
+        audit.write(
+            run_id,
+            "transactions",
+            transfer_key,
+            "reimburse",
+            {
+                "kind": "from_person",
+                "my_share_pt": 0,
+                "shares": json.dumps([{"person": person_key, "pt": -trf["amount_pt"]}], ensure_ascii=False),
+                "reimbursed_of": expense_key,
+            },
+            now,
+        )
+        for waiting in proposals.open_splits(self.store, transfer_key):
+            self.store.merge("proposals", waiting["RowKey"], {"status": "rejected"})
+        return run_id, self.store.get("transactions", expense_key), self.store.get("transactions", transfer_key)
+
+    def _check_reimbursement(self, saved_row, now):
+        recent = self._recent_live_rows(saved_row["date"], days=3)
+        cands = policy.reimbursement_candidates(saved_row, recent)
+        if not cands:
+            return None
+        other = cands[0]["row"]
+        exp_row, trf_row = (saved_row, other) if saved_row["kind"] in ("free", "fixed") else (other, saved_row)
+        for waiting in proposals.open_splits(self.store, trf_row["RowKey"]):
+            self.store.merge("proposals", waiting["RowKey"], {"status": "rejected"})
+        person = (trf_row.get("merchant") or trf_row.get("note") or "").strip()[:40]
+        payload = {
+            "expense_id": exp_row["RowKey"],
+            "transfer_id": trf_row["RowKey"],
+            "amount_pt": exp_row["amount_pt"],
+            "transfer_pt": trf_row["amount_pt"],
+            "person": person,
+            "expense_note": exp_row.get("note") or exp_row.get("merchant") or "",
+            "transfer_note": trf_row.get("note") or person,
+            "date": exp_row["date"],
+        }
+        reason = messages.SMS_REIMBURSE_PROMPT.format(
+            in_amt=fmt(trf_row["amount_pt"]),
+            person=person or "شخص",
+            exp_note=payload["expense_note"] or "مصروف",
+            exp_amt=fmt(exp_row["amount_pt"]),
+        )
+        pid = proposals.save(self.store, "sms_reimburse", payload, reason, "", now)
+        return {"proposal_id": pid, "transfer_id": trf_row["RowKey"], "reason": reason}
+
+    def _notify_sms(self, notify, text, reply_markup=None, *, is_confirm=False):
+        if not notify:
+            return
+        mode = self.sms_notify_mode()
+        if mode == "off" or (mode == "confirm" and not is_confirm):
+            return
+        try:
+            notify(text, reply_markup=reply_markup)
+        except TypeError:
+            notify(text)
+
+    def _build_sms_entry(self, result, text, fields, day, sms_time):
+        kind, amount, account, to_account = fields["kind"], fields["amount_pt"], fields["account"], fields["to_account"]
+        sms_desc = (getattr(result, "payee", None) or fields["note"] or "").strip()[:80]
+        sms_merchant = sms_desc if kind in ("free", "refund", "fixed") else ""
+        matched_m, _ = self._match_merchant(sms_merchant) if sms_merchant else (None, [])
+        cat, m_kind, m_note = policy.resolve_merchant_defaults(matched_m, amount) if matched_m else ("", "", "")
+        if matched_m and m_kind in ("free", "fixed") and kind == "free":
+            kind = m_kind
+        note_text = m_note[:80] if (matched_m and m_note) else (sms_desc or fields["note"])
+        item_cat = "" if kind == "refund" else (cat or fields["category"])
+        item = policy.new_item(
+            amount,
+            note_text,
+            kind,
+            category=item_cat,
+            category_source="rule" if matched_m and cat else "",
+            merchant=matched_m["name"] if matched_m else sms_merchant or sms_desc,
+            merchant_key=matched_m["RowKey"] if matched_m else (policy.merchant_key(sms_desc) if sms_desc else ""),
+            merchant_detail=(matched_m.get("store_type") or "") if matched_m else "",
+            merchant_spoken=sms_desc,
+            merchant_matched=bool(matched_m),
+        )
+        return {
+            "action": "add" if kind in ("free", "refund", "fixed") else kind,
+            "items": [item],
+            "account": account,
+            "to_account": to_account,
+            "raw_text": text[:2000],
+            "sms_text": text[:2000],
+            "sms_ref": (getattr(result, "reference", None) or "").strip()[:80],
+            "source": "sms",
+            "channel": "ios",
+            "message_id": (getattr(result, "reference", None) or uuid4().hex[:12]),
+            "date": day,
+            "time": sms_time,
+        }
+
+    def ingest_sms(self, text, *, sender="", received_at="", read_sms=None, notify=None, now=None):
+        """Structured iOS Shortcut / webhook SMS pipeline with dedupe, snapshots, smart matching & reimbursement."""
+        if not read_sms or not text:
+            return {"ok": True, "status": "ignored"}
+        result = read_sms(text)
+        if not result or result.kind != "money" or not result.amount:
+            return {"ok": True, "status": "ignored"}
+        today = date.fromisoformat(dates.local_date(now))
+        day = policy.sms_date(result.day, result.month, result.year, today)
+        sms_time = getattr(result, "time", None) or dates.local_time(now.isoformat())
+        sms_ref = (getattr(result, "reference", None) or "").strip()[:80]
+        if result.balance is not None and result.balance >= 0:
+            self.save_bank_snapshot(
+                to_pt(result.balance),
+                card_last4=getattr(result, "card_last4", "") or "",
+                day=day,
+                sms_time=sms_time,
+                now=now,
+            )
+        if self._find_sms_duplicate(sms_ref, text, day):
+            return {"ok": True, "status": "duplicate"}
+        if getattr(result, "kind_hint", None) == "atm_withdrawal" and self._has_single_combined_cash_account():
+            return {"ok": True, "status": "balance_only"}
+        fields = self.sms_fields(result)
+        if isinstance(fields, str):
+            return {"ok": True, "status": "ignored"}
+        entry = self._build_sms_entry(result, text, fields, day, sms_time)
+        currency = getattr(result, "currency", "EGP") or "EGP"
+        if currency != "EGP":
+            reason = messages.SMS_CONFIRM_PROMPT.format(
+                amount=result.amount,
+                currency=currency,
+                merchant=entry["items"][0].get("merchant") or "جهة غير محددة",
+            )
+            pid = proposals.save(self.store, "sms_confirm", {"entry": entry, "currency": currency, "amount": result.amount}, reason, "", now)
+            self._notify_sms(notify, reason, reply_markup=messages.proposal_buttons(pid), is_confirm=True)
+            return {"ok": True, "status": "confirm", "proposal_id": pid}
+        item = entry["items"][0]
+        target_probe = {
+            "amount_pt": item["amount_pt"],
+            "date": day,
+            "time": sms_time,
+            "kind": item["kind"],
+            "note": item["note"],
+            "merchant": item.get("merchant", ""),
+            "merchant_key": item.get("merchant_key", ""),
+            "source": "sms",
+        }
+        recent = self._recent_live_rows(day, days=2)
+        cands = policy.sms_match_candidates(target_probe, recent)
+        if cands and item["kind"] in SPENDING_KINDS:
+            chosen = cands[0]["row"] if cands[0].get("confident") else None
+            if chosen is None and self._match_sms_candidate:
+                summary = [
+                    {"id": c["row"]["RowKey"], "amount": c["row"]["amount_pt"] / 100, "merchant": c["row"].get("merchant", ""), "note": c["row"].get("note", ""), "date": c["row"].get("date", "")}
+                    for c in cands[:5]
+                ]
+                guess = self._match_sms_candidate({"amount": item["amount_pt"] / 100, "merchant": item.get("merchant", ""), "note": item["note"], "date": day}, summary)
+                if isinstance(guess, dict) and guess.get("confidence") == "high" and guess.get("match_id"):
+                    chosen = next((c["row"] for c in cands if c["row"]["RowKey"] == guess["match_id"]), None)
+            sms_payload = {
+                "amount_pt": item["amount_pt"],
+                "note": item["note"],
+                "category": item.get("category", ""),
+                "merchant": item.get("merchant", ""),
+                "merchant_key": item.get("merchant_key", ""),
+                "sms_ref": sms_ref,
+                "sms_text": text[:2000],
+                "time": sms_time,
+            }
+            if chosen:
+                updated = self.merge_sms_match(chosen["RowKey"], sms_payload, now)
+                self._notify_sms(notify, messages.SMS_MATCHED_NOTE.format(what=messages.what(updated["amount_pt"], updated.get("note") or updated.get("merchant") or "")), is_confirm=False)
+                return {"ok": True, "status": "matched", "entry_id": chosen["RowKey"]}
+            c_row = cands[0]["row"]
+            reason = messages.SMS_MATCH_PROMPT.format(
+                sms_amt=fmt(item["amount_pt"]),
+                merchant=item.get("merchant") or item["note"] or "عملية",
+                old_note=c_row.get("note") or c_row.get("merchant") or "",
+                old_amt=fmt(c_row["amount_pt"]),
+            )
+            pid = proposals.save(
+                self.store,
+                "sms_match",
+                {"target_id": c_row["RowKey"], "sms": sms_payload, "target_note": c_row.get("note", ""), "target_amt_pt": c_row["amount_pt"], "sms_amt_pt": item["amount_pt"]},
+                reason,
+                "",
+                now,
+            )
+            self._notify_sms(notify, reason, reply_markup=messages.proposal_buttons(pid), is_confirm=True)
+            return {"ok": True, "status": "match_proposed", "proposal_id": pid}
+        rows, _ = self._save_items(entry, now)
+        saved_row = rows[0] if rows else None
+        if entry.get("_reimburse_proposal"):
+            rp = entry["_reimburse_proposal"]
+            self._notify_sms(notify, rp["reason"], reply_markup=messages.proposal_buttons(rp["proposal_id"]), is_confirm=True)
+            return {"ok": True, "status": "reimburse_proposed", "entry_id": saved_row["RowKey"], "proposal_id": rp["proposal_id"]}
+        if saved_row:
+            self._notify_sms(notify, messages.SMS_LOGGED_NOTE.format(what=messages.what(saved_row["amount_pt"], saved_row.get("note") or saved_row.get("merchant") or "")), is_confirm=False)
+        return {"ok": True, "status": "logged", "entry_id": saved_row["RowKey"] if saved_row else ""}

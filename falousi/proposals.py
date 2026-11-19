@@ -171,6 +171,23 @@ def _apply_email_review(core, payload, now):
         core.save_valuation(core.default_investment_account(), "", payload["balance_pt"], dates.local_date(now), "email", now)
 
 
+def _apply_sms_confirm(core, payload, now):
+    core.commit_confirmed_sms(payload, now)
+
+
+def _apply_sms_match(core, payload, now):
+    core.merge_sms_match(payload["target_id"], payload["sms"], now)
+
+
+def _apply_sms_reimburse(core, payload, now):
+    core.link_reimbursement(
+        payload["expense_id"],
+        payload["transfer_id"],
+        payload.get("person", ""),
+        now,
+    )
+
+
 CHECKS = {
     "allocation": _check_allocation, "mode": _check_mode, "account": _check_account, "goal": _check_goal,
     "profile": _check_profile, "budget": _check_split, "split": _check_split,
@@ -178,4 +195,5 @@ CHECKS = {
 APPLY = {
     "allocation": _apply_allocation, "mode": _apply_mode, "account": _apply_account, "goal": _apply_goal,
     "profile": _apply_profile, "budget": _apply_split, "split": _apply_split, "email_review": _apply_email_review,
+    "sms_confirm": _apply_sms_confirm, "sms_match": _apply_sms_match, "sms_reimburse": _apply_sms_reimburse,
 }

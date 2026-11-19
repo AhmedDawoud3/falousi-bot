@@ -207,6 +207,20 @@ def build(http):
         )
         return model_step("match_merchant_alias", deployment, {"spoken": spoken, "candidates": len(known)}, call)
 
+    def match_sms_candidate(incoming, candidates):
+        from falousi import parser as parser_mod
+
+        if usage.over_cap(store, datetime.now(UTC)):
+            return None
+        call = lambda: parser_mod.match_sms_candidate(
+            foundry(),
+            deployment,
+            incoming,
+            candidates,
+            on_usage=counted(deployment),
+        )
+        return model_step("match_sms_candidate", deployment, {"incoming": incoming, "candidates": len(candidates)}, call)
+
     core = Core(
         store,
         parse,
@@ -219,6 +233,7 @@ def build(http):
         categorize_lines=categorize_lines,
         estimate_price=estimate_price,
         match_merchant_alias=match_merchant_alias,
+        match_sms_candidate=match_sms_candidate,
     )
 
     agent = None
@@ -278,6 +293,7 @@ def build(http):
         read_sms=read_sms,
         read_mapping=read_mapping,
         suggest_budget=suggest_budget,
+        inbound_sms_secret=os.environ.get("INBOUND_SMS_SECRET", ""),
     )
     return Deps(
         core=core,
@@ -459,7 +475,8 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
         body = req.get_body()
         # The login form carries the password and restore carries backup rows, so their bodies are never kept.
         clean_path = path.strip("/")
-        kept = {"bytes": len(body)} if clean_path in ("login", "api/restore") else trace.body(headers.get("content-type"), body)
+        trace_source = "sms" if clean_path == "api/inbound/sms" else "web"
+        kept = {"bytes": len(body)} if clean_path in ("login", "api/restore", "api/inbound/sms") else trace.body(headers.get("content-type"), body)
         sent = {"query": dict(req.params), "headers": trace.headers(headers), "body": kept}
         pending_work = {}
         trace_timing = {}
@@ -474,7 +491,7 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
             return True
 
         with (
-            trace.request(d.traces, "web", f"{req.method} /{path}", input=sent, offload=enqueue_trace, timing=trace_timing) as traced,
+            trace.request(d.traces, trace_source, f"{req.method} /{path}", input=sent, offload=enqueue_trace, timing=trace_timing) as traced,
             d.core.collecting_income() as income,
             d.core.collecting_spending() as spending,
             d.core.collecting_enrich() as enrich,

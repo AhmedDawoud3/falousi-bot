@@ -313,11 +313,12 @@ def entry_view(row, names=None):
 
 
 class WebApi:
-    def __init__(self, core, secret, base_url, listen, agent=None, inbound_secret="", read_email=None, read_screenshot=None, notify=None, password_hash="", translate=None, traces=None, read_sms=None, read_mapping=None, suggest_budget=None):
+    def __init__(self, core, secret, base_url, listen, agent=None, inbound_secret="", read_email=None, read_screenshot=None, notify=None, password_hash="", translate=None, traces=None, read_sms=None, read_mapping=None, suggest_budget=None, inbound_sms_secret=""):
         self.core = core
         self.read_sms = read_sms
         self.read_mapping = read_mapping
         self.suggest_budget = suggest_budget
+        self.inbound_sms_secret = inbound_sms_secret
         self.store = core.store
         self.secret = secret
         self.base_url = base_url.rstrip("/")
@@ -391,6 +392,8 @@ class WebApi:
     def _api(self, method, route, query, headers, body, now):
         if route == "inbound/thndr" and method == "POST":
             return self._inbound(headers, body, now)
+        if route == "inbound/sms" and method == "POST":
+            return self._inbound_sms(headers, body, now)
         if not auth.session_is_valid(self.secret, headers.get("cookie"), now):
             return _empty(401)
         if method != "GET" and not self._origin_ok(headers):
@@ -424,6 +427,7 @@ class WebApi:
             (r"entries/bulk", {"POST": self.bulk_entries}),
             (r"entries/([\w-]+)/categorize", {"POST": self.categorize_entry}),
             (r"entries/([\w-]+)/receipt", {"PATCH": self.patch_receipt}),
+            (r"entries/([\w-]+)/reimburse", {"GET": self.reimburse_candidates_view, "POST": self.reimburse_entry}),
             (r"entries/([\w-]+)/restore", {"POST": self.restore_entry}),
             (r"entries/([\w-]+)", {"GET": self.get_entry, "PATCH": self.edit_entry, "DELETE": self.delete_entry}),
             (r"runs/([\w-]+)/undo", {"POST": self.undo_run}),
@@ -467,7 +471,13 @@ class WebApi:
             (r"evalcases/([\w-]+)", {"DELETE": self.delete_eval_case}),
             (r"evalcases/([\w-]+)/audio", {"GET": self.eval_case_audio}),
         ]
-        return routes + (self.agent.web_routes() if self.agent else [])
+        if self.agent:
+            return routes + self.agent.web_routes()
+        return routes + [
+            (r"inbox", {"GET": self._fallback_inbox}),
+            (r"proposals/([\w-]+)/approve", {"POST": self._fallback_approve}),
+            (r"proposals/([\w-]+)/reject", {"POST": self._fallback_reject}),
+        ]
 
     def _names(self):
         return {row["RowKey"]: row["name"] for row in self.store.rows("people")}
@@ -529,6 +539,22 @@ class WebApi:
         valued_inv = [acc for acc in account_views if not acc.get("archived") and not acc.get("liquid") and acc["has_valuation"]]
         investments_pt = sum(acc["value_pt"] for acc in valued_inv) if valued_inv else None
         investments_at_cost = bool(valued_inv) and any(acc.get("at_cost") for acc in valued_inv)
+        snap = self.store.get("state", "bank_snapshot")
+        bank_snapshot = None
+        if snap and snap.get("balance_pt") is not None:
+            cash_accs = [acc for acc in account_views if not acc.get("archived") and acc.get("type") == "cash"]
+            bank_accs = [acc for acc in account_views if not acc.get("archived") and acc.get("type") == "bank"]
+            if bank_accs and cash_accs:
+                est_cash_pt = sum(acc["balance_pt"] for acc in cash_accs)
+            else:
+                est_cash_pt = max(0, liquid_pt - int(snap["balance_pt"]))
+            bank_snapshot = {
+                "balance_pt": int(snap["balance_pt"]),
+                "card_last4": snap.get("card_last4", ""),
+                "date": snap.get("date", ""),
+                "time": snap.get("time", ""),
+                "estimated_cash_pt": est_cash_pt,
+            }
         return _json(
             {
                 "mode": "income" if month.start else "monthly",
@@ -560,6 +586,7 @@ class WebApi:
                 "merchants": sorted({row["name"] for row in self.store.rows("merchants") if row.get("name")}),
                 "people": [{"key": key, "name": name} for key, name in names.items()],
                 "reads_screenshots": bool(self.read_screenshot),
+                "bank_snapshot": bank_snapshot,
                 "insight": (self.store.get("state", "insight") or {}).get("text", "") if self.agent else "",
                 "empty": False if rows_live else self.core.is_empty_for_restore(),
             }
@@ -728,6 +755,93 @@ class WebApi:
     def _propose_review(self, trades, balance, reference, now):
         payload = {"trades": trades, "balance_pt": balance, "ref": reference}
         proposals.save(self.store, "email_review", payload, messages.EMAIL_REVIEW, "", now)
+
+    def _inbound_sms(self, headers, body, now):
+        """iOS Shortcut / webhook SMS endpoint: authenticates secret, runs $0 pre-filter, discards non-money."""
+        given = headers.get("x-sms-secret", "")
+        if not self.inbound_sms_secret or not hmac.compare_digest(given.encode(), self.inbound_sms_secret.encode()):
+            trace.outsider("bad_secret")
+            return _empty(200)
+        raw_str = body.decode("utf-8", errors="replace") if isinstance(body, (bytes, bytearray)) else str(body or "")
+        sender = ""
+        received_at = ""
+        text = raw_str
+        try:
+            parsed = json.loads(raw_str)
+            if isinstance(parsed, dict):
+                text = str(parsed.get("text") or "")
+                sender = str(parsed.get("sender") or "")[:80]
+                received_at = str(parsed.get("received_at") or "")[:40]
+        except ValueError:
+            pass
+        text = text.strip()[:2000]
+        if not text or not policy.looks_like_money_sms(text):
+            trace.drop()
+            return _json({"ok": True, "status": "ignored"})
+        if not self.read_sms:
+            return _empty(503)
+        if usage.over_cap(self.store, now):
+            return _json({"ok": False, "error": "ai_cap"}, 429)
+        out = self.core.ingest_sms(
+            text,
+            sender=sender,
+            received_at=received_at,
+            read_sms=self.read_sms,
+            notify=self.notify,
+            now=now,
+        )
+        if out.get("status") == "ignored":
+            trace.drop()
+        return _json(out)
+
+    def reimburse_candidates_view(self, row_key, **_):
+        row = self.store.get("transactions", row_key)
+        if not row or row.get("deleted"):
+            return _empty(404)
+        names = self._names()
+        recent = self.core._recent_live_rows(row["date"], days=3)
+        cands = policy.reimbursement_candidates(row, recent)
+        return _json({"candidates": [entry_view(c["row"], names) for c in cands]})
+
+    def reimburse_entry(self, row_key, *, body, now, **_):
+        data = self._body(body)
+        other_id = _text(data.get("other_id") or data.get("transfer_id") or "", "transfer_id", 80, True)
+        person = _text(data.get("person") or "", "person", 40)
+        row = self.store.get("transactions", row_key)
+        other = self.store.get("transactions", other_id)
+        if not row or row.get("deleted") or not other or other.get("deleted"):
+            return _empty(404)
+        exp_id, trf_id = (row_key, other_id) if row["kind"] in ("free", "fixed") else (other_id, row_key)
+        try:
+            run_id, exp_u, trf_u = self.core.link_reimbursement(exp_id, trf_id, person_name=person, now=now)
+        except ValueError as error:
+            raise Invalid(str(error)) from error
+        names = self._names()
+        return _json({"ok": True, "expense": entry_view(exp_u, names), "transfer": entry_view(trf_u, names), "undo": {"run_id": run_id}})
+
+    def _fallback_inbox(self, *, now, **_):
+        open_props = [
+            {"id": row["RowKey"], "type": row["type"], "payload": json.loads(row["payload"]), "reason": row["reason"]}
+            for row in self.store.rows("proposals", "status eq 'open'")
+        ]
+        return _json({"proposals": open_props, "runs": [], "insight": "", "notes": [], "followups": [], "usage": {"usd": round(usage.month_usd(self.store, now), 2), "cap": usage.cap_usd(), "over": usage.over_cap(self.store, now)}})
+
+    def _fallback_approve(self, key, *, now, **_):
+        row = self.store.get("proposals", key)
+        if not row or row["status"] != "open":
+            return _empty(404)
+        try:
+            proposals.apply(self.core, row["type"], json.loads(row["payload"]), now)
+        except ValueError as error:
+            raise Invalid(str(error)) from error
+        self.store.merge("proposals", key, {"status": "approved"})
+        return _json({"ok": True})
+
+    def _fallback_reject(self, key, **_):
+        if not self.store.get("proposals", key):
+            return _empty(404)
+        self.store.merge("proposals", key, {"status": "rejected"})
+        return _json({"ok": True})
 
     def voice(self, *, headers, body, now, **_):
         message_id = _text(headers.get("x-message-id"), "id", 64, True)
@@ -1679,6 +1793,7 @@ class WebApi:
                 "pool_start": config.get("pool_start", ""),
                 "pool_opening_pt": config.get("pool_opening_pt", 0),
                 "profile": config.get("profile", ""),
+                "sms_notify": self.core.sms_notify_mode(),
                 "accounts": self._account_views(),
                 # Sorted by path, so every parent comes right before its children.
                 "categories": [
@@ -1708,6 +1823,10 @@ class WebApi:
             if data["budget_mode"] not in ("monthly", "income"):
                 raise Invalid("budget_mode")
             self.core.set_mode(data["budget_mode"], now)
+        if "sms_notify" in data:
+            if data["sms_notify"] not in ("all", "confirm", "off"):
+                raise Invalid("sms_notify")
+            self.store.merge("state", "config", {"sms_notify": data["sms_notify"]})
         return _json({"ok": True})
 
     def set_pool_start(self, *, body, now, **_):

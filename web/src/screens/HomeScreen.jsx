@@ -639,6 +639,15 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
               </div>
             </div>
           )}
+          {data.bank_snapshot?.balance_pt != null && (
+            <div className="mt-2 pt-2 border-t border-rule/60 text-[11px] text-faint leading-relaxed">
+              {t.smsUi.cashFootnote(
+                egp(data.bank_snapshot.estimated_cash_pt || 0),
+                egp(data.bank_snapshot.balance_pt),
+                data.bank_snapshot.date || "",
+              )}
+            </div>
+          )}
           <div className="mt-auto pt-3 border-t border-rule flex items-center justify-between gap-3">
             {data.net_worth_pt != null ? (
               <div className="flex items-center gap-1.5 text-xs text-muted">

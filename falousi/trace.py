@@ -31,6 +31,7 @@ SECRET_SETTINGS = (
     "WEB_SESSION_SECRET",
     "WEB_PASSWORD_HASH",
     "INBOUND_EMAIL_SECRET",
+    "INBOUND_SMS_SECRET",
     "TABLES_CONNECTION",
     "APPLICATIONINSIGHTS_CONNECTION_STRING",
 )
@@ -43,7 +44,7 @@ MAX_WRITES = 200
 MAX_CORRECTIONS_CHARS = 30_000
 SCAN_LIMIT = 5000
 FLAGS = ("bad", "corrected", "failed", "unknown", "eval")
-SOURCES = ("telegram", "web", "email", "job")
+SOURCES = ("telegram", "web", "email", "job", "sms")
 TRACE_ID = re.compile(r"\d{13}-[0-9a-f]{8}")
 
 _trace = ContextVar("trace", default=None)
@@ -78,6 +79,7 @@ class Trace:
         self.media, self.text, self.writes, self.models = [], [], [], set()
         self.usd, self.outsider = 0.0, ""
         self.flags, self.marks = set(), []
+        self.dropped = False
         self.secrets = [os.environ[name] for name in SECRET_SETTINGS if len(os.environ.get(name, "")) >= 8]
 
     def now_ms(self):
@@ -124,8 +126,14 @@ class Trace:
         for child in span.children:
             yield from self.spans(child)
 
+    def drop(self):
+        """Discard this trace immediately (e.g. non-money SMS with no trace stored)."""
+        self.dropped = True
+
     def worth_saving(self):
         """Page loads, cached translations and idle ticks leave nothing: no outbound call, no write, no error."""
+        if self.dropped:
+            return False
         return bool(self.outsider or self.marks) or any(span.kind in ("http", "write") or span.error for span in self.spans())
 
     def step_stats(self):
@@ -570,6 +578,13 @@ def outsider(reason):
     trace = _trace.get()
     if trace is not None:
         trace.outsider = reason
+
+
+def drop():
+    """Discard the active trace completely so nothing reaches storage (e.g. non-money SMS)."""
+    trace = _trace.get()
+    if trace is not None:
+        trace.drop()
 
 
 def current_id():

@@ -423,3 +423,41 @@ def match_merchant_alias(client, deployment, spoken, known_merchants, on_usage=N
         on_usage(completion.usage)
     parsed = completion.choices[0].message.parsed
     return parsed.model_dump() if parsed else None
+
+
+class SmsMatchDecision(BaseModel):
+    match_id: str
+    confidence: Literal["high", "low"]
+
+
+def match_sms_candidate(client, deployment, incoming, candidates, on_usage=None):
+    """One closed call deciding if an incoming entry matches an existing approximate candidate."""
+    import json
+
+    import openai
+
+    if not candidates:
+        return None
+    prompt = (
+        "Decide if this bank SMS or manual entry refers to one of the candidate transactions logged nearby in time and amount.\n"
+        "Return match_id and confidence='high' ONLY if they are clearly the same real-world purchase/transfer; "
+        "otherwise return match_id='' and confidence='low'."
+    )
+    payload = {"incoming": incoming, "candidates": candidates[:5]}
+    try:
+        completion = client.chat.completions.parse(
+            model=deployment,
+            messages=[{"role": "system", "content": prompt}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
+            response_format=SmsMatchDecision,
+            timeout=15,
+        )
+    except (ValidationError, openai.LengthFinishReasonError, openai.ContentFilterFinishReasonError):
+        return None
+    except openai.BadRequestError as error:
+        if error.code == "content_filter":
+            return None
+        raise
+    if on_usage:
+        on_usage(completion.usage)
+    parsed = completion.choices[0].message.parsed
+    return parsed.model_dump() if parsed else None

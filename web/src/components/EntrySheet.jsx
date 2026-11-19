@@ -437,6 +437,7 @@ export function EditEntrySheet({
   const [busy, setBusy] = useState(false);
   const [catBusy, setCatBusy] = useState(false);
   const [merchantRule, setMerchantRule] = useState("");
+  const [reimburseCands, setReimburseCands] = useState([]);
   const loadedIdRef = useRef("");
   const formRef = useRef(null);
   const receiptRef = useRef(null);
@@ -487,7 +488,23 @@ export function EditEntrySheet({
     setConfirmDelete(false);
     setCatBusy(false);
     setMerchantRule("");
+    setReimburseCands([]);
   }, [entry, accounts, focusField]);
+
+  useEffect(() => {
+    if (!entry?.id) return;
+    if (!["free", "fixed", "income", "from_person"].includes(entry.kind)) return;
+    if (entry.reimbursed_by || entry.reimbursed_of) return;
+    let active = true;
+    api(`entries/${encodeURIComponent(entry.id)}/reimburse`)
+      .then((res) => {
+        if (active) setReimburseCands(res?.candidates || []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [entry?.id, entry?.kind, entry?.reimbursed_by, entry?.reimbursed_of]);
 
   useEffect(() => {
     if (!entry || !focusField) return;
@@ -529,6 +546,39 @@ export function EditEntrySheet({
       toast.error(t.chatUi.failed);
     } finally {
       setCatBusy(false);
+    }
+  }
+
+  async function linkReimburse(cand) {
+    setBusy(true);
+    try {
+      const res = await api(`entries/${encodeURIComponent(entry.id)}/reimburse`, {
+        method: "POST",
+        body: { other_id: cand.id },
+      });
+      const runId = res?.undo?.run_id;
+      toast.success(t.smsUi.reimburseLinked, {
+        duration: 4500,
+        action: runId
+          ? {
+              label: t.undo,
+              onClick: async () => {
+                try {
+                  await api(`runs/${encodeURIComponent(runId)}/undo`, { method: "POST" });
+                  onSaved?.();
+                } catch {
+                  toast.error(t.chatUi.failed);
+                }
+              },
+            }
+          : undefined,
+      });
+      onSaved?.();
+      onClose?.();
+    } catch {
+      toast.error(t.chatUi.failed);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -885,6 +935,27 @@ export function EditEntrySheet({
                 </Suspense>
               </div>
             )}
+          </div>
+        )}
+
+        {reimburseCands.length > 0 && !entry.reimbursed_by && !entry.reimbursed_of && (
+          <div className="rounded-panel border border-positive/30 bg-positive/5 p-3 space-y-2 text-xs">
+            <div className="font-medium text-ink">{t.smsUi.linkReimburse}</div>
+            {reimburseCands.slice(0, 3).map((c) => (
+              <div key={c.id} className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="text-ink font-medium truncate block">
+                    {tr(c.note || c.merchant || t.kinds[c.kind])}
+                  </span>
+                  <span className="text-faint num" dir="ltr">
+                    {c.date} · {egp(c.amount_pt)} {t.egp}
+                  </span>
+                </div>
+                <Button type="button" size="xs" variant="secondary" disabled={busy} onClick={() => linkReimburse(c)}>
+                  {t.smsUi.linkReimburse}
+                </Button>
+              </div>
+            ))}
           </div>
         )}
 

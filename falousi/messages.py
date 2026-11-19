@@ -31,6 +31,27 @@ SMS_SEEN = "الرسالة دي متسجلة قبل كده."
 SMS_FROM = "من رسالة البنك:"
 SMS_DUPLICATE = "فيه {earlier} متسجلة يوم {date}، وممكن تكون هي نفس العملية دي. أسجل {what} كمان؟ قول «أيوه» أو «لأ»."
 SMS_TRANSFER_UNKNOWN = "دي تحويلة بين حساباتك بس معرفتش الحسابين. سجلها من الموقع."
+SMS_LOGGED_NOTE = "من رسالة البنك: {what}"
+SMS_MATCHED_NOTE = "طابقت مع رسالة البنك: {what}"
+SMS_CONFIRM_PROMPT = "رسالة بنك بمبلغ {amount} {currency} عند {merchant}. أسجلها؟"
+SMS_MATCH_PROMPT = "رسالة بنك بـ {sms_amt} عند {merchant} — هل هي نفس «{old_note}» ({old_amt})؟"
+SMS_REIMBURSE_PROMPT = "تحويلة داخلة {in_amt} من {person} قريبة من مصروف «{exp_note}» ({exp_amt}). تعويض لبعض (صافي 0)؟"
+PROPOSAL_YES_BUTTON = "أيوه، نفّذ"
+PROPOSAL_NO_BUTTON = "لأ، تجاهل"
+PROPOSAL_APPROVED = "تم التنفيذ."
+PROPOSAL_REJECTED = "اتجاهل."
+PROPOSAL_GONE = "الاقتراح ده اتقفل قبل كده."
+
+
+def proposal_buttons(proposal_id):
+    return {
+        "inline_keyboard": [
+            [
+                {"text": PROPOSAL_YES_BUTTON, "callback_data": f"prop_yes:{proposal_id}"},
+                {"text": PROPOSAL_NO_BUTTON, "callback_data": f"prop_no:{proposal_id}"},
+            ]
+        ]
+    }
 EMAIL_REVIEW = "إيميل من ثاندر مش واضح. راجع اللي اتقرا منه."
 EMAIL_TRADE = "من ثاندر: {side} {quantity} {ticker} بـ {price} ج."
 SPLIT_CONFUSED = "مفهمتش التقسيمة. قولها تاني بالمبالغ وأسماء الناس."
