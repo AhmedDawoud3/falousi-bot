@@ -1060,7 +1060,7 @@ class WebApi:
                 draft["merchant_key"] = policy.merchant_key(m) if m else ""
             if "kind" in data and data["kind"] in CATEGORY_KINDS:
                 draft["kind"] = data["kind"]
-        return _json({"category": self.core._call_suggest_category(draft, now)})
+        return _json({"category": self.core._call_suggest_category(draft, now, force_ai=True)})
 
     def categorize_entries(self, *, body, now, **_):
         data = self._body(body)
@@ -1405,7 +1405,7 @@ class WebApi:
             if not row or row.get("deleted") or row_key in seen or row.get("kind") not in CATEGORY_KINDS:
                 continue
             seen.add(row_key)
-            suggested = self.core._call_suggest_category(row, now)
+            suggested = self.core._call_suggest_category(row, now, force_ai=True)
             if suggested:
                 audit.write(run_id, "transactions", row_key, "edit", {"category": self.core.category(suggested), "category_source": "ai"}, now)
                 count += 1

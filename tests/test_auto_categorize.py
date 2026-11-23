@@ -13,8 +13,8 @@ from falousi.store import transaction_row
 NOW = datetime(2026, 10, 15, 12, 0, tzinfo=UTC)
 
 
-def _setup(store, categorize=None):
-    core = Core(store, lambda *_a, **_k: parser.UNKNOWN, Settings(), categorize=categorize)
+def _setup(store, categorize=None, fit_category=None):
+    core = Core(store, lambda *_a, **_k: parser.UNKNOWN, Settings(), categorize=categorize, fit_category=fit_category)
     api = webapi.WebApi(core, "test-secret", "https://x", None)
     return core, api
 
@@ -553,3 +553,114 @@ def test_past_habits_no_longer_short_circuit_the_model(store):
     core.bust_caches()
     assert core.suggest_category({"note": "قهوة", "kind": "free"}) == "أكل › قهوة"
     assert len(calls) == 1
+
+
+def test_auto_merchant_does_not_short_circuit_suggest_category_only_explicit_rules_do(store):
+    calls = []
+    core, _ = _setup(store, categorize=lambda **kw: calls.append(kw) or "مواصلات › تاكسي")
+    store.merge("merchants", "autom", {"name": "AutoM", "rule_mode": "auto", "category": "أكل › مطاعم", "count": 2})
+    store.merge("merchants", "fixedm", {"name": "FixedM", "rule_mode": "fixed", "category": "صحة › جيم", "count": 2})
+    store.merge(
+        "merchants",
+        "varm",
+        {
+            "name": "VarM",
+            "rule_mode": "variable",
+            "category": "أكل › مطاعم",
+            "amount_rules": json.dumps([{"pt": 8500, "category": "أكل › قهوة", "kind": "free", "note": "قهوة"}], ensure_ascii=False),
+        },
+    )
+
+    assert core.suggest_category({"note": "رحلة", "merchant": "AutoM", "merchant_key": "autom", "kind": "free", "amount_pt": 5000}) == "مواصلات › تاكسي"
+    assert len(calls) == 1
+
+    assert core.suggest_category({"note": "اشتراك", "merchant": "FixedM", "merchant_key": "fixedm", "kind": "free", "amount_pt": 40000}) == "صحة › جيم"
+    assert len(calls) == 1
+
+    assert core.suggest_category({"note": "مشروب", "merchant": "VarM", "merchant_key": "varm", "kind": "free", "amount_pt": 8500}) == "أكل › قهوة"
+    assert len(calls) == 1
+
+    assert core.suggest_category({"note": "مشوار", "merchant": "VarM", "merchant_key": "varm", "kind": "free", "amount_pt": 20000}) == "مواصلات › تاكسي"
+    assert len(calls) == 2
+
+
+def test_explicit_categorize_endpoints_force_ai_past_merchants_lessons_and_habits(store, monkeypatch):
+    propose_calls, fit_calls = [], []
+
+    def propose(**kw):
+        propose_calls.append(kw)
+        return "مواصلات › أوبر"
+
+    def fit(**kw):
+        fit_calls.append(kw)
+        return "مواصلات › أوبر"
+
+    core, api = _setup(store, categorize=propose, fit_category=fit)
+    store.merge("merchants", "uber", {"name": "Uber", "rule_mode": "fixed", "category": "أكل › مطاعم", "count": 3})
+    store.merge(
+        "lessons",
+        policy.normalize("أوبر للمطار"),
+        {"note": "أوبر للمطار", "was": "", "category": "أكل › مطاعم", "kind": "free", "count": 2, "updated_utc": NOW.isoformat()},
+    )
+    for idx in range(3):
+        store.add_transactions(
+            [
+                transaction_row(
+                    NOW - timedelta(days=idx + 1),
+                    f"ubh{idx}",
+                    date="2026-10-10",
+                    amount_pt=12000,
+                    my_share_pt=12000,
+                    kind="free",
+                    category="أكل › مطاعم",
+                    category_source="owner",
+                    note="أوبر للمطار",
+                    merchant="Uber",
+                    merchant_key="uber",
+                    source="form",
+                    channel="web",
+                    message_id=f"ubh{idx}",
+                    account="cash",
+                )
+            ]
+        )
+    target = transaction_row(
+        NOW,
+        "ub_target",
+        date="2026-10-15",
+        amount_pt=15000,
+        my_share_pt=15000,
+        kind="free",
+        category="أكل › مطاعم",
+        category_source="owner",
+        note="أوبر للمطار",
+        merchant="Uber",
+        merchant_key="uber",
+        source="form",
+        channel="web",
+        message_id="ub_target",
+        account="cash",
+    )
+    store.add_transactions([target])
+    core.bust_caches()
+
+    status, body = _call(api, "POST", f"/api/entries/{target['RowKey']}/categorize")
+    assert status == 200
+    assert body["category"] == "مواصلات › أوبر"
+    assert len(propose_calls) == 1
+    assert propose_calls[0]["examples"] == []
+    assert len(fit_calls) == 1
+
+    status_b, body_b = _call(api, "POST", "/api/entries/bulk", {"action": "categorize", "ids": [target["RowKey"]]})
+    assert status_b == 200 and body_b["count"] == 1
+    assert len(propose_calls) == 2
+    assert propose_calls[1]["examples"] == []
+    assert len(fit_calls) == 2
+    saved = store.get("transactions", target["RowKey"])
+    assert saved["category"] == "مواصلات › أوبر"
+    assert saved["category_source"] == "ai"
+
+    monkeypatch.setenv("AI_MONTHLY_CAP_USD", "0")
+    status_c, body_c = _call(api, "POST", f"/api/entries/{target['RowKey']}/categorize")
+    assert status_c == 200
+    assert body_c["category"] == ""

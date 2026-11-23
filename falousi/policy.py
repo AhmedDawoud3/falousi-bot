@@ -160,6 +160,20 @@ def resolve_merchant_defaults(row, amount_pt=0):
     return cat, dkind, dnote
 
 
+def resolve_explicit_merchant_rule(row, amount_pt=0):
+    """Resolve (category, default_kind, default_note) ONLY for explicit owner rules (fixed mode or matching amount_rule), never passive auto memory."""
+    if not row:
+        return "", "", ""
+    mode = (row.get("rule_mode") or "auto").strip()
+    cat, dkind, dnote = row.get("category") or "", row.get("default_kind") or "", row.get("default_note") or ""
+    if mode == "fixed":
+        return cat, dkind, dnote
+    best = _best_amount_rule(row, amount_pt)
+    if best:
+        return best["category"] or cat, best["kind"] or dkind, best["note"] or dnote
+    return "", "", ""
+
+
 def merchant_aliases(row):
     """Return a merchant row's aliases as a normalized list of strings."""
     raw = (row or {}).get("aliases")

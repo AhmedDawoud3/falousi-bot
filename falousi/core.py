@@ -244,6 +244,7 @@ _new_spending = ContextVar("new_spending", default=None)  # the free-spending ke
 _new_enrich = ContextVar("new_enrich", default=None)  # newly saved keys queued for background enrichment
 _saved_rows = ContextVar("saved_rows", default=None)  # stored transaction rows created during one web call
 _suggest_now = ContextVar("suggest_now", default=None)  # ambient clock for 1-arg suggest_category callers
+_suggest_force_ai = ContextVar("suggest_force_ai", default=False)  # bypass rules & examples for explicit re-categorize requests
 
 
 class Core:
@@ -1919,13 +1920,15 @@ class Core:
         used = Counter(row["category"] for row in self.store.newest_transactions(HABIT_ROWS) if row.get("category") and not row.get("deleted"))
         return [(path, used.get(path, 0)) for path in self.all_categories()]
 
-    def _call_suggest_category(self, row, now=None):
-        """Pass `now` out-of-band so 1-arg suggest_category test doubles stay compatible."""
-        token = _suggest_now.set(now)
+    def _call_suggest_category(self, row, now=None, *, force_ai=False):
+        """Pass `now` and `force_ai` out-of-band so 1-arg suggest_category test doubles stay compatible."""
+        now_tok = _suggest_now.set(now)
+        force_tok = _suggest_force_ai.set(force_ai)
         try:
             return self.suggest_category(row)
         finally:
-            _suggest_now.reset(token)
+            _suggest_force_ai.reset(force_tok)
+            _suggest_now.reset(now_tok)
 
     def _fit_and_clean_category(self, proposed, note="", merchant=""):
         """Step 2 + code validation: fit a proposed label to the owner's tree and return its canonical path or ''."""
@@ -1943,21 +1946,23 @@ class Core:
         cleaned = policy.category_path(chosen)
         return cleaned if policy.category_key(cleaned) else ""
 
-    def suggest_category(self, row, now=None):
-        """Suggest a category path using merchant rules and exact owner lessons, then blind proposal + tree fit."""
+    def suggest_category(self, row, now=None, *, force_ai=False):
+        """Suggest a category path using explicit merchant rules and exact owner lessons, then blind proposal + tree fit."""
         row_kind = (row or {}).get("kind", "free")
         if not row or row_kind not in CATEGORIZABLE_KINDS:
             return ""
-        merchant_key = row.get("merchant_key") or ""
-        if merchant_key and "merchants" in PARTITIONS:
-            merchant = self.store.get("merchants", merchant_key)
-            if merchant:
-                resolved_cat, _, _ = policy.resolve_merchant_defaults(merchant, row.get("amount_pt") or 0)
-                if resolved_cat:
-                    return resolved_cat
-        ruled = self._rule_category(row)
-        if ruled:
-            return ruled
+        effective_force = force_ai or _suggest_force_ai.get()
+        if not effective_force:
+            merchant_key = row.get("merchant_key") or ""
+            if merchant_key and "merchants" in PARTITIONS:
+                merchant = self.store.get("merchants", merchant_key)
+                if merchant:
+                    resolved_cat, _, _ = policy.resolve_explicit_merchant_rule(merchant, row.get("amount_pt") or 0)
+                    if resolved_cat:
+                        return resolved_cat
+            ruled = self._rule_category(row)
+            if ruled:
+                return ruled
         note_raw = (row.get("note") or "").strip()
         merchant_name = (row.get("merchant") or "").strip()
         if not self._categorize or not (note_raw or merchant_name):
@@ -1966,10 +1971,11 @@ class Core:
         if effective_now is not None and usage.over_cap(self.store, effective_now):
             return ""
         query = f"{note_raw} {merchant_name}".strip()
+        examples = [] if effective_force else self.examples(query, only_matching=True)
         chosen = (
             self._categorize(
                 note=note_raw,
-                examples=self.examples(query, only_matching=True),
+                examples=examples,
                 merchant=merchant_name,
                 kind=row_kind,
                 amount=round(row["amount_pt"] / 100, 2) if row.get("amount_pt") else None,
