@@ -326,6 +326,36 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
     }
   }
 
+  async function handleBulkAiCategorize() {
+    if (!selectedIds.length) return;
+    setBulkBusy(true);
+    try {
+      const res = await api("entries/bulk", {
+        method: "POST",
+        body: { action: "categorize", ids: selectedIds },
+      });
+      setSelectedIds([]);
+      setSelectMode(false);
+      await load();
+      showUndoToast(t.entriesUi.aiCategorizeDone(res?.count ?? 0), res?.undo?.run_id);
+    } catch {
+      toast.error(t.chatUi.failed);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function suggestInlineCategory(entry) {
+    try {
+      const res = await api(`entries/${encodeURIComponent(entry.id)}/categorize`, { method: "POST" });
+      if (!res?.category) toast.message(t.categorizeNone);
+      return res?.category || "";
+    } catch {
+      toast.error(t.chatUi.failed);
+      return "";
+    }
+  }
+
   async function handleBulkDelete() {
     if (!selectedIds.length) return;
     setBulkBusy(true);
@@ -552,6 +582,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
             selectedCount={selectedIds.length}
             categories={allCategoryChoices}
             onBulkCategorize={handleBulkCategorize}
+            onBulkAiCategorize={handleBulkAiCategorize}
             onBulkDelete={handleBulkDelete}
             onClearSelection={() => {
               setSelectedIds([]);
@@ -795,6 +826,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
                               tr={tr}
                               t={t}
                               onPick={(cat) => saveInlineCategory(entry, cat)}
+                              onSuggest={() => suggestInlineCategory(entry)}
                               onClose={() => setCatEditId("")}
                             />
                           </Suspense>

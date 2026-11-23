@@ -6,6 +6,7 @@ import { IconDownload, IconMoon, IconPlus, IconSun, NAV_ICONS } from "./Icons.js
 const ALL_PAGES = [
   "home",
   "entries",
+  "categories",
   "charts",
   "planner",
   "investments",

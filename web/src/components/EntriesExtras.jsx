@@ -8,6 +8,7 @@ export function BulkActionBar({
   selectedCount,
   categories = [],
   onBulkCategorize,
+  onBulkAiCategorize,
   onBulkDelete,
   onClearSelection,
   busy = false,
@@ -63,6 +64,10 @@ export function BulkActionBar({
             </Button>
           </div>
 
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => onBulkAiCategorize?.()}>
+            {t.entriesUi.aiCategorize}
+          </Button>
+
           <Button
             size="sm"
             variant={confirmDelete ? "danger" : "ghost"}
@@ -85,7 +90,7 @@ export function BulkActionBar({
   );
 }
 
-export function InlineCategoryPopover({ entry, categories = [], tr, t, onPick, onClose }) {
+export function InlineCategoryPopover({ entry, categories = [], tr, t, onPick, onSuggest, onClose }) {
   const [val, setVal] = useState(entry?.category || "");
   const [busy, setBusy] = useState(false);
 
@@ -130,6 +135,22 @@ export function InlineCategoryPopover({ entry, categories = [], tr, t, onPick, o
         <Button size="xs" variant="primary" disabled={busy} onClick={() => apply(val.trim())}>
           <IconCheck className="w-3.5 h-3.5" />
           <span>{t.entriesUi.apply}</span>
+        </Button>
+        <Button
+          size="xs"
+          variant="secondary"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              const suggested = await onSuggest?.();
+              if (suggested) setVal(suggested);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {t.categorizeBtn}
         </Button>
         <button
           type="button"

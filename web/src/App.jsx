@@ -11,6 +11,9 @@ const EntryFormSheet = lazy(() =>
   import("./components/EntrySheet.jsx").then((m) => ({ default: m.EntryFormSheet })),
 );
 const ChartsScreen = lazy(() => import("./screens/ChartsScreen.jsx").then((m) => ({ default: m.ChartsScreen })));
+const CategoriesScreen = lazy(() =>
+  import("./screens/CategoriesScreen.jsx").then((m) => ({ default: m.CategoriesScreen })),
+);
 const ChatScreen = lazy(() => import("./screens/ChatScreen.jsx").then((m) => ({ default: m.ChatScreen })));
 const ImportScreen = lazy(() => import("./screens/ImportScreen.jsx").then((m) => ({ default: m.ImportScreen })));
 const InboxScreen = lazy(() => import("./screens/InboxScreen.jsx").then((m) => ({ default: m.InboxScreen })));
@@ -27,6 +30,7 @@ const TracesScreen = lazy(() => import("./screens/TracesScreen.jsx").then((m) =>
 const VALID_TABS = [
   "home",
   "entries",
+  "categories",
   "charts",
   "planner",
   "investments",
@@ -151,6 +155,8 @@ export function App() {
             onOpenNewEntry={() => setNewEntryOpen(true)}
           />
         );
+      case "charts":
+        return <CategoriesScreen />;
       case "charts":
         return <ChartsScreen />;
       case "planner":

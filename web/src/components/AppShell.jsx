@@ -17,7 +17,7 @@ const NAV_GROUPS = [
   {
     key: "daily",
     titleKey: "navDaily",
-    items: ["home", "entries", "charts"],
+    items: ["home", "entries", "categories", "charts"],
   },
   {
     key: "wealth",

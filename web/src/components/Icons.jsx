@@ -282,6 +282,7 @@ export const NAV_ICONS = {
   planner: IconPlanner,
   investments: IconInvestments,
   people: IconPeople,
+  categories: IconSliders,
   chat: IconChat,
   inbox: IconInbox,
   import: IconImport,
