@@ -117,14 +117,13 @@ def build(http):
         )
         return model_step("categorize", deployment, {"note": note, "merchant": merchant, "kind": kind}, call, lambda out: not out)
 
-    def categorize_lines(lines, categories=(), examples=(), merchant=""):
+    def categorize_lines(lines, examples=(), merchant=""):
         from falousi.parser import categorize_receipt_lines
 
         call = lambda: categorize_receipt_lines(
             foundry(),
             deployment,
             lines,
-            categories=categories,
             examples=examples,
             merchant=merchant,
             on_usage=counted(deployment),

@@ -350,19 +350,22 @@ class ReceiptLinesCategories(BaseModel):
     lines: list[LineCategory]
 
 
-def categorize_receipt_lines(client, deployment, lines, categories=(), examples=(), merchant="", on_usage=None):
-    """One closed call returning {line_id: category} across receipt lines. Invalid output returns {}."""
+def categorize_receipt_lines(client, deployment, lines, examples=(), merchant="", on_usage=None):
+    """Step 1: one closed call naming the best Arabic category per receipt line, blind to the owner's tree. Invalid output returns {}."""
     import openai
 
     if not lines:
         return {}
     prompt = (
-        "Assign the best category path from this list to each receipt line by id. "
-        "Use exact paths from the list ONLY when they genuinely fit — never force non-food items "
-        "(household, pharmacy, cleaning, electronics, bills) into Food/Beverages (أكل / مشروبات). "
-        "Return empty string if unsure or nothing fits.\n"
-        f"Categories: {', '.join(categories) or '(none)'}\n"
-        f"Owner examples: {'; '.join(examples) or '(none)'}"
+        "Name the single most accurate Arabic category for each receipt line by id.\n"
+        "Format: 1 to 3 short Arabic parts joined by ' › ' "
+        "(e.g. 'بقالة › ألبان', 'أكل › قهوة', 'منظفات', 'صحة › صيدلية', 'تسوق › ملابس').\n"
+        "Rules:\n"
+        "- Judge only what each item is. You are not shown any existing categories; a later step fits your answers to them.\n"
+        "- Be specific but general enough to hold other similar items (milk is 'بقالة › ألبان', not the brand).\n"
+        "- Return '' ONLY if the item name is completely ambiguous/unidentifiable.\n"
+        "- If matching owner examples appear below, follow them.\n"
+        f"Matching owner examples: {'; '.join(examples) or '(none)'}"
     )
     compact = [{"id": line.get("id", ""), "name": line.get("name", ""), "original": line.get("original", "")} for line in lines]
     user = f"Merchant: {merchant}\nLines: {compact}"

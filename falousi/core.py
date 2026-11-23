@@ -1927,8 +1927,24 @@ class Core:
         finally:
             _suggest_now.reset(token)
 
+    def _fit_and_clean_category(self, proposed, note="", merchant=""):
+        """Step 2 + code validation: fit a proposed label to the owner's tree and return its canonical path or ''."""
+        chosen = (proposed or "").strip()
+        if not chosen or not policy.category_key(chosen):
+            return ""
+        if self._fit_category:
+            chosen = (self._fit_category(label=chosen, tree=self._category_usage(), note=note, merchant=merchant) or "").strip()
+        if not chosen:
+            return ""
+        by_key = {policy.category_key(c): c for c in self.all_categories()}
+        existing = by_key.get(policy.category_key(chosen))
+        if existing:
+            return existing
+        cleaned = policy.category_path(chosen)
+        return cleaned if policy.category_key(cleaned) else ""
+
     def suggest_category(self, row, now=None):
-        """Suggest a category path using rules first (merchant, lessons, habits, non-AI past notes), then one closed model call."""
+        """Suggest a category path using merchant rules and exact owner lessons, then blind proposal + tree fit."""
         row_kind = (row or {}).get("kind", "free")
         if not row or row_kind not in CATEGORIZABLE_KINDS:
             return ""
@@ -1949,7 +1965,6 @@ class Core:
         effective_now = _suggest_now.get() if now is None else now
         if effective_now is not None and usage.over_cap(self.store, effective_now):
             return ""
-        all_cats = self.all_categories()
         query = f"{note_raw} {merchant_name}".strip()
         chosen = (
             self._categorize(
@@ -1962,16 +1977,7 @@ class Core:
             )
             or ""
         ).strip()
-        if chosen and self._fit_category:
-            chosen = (self._fit_category(label=chosen, tree=self._category_usage(), note=note_raw, merchant=merchant_name) or "").strip()
-        if not chosen:
-            return ""
-        by_key = {policy.category_key(c): c for c in all_cats}
-        existing = by_key.get(policy.category_key(chosen))
-        if existing:
-            return existing
-        cleaned = policy.category_path(chosen)
-        return cleaned if policy.category_key(cleaned) else ""
+        return self._fit_and_clean_category(chosen, note=note_raw, merchant=merchant_name)
 
     def categorize_month(self, month, now):
         """Auto-categorize uncategorized spending entries for a month (or 'all'), recording one undoable audit run."""
@@ -2151,6 +2157,48 @@ class Core:
                     merchant_keys.add(mk)
         return {"rows": len(rows), "prices": price_count, "merchants": len(merchant_keys)}
 
+    def _enrich_receipt_lines(self, row, now):
+        """Two-step blind-then-fit AI categorization across uncategorized receipt lines, deduplicated by proposed label."""
+        if not row.get("receipt") or not self._categorize_lines or usage.over_cap(self.store, now):
+            return ""
+        try:
+            raw_receipt = json.loads(row["receipt"])
+        except ValueError:
+            return ""
+        if not isinstance(raw_receipt, dict):
+            return ""
+        v2 = policy.receipt_v2(raw_receipt)
+        pending_lines = [line for line in v2["lines"] if not line.get("category") and line.get("category_source") != "owner"]
+        if not pending_lines:
+            return ""
+        merchant = v2.get("merchant") or ""
+        query = f"{row.get('note') or ''} {merchant}".strip()
+        chosen = self._categorize_lines(
+            lines=pending_lines,
+            examples=self.examples(query, only_matching=True),
+            merchant=merchant,
+        ) or {}
+        fitted, changed = {}, False
+        for line in v2["lines"]:
+            if line.get("category") or line.get("category_source") == "owner":
+                continue
+            proposed = chosen.get(line["id"], "")
+            prop_key = policy.category_key(proposed)
+            if not prop_key:
+                continue
+            if prop_key not in fitted:
+                if self._fit_category and usage.over_cap(self.store, now):
+                    fitted[prop_key] = ""
+                else:
+                    line_note = (line.get("name") or line.get("original") or "").strip()
+                    resolved = self._fit_and_clean_category(proposed, note=line_note, merchant=merchant)
+                    fitted[prop_key] = self.category(resolved) if resolved else ""
+            if fitted[prop_key]:
+                line["category"] = fitted[prop_key]
+                line["category_source"] = "ai"
+                changed = True
+        return json.dumps(v2, ensure_ascii=False) if changed else ""
+
     def enrich_entry(self, row_key, now):
         """Background enrichment: fill missing AI fields once without touching owner-chosen categories."""
         row = self.store.get("transactions", row_key)
@@ -2162,36 +2210,9 @@ class Core:
             if suggested:
                 patch["category"] = self.category(suggested)
                 patch["category_source"] = "ai"
-        if row.get("receipt") and self._categorize_lines and not usage.over_cap(self.store, now):
-            try:
-                raw_receipt = json.loads(row["receipt"])
-            except ValueError:
-                raw_receipt = None
-            if isinstance(raw_receipt, dict):
-                v2 = policy.receipt_v2(raw_receipt)
-                pending_lines = [line for line in v2["lines"] if not line.get("category") and line.get("category_source") != "owner"]
-                if pending_lines:
-                    cats = self.all_categories()
-                    if cats:
-                        by_key = {policy.category_key(c): c for c in cats}
-                        query = f"{row.get('note') or ''} {v2.get('merchant') or ''}".strip()
-                        chosen = self._categorize_lines(
-                            lines=pending_lines,
-                            categories=cats,
-                            examples=self.examples(query, only_matching=True),
-                            merchant=v2.get("merchant") or "",
-                        )
-                        changed = False
-                        for line in v2["lines"]:
-                            if line.get("category") or line.get("category_source") == "owner":
-                                continue
-                            cat = by_key.get(policy.category_key((chosen or {}).get(line["id"], "")), "")
-                            if cat:
-                                line["category"] = cat
-                                line["category_source"] = "ai"
-                                changed = True
-                        if changed:
-                            patch["receipt"] = json.dumps(v2, ensure_ascii=False)
+        receipt_json = self._enrich_receipt_lines(row, now)
+        if receipt_json:
+            patch["receipt"] = receipt_json
         if patch:
             self.store.merge("transactions", row_key, patch)
         return {"updated": bool(patch), "row": row_key, "fields": sorted(patch)}

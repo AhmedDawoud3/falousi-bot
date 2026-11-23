@@ -13,8 +13,14 @@ from falousi.store import transaction_row
 NOW = datetime(2026, 10, 15, 12, 0, tzinfo=UTC)
 
 
-def _setup(store, categorize_lines=None):
-    core = Core(store, lambda *_a, **_k: parser.UNKNOWN, Settings(), categorize_lines=categorize_lines)
+def _setup(store, categorize_lines=None, fit_category=None):
+    core = Core(
+        store,
+        lambda *_a, **_k: parser.UNKNOWN,
+        Settings(),
+        categorize_lines=categorize_lines,
+        fit_category=fit_category,
+    )
     api = webapi.WebApi(core, "test-secret", "https://x", None)
     return core, api
 
@@ -174,7 +180,7 @@ def test_enrich_prefills_per_line_categories_once_without_touching_owner_or_tota
 
     def cat_lines(**kwargs):
         calls.append(kwargs)
-        return {"l1": "InvalidCategory", "l2": "بقالة", "l3": "أكل بره"}
+        return {"l1": "› / >", "l2": "بقالة", "l3": "أكل بره"}
 
     core, _ = _setup(store, categorize_lines=cat_lines)
     core.category("بقالة")
@@ -210,6 +216,7 @@ def test_enrich_prefills_per_line_categories_once_without_touching_owner_or_tota
 
     core.enrich_entry(row["RowKey"], NOW)
     assert len(calls) == 1
+    assert "categories" not in calls[0]
     sent_ids = [line["id"] for line in calls[0]["lines"]]
     assert sent_ids == ["l1", "l2"]  # owner line l3 excluded
 
@@ -224,13 +231,149 @@ def test_enrich_prefills_per_line_categories_once_without_touching_owner_or_tota
     assert by_id["l3"]["category_source"] == "owner"
 
 
+def test_enrich_receipt_lines_two_step_blind_propose_deduped_fit_and_empty_tree(store):
+    proposed, fitted = [], []
+
+    def cat_lines(**kwargs):
+        proposed.append(kwargs)
+        return {"l1": "بقالة › ألبان", "l2": "بقالة › ألبان", "l3": "منظفات"}
+
+    def fit(**kwargs):
+        fitted.append(kwargs)
+        return kwargs["label"]
+
+    core, _ = _setup(store, categorize_lines=cat_lines, fit_category=fit)
+    v2 = {
+        "v": 2,
+        "merchant": "Metro",
+        "lines": [
+            {"id": "l1", "name": "Milk", "qty": 1, "unit_pt": 2000, "pt": 2000, "category": "", "category_source": ""},
+            {"id": "l2", "name": "Yogurt", "qty": 1, "unit_pt": 1500, "pt": 1500, "category": "", "category_source": ""},
+            {"id": "l3", "name": "Dish soap", "qty": 1, "unit_pt": 2500, "pt": 2500, "category": "", "category_source": ""},
+        ],
+        "total_pt": 6000,
+    }
+    row = transaction_row(
+        NOW,
+        "rc_two",
+        date="2026-10-15",
+        amount_pt=6000,
+        my_share_pt=6000,
+        kind="free",
+        category="بقالة",
+        category_source="owner",
+        note="Metro",
+        source="screenshot",
+        channel="telegram",
+        message_id="rc_two",
+        account="cash",
+        receipt=json.dumps(v2),
+    )
+    store.add_transactions([row])
+
+    res = core.enrich_entry(row["RowKey"], NOW)
+    assert res["updated"] is True
+    assert len(proposed) == 1
+    assert "categories" not in proposed[0]
+    assert len(fitted) == 2
+    assert fitted[0]["label"] == "بقالة › ألبان"
+    assert fitted[0]["tree"] == []
+    assert fitted[1]["label"] == "منظفات"
+    assert ("بقالة › ألبان", 0) in fitted[1]["tree"]
+
+    saved_rc = json.loads(store.get("transactions", row["RowKey"])["receipt"])
+    by_id = {line["id"]: line for line in saved_rc["lines"]}
+    assert by_id["l1"]["category"] == "بقالة › ألبان"
+    assert by_id["l2"]["category"] == "بقالة › ألبان"
+    assert by_id["l3"]["category"] == "منظفات"
+    assert all(by_id[k]["category_source"] == "ai" for k in ("l1", "l2", "l3"))
+    assert "بقالة › ألبان" in core.all_categories()
+    assert "منظفات" in core.all_categories()
+
+    res2 = core.enrich_entry(row["RowKey"], NOW)
+    assert res2["updated"] is False
+    assert len(proposed) == 1
+    assert len(fitted) == 2
+
+
+def test_enrich_receipt_lines_fit_reuses_stored_spelling_and_rejects_bad_output(store):
+    fitted = []
+
+    def cat_lines(**_kwargs):
+        return {"l1": "سوبرماركت", "l2": "شيء"}
+
+    def fit(**kwargs):
+        fitted.append(kwargs)
+        return "  بقالة  " if kwargs["label"] == "سوبرماركت" else "› / >"
+
+    core, _ = _setup(store, categorize_lines=cat_lines, fit_category=fit)
+    core.category("بقالة")
+    for idx in range(2):
+        store.add_transactions(
+            [
+                transaction_row(
+                    NOW,
+                    f"g{idx}",
+                    date="2026-10-10",
+                    amount_pt=3000,
+                    my_share_pt=3000,
+                    kind="free",
+                    category="بقالة",
+                    category_source="owner",
+                    note=f"item{idx}",
+                    source="form",
+                    channel="web",
+                    message_id=f"g{idx}",
+                    account="cash",
+                )
+            ]
+        )
+
+    v2 = {
+        "v": 2,
+        "merchant": "Metro",
+        "lines": [
+            {"id": "l1", "name": "Groceries", "qty": 1, "unit_pt": 2000, "pt": 2000, "category": "", "category_source": ""},
+            {"id": "l2", "name": "Unknown", "qty": 1, "unit_pt": 1000, "pt": 1000, "category": "", "category_source": ""},
+        ],
+        "total_pt": 3000,
+    }
+    row = transaction_row(
+        NOW,
+        "rc_fit",
+        date="2026-10-15",
+        amount_pt=3000,
+        my_share_pt=3000,
+        kind="free",
+        category="بقالة",
+        category_source="owner",
+        note="Metro",
+        source="screenshot",
+        channel="telegram",
+        message_id="rc_fit",
+        account="cash",
+        receipt=json.dumps(v2),
+    )
+    store.add_transactions([row])
+
+    core.enrich_entry(row["RowKey"], NOW)
+    assert ("بقالة", 3) in fitted[0]["tree"]
+    saved_rc = json.loads(store.get("transactions", row["RowKey"])["receipt"])
+    by_id = {line["id"]: line for line in saved_rc["lines"]}
+    assert by_id["l1"]["category"] == "بقالة"
+    assert by_id["l1"]["category_source"] == "ai"
+    assert by_id["l2"]["category"] == ""
+
+
 def test_parser_categorize_receipt_lines_valid_and_invalid():
     class FakeClient:
         def __init__(self, outcome):
             self.outcome = outcome
+            self.seen_messages = []
             self.chat = SimpleNamespace(completions=SimpleNamespace(parse=self._parse))
 
-        def _parse(self, **_kwargs):
+        def _parse(self, **kwargs):
+            self.seen_messages.append(kwargs.get("messages") or [])
             if isinstance(self.outcome, Exception):
                 raise self.outcome
             return SimpleNamespace(
@@ -239,12 +382,16 @@ def test_parser_categorize_receipt_lines_valid_and_invalid():
             )
 
     parsed_ok = parser.ReceiptLinesCategories(lines=[parser.LineCategory(id="l1", category="بقالة")])
-    assert parser.categorize_receipt_lines(FakeClient(parsed_ok), "dep", [{"id": "l1", "name": "milk"}], categories=["بقالة"]) == {"l1": "بقالة"}
+    ok_client = FakeClient(parsed_ok)
+    assert parser.categorize_receipt_lines(ok_client, "dep", [{"id": "l1", "name": "milk"}]) == {"l1": "بقالة"}
+    sys_prompt = ok_client.seen_messages[0][0]["content"]
+    assert "Categories:" not in sys_prompt
+    assert "not shown any existing categories" in sys_prompt
     try:
         parser.ReceiptLinesCategories.model_validate({"lines": "bad"})
     except ValidationError as exc:
         err = exc
-    assert parser.categorize_receipt_lines(FakeClient(err), "dep", [{"id": "l1", "name": "milk"}], categories=["بقالة"]) == {}
+    assert parser.categorize_receipt_lines(FakeClient(err), "dep", [{"id": "l1", "name": "milk"}]) == {}
 
 
 def test_patch_receipt_keeps_sms_bank_amount_fixed_and_reports_mismatch(store):
