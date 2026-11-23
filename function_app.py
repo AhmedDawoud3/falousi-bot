@@ -88,7 +88,13 @@ def build(http):
         call = lambda: parse_text(foundry(), deployment, text, on_usage=counted(deployment), **labels)
         return model_step("parse", deployment, {"text": text, **labels}, call, lambda out: out.intent == "unknown")
 
-    def categorize(note, categories=(), examples=(), merchant="", kind="free", amount=None, items=()):
+    def fit_category(label, tree=(), note="", merchant=""):
+        from falousi.parser import fit_category as fit
+
+        call = lambda: fit(foundry(), deployment, label, tree=tree, note=note, merchant=merchant, on_usage=counted(deployment))
+        return model_step("fit_category", deployment, {"label": label, "merchant": merchant}, call, lambda out: not out)
+
+    def categorize(note, examples=(), merchant="", kind="free", amount=None, items=()):
         from falousi.parser import categorize_entry
 
         trace.searchable(note)
@@ -96,7 +102,6 @@ def build(http):
             foundry(),
             deployment,
             note,
-            categories=categories,
             examples=examples,
             merchant=merchant,
             kind=kind,
@@ -222,6 +227,7 @@ def build(http):
         send_text=send,
         categorize=categorize,
         categorize_lines=categorize_lines,
+        fit_category=fit_category,
         estimate_price=estimate_price,
         match_merchant_alias=match_merchant_alias,
         match_sms_candidate=match_sms_candidate,

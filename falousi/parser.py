@@ -212,23 +212,20 @@ class CategoryChoice(BaseModel):
 
 
 def categorize_entry(
-    client, deployment, note, categories=(), examples=(), merchant="", kind="free", amount=None, items=(), on_usage=None
+    client, deployment, note, examples=(), merchant="", kind="free", amount=None, items=(), on_usage=None
 ):
-    """One closed call choosing or naming an Arabic category path for an entry. Invalid model output returns ''."""
+    """Step 1: one closed call naming the best Arabic category for an entry, blind to the owner's tree. Invalid output returns ''."""
     import openai
 
     prompt = (
-        "Assign the single most accurate Arabic category path for one Egyptian household transaction.\n"
+        "Name the single most accurate Arabic category for one Egyptian household transaction.\n"
         "Format: 1 to 3 short Arabic parts joined by ' › ' "
         "(e.g. 'أكل › قهوة', 'مواصلات › تاكسي', 'فواتير › إنترنت', 'صحة › جيم', 'تسوق › ملابس').\n"
         "Rules:\n"
-        "- Reuse an existing path (parent or child) from the list when it genuinely fits.\n"
-        "- NEVER force-fit non-food items (transport, rides, bills, subscriptions, gym, pharmacy, shopping, services) "
-        "into Food/Beverages (أكل / مشروبات) or any wrong existing category just because it is in the list.\n"
-        "- When no existing path fits genuinely, return a clean new Arabic path (or add a child under a fitting existing parent).\n"
+        "- Judge only what the transaction is. You are not shown any existing categories; a later step fits your answer to them.\n"
+        "- Be specific but general enough to hold other similar purchases (a taxi ride is 'مواصلات › تاكسي', not its destination).\n"
         "- Return '' ONLY if the description itself is completely ambiguous/unidentifiable (e.g. a raw unknown bank code).\n"
         "- If matching owner examples appear below, follow them.\n"
-        f"Existing categories: {', '.join(categories) or '(none yet)'}\n"
         f"Matching owner examples: {'; '.join(examples) or '(none)'}"
     )
     parts = []
@@ -262,6 +259,43 @@ def categorize_entry(
         on_usage(completion.usage)
     parsed = completion.choices[0].message.parsed
     return (parsed.category or "").strip() if parsed else ""
+
+
+class CategoryFit(BaseModel):
+    path: str
+
+
+def fit_category(client, deployment, label, tree=(), note="", merchant="", on_usage=None):
+    """Step 2: one closed call fitting a proposed label to the owner's tree [(path, entries)]: an existing path, or a new child/top-level path."""
+    import openai
+
+    shown = "; ".join(f"{path} ({count})" for path, count in tree) or "(none yet)"
+    prompt = (
+        "Fit a proposed category label to the owner's existing category tree and answer with one path.\n"
+        "Format: 1 to 3 short Arabic parts joined by ' › '.\n"
+        "- If an existing path means the same thing as the label, return that exact path (spelling as shown). Prefer the one used more often.\n"
+        "- If the label is a more specific kind of an existing parent, return a new path under that parent.\n"
+        "- Otherwise return a clean new top-level Arabic path. Never put the label under a parent it does not belong to.\n"
+        f"Existing paths (entries each): {shown}"
+    )
+    user = f"Proposed label: {label}\nNote: {note}\nMerchant: {merchant}"
+    try:
+        completion = client.chat.completions.parse(
+            model=deployment,
+            messages=[{"role": "system", "content": prompt}, {"role": "user", "content": user}],
+            response_format=CategoryFit,
+            timeout=15,
+        )
+    except (ValidationError, openai.LengthFinishReasonError, openai.ContentFilterFinishReasonError):
+        return ""
+    except openai.BadRequestError as error:
+        if error.code == "content_filter":
+            return ""
+        raise
+    if on_usage:
+        on_usage(completion.usage)
+    parsed = completion.choices[0].message.parsed
+    return (parsed.path or "").strip() if parsed else ""
 
 
 class LineCategory(BaseModel):

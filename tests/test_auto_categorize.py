@@ -30,7 +30,7 @@ def _call(api, method, path, payload=None, now=NOW):
     return resp.status, json.loads(resp.body) if resp.body else None
 
 
-def test_rules_beat_model_for_lessons_habits_and_exact_past_note(store):
+def test_lesson_beats_model(store):
     calls = []
 
     def model_cat(**kwargs):
@@ -42,63 +42,8 @@ def test_rules_beat_model_for_lessons_habits_and_exact_past_note(store):
     core.category("أكل بره")
     core.category("بقالة")
 
-    # 1. Exact past note (single historical row, below HABIT_MIN)
-    single = transaction_row(
-        NOW - timedelta(days=5),
-        "p1",
-        date="2026-10-10",
-        amount_pt=12000,
-        my_share_pt=12000,
-        kind="free",
-        category="بقالة",
-        category_source="owner",
-        note="artisanal bakery",
-        source="form",
-        channel="web",
-        message_id="p1",
-        account="cash",
-    )
-    store.add_transactions([single])
-    assert core.suggest_category({"note": "Artisanal Bakery", "kind": "free"}) == "بقالة"
-    assert calls == []
-
-    # 2. Habit (>= HABIT_MIN rows)
-    h1 = transaction_row(
-        NOW - timedelta(days=3),
-        "h1",
-        date="2026-10-12",
-        amount_pt=15000,
-        my_share_pt=15000,
-        kind="free",
-        category="أكل بره",
-        category_source="owner",
-        note="subway",
-        source="form",
-        channel="web",
-        message_id="h1",
-        account="cash",
-    )
-    h2 = transaction_row(
-        NOW - timedelta(days=2),
-        "h2",
-        date="2026-10-13",
-        amount_pt=16000,
-        my_share_pt=16000,
-        kind="free",
-        category="أكل بره",
-        category_source="owner",
-        note="subway",
-        source="form",
-        channel="web",
-        message_id="h2",
-        account="cash",
-    )
-    store.add_transactions([h1, h2])
-    core.bust_caches()
-    assert core.suggest_category({"note": "Subway", "kind": "free"}) == "أكل بره"
-    assert calls == []
-
-    # 3. Lesson overrides older habit on the same note
+    # Habits and past notes no longer short-circuit the model; only lessons do.
+    # A lesson on the exact note wins over the model
     store.merge(
         "lessons",
         policy.normalize("subway"),
@@ -189,6 +134,7 @@ def test_bulk_categorize_respects_month_and_owner_and_undo_restores(store):
     core, api = _setup(store, categorize=lambda **_k: "قهوة")
     core.category("قهوة")
     core.category("أكل بره")
+    store.merge("lessons", policy.normalize("koshary"), {"note": "koshary", "was": "", "category": "أكل بره", "kind": "free", "count": 1, "updated_utc": NOW.isoformat()})
 
     past_match = transaction_row(
         NOW - timedelta(days=2),
@@ -322,13 +268,13 @@ def test_parser_categorize_entry_handles_valid_and_validation_error():
                 usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2),
             )
 
-    assert parser.categorize_entry(FakeClient(parser.CategoryChoice(category="قهوة")), "dep", "latte", categories=["قهوة"]) == "قهوة"
+    assert parser.categorize_entry(FakeClient(parser.CategoryChoice(category="قهوة")), "dep", "latte") == "قهوة"
     try:
         parser.CategoryChoice.model_validate({})
     except ValidationError as exc:
         err = exc
-    assert parser.categorize_entry(FakeClient(err), "dep", "latte", categories=["قهوة"]) == ""
-    assert parser.categorize_entry(FakeClient(None), "dep", "latte", categories=["قهوة"]) == ""
+    assert parser.categorize_entry(FakeClient(err), "dep", "latte") == ""
+    assert parser.categorize_entry(FakeClient(None), "dep", "latte") == ""
 
 
 def test_ai_categorized_rows_do_not_poison_habits_or_past_note_lookup(store):
@@ -406,11 +352,10 @@ def test_suggest_category_sends_matching_only_examples_context_and_empty_tree(st
     assert captured[0]["amount"] == 400.0
     assert captured[0]["items"] == ("اشتراك شهري",)
 
-    # With categories populated, both parent and leaf nodes are sent.
+    # With categories populated, nothing about the tree reaches the blind proposal step.
     core.category("أكل › قهوة › بن")
     core.suggest_category({"note": "بن برازيلي", "kind": "free", "amount_pt": 15000})
-    assert "أكل" in captured[-1]["categories"]
-    assert "أكل › قهوة › بن" in captured[-1]["categories"]
+    assert "categories" not in captured[-1]
 
 
 def test_per_entry_categorize_uses_unsaved_draft_fields_without_saving(store):
@@ -526,3 +471,85 @@ def test_save_receipt_respects_variable_merchant_rule_mode(store):
     bot.handle_screenshot(shot, "telegram", "rec-var-1", NOW)
     saved = store.rows("transactions", "deleted eq false")[0]
     assert saved["category"] == "أكل › مطاعم"
+
+
+def _fit_core(store, fit, propose=lambda **_k: "تاكسي"):
+    return Core(store, lambda *_a, **_k: parser.UNKNOWN, Settings(), categorize=propose, fit_category=fit)
+
+
+def test_two_step_proposal_never_sees_tree_and_fit_gets_tree_with_counts(store):
+    proposed, fitted = [], []
+
+    def propose(**kw):
+        proposed.append(kw)
+        return "تاكسي"
+
+    def fit(**kw):
+        fitted.append(kw)
+        return "مواصلات › تاكسي"
+
+    core = _fit_core(store, fit, propose)
+    store.add_transactions(
+        [
+            transaction_row(
+                NOW,
+                f"t{i}",
+                date="2026-10-10",
+                amount_pt=5000,
+                my_share_pt=5000,
+                kind="free",
+                category="مواصلات",
+                category_source="owner",
+                note=f"x{i}",
+                source="form",
+                channel="web",
+                message_id=f"t{i}",
+                account="cash",
+            )
+            for i in range(3)
+        ]
+    )
+    core.category("مواصلات")
+    out = core.suggest_category({"note": "أوبر المطار", "kind": "free"})
+    assert out == "مواصلات › تاكسي"
+    assert "categories" not in proposed[0]
+    assert fitted[0]["label"] == "تاكسي"
+    assert fitted[0]["tree"] == [("مواصلات", 3)]
+
+
+def test_fit_result_reuses_existing_spelling_or_creates_clean_new_path(store):
+    answers = iter(["  مواصلات  ", "فواتير › إنترنت", "› / >"])
+    core = _fit_core(store, lambda **_k: next(answers))
+    core.category("مواصلات")
+    row = {"note": "رحلة", "kind": "free"}
+    assert core.suggest_category(row) == "مواصلات"
+    assert core.suggest_category(row) == "فواتير › إنترنت"
+    assert core.suggest_category(row) == ""
+
+
+def test_past_habits_no_longer_short_circuit_the_model(store):
+    calls = []
+    core = _fit_core(store, lambda **k: "أكل › قهوة", propose=lambda **k: calls.append(k) or "قهوة")
+    for i in range(3):
+        store.add_transactions(
+            [
+                transaction_row(
+                    NOW,
+                    f"h{i}",
+                    date="2026-10-10",
+                    amount_pt=5000,
+                    my_share_pt=5000,
+                    kind="free",
+                    category="مشروبات",
+                    category_source="owner",
+                    note="قهوة",
+                    source="form",
+                    channel="web",
+                    message_id=f"h{i}",
+                    account="cash",
+                )
+            ]
+        )
+    core.bust_caches()
+    assert core.suggest_category({"note": "قهوة", "kind": "free"}) == "أكل › قهوة"
+    assert len(calls) == 1

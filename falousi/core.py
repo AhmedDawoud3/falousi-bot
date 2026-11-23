@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import time
+from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -257,6 +258,7 @@ class Core:
         send_text=None,
         categorize=None,
         categorize_lines=None,
+        fit_category=None,
         estimate_price=None,
         match_merchant_alias=None,
         match_sms_candidate=None,
@@ -269,6 +271,7 @@ class Core:
         self._send_text = send_text
         self._categorize = categorize
         self._categorize_lines = categorize_lines
+        self._fit_category = fit_category
         self._estimate_price = estimate_price
         self._match_merchant_alias = match_merchant_alias
         self._match_sms_candidate = match_sms_candidate
@@ -1893,12 +1896,11 @@ class Core:
 
     def _rule_category(self, row):
         row_kind = (row or {}).get("kind", "free")
-        rule_kind = "free" if row_kind == "refund" else row_kind
         note_raw = (row.get("note") or "").strip()
         note_norm = policy.normalize(note_raw)
         if not note_norm:
             return ""
-        lessons, habits = self._learned_data()
+        lessons, _ = self._learned_data()
         matching_lessons = [
             lesson
             for lesson in lessons
@@ -1908,24 +1910,12 @@ class Core:
         ]
         if matching_lessons:
             return max(matching_lessons, key=lambda item: item.get("updated_utc", ""))["category"]
-        for habit in habits:
-            if habit["key"] == note_norm and habit.get("kind") == rule_kind and habit.get("category"):
-                return habit["category"]
-        past = [
-            other
-            for other in self.store.newest_transactions(HABIT_ROWS)
-            if other.get("RowKey") != row.get("RowKey")
-            and not other.get("deleted")
-            and other.get("kind") == rule_kind
-            and other.get("category")
-            and other.get("category_source") != "ai"
-            and other.get("source") != "agent"
-            and policy.normalize(other.get("note") or "") == note_norm
-        ]
-        if past:
-            best = max(past, key=lambda other: (other.get("category_source") == "owner", other.get("date", ""), other.get("created_utc", "")))
-            return best["category"]
         return ""
+
+    def _category_usage(self):
+        """[(path, entries)] for every stored category, as the fit step sees the owner's tree."""
+        used = Counter(row["category"] for row in self.store.newest_transactions(HABIT_ROWS) if row.get("category") and not row.get("deleted"))
+        return [(path, used.get(path, 0)) for path in self.all_categories()]
 
     def _call_suggest_category(self, row, now=None):
         """Pass `now` out-of-band so 1-arg suggest_category test doubles stay compatible."""
@@ -1962,7 +1952,6 @@ class Core:
         chosen = (
             self._categorize(
                 note=note_raw,
-                categories=all_cats,
                 examples=self.examples(query, only_matching=True),
                 merchant=merchant_name,
                 kind=row_kind,
@@ -1971,6 +1960,8 @@ class Core:
             )
             or ""
         ).strip()
+        if chosen and self._fit_category:
+            chosen = (self._fit_category(label=chosen, tree=self._category_usage(), note=note_raw, merchant=merchant_name) or "").strip()
         if not chosen:
             return ""
         by_key = {policy.category_key(c): c for c in all_cats}
