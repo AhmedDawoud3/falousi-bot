@@ -447,6 +447,10 @@ class WebApi:
             (r"reset", {"POST": self.reset_all}),
             (r"accounts", {"POST": self.add_account}),
             (r"accounts/([\w-]+)", {"PATCH": self.edit_account}),
+            (r"categories", {"GET": self.categories_tree}),
+            (r"categories/move", {"POST": self.move_category}),
+            (r"categories/delete", {"POST": self.delete_category}),
+            (r"categories/tidy", {"POST": self.tidy_categories}),
             (r"categories/(.+)", {"PATCH": self.edit_category}),
             (r"learned", {"GET": self.learned}),
             (r"lessons/(.+)", {"DELETE": self.delete_lesson}),
@@ -1393,6 +1397,20 @@ class WebApi:
                 count += 1
         return count
 
+    def _bulk_suggest_ids(self, audit, run_id, ids, now):
+        """AI categorize: every chosen entry gets a fresh suggestion, whatever it had before."""
+        seen, count = set(), 0
+        for row_key in ids:
+            row = self.store.get("transactions", row_key)
+            if not row or row.get("deleted") or row_key in seen or row.get("kind") not in CATEGORY_KINDS:
+                continue
+            seen.add(row_key)
+            suggested = self.core._call_suggest_category(row, now)
+            if suggested:
+                audit.write(run_id, "transactions", row_key, "edit", {"category": self.core.category(suggested), "category_source": "ai"}, now)
+                count += 1
+        return count
+
     def _bulk_categorize_ids(self, audit, run_id, ids, canonical, now):
         seen, count = set(), 0
         for row_key in ids:
@@ -1420,6 +1438,8 @@ class WebApi:
         audit = Audit(self.store)
         if action == "delete":
             count = self._bulk_delete_ids(audit, run_id, ids, now)
+        elif "category" not in data:
+            count = self._bulk_suggest_ids(audit, run_id, ids, now)
         else:
             cat_raw = _text(data.get("category"), "category", policy.CATEGORY_MAX, required=True)
             canonical = self.core.category(cat_raw)
@@ -1950,6 +1970,41 @@ class WebApi:
         limit = data.get("limit")
         self.store.merge("categories", key, {"limit_pt": _pt(limit, "limit", 0) if limit else 0})
         return _json({"ok": True})
+
+    def categories_tree(self, **_):
+        return _json({"categories": self.core.category_stats()})
+
+    def _category_source(self, label):
+        key = self.core.category_key_of(_text(label, "category", policy.CATEGORY_MAX, required=True))
+        if not self.store.get("categories", key):
+            raise Invalid("category")
+        return key
+
+    def _category_run(self, now):
+        from falousi.audit import Audit
+
+        return Audit(self.store), store_mod.time_key(dates.epoch_ms(now), uuid4().hex[:8])
+
+    def move_category(self, *, body, now, **_):
+        """Rename, move or merge: the category and everything under it go to the new path."""
+        data = self._body(body)
+        source = self._category_source(data.get("from"))
+        target = policy.category_path(_text(data.get("to"), "to", policy.CATEGORY_MAX, required=True))
+        if not policy.category_key(target) or policy.category_key(target) == source or policy.in_category(target, source):
+            raise Invalid("to")
+        audit, run_id = self._category_run(now)
+        moved, into = self.core.merge_category(audit, run_id, source, target, now)
+        return _json({"ok": True, "moved": moved, "into": into, "undo": {"run_id": run_id, "changes": 1}})
+
+    def delete_category(self, *, body, now, **_):
+        data = self._body(body)
+        source = self._category_source(data.get("path"))
+        audit, run_id = self._category_run(now)
+        moved = self.core.delete_category(audit, run_id, source, now)
+        return _json({"ok": True, "moved": moved, "undo": {"run_id": run_id, "changes": 1}})
+
+    def tidy_categories(self, *, now, **_):
+        return _json({"proposals": self.core.tidy_proposals(now)})
 
     # What the AI learned: the owner's corrections (lessons) and the agent's notes, so the memory can be checked.
 

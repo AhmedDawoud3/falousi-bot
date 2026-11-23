@@ -259,6 +259,7 @@ class Core:
         categorize=None,
         categorize_lines=None,
         fit_category=None,
+        tidy_categories=None,
         estimate_price=None,
         match_merchant_alias=None,
         match_sms_candidate=None,
@@ -272,6 +273,7 @@ class Core:
         self._categorize = categorize
         self._categorize_lines = categorize_lines
         self._fit_category = fit_category
+        self._tidy_categories = tidy_categories
         self._estimate_price = estimate_price
         self._match_merchant_alias = match_merchant_alias
         self._match_sms_candidate = match_sms_candidate
@@ -2218,6 +2220,91 @@ class Core:
             path.append(part)
             write("categories", key, {"canonical": policy.CATEGORY_SEP.join(path), "parent": policy.CATEGORY_SEP.join(path[:-1]), "name": part})
         return policy.CATEGORY_SEP.join(path)
+
+    def category_key_of(self, label):
+        """The key of a category the owner or a model named: a stored node as written, else the label cleaned into a path."""
+        key = policy.category_key(label)
+        return key if self.store.get("categories", key) else policy.category_key(policy.category_path(label))
+
+    def rows_in_category(self, source):
+        return [row for row in self.store.rows("transactions", "deleted eq false") if policy.in_category(row.get("category", ""), source)]
+
+    def merge_category(self, audit, run_id, source, to_label, now):
+        """Move the category `source` (a key) with everything under it, entries and nodes, to `to_label`. One undoable run."""
+        write = lambda table, row, fields: audit.write(run_id, table, row, "category", fields, now)
+        moving = self.rows_in_category(source)
+        to_path = self.category(to_label, write)
+        for row in moving:
+            rest = policy.stored_parts(row["category"])[source.count("›") + 1 :]
+            path = self.category(policy.CATEGORY_SEP.join([to_path, *rest]), write)
+            audit.write(run_id, "transactions", row["RowKey"], "merge", {"category": path}, now)
+        for node in self.store.rows("categories"):
+            if policy.in_category(node["canonical"], source):
+                rest = policy.stored_parts(node["canonical"])[source.count("›") + 1 :]
+                path = self.category(policy.CATEGORY_SEP.join([to_path, *rest]), write)
+                kept = self.store.get("categories", policy.category_key(path))
+                if node.get("limit_pt") and not kept.get("limit_pt"):
+                    audit.write(run_id, "categories", kept["RowKey"], "merge", {"limit_pt": node["limit_pt"]}, now)
+                self.store.delete("categories", node["RowKey"])
+                audit.record(run_id, "categories", node["RowKey"], "merge", dict(node), None, now)
+        return len(moving), to_path
+
+    def delete_category(self, audit, run_id, source, now):
+        """Remove `source` and everything under it; its entries become uncategorized. One undoable run."""
+        moving = self.rows_in_category(source)
+        for row in moving:
+            audit.write(run_id, "transactions", row["RowKey"], "delete_category", {"category": "", "category_source": ""}, now)
+        for node in self.store.rows("categories"):
+            if policy.in_category(node["canonical"], source):
+                self.store.delete("categories", node["RowKey"])
+                audit.record(run_id, "categories", node["RowKey"], "delete_category", dict(node), None, now)
+        return len(moving)
+
+    def category_stats(self):
+        """Every category node with its own and subtree entry counts and spending (my share), parents before children."""
+        direct = {}
+        for row in self.store.rows("transactions", "deleted eq false"):
+            if row.get("kind") in CATEGORIZABLE_KINDS and row.get("category"):
+                count, total = direct.get(row["category"], (0, 0))
+                direct[row["category"]] = (count + 1, total + policy.my_share(row))
+        stats = []
+        for node in sorted(self.store.rows("categories"), key=lambda row: policy.stored_parts(row["canonical"])):
+            key = node["RowKey"]
+            own = [pair for label, pair in direct.items() if policy.category_key(label) == key]
+            under = [pair for label, pair in direct.items() if policy.in_category(label, key)]
+            stats.append(
+                {
+                    "key": key,
+                    "canonical": node["canonical"],
+                    "name": node.get("name") or node["canonical"],
+                    "parent": node.get("parent", ""),
+                    "depth": len(policy.stored_parts(node["canonical"])) - 1,
+                    "limit_pt": node.get("limit_pt"),
+                    "count": sum(c for c, _ in own),
+                    "total_pt": sum(t for _, t in own),
+                    "count_all": sum(c for c, _ in under),
+                    "total_all_pt": sum(t for _, t in under),
+                }
+            )
+        return stats
+
+    def tidy_proposals(self, now):
+        """Ask the model which categories to merge, move or rename. Only moves that make sense on the real tree come back; nothing is changed."""
+        if not self._tidy_categories or usage.over_cap(self.store, now):
+            return []
+        proposals, seen = [], set()
+        for raw in self._tidy_categories(tree=self._category_usage()) or []:
+            source = self.store.get("categories", self.category_key_of(raw.get("from", "")))
+            target = policy.category_path(raw.get("to", ""))
+            target_key = policy.category_key(target)
+            if not source or not target_key or source["RowKey"] in seen:
+                continue
+            if target_key == source["RowKey"] or policy.in_category(target, source["RowKey"]):
+                continue
+            seen.add(source["RowKey"])
+            existing = self.store.get("categories", target_key)
+            proposals.append({"from": source["canonical"], "to": existing["canonical"] if existing else target, "reason": str(raw.get("reason", ""))[:200]})
+        return proposals[:20]
 
     def _save_trade(self, entry, now):
         self.save_trade(entry["trade"], entry["date"], entry["source"], entry["message_id"], now)

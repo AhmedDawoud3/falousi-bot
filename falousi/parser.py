@@ -298,6 +298,49 @@ def fit_category(client, deployment, label, tree=(), note="", merchant="", on_us
     return (parsed.path or "").strip() if parsed else ""
 
 
+class TidyMove(BaseModel):
+    from_path: str
+    to_path: str
+    reason: str
+
+
+class TidyPlan(BaseModel):
+    moves: list[TidyMove]
+
+
+def tidy_categories(client, deployment, tree=(), on_usage=None):
+    """One closed call proposing merges, moves and renames for the owner's tree [(path, entries)]. Invalid output returns []."""
+    import openai
+
+    shown = "; ".join(f"{path} ({count})" for path, count in tree) or "(none)"
+    prompt = (
+        "Tidy one person's expense category tree. Propose moves: each is {from_path, to_path, reason}.\n"
+        "- Merge near-duplicates and spelling variants into the clearer or more used path (to_path = that existing path).\n"
+        "- Move a top-level category under an existing parent only when it clearly belongs there.\n"
+        "- Rename only to fix an unclear or wrong name.\n"
+        "- Paths are Arabic, 1 to 4 parts joined by ' › '. from_path must be an existing path exactly as shown.\n"
+        "- Never move a path into itself. Propose nothing when the tree is already clean. At most 10 moves, each with a short reason.\n"
+        f"Paths (entries each): {shown}"
+    )
+    try:
+        completion = client.chat.completions.parse(
+            model=deployment,
+            messages=[{"role": "system", "content": prompt}, {"role": "user", "content": "Propose the moves."}],
+            response_format=TidyPlan,
+            timeout=30,
+        )
+    except (ValidationError, openai.LengthFinishReasonError, openai.ContentFilterFinishReasonError):
+        return []
+    except openai.BadRequestError as error:
+        if error.code == "content_filter":
+            return []
+        raise
+    if on_usage:
+        on_usage(completion.usage)
+    parsed = completion.choices[0].message.parsed
+    return [{"from": move.from_path, "to": move.to_path, "reason": move.reason} for move in parsed.moves] if parsed else []
+
+
 class LineCategory(BaseModel):
     id: str
     category: str

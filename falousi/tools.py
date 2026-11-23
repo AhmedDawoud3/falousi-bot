@@ -729,22 +729,7 @@ class Toolbox:
         refused = self._guard(run_id).refuse(count=len(moving))
         if refused:
             return refused
-        write = self._writer(run_id, now)
-        to_path = self.core.category(args.to_label, write)
-        for row in moving:
-            rest = policy.stored_parts(row["category"])[source.count("›") + 1 :]
-            path = self.core.category(policy.CATEGORY_SEP.join([to_path, *rest]), write)
-            self.audit.write(run_id, "transactions", row["RowKey"], "merge", {"category": path}, now)
-        moved = len(moving)
-        for node in self.store.rows("categories"):
-            if policy.in_category(node["canonical"], source):
-                rest = policy.stored_parts(node["canonical"])[source.count("›") + 1 :]
-                path = self.core.category(policy.CATEGORY_SEP.join([to_path, *rest]), write)
-                kept = self.store.get("categories", policy.category_key(path))
-                if node.get("limit_pt") and not kept.get("limit_pt"):
-                    self.audit.write(run_id, "categories", kept["RowKey"], "merge", {"limit_pt": node["limit_pt"]}, now)
-                self.store.delete("categories", node["RowKey"])
-                self.audit.record(run_id, "categories", node["RowKey"], "merge", dict(node), None, now)
+        moved, to_path = self.core.merge_category(self.audit, run_id, source, args.to_label, now)
         self._guard(run_id).done(moved)
         return {"ok": True, "moved": moved, "into": to_path}
 

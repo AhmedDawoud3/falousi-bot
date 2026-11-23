@@ -94,6 +94,12 @@ def build(http):
         call = lambda: fit(foundry(), deployment, label, tree=tree, note=note, merchant=merchant, on_usage=counted(deployment))
         return model_step("fit_category", deployment, {"label": label, "merchant": merchant}, call, lambda out: not out)
 
+    def tidy_categories(tree=()):
+        from falousi.parser import tidy_categories as tidy
+
+        call = lambda: tidy(foundry(), deployment, tree=tree, on_usage=counted(deployment))
+        return model_step("tidy_categories", deployment, {"categories": len(tree)}, call, lambda out: not out)
+
     def categorize(note, examples=(), merchant="", kind="free", amount=None, items=()):
         from falousi.parser import categorize_entry
 
@@ -228,6 +234,7 @@ def build(http):
         categorize=categorize,
         categorize_lines=categorize_lines,
         fit_category=fit_category,
+        tidy_categories=tidy_categories,
         estimate_price=estimate_price,
         match_merchant_alias=match_merchant_alias,
         match_sms_candidate=match_sms_candidate,
