@@ -150,7 +150,7 @@ export function InlineCategoryPopover({ entry, categories = [], tr, t, onPick, o
             }
           }}
         >
-          {t.categorizeBtn}
+          {busy ? "…" : t.categorizeBtn}
         </Button>
         <button
           type="button"

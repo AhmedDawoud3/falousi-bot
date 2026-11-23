@@ -155,7 +155,7 @@ export function App() {
             onOpenNewEntry={() => setNewEntryOpen(true)}
           />
         );
-      case "charts":
+      case "categories":
         return <CategoriesScreen />;
       case "charts":
         return <ChartsScreen />;

@@ -785,7 +785,7 @@ export function EditEntrySheet({
                   onChange={(e) => setCategory(e.target.value)}
                 />
                 <Button type="button" size="sm" variant="secondary" disabled={catBusy} onClick={suggestCategory}>
-                  {t.categorizeBtn}
+                  {catBusy ? "…" : t.categorizeBtn}
                 </Button>
               </div>
               <datalist id="falousi-edit-categories">

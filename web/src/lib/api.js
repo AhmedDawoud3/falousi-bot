@@ -64,13 +64,21 @@ function handleUnauthorized(status) {
   }
 }
 
+function isReadOnlyPost(endpoint) {
+  return (
+    endpoint === "translate" ||
+    endpoint === "categories/tidy" ||
+    /^entries\/[^/]+\/categorize$/.test(endpoint)
+  );
+}
+
 export async function api(path, options = {}) {
   const endpoint = String(path || "").replace(/^\/?(?:api\/)?/, "");
   const mode = getDataMode();
   if (mode) {
     const { mockApiResponse } = await import("./fixtures.js");
     const res = mockApiResponse(mode, endpoint, options);
-    if (options.method && options.method !== "GET" && endpoint !== "translate") {
+    if (options.method && options.method !== "GET" && !isReadOnlyPost(endpoint)) {
       notifyDataChanged();
     }
     return res;
@@ -89,7 +97,7 @@ export async function api(path, options = {}) {
   }
 
   const result = await response.json();
-  if (options.method && options.method !== "GET" && endpoint !== "translate") {
+  if (options.method && options.method !== "GET" && !isReadOnlyPost(endpoint)) {
     notifyDataChanged();
   }
   return result;

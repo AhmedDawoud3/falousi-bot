@@ -144,7 +144,7 @@ export function CategoriesScreen() {
         subtitle={t.navDesc.categories}
         actions={
           <Button variant="secondary" disabled={busy || nodes.length < 2} onClick={tidy}>
-            {ui.aiTidy}
+            {busy ? "…" : ui.aiTidy}
           </Button>
         }
       />
