@@ -12,8 +12,14 @@ from azure.core.exceptions import ResourceNotFoundError
 
 from falousi.api import auth
 from falousi.api.agent_routes import AgentRoutesMixin
+from falousi.api.capture_routes import CaptureRoutesMixin
 from falousi.api.categories_routes import CategoriesRoutesMixin
+from falousi.api.catrules_routes import CatRulesRoutesMixin
+from falousi.api.dashboard_routes import DashboardRoutesMixin
 from falousi.api.entries_routes import EntriesRoutesMixin
+from falousi.api.entry_bulk_routes import EntryBulkRoutesMixin
+from falousi.api.entry_edit_routes import EntryEditRoutesMixin
+from falousi.api.entry_receipt_routes import EntryReceiptRoutesMixin
 from falousi.api.helpers import (
     _DEFAULT_DIST,
     CATEGORY_KINDS,
@@ -66,6 +72,7 @@ from falousi.api.import_routes import ImportRoutesMixin
 from falousi.api.investments_routes import InvestmentsRoutesMixin
 from falousi.api.planner_routes import PlannerRoutesMixin
 from falousi.api.settings_routes import SettingsRoutesMixin
+from falousi.api.static_webhook_routes import StaticWebhookRoutesMixin
 from falousi.storage import store as store_mod
 
 DIST = _DEFAULT_DIST
@@ -73,10 +80,17 @@ DIST = _DEFAULT_DIST
 
 class WebApi(
     HomeRoutesMixin,
+    CaptureRoutesMixin,
+    StaticWebhookRoutesMixin,
     EntriesRoutesMixin,
+    EntryEditRoutesMixin,
+    EntryReceiptRoutesMixin,
+    EntryBulkRoutesMixin,
     ImportRoutesMixin,
     CategoriesRoutesMixin,
+    CatRulesRoutesMixin,
     PlannerRoutesMixin,
+    DashboardRoutesMixin,
     InvestmentsRoutesMixin,
     AgentRoutesMixin,
     SettingsRoutesMixin,
