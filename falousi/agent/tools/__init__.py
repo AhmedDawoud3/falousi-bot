@@ -88,7 +88,9 @@ class Toolbox(ReadOpsMixin, WriteOpsMixin):
     def _input_key(self, label: str) -> str:
         key = policy.category_key(label)
         return (
-            key if self.store.get("categories", key) else policy.category_key(policy.category_path(label))
+            key
+            if self.store.get("categories", key)
+            else policy.category_key(policy.category_path(label))
         )
 
 

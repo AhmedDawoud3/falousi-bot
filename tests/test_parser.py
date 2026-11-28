@@ -76,10 +76,16 @@ def test_invalid_output_is_rejected(overrides):
 
 def test_two_decimals_and_a_valid_trade_are_accepted():
     assert ParseResult.model_validate(
-        result_dict(items=[{"amount": 5.25, "note": "", "kind": "free", "category": "", "goal": None}])
+        result_dict(
+            items=[{"amount": 5.25, "note": "", "kind": "free", "category": "", "goal": None}]
+        )
     )
     assert ParseResult.model_validate(
-        result_dict(intent="trade", items=[], trade={"side": "sell", "ticker": "X", "quantity": 2, "price": 3.5})
+        result_dict(
+            intent="trade",
+            items=[],
+            trade={"side": "sell", "ticker": "X", "quantity": 2, "price": 3.5},
+        )
     )
 
 

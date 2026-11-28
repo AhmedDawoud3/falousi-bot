@@ -1,12 +1,17 @@
-"""Profit and loss by weighted average cost, fees included. Code computes all of it (SPEC section 10)."""
+"""Profit and loss by weighted average cost, fees included. Code computes all of it."""
+
+from __future__ import annotations
 
 from collections import defaultdict
+from typing import Any
 
 
-def positions(trades):
-    """Replay trades oldest first. Returns per ticker: quantity, cost left, average cost and realized profit."""
-    book = defaultdict(lambda: {"quantity": 0.0, "cost_pt": 0, "realized_pt": 0})
-    for trade in sorted(trades, key=lambda row: (row.get("trade_date", ""), row["RowKey"]), reverse=False):
+def positions(trades: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Replay trades oldest first; return quantity, cost left, average cost, realized PnL."""
+    book: dict[str, dict[str, Any]] = defaultdict(
+        lambda: {"quantity": 0.0, "cost_pt": 0, "realized_pt": 0}
+    )
+    for trade in sorted(trades, key=lambda row: (row.get("trade_date", ""), row["RowKey"])):
         if trade.get("deleted"):
             continue
         position = book[trade["ticker"]]
@@ -25,18 +30,21 @@ def positions(trades):
         position["realized_pt"] += value - fees - cost_sold
     return {
         ticker: position
-        | {"average_cost_pt": round(position["cost_pt"] / position["quantity"]) if position["quantity"] else 0}
+        | {
+            "average_cost_pt": (
+                round(position["cost_pt"] / position["quantity"]) if position["quantity"] else 0
+            )
+        }
         for ticker, position in book.items()
     }
 
 
-def holdings_view(trades, latest):
-    """Every holding known from trades or from a read screen. `latest` is the newest value row per ticker.
-
-    The broker's own quantity and cost win when a screen stated them, because logged trades may not go back far enough.
-    Realized profit can only come from logged trades."""
+def holdings_view(
+    trades: list[dict[str, Any]], latest: dict[str, dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Every holding known from trades or from a read screen."""
     book = positions(trades)
-    view = []
+    view: list[dict[str, Any]] = []
     for ticker in sorted(set(book) | set(latest)):
         position = book.get(ticker, {})
         row = latest.get(ticker, {})

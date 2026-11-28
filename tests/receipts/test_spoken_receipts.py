@@ -75,7 +75,9 @@ def test_parser_accepts_spoken_lines_and_merchant_and_openai_strict_schema():
         ParseResult.model_validate(
             {
                 "intent": "add",
-                "items": [{"amount": None, "note": "", "kind": "free", "category": "", "goal": None}],
+                "items": [
+                    {"amount": None, "note": "", "kind": "free", "category": "", "goal": None}
+                ],
                 "account": None,
                 "to_account": None,
                 "trade": None,
@@ -88,7 +90,15 @@ def test_parser_accepts_spoken_lines_and_merchant_and_openai_strict_schema():
     parsed_no_amt = ParseResult.model_validate(
         {
             "intent": "add",
-            "items": [{"amount": None, "note": "تاكسي للجامعة", "kind": "free", "category": "مواصلات › تاكسي", "goal": None}],
+            "items": [
+                {
+                    "amount": None,
+                    "note": "تاكسي للجامعة",
+                    "kind": "free",
+                    "category": "مواصلات › تاكسي",
+                    "goal": None,
+                }
+            ],
             "account": None,
             "to_account": None,
             "trade": None,
@@ -99,7 +109,10 @@ def test_parser_accepts_spoken_lines_and_merchant_and_openai_strict_schema():
     assert parsed_no_amt.items[0].amount is None
 
     assert parsing.type_to_response_format_param(ParseResult)["json_schema"]["strict"] is True
-    assert parsing.type_to_response_format_param(parser.UnitPriceEstimate)["json_schema"]["strict"] is True
+    assert (
+        parsing.type_to_response_format_param(parser.UnitPriceEstimate)["json_schema"]["strict"]
+        is True
+    )
 
 
 def test_prices_lookup_priority_order(store):
@@ -136,12 +149,30 @@ def test_prices_lookup_priority_order(store):
     store.merge(
         "prices",
         prices.price_row_key("بيض", "سعودي"),
-        {"item": "بيض", "item_key": "بيض", "merchant": "سعودي", "merchant_key": "سعودي", "unit_pt": 15000, "median_pt": 14000, "count": 2, "source": "printed"},
+        {
+            "item": "بيض",
+            "item_key": "بيض",
+            "merchant": "سعودي",
+            "merchant_key": "سعودي",
+            "unit_pt": 15000,
+            "median_pt": 14000,
+            "count": 2,
+            "source": "printed",
+        },
     )
     store.merge(
         "prices",
         prices.price_row_key("بيض", "كارفور"),
-        {"item": "بيض", "item_key": "بيض", "merchant": "كارفور", "merchant_key": "كارفور", "unit_pt": 17000, "median_pt": 16000, "count": 2, "source": "owner"},
+        {
+            "item": "بيض",
+            "item_key": "بيض",
+            "merchant": "كارفور",
+            "merchant_key": "كارفور",
+            "unit_pt": 17000,
+            "median_pt": 16000,
+            "count": 2,
+            "source": "owner",
+        },
     )
     pt, src = prices.lookup(store, "بيض", "دلتا", estimate=fake_est)
     assert (pt, src) == (15000, "any_merchant") and not est_calls
@@ -150,12 +181,30 @@ def test_prices_lookup_priority_order(store):
     store.merge(
         "prices",
         prices.price_row_key("زبادي يوناني", "دلتا"),
-        {"item": "زبادي يوناني", "item_key": "زبادي يوناني", "merchant": "دلتا", "merchant_key": "دلتا", "unit_pt": 4200, "median_pt": 4000, "count": 4, "source": "printed"},
+        {
+            "item": "زبادي يوناني",
+            "item_key": "زبادي يوناني",
+            "merchant": "دلتا",
+            "merchant_key": "دلتا",
+            "unit_pt": 4200,
+            "median_pt": 4000,
+            "count": 4,
+            "source": "printed",
+        },
     )
     store.merge(
         "prices",
         prices.price_row_key("زبادي يوناني", "سعودي"),
-        {"item": "زبادي يوناني", "item_key": "زبادي يوناني", "merchant": "سعودي", "merchant_key": "سعودي", "unit_pt": 5000, "median_pt": 5000, "count": 1, "source": "printed"},
+        {
+            "item": "زبادي يوناني",
+            "item_key": "زبادي يوناني",
+            "merchant": "سعودي",
+            "merchant_key": "سعودي",
+            "unit_pt": 5000,
+            "median_pt": 5000,
+            "count": 1,
+            "source": "printed",
+        },
     )
     pt, src = prices.lookup(store, "زبادي", "دلتا", estimate=fake_est)
     assert (pt, src) == (4000, "similar") and not est_calls
@@ -168,17 +217,42 @@ def test_spoken_receipt_scaling_exact_sum_and_mismatch(store):
     store.merge(
         "merchants",
         "دلتا",
-        {"name": "سوبر ماركت دلتا", "aliases": '["دلتا"]', "store_type": "بقالة", "category": "أكل › بقالة", "count": 1, "last_date": "2026-10-10"},
+        {
+            "name": "سوبر ماركت دلتا",
+            "aliases": '["دلتا"]',
+            "store_type": "بقالة",
+            "category": "أكل › بقالة",
+            "count": 1,
+            "last_date": "2026-10-10",
+        },
     )
     store.merge(
         "prices",
         prices.price_row_key("لبن", "دلتا"),
-        {"item": "لبن", "item_key": "لبن", "merchant": "دلتا", "merchant_key": "دلتا", "unit_pt": 5000, "median_pt": 5000, "count": 1, "source": "printed"},
+        {
+            "item": "لبن",
+            "item_key": "لبن",
+            "merchant": "دلتا",
+            "merchant_key": "دلتا",
+            "unit_pt": 5000,
+            "median_pt": 5000,
+            "count": 1,
+            "source": "printed",
+        },
     )
     store.merge(
         "prices",
         prices.price_row_key("بيض", "دلتا"),
-        {"item": "بيض", "item_key": "بيض", "merchant": "دلتا", "merchant_key": "دلتا", "unit_pt": 10000, "median_pt": 10000, "count": 1, "source": "printed"},
+        {
+            "item": "بيض",
+            "item_key": "بيض",
+            "merchant": "دلتا",
+            "merchant_key": "دلتا",
+            "unit_pt": 10000,
+            "median_pt": 10000,
+            "count": 1,
+            "source": "printed",
+        },
     )
     bot = Bot(store)
     bot.core._estimate_price = lambda name: 10000
@@ -193,8 +267,8 @@ def test_spoken_receipt_scaling_exact_sum_and_mismatch(store):
                 merchant="دلتا",
                 lines=[
                     SpokenLine(name="عيش", qty=1, amount=100),  # real price: 10000
-                    SpokenLine(name="لبن"),                     # lookup: 5000 weight (1/3 of remaining 30000)
-                    SpokenLine(name="بيض"),                     # lookup: 10000 weight (2/3 of remaining 30000)
+                    SpokenLine(name="لبن"),  # lookup: 5000 weight (1/3 of remaining 30000)
+                    SpokenLine(name="بيض"),  # lookup: 10000 weight (2/3 of remaining 30000)
                 ],
             )
         ]
@@ -235,7 +309,12 @@ def test_spoken_receipt_scaling_exact_sum_and_mismatch(store):
     over_rec = json.loads(over_row["receipt"])
     assert over_rec["mismatch"] is True
     assert over_rec["lines"][1]["unit_pt"] is None and over_rec["lines"][1]["pt"] is None
-    assert "مجموع" in reply_over or "فرق" in reply_over or "أكبر" in reply_over or over_rec["stated_total_pt"] == 10000
+    assert (
+        "مجموع" in reply_over
+        or "فرق" in reply_over
+        or "أكبر" in reply_over
+        or over_rec["stated_total_pt"] == 10000
+    )
 
     # Editable through Web ReceiptEditor endpoint
     web = Client(store)
@@ -294,10 +373,29 @@ def test_merchant_only_spoken_entry_note_and_category(store):
     store.merge(
         "merchants",
         "عمادالدين",
-        {"name": "عماد الدين ماركت", "aliases": '["عمادالدين"]', "store_type": "بقالة", "category": "أكل › بقالة", "count": 2, "last_date": "2026-10-10"},
+        {
+            "name": "عماد الدين ماركت",
+            "aliases": '["عمادالدين"]',
+            "store_type": "بقالة",
+            "category": "أكل › بقالة",
+            "count": 2,
+            "last_date": "2026-10-10",
+        },
     )
     bot = Bot(store)
-    parsed = result(items=[Item(amount=400, note="", kind="free", category="", goal=None, merchant="عماد الدين", lines=[])])
+    parsed = result(
+        items=[
+            Item(
+                amount=400,
+                note="",
+                kind="free",
+                category="",
+                goal=None,
+                merchant="عماد الدين",
+                lines=[],
+            )
+        ]
+    )
     bot.say("اشتريت من عماد الدين ب400", parsed)
     [row] = bot.saved()
     assert row["amount_pt"] == 40000
@@ -315,11 +413,56 @@ def test_prices_learn_only_printed_or_owner_and_backfill_idempotent(store):
         "v": 2,
         "merchant": "دلتا",
         "lines": [
-            {"id": "l1", "name": "شاي", "original": "شاي", "item_key": "شاي", "qty": 1, "unit_pt": 5000, "pt": 5000, "price_source": "estimate"},
-            {"id": "l2", "name": "سكر", "original": "سكر", "item_key": "سكر", "qty": 1, "unit_pt": 3500, "pt": 3500, "price_source": "merchant_history"},
-            {"id": "l3", "name": "زيت", "original": "زيت", "item_key": "زيت", "qty": 1, "unit_pt": 8000, "pt": 8000, "price_source": "any_merchant"},
-            {"id": "l4", "name": "رز", "original": "رز", "item_key": "رز", "qty": 1, "unit_pt": 3000, "pt": 3000, "price_source": "similar"},
-            {"id": "l5", "name": "ملح", "original": "ملح", "item_key": "ملح", "qty": 1, "unit_pt": 500, "pt": 500, "price_source": "owner"},
+            {
+                "id": "l1",
+                "name": "شاي",
+                "original": "شاي",
+                "item_key": "شاي",
+                "qty": 1,
+                "unit_pt": 5000,
+                "pt": 5000,
+                "price_source": "estimate",
+            },
+            {
+                "id": "l2",
+                "name": "سكر",
+                "original": "سكر",
+                "item_key": "سكر",
+                "qty": 1,
+                "unit_pt": 3500,
+                "pt": 3500,
+                "price_source": "merchant_history",
+            },
+            {
+                "id": "l3",
+                "name": "زيت",
+                "original": "زيت",
+                "item_key": "زيت",
+                "qty": 1,
+                "unit_pt": 8000,
+                "pt": 8000,
+                "price_source": "any_merchant",
+            },
+            {
+                "id": "l4",
+                "name": "رز",
+                "original": "رز",
+                "item_key": "رز",
+                "qty": 1,
+                "unit_pt": 3000,
+                "pt": 3000,
+                "price_source": "similar",
+            },
+            {
+                "id": "l5",
+                "name": "ملح",
+                "original": "ملح",
+                "item_key": "ملح",
+                "qty": 1,
+                "unit_pt": 500,
+                "pt": 500,
+                "price_source": "owner",
+            },
         ],
     }
     bot = Bot(store)
@@ -350,7 +493,11 @@ def test_prices_learn_only_printed_or_owner_and_backfill_idempotent(store):
             "channel": "telegram",
             "account": "cash",
             "receipt": json.dumps(
-                {"merchant": "مترو/المعادي", "lines": [{"name": "جهينة لبن", "item": "لبن", "pt": 4200}], "total_pt": 4200},
+                {
+                    "merchant": "مترو/المعادي",
+                    "lines": [{"name": "جهينة لبن", "item": "لبن", "pt": 4200}],
+                    "total_pt": 4200,
+                },
                 ensure_ascii=False,
             ),
         },
@@ -376,8 +523,20 @@ def test_round_trip_without_amount_uses_past_tx_history_and_confirms(store):
 
     round_trip = result(
         items=[
-            Item(amount=None, note="تاكسي للجامعة", kind="free", category="مواصلات › تاكسي", goal=None),
-            Item(amount=None, note="تاكسي من الجامعة", kind="free", category="مواصلات › تاكسي", goal=None),
+            Item(
+                amount=None,
+                note="تاكسي للجامعة",
+                kind="free",
+                category="مواصلات › تاكسي",
+                goal=None,
+            ),
+            Item(
+                amount=None,
+                note="تاكسي من الجامعة",
+                kind="free",
+                category="مواصلات › تاكسي",
+                goal=None,
+            ),
         ],
         confidence="medium",
     )
@@ -392,7 +551,9 @@ def test_round_trip_without_amount_uses_past_tx_history_and_confirms(store):
     saved = bot.saved()
     assert len(saved) == 3
     trips = [r for r in saved if r.get("estimated")]
-    assert [(r["note"], r["amount_pt"], r["estimated"]) for r in sorted(trips, key=lambda r: r["note"])] == [
+    assert [
+        (r["note"], r["amount_pt"], r["estimated"]) for r in sorted(trips, key=lambda r: r["note"])
+    ] == [
         ("تاكسي للجامعة", 4500, True),
         ("تاكسي من الجامعة", 4500, True),
     ]
@@ -402,11 +563,23 @@ def test_round_trip_without_history_caches_ai_estimate_and_allows_cancel(store):
     est_calls = []
 
     bot = Bot(store)
-    bot.core._estimate_price = lambda name: (est_calls.append(name) or 5500)
+    bot.core._estimate_price = lambda name: est_calls.append(name) or 5500
     round_trip = result(
         items=[
-            Item(amount=None, note="تاكسي للجامعة", kind="free", category="مواصلات › تاكسي", goal=None),
-            Item(amount=None, note="تاكسي من الجامعة", kind="free", category="مواصلات › تاكسي", goal=None),
+            Item(
+                amount=None,
+                note="تاكسي للجامعة",
+                kind="free",
+                category="مواصلات › تاكسي",
+                goal=None,
+            ),
+            Item(
+                amount=None,
+                note="تاكسي من الجامعة",
+                kind="free",
+                category="مواصلات › تاكسي",
+                goal=None,
+            ),
         ],
         confidence="medium",
     )
@@ -423,13 +596,29 @@ def test_multi_item_note_saves_separate_transactions_and_matches_merchant(store)
     store.merge(
         "merchants",
         "كوستا",
-        {"name": "كوستا", "aliases": '["كوستا"]', "store_type": "كافيه", "category": "أكل › قهوة", "rule_mode": "fixed", "count": 2},
+        {
+            "name": "كوستا",
+            "aliases": '["كوستا"]',
+            "store_type": "كافيه",
+            "category": "أكل › قهوة",
+            "rule_mode": "fixed",
+            "count": 2,
+        },
     )
     bot = Bot(store)
     multi = result(
         items=[
-            Item(amount=40, note="تاكسي للجامعة", kind="free", category="مواصلات › تاكسي", goal=None),
-            Item(amount=50, note="قهوة من كوستا", kind="free", category="", goal=None, merchant="كوستا"),
+            Item(
+                amount=40, note="تاكسي للجامعة", kind="free", category="مواصلات › تاكسي", goal=None
+            ),
+            Item(
+                amount=50,
+                note="قهوة من كوستا",
+                kind="free",
+                category="",
+                goal=None,
+                merchant="كوستا",
+            ),
         ],
     )
     reply = bot.say("خدت تاكسي للجامعة ب40 وبعدين جبت قهوة من كوستا ب50", multi)

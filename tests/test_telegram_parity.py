@@ -66,7 +66,13 @@ def test_telegram_voice_and_text_parity_for_merchants_estimated_time_and_ambigui
         ],
     ).model_copy(update={"time": "17:45"})
     telegram.handle_update(
-        {"message": {"message_id": 201, "chat": {"id": 7}, "voice": {"file_id": "v1", "duration": 3}}},
+        {
+            "message": {
+                "message_id": 201,
+                "chat": {"id": 7},
+                "voice": {"file_id": "v1", "duration": 3},
+            }
+        },
         bot.core,
         tg,
         lambda raw: "لبن من كارفور المعادي الساعة 5:45",
@@ -76,7 +82,9 @@ def test_telegram_voice_and_text_parity_for_merchants_estimated_time_and_ambigui
     msg1 = [p for m, p in tg.sent if m == "sendMessage"][-1]
     assert "سجلت حوالي 100 – كارفور المعادي" in msg1["text"]
     assert msg1.get("reply_markup")
-    saved_v1 = next(r for r in store.rows("transactions", "deleted eq false") if r.get("message_id") == "201")
+    saved_v1 = next(
+        r for r in store.rows("transactions", "deleted eq false") if r.get("message_id") == "201"
+    )
     assert saved_v1["time"] == "17:45"
     assert saved_v1["estimated"] is True
 
@@ -120,7 +128,9 @@ def test_telegram_voice_and_text_parity_for_merchants_estimated_time_and_ambigui
     ask_msg = [p for m, p in tg.sent if m == "sendMessage"][-1]
     assert "قصدك" in ask_msg["text"]
     assert "كارفور المعادي" in ask_msg["text"] and "كارفور التجمع" in ask_msg["text"]
-    first = "كارفور التجمع" if ask_msg["text"].startswith("قصدك كارفور التجمع") else "كارفور المعادي"
+    first = (
+        "كارفور التجمع" if ask_msg["text"].startswith("قصدك كارفور التجمع") else "كارفور المعادي"
+    )
 
     telegram.handle_update(
         {"message": {"message_id": 204, "chat": {"id": 7}, "text": "1"}},
@@ -156,8 +166,12 @@ def test_telegram_download_retries_when_file_path_pending(monkeypatch):
         if request.url.path.endswith("/getFile"):
             calls["getFile"] += 1
             if calls["getFile"] == 1:
-                return httpx.Response(200, json={"ok": True, "result": {"file_id": "f1", "file_size": 100}})
-            return httpx.Response(200, json={"ok": True, "result": {"file_id": "f1", "file_path": "voice/f1.ogg"}})
+                return httpx.Response(
+                    200, json={"ok": True, "result": {"file_id": "f1", "file_size": 100}}
+                )
+            return httpx.Response(
+                200, json={"ok": True, "result": {"file_id": "f1", "file_path": "voice/f1.ogg"}}
+            )
         if "/file/bot" in request.url.path:
             return httpx.Response(200, content=b"ogg-bytes")
         return httpx.Response(404)

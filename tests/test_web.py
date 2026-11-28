@@ -22,10 +22,18 @@ class Client:
         self.bot = Bot(store)
         self.heard = "قهوة بخمسين"
         hashed = auth.hash_password(password) if password else STORED_HASH
-        self.api = webapi.WebApi(self.bot.core, SECRET, BASE, lambda audio, content_type: self.heard, password_hash=hashed)
+        self.api = webapi.WebApi(
+            self.bot.core,
+            SECRET,
+            BASE,
+            lambda audio, content_type: self.heard,
+            password_hash=hashed,
+        )
         self.cookie = auth.session_cookie(SECRET, NOW).split(";")[0]
 
-    def call(self, method, path, data=None, query=None, headers=None, at=NOW, raw=None, cookie=True):
+    def call(
+        self, method, path, data=None, query=None, headers=None, at=NOW, raw=None, cookie=True
+    ):
         sent = {"origin": BASE} | ({"cookie": self.cookie} if cookie else {}) | (headers or {})
         body = raw if raw is not None else json.dumps(data or {}).encode()
         return self.api.handle(method, path, query or {}, sent, body, at)
@@ -77,7 +85,9 @@ def test_a_wrong_password_gets_no_cookie(web):
     assert "غلط" in answer.body.decode()
 
 
-@pytest.mark.parametrize("password", ["with space inside", "a&b=c+d%20e", "كلمة سر عربية", "quote'\"<>;"])
+@pytest.mark.parametrize(
+    "password", ["with space inside", "a&b=c+d%20e", "كلمة سر عربية", "quote'\"<>;"]
+)
 def test_any_characters_work_in_a_password(store, password):
     client = Client(store, password)
     assert try_password(client, password).status == 303
@@ -125,7 +135,9 @@ def test_login_from_another_site_is_refused_and_not_counted(web):
     assert try_password(web, PASSWORD).status == 303
 
 
-@pytest.mark.parametrize("stored", ["", "@Microsoft.KeyVault(SecretUri=https://x/)", "scrypt$bad", "plain-text-password"])
+@pytest.mark.parametrize(
+    "stored", ["", "@Microsoft.KeyVault(SecretUri=https://x/)", "scrypt$bad", "plain-text-password"]
+)
 def test_with_no_real_password_set_nobody_can_sign_in(store, stored):
     client = Client(store)
     client.api.password_hash = stored
@@ -155,7 +167,10 @@ def test_api_without_a_session_gets_an_empty_401(web):
 def test_expired_and_forged_cookies_are_refused(web):
     later = NOW + timedelta(days=31)
     assert web.call("GET", "/api/home", at=later).status == 401
-    assert web.call("GET", "/api/home", headers={"cookie": "falousi_session=9999999999.forged"}).status == 401
+    assert (
+        web.call("GET", "/api/home", headers={"cookie": "falousi_session=9999999999.forged"}).status
+        == 401
+    )
     other = auth.session_cookie("another-secret", NOW).split(";")[0]
     assert web.call("GET", "/api/home", headers={"cookie": other}).status == 401
 
@@ -167,8 +182,16 @@ def test_rotating_the_secret_logs_out(store):
 
 
 def test_writes_need_a_matching_origin(web):
-    assert web.call("POST", "/api/message", {"id": "1", "text": "x"}, headers={"origin": "https://evil"}).status == 403
-    assert web.call("POST", "/api/message", {"id": "1", "text": "x"}, headers={"origin": ""}).status == 403
+    assert (
+        web.call(
+            "POST", "/api/message", {"id": "1", "text": "x"}, headers={"origin": "https://evil"}
+        ).status
+        == 403
+    )
+    assert (
+        web.call("POST", "/api/message", {"id": "1", "text": "x"}, headers={"origin": ""}).status
+        == 403
+    )
 
 
 def test_every_response_has_security_headers(web):
@@ -216,8 +239,18 @@ def test_voice_limits_are_shared_with_telegram(web):
     too_long = web.post("voice", raw=b"audio", headers={"x-message-id": "v1", "x-seconds": "61"})
     assert "طويلة" in too_long["reply"]
     web.heard = " "
-    assert "مشكلة" in web.post("voice", raw=b"audio", headers={"x-message-id": "v2", "x-seconds": "3"})["reply"]
-    big = web.call("POST", "/api/voice", raw=b"x" * (webapi.MAX_AUDIO_BYTES + 1), headers={"x-message-id": "v3"})
+    assert (
+        "مشكلة"
+        in web.post("voice", raw=b"audio", headers={"x-message-id": "v2", "x-seconds": "3"})[
+            "reply"
+        ]
+    )
+    big = web.call(
+        "POST",
+        "/api/voice",
+        raw=b"x" * (webapi.MAX_AUDIO_BYTES + 1),
+        headers={"x-message-id": "v3"},
+    )
     assert big.status == 400
 
 
@@ -225,7 +258,9 @@ def test_voice_limits_are_shared_with_telegram(web):
 
 
 def test_form_entry_saves_without_asking_and_home_shows_it(web):
-    answer = web.post("entries", {"amount": 3000, "note": "كرسي", "kind": "free", "category": "بيت"})
+    answer = web.post(
+        "entries", {"amount": 3000, "note": "كرسي", "kind": "free", "category": "بيت"}
+    )
     assert answer["remaining_pt"] == 500000
     assert not web.bot.pending()
     home = web.get("home")
@@ -235,7 +270,9 @@ def test_form_entry_saves_without_asking_and_home_shows_it(web):
 
 
 def test_form_split_with_a_person(web):
-    web.post("entries", {"amount": 300, "note": "أكل", "others": [{"person": "أحمد", "amount": 200}]})
+    web.post(
+        "entries", {"amount": 300, "note": "أكل", "others": [{"person": "أحمد", "amount": 200}]}
+    )
     entry = web.get("entries")["entries"][0]
     assert (entry["amount_pt"], entry["my_share_pt"]) == (30000, 10000)
     assert entry["shares"] == [{"person": "احمد", "name": "أحمد", "pt": 20000}]
@@ -264,31 +301,55 @@ def test_form_entry_rejects(web, data):
 def test_edit_and_delete_any_entry(web):
     web.post("entries", {"amount": 50, "note": "قهوة"})
     key = web.get("entries")["entries"][0]["id"]
-    web.post(f"entries/{key}", {"amount": 75, "note": "شاي", "date": "2026-10-10", "kind": "fixed"}, method="PATCH")
+    web.post(
+        f"entries/{key}",
+        {"amount": 75, "note": "شاي", "date": "2026-10-10", "kind": "fixed"},
+        method="PATCH",
+    )
     entry = web.get("entries")["entries"][0]
-    assert (entry["amount_pt"], entry["note"], entry["date"], entry["kind"]) == (7500, "شاي", "2026-10-10", "fixed")
+    assert (entry["amount_pt"], entry["note"], entry["date"], entry["kind"]) == (
+        7500,
+        "شاي",
+        "2026-10-10",
+        "fixed",
+    )
     web.post(f"entries/{key}", method="DELETE")
     assert web.get("entries")["entries"] == []
 
 
 def test_edit_cannot_shrink_below_other_peoples_parts(web):
-    web.post("entries", {"amount": 300, "note": "أكل", "others": [{"person": "أحمد", "amount": 200}]})
+    web.post(
+        "entries", {"amount": 300, "note": "أكل", "others": [{"person": "أحمد", "amount": 200}]}
+    )
     key = web.get("entries")["entries"][0]["id"]
     assert web.call("PATCH", f"/api/entries/{key}", {"amount": 100}).status == 400
 
 
 def test_delete_removes_a_whole_group(web):
-    web.post("entries", {"amount": 250, "note": "أكل", "others": [{"person": "صاحبي", "amount": 100, "paid": True}]})
+    web.post(
+        "entries",
+        {
+            "amount": 250,
+            "note": "أكل",
+            "others": [{"person": "صاحبي", "amount": 100, "paid": True}],
+        },
+    )
     assert len(web.bot.saved()) == 2
     key = web.get("entries")["entries"][0]["id"]
     assert web.post(f"entries/{key}", method="DELETE")["removed"] == 2
 
 
 def test_entries_by_month_and_all(web):
-    web.post("entries", {"amount": 10, "note": "قديم", "date": "2026-09-05"}, at=datetime(2026, 9, 6, tzinfo=UTC))
+    web.post(
+        "entries",
+        {"amount": 10, "note": "قديم", "date": "2026-09-05"},
+        at=datetime(2026, 9, 6, tzinfo=UTC),
+    )
     web.post("entries", {"amount": 20, "note": "جديد"})
     assert [row["note"] for row in web.get("entries")["entries"]] == ["جديد"]
-    assert [row["note"] for row in web.get("entries", query={"month": "2026-09"})["entries"]] == ["قديم"]
+    assert [row["note"] for row in web.get("entries", query={"month": "2026-09"})["entries"]] == [
+        "قديم"
+    ]
     assert len(web.get("entries", query={"month": "all"})["entries"]) == 2
     assert web.call("GET", "/api/entries", query={"month": "nope"}).status == 400
 
@@ -323,7 +384,11 @@ def test_keeping_held_money_costs_nothing_and_ends_the_debt(web):
     web.post("people/ماما/settle")
     assert web.get("people")["people"][0]["balance_pt"] == 0
     assert web.get("home")["used_pt"] == 0
-    assert web.get("settings")["accounts"][1]["balance_pt"] + web.get("settings")["accounts"][0]["balance_pt"] == 30000
+    assert (
+        web.get("settings")["accounts"][1]["balance_pt"]
+        + web.get("settings")["accounts"][0]["balance_pt"]
+        == 30000
+    )
 
 
 # Planner
@@ -335,21 +400,38 @@ def goal(web, name, price):
 
 def test_goal_readiness_and_the_month_it_will_be_ready(web):
     chair = goal(web, "كرسي", 7500)
-    web.post("plans/2026-10", {"income": 20000, "free": 8000, "fixed": 2000, "goal_allocations": {chair: 3000}}, method="PUT")
+    web.post(
+        "plans/2026-10",
+        {"income": 20000, "free": 8000, "fixed": 2000, "goal_allocations": {chair: 3000}},
+        method="PUT",
+    )
     view = web.get("planner")
     entry = view["goals"][0]
-    assert (entry["saved_pt"], entry["left_pt"], entry["ready"], entry["ready_month"]) == (300000, 450000, False, "2026-12")
+    assert (entry["saved_pt"], entry["left_pt"], entry["ready"], entry["ready_month"]) == (
+        300000,
+        450000,
+        False,
+        "2026-12",
+    )
     assert view["monthly_saving_pt"] == 1000000
     assert view["plan"]["free_pt"] == 800000
     later = datetime(2026, 11, 10, tzinfo=UTC)
-    web.post("plans/2026-11", {"free": 8000, "goal_allocations": {chair: 4500}}, method="PUT", at=later)
+    web.post(
+        "plans/2026-11", {"free": 8000, "goal_allocations": {chair: 4500}}, method="PUT", at=later
+    )
     assert web.get("planner", at=later)["goals"][0]["ready"]
 
 
 def test_a_new_month_carries_the_split_and_stops_at_the_goals_price(web):
     chair = goal(web, "كرسي", 7500)
     guitar = goal(web, "جيتار", 25000)
-    split = {"income": 20000, "fixed": 2000, "free": 8000, "safety": 1000, "goal_allocations": {chair: 5000, guitar: 1000}}
+    split = {
+        "income": 20000,
+        "fixed": 2000,
+        "free": 8000,
+        "safety": 1000,
+        "goal_allocations": {chair: 5000, guitar: 1000},
+    }
     web.post("plans/2026-10", split, method="PUT")
     later = datetime(2026, 11, 3, tzinfo=UTC)
     view = web.get("planner", at=later)
@@ -390,7 +472,13 @@ def test_paths_compare_side_by_side(web):
     goal(web, "جيتار", 25000)
     web.post(
         "paths",
-        {"name": "إجازة", "income_end_date": "2027-04-01", "monthly_cost": 3000, "upfront_cost": 5000, "months": 12},
+        {
+            "name": "إجازة",
+            "income_end_date": "2027-04-01",
+            "monthly_cost": 3000,
+            "upfront_cost": 5000,
+            "months": 12,
+        },
     )
     path = web.get("planner")["paths"][0]
     assert path["salaries_left"] == 6
@@ -409,7 +497,11 @@ def test_path_with_no_end_date_and_edits(web):
     key = web.post("paths", {"name": "مرتب مستمر", "months": 6, "monthly_cost": 0})["id"]
     web.post(f"paths/{key}", {"notes": "ملاحظة"}, method="PATCH")
     path = web.get("planner")["paths"][0]
-    assert (path["salaries_left"], path["notes"], path["normal"]["runway_months"]) == (6, "ملاحظة", None)
+    assert (path["salaries_left"], path["notes"], path["normal"]["runway_months"]) == (
+        6,
+        "ملاحظة",
+        None,
+    )
     web.post(f"paths/{key}", method="DELETE")
     assert web.get("planner")["paths"] == []
 
@@ -437,7 +529,11 @@ def test_budget_profile_accounts_and_limits(web):
     assert not accounts["cash"]["is_default"]
     web.post(f"accounts/{key}", {"name": "محفظة جديدة", "opening_balance": 0}, method="PATCH")
     edited_acc = {row["id"]: row for row in web.get("settings")["accounts"]}[key]
-    assert (edited_acc["name"], edited_acc["opening_balance_pt"], edited_acc["balance_pt"]) == ("محفظة جديدة", 0, 0)
+    assert (edited_acc["name"], edited_acc["opening_balance_pt"], edited_acc["balance_pt"]) == (
+        "محفظة جديدة",
+        0,
+        0,
+    )
     assert web.call("PATCH", f"/api/accounts/{key}", {"opening_balance": -5}).status == 400
     assert web.call("PATCH", f"/api/accounts/{key}", {"name": "   "}).status == 400
     web.bot.say("قهوة", add(50, category="قهوة"))
@@ -451,10 +547,24 @@ def test_budget_profile_accounts_and_limits(web):
 
 def test_dashboard_numbers(web):
     day_5 = datetime(2026, 10, 5, 12, tzinfo=UTC)
-    web.post("entries", {"amount": 100, "note": "قهوة", "category": "قهوة", "date": "2026-10-02"}, at=day_5)
-    web.post("entries", {"amount": 50, "note": "قهوة", "category": "قهوة", "date": "2026-10-05"}, at=day_5)
-    web.post("entries", {"amount": 300, "note": "أكل", "category": "أكل", "date": "2026-10-05"}, at=day_5)
-    web.post("entries", {"amount": 1000, "note": "إيجار", "kind": "fixed", "date": "2026-10-05"}, at=day_5)
+    web.post(
+        "entries",
+        {"amount": 100, "note": "قهوة", "category": "قهوة", "date": "2026-10-02"},
+        at=day_5,
+    )
+    web.post(
+        "entries",
+        {"amount": 50, "note": "قهوة", "category": "قهوة", "date": "2026-10-05"},
+        at=day_5,
+    )
+    web.post(
+        "entries", {"amount": 300, "note": "أكل", "category": "أكل", "date": "2026-10-05"}, at=day_5
+    )
+    web.post(
+        "entries",
+        {"amount": 1000, "note": "إيجار", "kind": "fixed", "date": "2026-10-05"},
+        at=day_5,
+    )
     web.post("settings", {"budget": 3100}, method="PATCH", at=day_5)
     data = web.get("dashboard", at=day_5)
     days = data["on_track"]["days"]
@@ -466,7 +576,11 @@ def test_dashboard_numbers(web):
     assert data["history"][-1]["used_pt"] == 45000
     assert data["history"][-1]["fixed_pt"] == 100000
     assert len(data["history"]) == 12
-    assert (data["used_pt"], data["fixed_pt"], data["remaining_pt"]) == (45000, 100000, 310000 - 45000)
+    assert (data["used_pt"], data["fixed_pt"], data["remaining_pt"]) == (
+        45000,
+        100000,
+        310000 - 45000,
+    )
     assert data["months"][0] == "2026-10" and len(data["months"]) == 12
     assert data["money"]["cash_pt"] == -145000
 
@@ -489,9 +603,31 @@ def test_guidance_projects_from_day_five_and_finds_the_run_out_date(web):
 
 
 def test_trades_holdings_and_profit(web):
-    web.post("trades", {"ticker": "X", "side": "buy", "quantity": 10, "price": 100, "fees": 5, "date": "2026-10-01"})
-    web.post("trades", {"ticker": "X", "side": "buy", "quantity": 10, "price": 200, "date": "2026-10-02"})
-    web.post("trades", {"ticker": "X", "side": "sell", "quantity": 5, "price": 300, "fees": 10, "date": "2026-10-03"})
+    web.post(
+        "trades",
+        {
+            "ticker": "X",
+            "side": "buy",
+            "quantity": 10,
+            "price": 100,
+            "fees": 5,
+            "date": "2026-10-01",
+        },
+    )
+    web.post(
+        "trades", {"ticker": "X", "side": "buy", "quantity": 10, "price": 200, "date": "2026-10-02"}
+    )
+    web.post(
+        "trades",
+        {
+            "ticker": "X",
+            "side": "sell",
+            "quantity": 5,
+            "price": 300,
+            "fees": 10,
+            "date": "2026-10-03",
+        },
+    )
     web.post("valuations", {"ticker": "X", "value": 4000})
     view = web.get("investments")
     position = view["holdings"][0]
@@ -508,7 +644,10 @@ def test_trades_holdings_and_profit(web):
 
 @pytest.mark.parametrize(
     "data",
-    [{"side": "hold", "ticker": "X", "quantity": 1, "price": 1}, {"side": "buy", "ticker": "X", "quantity": 0, "price": 1}],
+    [
+        {"side": "hold", "ticker": "X", "quantity": 1, "price": 1},
+        {"side": "buy", "ticker": "X", "quantity": 0, "price": 1},
+    ],
 )
 def test_bad_trades_are_refused(web, data):
     assert web.call("POST", "/api/trades", data).status == 400
@@ -574,7 +713,9 @@ def test_translate_batch_with_cache_and_mock_client(store):
 
     class MockCompletion:
         def __init__(self, items):
-            self.choices = [SimpleNamespace(message=SimpleNamespace(parsed=SimpleNamespace(items=items)))]
+            self.choices = [
+                SimpleNamespace(message=SimpleNamespace(parsed=SimpleNamespace(items=items)))
+            ]
             self.usage = SimpleNamespace(prompt_tokens=10, completion_tokens=5, total_tokens=15)
 
     calls = []
@@ -634,8 +775,12 @@ def test_message_with_lang_english(web):
 def test_entries_show_when_they_were_logged_in_cairo_time():
     from falousi.api import logged_cairo
 
-    assert logged_cairo("2026-11-04T19:40:00+00:00") == "2026-11-04 21:40"  # Cairo is UTC+2 in winter
-    assert logged_cairo("2026-07-01T22:30:00+00:00") == "2026-07-02 01:30"  # UTC+3 in summer, past midnight
+    assert (
+        logged_cairo("2026-11-04T19:40:00+00:00") == "2026-11-04 21:40"
+    )  # Cairo is UTC+2 in winter
+    assert (
+        logged_cairo("2026-07-01T22:30:00+00:00") == "2026-07-02 01:30"
+    )  # UTC+3 in summer, past midnight
     assert logged_cairo("") == ""
 
 
@@ -646,7 +791,10 @@ def test_backup_json_downloads_restorable_binary_snapshot(web, store):
     response = web.call("GET", "/api/backup")
     assert response.status == 200
     assert response.content_type == "application/octet-stream"
-    assert response.headers["Content-Disposition"] == 'attachment; filename="falousi-backup-2026-10-15.json.gz"'
+    assert (
+        response.headers["Content-Disposition"]
+        == 'attachment; filename="falousi-backup-2026-10-15.json.gz"'
+    )
 
     payload = json.loads(gzip.decompress(response.body))["tables"]
     assert "transactions" in payload and len(payload["transactions"]) == 1
@@ -699,21 +847,103 @@ def test_dashboard_ranges_filters_basis_and_analytics_breakdowns(web):
     # Default month is 2026-10 (NOW = 2026-10-15 Cairo)
     web.post(
         "entries",
-        {"amount": 300, "note": "غدا شير", "category": "أكل وشرب › عشاء", "account": "cash", "date": "2026-10-10", "others": [{"person": "أحمد", "amount": 200}]},
+        {
+            "amount": 300,
+            "note": "غدا شير",
+            "category": "أكل وشرب › عشاء",
+            "account": "cash",
+            "date": "2026-10-10",
+            "others": [{"person": "أحمد", "amount": 200}],
+        },
     )
-    web.post("entries", {"amount": 80, "note": "قهوة الصبح", "category": "أكل وشرب › قهوة", "account": "cash", "date": "2026-10-11"})
-    web.post("entries", {"amount": 80, "note": "قهوة الصبح", "category": "أكل وشرب › قهوة", "account": "cash", "date": "2026-10-12"})
-    web.post("entries", {"amount": 2000, "note": "إيجار", "kind": "fixed", "account": bank_id, "date": "2026-10-01"})
-    web.post("entries", {"amount": 500, "note": "صندوق سفر", "kind": "goal", "account": bank_id, "date": "2026-10-05"})
-    web.post("entries", {"amount": 15000, "note": "مرتب", "kind": "income", "account": bank_id, "date": "2026-10-01"})
+    web.post(
+        "entries",
+        {
+            "amount": 80,
+            "note": "قهوة الصبح",
+            "category": "أكل وشرب › قهوة",
+            "account": "cash",
+            "date": "2026-10-11",
+        },
+    )
+    web.post(
+        "entries",
+        {
+            "amount": 80,
+            "note": "قهوة الصبح",
+            "category": "أكل وشرب › قهوة",
+            "account": "cash",
+            "date": "2026-10-12",
+        },
+    )
+    web.post(
+        "entries",
+        {
+            "amount": 2000,
+            "note": "إيجار",
+            "kind": "fixed",
+            "account": bank_id,
+            "date": "2026-10-01",
+        },
+    )
+    web.post(
+        "entries",
+        {
+            "amount": 500,
+            "note": "صندوق سفر",
+            "kind": "goal",
+            "account": bank_id,
+            "date": "2026-10-05",
+        },
+    )
+    web.post(
+        "entries",
+        {
+            "amount": 15000,
+            "note": "مرتب",
+            "kind": "income",
+            "account": bank_id,
+            "date": "2026-10-01",
+        },
+    )
     # Prior month, ~45d ago, and earlier in YTD
-    web.post("entries", {"amount": 450, "note": "بقالة سبتمبر", "category": "تسوق", "account": "cash", "date": "2026-09-20"})
-    web.post("entries", {"amount": 600, "note": "صيانة أغسطس", "category": "مواصلات", "account": bank_id, "date": "2026-08-25"})
-    web.post("entries", {"amount": 1200, "note": "سفر فبراير", "category": "تسوق", "account": bank_id, "date": "2026-02-14"})
+    web.post(
+        "entries",
+        {
+            "amount": 450,
+            "note": "بقالة سبتمبر",
+            "category": "تسوق",
+            "account": "cash",
+            "date": "2026-09-20",
+        },
+    )
+    web.post(
+        "entries",
+        {
+            "amount": 600,
+            "note": "صيانة أغسطس",
+            "category": "مواصلات",
+            "account": bank_id,
+            "date": "2026-08-25",
+        },
+    )
+    web.post(
+        "entries",
+        {
+            "amount": 1200,
+            "note": "سفر فبراير",
+            "category": "تسوق",
+            "account": bank_id,
+            "date": "2026-02-14",
+        },
+    )
 
     default_dash = web.get("dashboard")
     assert default_dash["period"]["range"] == "month"
-    assert (default_dash["period"]["from"], default_dash["period"]["to"]) == ("2026-10-01", "2026-10-15")
+    assert (default_dash["period"]["from"], default_dash["period"]["to"]) == (
+        "2026-10-01",
+        "2026-10-15",
+    )
     # Default kind=free, basis=mine => 100 (my_share of 300) + 80 + 80 = 260 EGP (26000 pt)
     assert default_dash["summary"]["spend_pt"] == 26000
     assert default_dash["summary"]["fixed_pt"] == 200000
@@ -725,7 +955,15 @@ def test_dashboard_ranges_filters_basis_and_analytics_breakdowns(web):
     assert default_dash["summary"]["entry_count"] == 3
     assert default_dash["summary"]["prev"]["spend_pt"] == 45000
     assert default_dash["series"]["granularity"] == "day"
-    assert [d["day"] for d in default_dash["by_weekday"]] == ["sat", "sun", "mon", "tue", "wed", "thu", "fri"]
+    assert [d["day"] for d in default_dash["by_weekday"]] == [
+        "sat",
+        "sun",
+        "mon",
+        "tue",
+        "wed",
+        "thu",
+        "fri",
+    ]
     assert len(default_dash["filter_options"]["accounts"]) == 3
 
     # gross basis includes friend's 200 EGP share (300 + 80 + 80 = 460 EGP)
@@ -772,10 +1010,14 @@ def test_dashboard_ranges_filters_basis_and_analytics_breakdowns(web):
     assert all_range["series"]["granularity"] == "week"
     assert all_range["summary"]["spend_pt"] == 251000
 
-    multi_year = web.get("dashboard", query={"range": "custom", "from": "2025-05-01", "to": "2026-10-15"})
+    multi_year = web.get(
+        "dashboard", query={"range": "custom", "from": "2025-05-01", "to": "2026-10-15"}
+    )
     assert multi_year["series"]["granularity"] == "month"
 
-    custom = web.get("dashboard", query={"range": "custom", "from": "2026-09-01", "to": "2026-10-11"})
+    custom = web.get(
+        "dashboard", query={"range": "custom", "from": "2026-09-01", "to": "2026-10-11"}
+    )
     assert custom["summary"]["spend_pt"] == 45000 + 10000 + 8000
 
     # Validation checks
@@ -820,7 +1062,9 @@ def test_server_timing_header_present_with_numbers_only(web):
     assert response.status == 200
     header = response.headers.get("Server-Timing", "")
     assert header
-    match = re.fullmatch(r'total;dur=(\d+(?:\.\d+)?), store;desc="(\d+)";dur=(\d+(?:\.\d+)?)', header)
+    match = re.fullmatch(
+        r'total;dur=(\d+(?:\.\d+)?), store;desc="(\d+)";dur=(\d+(?:\.\d+)?)', header
+    )
     assert match is not None, f"unexpected Server-Timing format: {header!r}"
     total_ms, reads, store_ms = float(match.group(1)), int(match.group(2)), float(match.group(3))
     assert total_ms >= 0.0
@@ -835,8 +1079,16 @@ def test_server_timing_header_present_with_numbers_only(web):
 def test_home_returns_on_track_and_top_four_active_goals(web):
     day_5 = datetime(2026, 10, 5, 12, tzinfo=UTC)
     web.post("settings", {"budget": 3100}, method="PATCH", at=day_5)
-    web.post("entries", {"amount": 100, "note": "قهوة", "category": "قهوة", "date": "2026-10-02"}, at=day_5)
-    web.post("entries", {"amount": 200, "note": "غدا", "category": "أكل وشرب", "date": "2026-10-05"}, at=day_5)
+    web.post(
+        "entries",
+        {"amount": 100, "note": "قهوة", "category": "قهوة", "date": "2026-10-02"},
+        at=day_5,
+    )
+    web.post(
+        "entries",
+        {"amount": 200, "note": "غدا", "category": "أكل وشرب", "date": "2026-10-05"},
+        at=day_5,
+    )
 
     for idx, prio in enumerate((5, 2, 4, 1, 3), start=1):
         web.post("goals", {"name": f"هدف {idx}", "price": idx * 1000, "priority": prio}, at=day_5)
@@ -875,7 +1127,9 @@ def test_home_cache_hits_and_busts_on_account_write(web, store, monkeypatch):
     second_reads = int(re.search(r'desc="(\d+)"', second.headers["Server-Timing"]).group(1))
     assert second_reads < first_reads
 
-    new_id = web.post("accounts", {"name": "محفظة إضافية", "type": "cash", "opening_balance": 250})["id"]
+    new_id = web.post("accounts", {"name": "محفظة إضافية", "type": "cash", "opening_balance": 250})[
+        "id"
+    ]
     after_post = web.get("home")
     assert table_hits["accounts"] == 2
     assert any(acc["id"] == new_id and acc["balance_pt"] == 25000 for acc in after_post["accounts"])
@@ -883,7 +1137,9 @@ def test_home_cache_hits_and_busts_on_account_write(web, store, monkeypatch):
     store.merge("accounts", new_id, {"name": "محفظة معدلة"})
     after_merge = web.get("home")
     assert table_hits["accounts"] == 3
-    assert any(acc["id"] == new_id and acc["name"] == "محفظة معدلة" for acc in after_merge["accounts"])
+    assert any(
+        acc["id"] == new_id and acc["name"] == "محفظة معدلة" for acc in after_merge["accounts"]
+    )
 
 
 def test_dashboard_uses_bounded_query_except_all_range(web, store, monkeypatch):
@@ -924,10 +1180,17 @@ def test_edit_entry_supports_all_kinds_shares_to_account_and_person(web):
     entry = web.get("entries")["entries"][0]
     assert entry["my_share_pt"] == 30_000
     assert entry["shares"][0]["pt"] == 20_000
-    assert any(p["balance_pt"] == 20_000 for p in web.get("people")["people"] if p["name"] == "سارة")
+    assert any(
+        p["balance_pt"] == 20_000 for p in web.get("people")["people"] if p["name"] == "سارة"
+    )
 
     # Reject shares exceeding amount
-    assert web.call("PATCH", f"/api/entries/{key}", {"shares": [{"person": "سارة", "amount": 600}]}).status == 400
+    assert (
+        web.call(
+            "PATCH", f"/api/entries/{key}", {"shares": [{"person": "سارة", "amount": 600}]}
+        ).status
+        == 400
+    )
 
     # Clear shares
     web.post(f"entries/{key}", {"shares": []}, method="PATCH")
@@ -936,15 +1199,25 @@ def test_edit_entry_supports_all_kinds_shares_to_account_and_person(web):
 
     # Convert to transfer with to_account
     assert web.call("PATCH", f"/api/entries/{key}", {"kind": "transfer"}).status == 400
-    assert web.call("PATCH", f"/api/entries/{key}", {"kind": "transfer", "to_account": "cash"}).status == 400
+    assert (
+        web.call("PATCH", f"/api/entries/{key}", {"kind": "transfer", "to_account": "cash"}).status
+        == 400
+    )
     web.post(f"entries/{key}", {"kind": "transfer", "to_account": bank}, method="PATCH")
     entry = web.get("entries")["entries"][0]
     assert (entry["kind"], entry["to_account"]) == ("transfer", bank)
 
     # Convert to to_person and from_person
-    web.post(f"entries/{key}", {"kind": "to_person", "person": "عمر", "amount": 150}, method="PATCH")
+    web.post(
+        f"entries/{key}", {"kind": "to_person", "person": "عمر", "amount": 150}, method="PATCH"
+    )
     entry = web.get("entries")["entries"][0]
-    assert (entry["kind"], entry["amount_pt"], entry["my_share_pt"], entry["to_account"]) == ("to_person", 15_000, 0, "")
+    assert (entry["kind"], entry["amount_pt"], entry["my_share_pt"], entry["to_account"]) == (
+        "to_person",
+        15_000,
+        0,
+        "",
+    )
     assert entry["shares"][0]["pt"] == 15_000
 
     web.post(f"entries/{key}", {"kind": "from_person", "person": "عمر"}, method="PATCH")
@@ -953,14 +1226,30 @@ def test_edit_entry_supports_all_kinds_shares_to_account_and_person(web):
     assert entry["shares"][0]["pt"] == -15_000
 
     # Paid by other via edit
-    web.post(f"entries/{key}", {"kind": "free", "amount": 150, "paid_by": "other", "shares": [{"person": "عمر", "amount": 150}]}, method="PATCH")
+    web.post(
+        f"entries/{key}",
+        {
+            "kind": "free",
+            "amount": 150,
+            "paid_by": "other",
+            "shares": [{"person": "عمر", "amount": 150}],
+        },
+        method="PATCH",
+    )
     entry = web.get("entries")["entries"][0]
     assert (entry["kind"], entry["amount_pt"], entry["my_share_pt"]) == ("free", 0, 15_000)
     assert entry["shares"][0]["pt"] == -15_000
 
 
 def test_delete_and_restore_entry_restores_whole_group(web):
-    web.post("entries", {"amount": 250, "note": "أكل", "others": [{"person": "صاحبي", "amount": 100, "paid": True}]})
+    web.post(
+        "entries",
+        {
+            "amount": 250,
+            "note": "أكل",
+            "others": [{"person": "صاحبي", "amount": 100, "paid": True}],
+        },
+    )
     assert len(web.bot.saved()) == 2
     key = web.get("entries")["entries"][0]["id"]
 
@@ -974,4 +1263,3 @@ def test_delete_and_restore_entry_restores_whole_group(web):
     # Restoring a non-deleted or missing row fails 404
     assert web.call("POST", f"/api/entries/{key}/restore").status == 404
     assert web.call("POST", "/api/entries/missing123/restore").status == 404
-

@@ -5,7 +5,11 @@ import pytest
 from falousi import planner
 
 MONEY = {"cash_pt": 50_000_00, "investments_pt": 20_000_00, "people_pt": 0, "total_pt": 70_000_00}
-PLAN = {"income_pt": 30_000_00, "free_pt": 10_000_00, "fixed_pt": 8_000_00}  # saving 12,000 a month, spend 18,000
+PLAN = {
+    "income_pt": 30_000_00,
+    "free_pt": 10_000_00,
+    "fixed_pt": 8_000_00,
+}  # saving 12,000 a month, spend 18,000
 GOALS = [
     {"id": "g1", "name": "عربية", "priority": 1, "left_pt": 60_000_00, "monthly_pt": 6_000_00},
     {"id": "g2", "name": "سفر", "priority": 2, "left_pt": 12_000_00, "monthly_pt": 4_000_00},
@@ -20,7 +24,11 @@ def test_nothing_changed_is_the_baseline():
     view = run("purchase", 0)
     assert view["before"] == view["after"]
     before = view["before"]
-    assert (before["cash_pt"], before["monthly_saving_pt"], before["in_12_months_pt"]) == (50_000_00, 12_000_00, 50_000_00 + 12 * 12_000_00)
+    assert (before["cash_pt"], before["monthly_saving_pt"], before["in_12_months_pt"]) == (
+        50_000_00,
+        12_000_00,
+        50_000_00 + 12 * 12_000_00,
+    )
     assert before["runway_months"] == 50_000_00 // 18_000_00
     assert [goal["ready_month"] for goal in before["goals"]] == ["2027-09", "2027-02"]
 
@@ -63,5 +71,7 @@ def test_selling_investments_moves_value_into_cash():
 
 
 def test_with_nothing_spent_there_is_no_runway_figure():
-    view = planner.what_if("purchase", 0, MONEY, {"income_pt": 0, "free_pt": 0, "fixed_pt": 0}, [], "2026-11")
+    view = planner.what_if(
+        "purchase", 0, MONEY, {"income_pt": 0, "free_pt": 0, "fixed_pt": 0}, [], "2026-11"
+    )
     assert view["before"]["runway_months"] is None and view["before"]["goals_fit"] is True

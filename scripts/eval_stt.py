@@ -30,7 +30,11 @@ def main():
     arguments = argparse.ArgumentParser()
     arguments.add_argument("--parse", help="parser deployment, instead of PARSE_DEPLOYMENT")
     arguments.add_argument("--effort", default="low", help="reasoning_effort for the parser call")
-    arguments.add_argument("--private", action="store_true", help="run the real voice cases in private/evals (pass/fail only)")
+    arguments.add_argument(
+        "--private",
+        action="store_true",
+        help="run the real voice cases in private/evals (pass/fail only)",
+    )
     options = arguments.parse_args()
 
     load_settings("FOUNDRY_BASE_URL", "FOUNDRY_API_KEY", "PARSE_DEPLOYMENT")
@@ -48,7 +52,9 @@ def main():
             print(f"{label['id']:>2} missing")
             continue
         started = time.perf_counter()
-        heard = transcribe(http, os.environ["FOUNDRY_BASE_URL"], os.environ["FOUNDRY_API_KEY"], path.read_bytes())
+        heard = transcribe(
+            http, os.environ["FOUNDRY_BASE_URL"], os.environ["FOUNDRY_API_KEY"], path.read_bytes()
+        )
         transcribed = time.perf_counter()
         deployment = options.parse or os.environ["PARSE_DEPLOYMENT"]
         parsed = parse_text(client, deployment, heard, reasoning_effort=options.effort, **EVAL_DATA)
@@ -58,11 +64,15 @@ def main():
         passed += not failures
         notes = [item.note for item in parsed.items]
         verdict = "pass" if not failures else f"FAIL {failures}"
-        print(f"{label['id']:>2} {verdict} | said: {label['say']} | heard: {heard} | notes: {notes}")
+        print(
+            f"{label['id']:>2} {verdict} | said: {label['say']} | heard: {heard} | notes: {notes}"
+        )
 
     verdict = "meets gate" if passed >= GATE_PASS else "below gate"
-    print(f"\n{passed}/{len(labels)} {verdict}. Median transcription {statistics.median(stt_seconds):.2f}s, "
-          f"median with parsing {statistics.median(total_seconds):.2f}s, slowest {max(total_seconds):.2f}s")
+    print(
+        f"\n{passed}/{len(labels)} {verdict}. Median transcription {statistics.median(stt_seconds):.2f}s, "
+        f"median with parsing {statistics.median(total_seconds):.2f}s, slowest {max(total_seconds):.2f}s"
+    )
 
 
 def run_private(client, http, options):
@@ -73,8 +83,20 @@ def run_private(client, http, options):
         found = sorted((PRIVATE_EVALS / "audio").glob(f"{case['id']}.*"))
         if not case.get("audio") or not found:
             continue
-        heard = transcribe(http, os.environ["FOUNDRY_BASE_URL"], os.environ["FOUNDRY_API_KEY"], found[0].read_bytes(), types.get(found[0].suffix, "audio/ogg"))
-        parsed = parse_text(client, options.parse or os.environ["PARSE_DEPLOYMENT"], heard, reasoning_effort=options.effort, **EVAL_DATA)
+        heard = transcribe(
+            http,
+            os.environ["FOUNDRY_BASE_URL"],
+            os.environ["FOUNDRY_API_KEY"],
+            found[0].read_bytes(),
+            types.get(found[0].suffix, "audio/ogg"),
+        )
+        parsed = parse_text(
+            client,
+            options.parse or os.environ["PARSE_DEPLOYMENT"],
+            heard,
+            reasoning_effort=options.effort,
+            **EVAL_DATA,
+        )
         failures = check(parsed, case)
         print(private_line(case["id"], failures))
         passed += not failures

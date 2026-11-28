@@ -22,8 +22,8 @@ from common import (
 )
 
 from falousi.capture.parser import parse_text
-from falousi.telegram import Telegram
 from falousi.capture.transcribe import transcribe
+from falousi.telegram import Telegram
 
 AUDIO_DIR = ROOT / "tests" / "audio"
 IDLE_LIMIT_SECONDS = 45 * 60
@@ -41,26 +41,38 @@ def try_note(client, http, audio, label):
     """Return the verdict line for the bot's reply, surviving any API failure."""
     try:
         started = time.perf_counter()
-        heard = transcribe(http, os.environ["FOUNDRY_BASE_URL"], os.environ["FOUNDRY_API_KEY"], audio)
+        heard = transcribe(
+            http, os.environ["FOUNDRY_BASE_URL"], os.environ["FOUNDRY_API_KEY"], audio
+        )
         transcribed = time.perf_counter()
         parsed = parse_text(client, os.environ["PARSE_DEPLOYMENT"], heard, **EVAL_DATA)
         finished = time.perf_counter()
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:
         print(f"note {label['id']:>2}: {describe_error(error)}")
         return f"حصلت مشكلة: {type(error).__name__}"
     failures = check(parsed, label)
-    print(f"note {label['id']:>2}: {'pass' if not failures else failures} "
-          f"stt={transcribed - started:.2f}s parse={finished - transcribed:.2f}s")
+    print(
+        f"note {label['id']:>2}: {failures if failures else 'pass'} "
+        f"stt={transcribed - started:.2f}s parse={finished - transcribed:.2f}s"
+    )
     mark = "✓" if not failures else "✗"
     return f"{mark} سمعت: «{heard}»\n{finished - started:.1f} ثانية"
 
 
 def main():
     arguments = argparse.ArgumentParser()
-    arguments.add_argument("--redo", type=int, nargs="*", default=[], help="note numbers to delete and record again")
+    arguments.add_argument(
+        "--redo", type=int, nargs="*", default=[], help="note numbers to delete and record again"
+    )
     options = arguments.parse_args()
 
-    load_settings("TELEGRAM_BOT_TOKEN", "ALLOWED_CHAT_ID", "FOUNDRY_BASE_URL", "FOUNDRY_API_KEY", "PARSE_DEPLOYMENT")
+    load_settings(
+        "TELEGRAM_BOT_TOKEN",
+        "ALLOWED_CHAT_ID",
+        "FOUNDRY_BASE_URL",
+        "FOUNDRY_API_KEY",
+        "PARSE_DEPLOYMENT",
+    )
     AUDIO_DIR.mkdir(parents=True, exist_ok=True)
     labels = load_jsonl(ROOT / "tests" / "fixtures" / "voice_labels.jsonl")
     total = len(labels)
@@ -96,7 +108,9 @@ def main():
         if time.monotonic() - last_activity > IDLE_LIMIT_SECONDS:
             print(f"idle limit reached, {number - 1}/{total} recorded; run again to resume")
             return
-        for update in telegram.call("getUpdates", offset=offset, timeout=30, allowed_updates=["message"]):
+        for update in telegram.call(
+            "getUpdates", offset=offset, timeout=30, allowed_updates=["message"]
+        ):
             offset = update["update_id"] + 1
             message = update.get("message") or {}
             if message.get("chat", {}).get("id") != chat:

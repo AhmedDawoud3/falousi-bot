@@ -13,7 +13,9 @@ from falousi.store import Store
 
 AZURITE_VERSION = "3.37.0"
 # Azurite's published development key, the same for everyone. Not a secret.
-AZURITE_KEY = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=="
+AZURITE_KEY = (
+    "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=="
+)
 STARTUP_SECONDS = 120
 
 
@@ -61,7 +63,9 @@ def tables_connection():
         f"TableEndpoint=http://127.0.0.1:{port}/devstoreaccount1;BlobEndpoint=http://127.0.0.1:{blob_port}/devstoreaccount1;"
     )
     if os.name == "nt":  # npx runs Azurite as a child process
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(azurite.pid)], check=False, capture_output=True)
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(azurite.pid)], check=False, capture_output=True
+        )
     else:
         azurite.terminate()
         azurite.wait()  # reap it here, or the next os.wait() in the process (mutmut's) gets an unknown pid

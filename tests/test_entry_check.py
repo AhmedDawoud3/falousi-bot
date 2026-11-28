@@ -11,7 +11,14 @@ AT = "2026-10-15T12:00:00+00:00"
 
 def row(key, amount, note="غدا", at=AT, kind="free", minutes=0):
     created = (datetime.fromisoformat(at) + timedelta(minutes=minutes)).isoformat()
-    return {"RowKey": key, "amount_pt": to_pt(amount), "my_share_pt": to_pt(amount), "note": note, "kind": kind, "created_utc": created}
+    return {
+        "RowKey": key,
+        "amount_pt": to_pt(amount),
+        "my_share_pt": to_pt(amount),
+        "note": note,
+        "kind": kind,
+        "created_utc": created,
+    }
 
 
 def test_the_same_amount_and_note_minutes_apart_is_a_likely_duplicate():
@@ -26,14 +33,22 @@ def test_a_different_amount_note_or_a_later_time_is_no_duplicate():
     assert policy.entry_flags(new, [row("a", 350, note="عشا")], []) == []
     assert policy.entry_flags(new, [row("a", 350, minutes=-40)], []) == []
     assert policy.entry_flags(row("a", 350), [new], []) == []  # the earlier one is the original
-    assert policy.entry_flags(new, [row("a", 350, note="غدآ!")], []) == [{"kind": "duplicate", "of": "a"}]  # spelling
+    assert policy.entry_flags(new, [row("a", 350, note="غدآ!")], []) == [
+        {"kind": "duplicate", "of": "a"}
+    ]  # spelling
 
 
 def test_three_times_the_usual_for_that_note_is_unusual():
-    history = [row(str(n), amount, minutes=-1000 * (n + 1)) for n, amount in enumerate((100, 120, 110, 90))]
-    assert policy.entry_flags(row("n", 330), history, history) == [{"kind": "unusual", "usual_pt": to_pt(105)}]
+    history = [
+        row(str(n), amount, minutes=-1000 * (n + 1)) for n, amount in enumerate((100, 120, 110, 90))
+    ]
+    assert policy.entry_flags(row("n", 330), history, history) == [
+        {"kind": "unusual", "usual_pt": to_pt(105)}
+    ]
     assert policy.entry_flags(row("n", 300), history, history) == []
-    assert policy.entry_flags(row("n", 330), history[:2], history[:2]) == []  # too little history to judge
+    assert (
+        policy.entry_flags(row("n", 330), history[:2], history[:2]) == []
+    )  # too little history to judge
 
 
 # The agent's side: only flagged entries cost a model call
@@ -54,7 +69,9 @@ def alerts(store):
 
     def make(*turns):
         model = Model(*turns)
-        return Agent(bot.core, model, "parse", lambda text, buttons=None: sent.append((text, buttons))), model
+        return Agent(
+            bot.core, model, "parse", lambda text, buttons=None: sent.append((text, buttons))
+        ), model
 
     return bot, sent, make
 
@@ -73,10 +90,15 @@ def test_a_likely_duplicate_gets_one_alert_with_delete_and_keep(alerts):
     agent, model = make("شكلك سجلت الغدا مرتين. أمسح التانية؟")
     assert agent.check_entries(spending, NOW) == [spending[1]]
     assert "likely a duplicate of 350 ج «غدا»" in model.calls[0]["input"][0]["content"]
-    assert {tool["name"] for tool in model.calls[0]["tools"]} == {tool.__name__ for tool in agent_module.READ_TOOLS}
+    assert {tool["name"] for tool in model.calls[0]["tools"]} == {
+        tool.__name__ for tool in agent_module.READ_TOOLS
+    }
     [(text, buttons)] = sent
     assert text == "شكلك سجلت الغدا مرتين. أمسح التانية؟"
-    assert [button["callback_data"] for button in buttons["inline_keyboard"][0]] == [f"del:{spending[1]}", f"keep:{spending[1]}"]
+    assert [button["callback_data"] for button in buttons["inline_keyboard"][0]] == [
+        f"del:{spending[1]}",
+        f"keep:{spending[1]}",
+    ]
     assert agent.on_button("keep", spending[1]) == "" and len(bot.saved()) == 2
     assert agent.on_button("del", spending[1]) == "مسحتها." and len(bot.saved()) == 1
 

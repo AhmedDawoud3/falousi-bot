@@ -14,11 +14,16 @@ def test_atomic_patch_entry_with_receipt_goal_time_and_undo(store):
     goal = web.post("goals", {"name": "Laptop", "price": 10000, "priority": 1})
     goal_id = goal["id"]
 
-    created = web.post("entries", {"amount": 200, "note": "Groceries", "kind": "free", "account": "cash"})
+    created = web.post(
+        "entries", {"amount": 200, "note": "Groceries", "kind": "free", "account": "cash"}
+    )
     key = created["entry"]["id"]
 
     # Unknown goal_id rejected
-    assert web.call("PATCH", f"/api/entries/{key}", {"kind": "goal", "goal_id": "missing"}).status == 400
+    assert (
+        web.call("PATCH", f"/api/entries/{key}", {"kind": "goal", "goal_id": "missing"}).status
+        == 400
+    )
 
     # Atomic PATCH updating entry fields + receipt + merchant + HH:MM:SS time
     res = web.post(
@@ -44,7 +49,9 @@ def test_atomic_patch_entry_with_receipt_goal_time_and_undo(store):
         method="PATCH",
     )
     assert res["ok"] is True
-    assert res["entry"]["amount_pt"] == 21500  # Entry amount is NOT silently overwritten by line total
+    assert (
+        res["entry"]["amount_pt"] == 21500
+    )  # Entry amount is NOT silently overwritten by line total
     assert res["receipt_total_pt"] == 11500
     assert res["mismatch_pt"] == 11500 - 21500
     assert res["entry"]["time"] == "14:35"
@@ -134,11 +141,21 @@ def test_bulk_entries_categorize_and_delete_with_undo(store):
     # Validation checks
     assert web.call("POST", "/api/entries/bulk", {"action": "bad", "ids": [e1]}).status == 400
     assert web.call("POST", "/api/entries/bulk", {"action": "delete", "ids": []}).status == 400
-    assert web.call("POST", "/api/entries/bulk", {"action": "delete", "ids": ["x"] * 101}).status == 400
-    assert web.call("POST", "/api/entries/bulk", {"action": "categorize", "ids": [e1], "category": ""}).status == 400
+    assert (
+        web.call("POST", "/api/entries/bulk", {"action": "delete", "ids": ["x"] * 101}).status
+        == 400
+    )
+    assert (
+        web.call(
+            "POST", "/api/entries/bulk", {"action": "categorize", "ids": [e1], "category": ""}
+        ).status
+        == 400
+    )
 
     # Bulk categorize skips income rows
-    cat_res = web.post("entries/bulk", {"action": "categorize", "ids": [e1, e2, e3], "category": "Food › Dining"})
+    cat_res = web.post(
+        "entries/bulk", {"action": "categorize", "ids": [e1, e2, e3], "category": "Food › Dining"}
+    )
     assert cat_res["ok"] is True
     assert cat_res["count"] == 2
     assert web.get(f"entries/{e1}")["entry"]["category"] == "Food › Dining"
@@ -163,21 +180,58 @@ def test_bulk_entries_categorize_and_delete_with_undo(store):
 def test_entries_source_filter_summary_and_view_fields(store):
     web = Client(store)
     r_free = transaction_row(
-        NOW, "f1", date="2026-10-15", amount_pt=10000, my_share_pt=6000, kind="free",
-        note="Dinner", source="form", channel="web", message_id="f1", account="cash",
+        NOW,
+        "f1",
+        date="2026-10-15",
+        amount_pt=10000,
+        my_share_pt=6000,
+        kind="free",
+        note="Dinner",
+        source="form",
+        channel="web",
+        message_id="f1",
+        account="cash",
     )
     r_fixed = transaction_row(
-        NOW, "x1", date="2026-10-15", amount_pt=50000, my_share_pt=50000, kind="fixed",
-        note="Internet", source="sms", channel="sms", message_id="x1", account="cash",
-        raw_text="Sample bank debit 500.00 EGP at ISP", sms_matched=True,
+        NOW,
+        "x1",
+        date="2026-10-15",
+        amount_pt=50000,
+        my_share_pt=50000,
+        kind="fixed",
+        note="Internet",
+        source="sms",
+        channel="sms",
+        message_id="x1",
+        account="cash",
+        raw_text="Sample bank debit 500.00 EGP at ISP",
+        sms_matched=True,
     )
     r_inc = transaction_row(
-        NOW, "i1", date="2026-10-15", amount_pt=200000, my_share_pt=200000, kind="income",
-        note="Bonus", source="form", channel="web", message_id="i1", account="cash",
+        NOW,
+        "i1",
+        date="2026-10-15",
+        amount_pt=200000,
+        my_share_pt=200000,
+        kind="income",
+        note="Bonus",
+        source="form",
+        channel="web",
+        message_id="i1",
+        account="cash",
     )
     r_ref = transaction_row(
-        NOW, "r1", date="2026-10-15", amount_pt=2000, my_share_pt=2000, kind="refund",
-        note="Refund", source="form", channel="web", message_id="r1", account="cash",
+        NOW,
+        "r1",
+        date="2026-10-15",
+        amount_pt=2000,
+        my_share_pt=2000,
+        kind="refund",
+        note="Refund",
+        source="form",
+        channel="web",
+        message_id="r1",
+        account="cash",
     )
     store.add_transactions([r_free, r_fixed, r_inc, r_ref])
 

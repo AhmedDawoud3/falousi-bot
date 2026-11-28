@@ -253,7 +253,7 @@ class CategoriesFlowMixin(_CoreBase):
             if row_key and row_key in seen_ids:
                 return key
             if row_key:
-                seen_ids = (seen_ids + [row_key])[-100:]
+                seen_ids = [*seen_ids, row_key][-100:]
             aliases = policy.merchant_aliases(match)
             for variant in (raw_name, spoken):
                 vk = policy.merchant_key(variant)

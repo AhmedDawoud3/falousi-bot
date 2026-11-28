@@ -1,4 +1,4 @@
-"""Data-science category analytics: hierarchy, variance bridge, trends, stats, Pareto, heatmaps, telemetry."""
+"""Category analytics: hierarchy, variance bridge, trends, stats, Pareto, heatmaps."""
 
 from __future__ import annotations
 
@@ -15,7 +15,15 @@ from falousi.categories import taxonomy
 
 UNCATEGORIZED_ID = "__uncategorized__"
 OTHER_ID = "__other__"
-WEEKDAYS_EGYPT = ((5, "sat"), (6, "sun"), (0, "mon"), (1, "tue"), (2, "wed"), (3, "thu"), (4, "fri"))
+WEEKDAYS_EGYPT = (
+    (5, "sat"),
+    (6, "sun"),
+    (0, "mon"),
+    (1, "tue"),
+    (2, "wed"),
+    (3, "thu"),
+    (4, "fri"),
+)
 
 
 def _line_cat_pair(ln: dict[str, Any], nodes: dict[str, dict[str, Any]]) -> tuple[str, int] | None:
@@ -27,7 +35,9 @@ def _line_cat_pair(ln: dict[str, Any], nodes: dict[str, dict[str, Any]]) -> tupl
     return (node["id"] if node else lcat, lpt)
 
 
-def _receipt_cat_lines(row: dict[str, Any], nodes: dict[str, dict[str, Any]]) -> list[tuple[str, int]]:
+def _receipt_cat_lines(
+    row: dict[str, Any], nodes: dict[str, dict[str, Any]]
+) -> list[tuple[str, int]]:
     rec = planner._parse_receipt_json(row)
     lines = (rec.get("lines") or ()) if rec else ()
     pairs = (_line_cat_pair(ln, nodes) for ln in lines)
@@ -266,17 +276,19 @@ def variance_bridge(
         if delta == 0:
             continue
         meta = _node_meta(cid, nodes)
-        diffs.append({
-            "id": cid,
-            "name_en": meta["name_en"],
-            "name_ar": meta["name_ar"],
-            "canonical": meta["canonical"],
-            "canonical_en": meta["canonical_en"],
-            "current_pt": c_val,
-            "baseline_pt": b_val,
-            "delta_pt": delta,
-            "delta_pct": _delta_pct(c_val, b_val),
-        })
+        diffs.append(
+            {
+                "id": cid,
+                "name_en": meta["name_en"],
+                "name_ar": meta["name_ar"],
+                "canonical": meta["canonical"],
+                "canonical_en": meta["canonical_en"],
+                "current_pt": c_val,
+                "baseline_pt": b_val,
+                "delta_pt": delta,
+                "delta_pct": _delta_pct(c_val, b_val),
+            }
+        )
     diffs.sort(key=lambda d: (-abs(d["delta_pt"]), d["id"]))
     drivers = diffs[:max_drivers]
     other_delta = net_delta - sum(d["delta_pt"] for d in drivers)
@@ -349,15 +361,17 @@ def _trend_series(
         )
         first_share = points[0]["shares"].get(cid, 0.0) if points else 0.0
         last_share = points[-1]["shares"].get(cid, 0.0) if points else 0.0
-        out.append({
-            "id": cid,
-            "name_en": meta["name_en"],
-            "name_ar": meta["name_ar"],
-            "canonical": meta["canonical"],
-            "canonical_en": meta["canonical_en"],
-            "total_pt": sum(p["values"].get(cid, 0) for p in points),
-            "share_drift_pct": round(last_share - first_share, 1),
-        })
+        out.append(
+            {
+                "id": cid,
+                "name_en": meta["name_en"],
+                "name_ar": meta["name_ar"],
+                "canonical": meta["canonical"],
+                "canonical_en": meta["canonical_en"],
+                "total_pt": sum(p["values"].get(cid, 0) for p in points),
+                "share_drift_pct": round(last_share - first_share, 1),
+            }
+        )
     return out
 
 
@@ -378,7 +392,11 @@ def category_trends(
     has_other = len(ranked) > top_k
     series_ids = [*top_ids, OTHER_ID] if has_other else top_ids
     points = _trend_points(months, by_month, top_ids, has_other)
-    return {"months": list(months), "series": _trend_series(series_ids, points, nodes), "points": points}
+    return {
+        "months": list(months),
+        "series": _trend_series(series_ids, points, nodes),
+        "points": points,
+    }
 
 
 def _percentile(sorted_vals: Sequence[int], pct: float) -> int:
@@ -479,7 +497,9 @@ def category_profiles(
     grand = sum(cur_pt.values())
     anchor = bounds.get("anchor_month") or date.today().strftime("%Y-%m")
     hist_months = planner.recent_months(anchor, trailing_months + 1)[:-1]
-    by_month_cat, _ = _month_cat_totals(history_rows, nodes, set(hist_months), kinds, account, basis)
+    by_month_cat, _ = _month_cat_totals(
+        history_rows, nodes, set(hist_months), kinds, account, basis
+    )
     pace_factor = _pace_factor_for(bounds)
     return [
         _build_profile_entry(
@@ -509,16 +529,18 @@ def frequency_ticket_quadrant(
             continue
         meta = _node_meta(cid, nodes)
         tix = sorted(cur_tickets.get(cid) or [total_pt])
-        points.append({
-            "id": cid,
-            "name_en": meta["name_en"],
-            "name_ar": meta["name_ar"],
-            "canonical": meta["canonical"],
-            "canonical_en": meta["canonical_en"],
-            "count": cur_cnt[cid],
-            "median_ticket_pt": int(median(tix)),
-            "total_pt": total_pt,
-        })
+        points.append(
+            {
+                "id": cid,
+                "name_en": meta["name_en"],
+                "name_ar": meta["name_ar"],
+                "canonical": meta["canonical"],
+                "canonical_en": meta["canonical_en"],
+                "count": cur_cnt[cid],
+                "median_ticket_pt": int(median(tix)),
+                "total_pt": total_pt,
+            }
+        )
     points.sort(key=lambda p: (-p["total_pt"], p["id"]))
     med_count = round(float(median([p["count"] for p in points])), 1) if points else 0.0
     med_ticket = int(median([p["median_ticket_pt"] for p in points])) if points else 0
@@ -533,15 +555,17 @@ def pareto_concentration(profiles: Sequence[dict[str, Any]]) -> dict[str, Any]:
         cum += p["total_pt"]
         share = (p["total_pt"] / total) * 100
         hhi += share * share
-        curve.append({
-            "rank": idx,
-            "id": p["id"],
-            "name_en": p["name_en"],
-            "name_ar": p["name_ar"],
-            "total_pt": p["total_pt"],
-            "share_pct": round(share, 1),
-            "cumulative_pct": round((cum / total) * 100, 1),
-        })
+        curve.append(
+            {
+                "rank": idx,
+                "id": p["id"],
+                "name_en": p["name_en"],
+                "name_ar": p["name_ar"],
+                "total_pt": p["total_pt"],
+                "share_pct": round(share, 1),
+                "cumulative_pct": round((cum / total) * 100, 1),
+            }
+        )
     return {
         "curve": curve,
         "top3_share_pct": curve[min(2, len(curve) - 1)]["cumulative_pct"] if curve else 0.0,
@@ -634,9 +658,7 @@ def category_merchant_heatmap(
     top_cat_ids = [cid for cid, _ in sorted(cur_pt.items(), key=lambda p: (-p[1], p[0]))[:top_cats]]
     m_names = {m["RowKey"]: m.get("name") or m["RowKey"] for m in merchants if m.get("RowKey")}
     m_totals, grid = _collect_merchant_grid(period_rows, nodes, m_names, set(top_cat_ids), basis)
-    top_m = [
-        mk for mk, _ in sorted(m_totals.items(), key=lambda p: (-p[1], p[0]))[:top_merchants]
-    ]
+    top_m = [mk for mk, _ in sorted(m_totals.items(), key=lambda p: (-p[1], p[0]))[:top_merchants]]
     rows_out, max_val = _heatmap_rows(top_cat_ids, top_m, grid, nodes)
     return {
         "columns": [{"key": mk, "label": m_names.get(mk, mk)} for mk in top_m],

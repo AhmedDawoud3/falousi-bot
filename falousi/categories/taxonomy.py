@@ -325,9 +325,7 @@ def _insert_v2_node(
         policy.CATEGORY_SEP.join([parent_node["canonical"], name_ar]) if parent_node else name_ar
     )
     canonical_en = (
-        policy.CATEGORY_SEP.join([parent_node["canonical_en"], name_en])
-        if parent_node
-        else name_en
+        policy.CATEGORY_SEP.join([parent_node["canonical_en"], name_en]) if parent_node else name_en
     )
     nid = make_node_id()
     stamp = (now or datetime.now(UTC)).isoformat()

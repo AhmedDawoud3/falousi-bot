@@ -29,14 +29,54 @@ class _BudgetClient:
 
 def test_budget_calculator_context_and_normalize_enforces_piaster_caps(store):
     store.merge("state", "config", {"budget_mode": "monthly", "profile": "Salaried, payday 25th"})
-    store.merge("accounts", "cash", {"name": "كاش", "type": "cash", "opening_balance_pt": 500_00, "default": True, "archived": False})
-    store.merge("goals", "g_active", {"name": "Laptop", "price_pt": 1000_00, "priority": 1, "status": "active"})
-    store.merge("goals", "g_bought", {"name": "Phone", "price_pt": 500_00, "priority": 2, "status": "bought"})
+    store.merge(
+        "accounts",
+        "cash",
+        {
+            "name": "كاش",
+            "type": "cash",
+            "opening_balance_pt": 500_00,
+            "default": True,
+            "archived": False,
+        },
+    )
+    store.merge(
+        "goals",
+        "g_active",
+        {"name": "Laptop", "price_pt": 1000_00, "priority": 1, "status": "active"},
+    )
+    store.merge(
+        "goals",
+        "g_bought",
+        {"name": "Phone", "price_pt": 500_00, "priority": 2, "status": "bought"},
+    )
     store.merge("plans", "2026-10", {"goal_allocations": json.dumps({"g_active": 400_00})})
-    store.add_transactions([
-        {"PartitionKey": "t", "RowKey": "r1", "date": "2026-10-05", "logged": "2026-10-05 12:00", "kind": "fixed", "amount_pt": 300_00, "my_share_pt": 300_00, "account": "cash", "deleted": False},
-        {"PartitionKey": "t", "RowKey": "r2", "date": "2026-10-10", "logged": "2026-10-10 12:00", "kind": "free", "amount_pt": 200_00, "my_share_pt": 200_00, "account": "cash", "deleted": False},
-    ])
+    store.add_transactions(
+        [
+            {
+                "PartitionKey": "t",
+                "RowKey": "r1",
+                "date": "2026-10-05",
+                "logged": "2026-10-05 12:00",
+                "kind": "fixed",
+                "amount_pt": 300_00,
+                "my_share_pt": 300_00,
+                "account": "cash",
+                "deleted": False,
+            },
+            {
+                "PartitionKey": "t",
+                "RowKey": "r2",
+                "date": "2026-10-10",
+                "logged": "2026-10-10 12:00",
+                "kind": "free",
+                "amount_pt": 200_00,
+                "my_share_pt": 200_00,
+                "account": "cash",
+                "deleted": False,
+            },
+        ]
+    )
 
     ctx = planner.budget_calculator_context(store, 2000_00, "monthly", NOW, note="Focus on saving")
     assert ctx["income_pt"] == 2000_00
@@ -75,12 +115,23 @@ def test_budget_calculator_context_and_normalize_enforces_piaster_caps(store):
     )
     assert total <= 2000_00
     assert norm["unallocated_pt"] == 2000_00 - total
-    assert all(isinstance(v, int) and v >= 0 for v in [norm["free_pt"], norm["fixed_pt"], norm["invest_pt"], norm["safety_pt"], *norm["goal_allocations"].values()])
+    assert all(
+        isinstance(v, int) and v >= 0
+        for v in [
+            norm["free_pt"],
+            norm["fixed_pt"],
+            norm["invest_pt"],
+            norm["safety_pt"],
+            *norm["goal_allocations"].values(),
+        ]
+    )
 
 
 def test_planner_suggest_endpoint_both_modes_and_ai_cap(store, monkeypatch):
     store.merge("state", "config", {"budget_mode": "income", "profile": "Freelancer"})
-    store.merge("goals", "g1", {"name": "Trip", "price_pt": 5000_00, "priority": 1, "status": "active"})
+    store.merge(
+        "goals", "g1", {"name": "Trip", "price_pt": 5000_00, "priority": 1, "status": "active"}
+    )
 
     seen = []
 
@@ -100,7 +151,11 @@ def test_planner_suggest_endpoint_both_modes_and_ai_cap(store, monkeypatch):
     bad = client.call("POST", "/api/planner/suggest", {"income": 0, "mode": "monthly"})
     assert bad.status == 400
 
-    res = client.call("POST", "/api/planner/suggest", {"income": 10000, "mode": "income", "note": "Keep 3k fixed", "lang": "en"})
+    res = client.call(
+        "POST",
+        "/api/planner/suggest",
+        {"income": 10000, "mode": "income", "note": "Keep 3k fixed", "lang": "en"},
+    )
     assert res.status == 200
     body = json.loads(res.body)
     assert body["ok"] is True

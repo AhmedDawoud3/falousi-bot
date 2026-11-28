@@ -8,7 +8,16 @@ from falousi.money import csv_amount, fmt, to_pt
 
 @pytest.mark.parametrize(
     "amount, pt",
-    [(50, 5000), (5.5, 550), (1.25, 125), (0.1, 10), (19.99, 1999), (1.15, 115), (1.005, 101), ("8000", 800000)],
+    [
+        (50, 5000),
+        (5.5, 550),
+        (1.25, 125),
+        (0.1, 10),
+        (19.99, 1999),
+        (1.15, 115),
+        (1.005, 101),
+        ("8000", 800000),
+    ],
 )
 def test_to_pt_has_no_float_drift(amount, pt):
     assert to_pt(amount) == pt
@@ -67,8 +76,12 @@ def test_dst_changeover_days():
 
 
 def test_month_start_follows_the_local_offset():
-    assert dates.month_start_ms("2026-08") == dates.epoch_ms(datetime(2026, 7, 31, 21, 0, tzinfo=UTC))
-    assert dates.month_start_ms("2026-02") == dates.epoch_ms(datetime(2026, 1, 31, 22, 0, tzinfo=UTC))
+    assert dates.month_start_ms("2026-08") == dates.epoch_ms(
+        datetime(2026, 7, 31, 21, 0, tzinfo=UTC)
+    )
+    assert dates.month_start_ms("2026-02") == dates.epoch_ms(
+        datetime(2026, 1, 31, 22, 0, tzinfo=UTC)
+    )
 
 
 def test_days_left_counts_today():

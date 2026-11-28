@@ -90,7 +90,9 @@ class FollowUp(BaseModel):
 
     date: str = Field(description="YYYY-MM-DD, from today to 90 days ahead")
     hour: int | None = Field(default=None, description="Cairo hour 0-23, or null for 9")
-    task: str = Field(max_length=300, description="What to do then, written to yourself, in English")
+    task: str = Field(
+        max_length=300, description="What to do then, written to yourself, in English"
+    )
 
 
 class CancelFollowUp(BaseModel):
@@ -123,7 +125,9 @@ class EditTransaction(BaseModel):
     category: str | None = Field(default=None, max_length=policy.CATEGORY_MAX)
     kind: Literal["free", "fixed", "income"] | None = None
     date: str | None = Field(default=None, description="YYYY-MM-DD, or null to keep unchanged")
-    account: str | None = Field(default=None, description="Account name or id, or null to keep unchanged")
+    account: str | None = Field(
+        default=None, description="Account name or id, or null to keep unchanged"
+    )
     reason: str
 
 
@@ -151,7 +155,9 @@ class RestructureCategories(BaseModel):
 
 class BillShare(BaseModel):
     person: str = Field(max_length=40, description="Another person's name, never the owner")
-    lines: list[int] | None = Field(default=None, description="Indexes into the entry's receipt lines")
+    lines: list[int] | None = Field(
+        default=None, description="Indexes into the entry's receipt lines"
+    )
     amount: float | None = Field(default=None, ge=0, le=100000, description="This person's part")
 
 
@@ -204,7 +210,7 @@ class GoalShare(BaseModel):
 
 
 class CreateProposal(BaseModel):
-    """Propose an owner-approved change (`allocation`, `mode`, `budget`, `split`, `profile`, `account`, `goal`)."""
+    """Propose an owner-approved change (`allocation`/`mode`/`budget`/`split`/etc.)."""
 
     type: Literal["budget", "split", "profile", "account", "goal", "allocation", "mode"]
     name: str | None = Field(default=None, max_length=40, description="Account or goal name")

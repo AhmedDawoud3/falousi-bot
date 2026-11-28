@@ -1,5 +1,7 @@
 """CSV export and whole-store backup (SPEC sections 6 and 14)."""
 
+from __future__ import annotations
+
 import base64
 import csv
 import gzip
@@ -9,7 +11,9 @@ import json
 import os
 import re
 import uuid
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from typing import Any
 
 from azure.data.tables import EdmType, EntityProperty
 
@@ -47,6 +51,7 @@ SETTINGS_ALLOWLIST = (
 class BackupError(ValueError):
     """Raised when a backup payload is malformed, tampered, or cannot be restored."""
 
+
 COLUMNS = (
     "id",
     "date",
@@ -64,13 +69,15 @@ COLUMNS = (
 )
 
 
-def transactions_csv(rows):
+def transactions_csv(rows: list[dict[str, Any]]) -> bytes:
     """UTF-8 with BOM so Excel shows Arabic. New columns are only ever appended."""
     buffer = io.StringIO(newline="")
     writer = csv.writer(buffer)
     writer.writerow(COLUMNS)
     for row in sorted(rows, key=lambda row: row["created_utc"]):
-        people = ";".join(f"{share['person']}:{csv_amount(share['pt'])}" for share in shares_of(row))
+        people = ";".join(
+            f"{share['person']}:{csv_amount(share['pt'])}" for share in shares_of(row)
+        )
         fields = row | {
             "time_cairo": local_time(row["created_utc"]),
             "amount_egp": csv_amount(row["amount_pt"]),
@@ -78,16 +85,16 @@ def transactions_csv(rows):
             "people": people,
         }
         writer.writerow(fields.get(column, "") for column in COLUMNS)
-    return ("﻿" + buffer.getvalue()).encode("utf-8")
+    return ("\ufeff" + buffer.getvalue()).encode("utf-8")
 
 
-def _iso_utc(dt):
+def _iso_utc(dt: datetime) -> str:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
     return dt.astimezone(UTC).isoformat()
 
 
-def _encode_value(value):
+def _encode_value(value: Any) -> Any:
     if isinstance(value, bool) or value is None:
         return value
     if isinstance(value, EntityProperty):
@@ -116,7 +123,7 @@ def _encode_value(value):
     raise BackupError(f"unsupported property type: {type(value).__name__}")
 
 
-def _decode_value(value):
+def _decode_value(value: Any) -> Any:
     if isinstance(value, dict):
         tag = value.get("_t")
         raw = value.get("v")
@@ -140,11 +147,11 @@ def _decode_value(value):
     raise BackupError("invalid property value")
 
 
-def _encode_row(row):
+def _encode_row(row: dict[str, Any]) -> dict[str, Any]:
     return {key: _encode_value(val) for key, val in row.items() if key not in SYSTEM_FIELDS}
 
 
-def _decode_row(table, row):
+def _decode_row(table: str, row: Any) -> dict[str, Any]:
     if not isinstance(row, dict) or not isinstance(row.get("RowKey"), str) or not row["RowKey"]:
         raise BackupError(f"invalid row in {table}")
     decoded = {key: _decode_value(val) for key, val in row.items() if key not in SYSTEM_FIELDS}
@@ -152,12 +159,17 @@ def _decode_row(table, row):
     return decoded
 
 
-def _canonical_json(tables):
-    return json.dumps(tables, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+def _canonical_json(tables: dict[str, Any]) -> bytes:
+    return json.dumps(tables, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+        "utf-8"
+    )
 
 
-def exported_settings(env=None, allowlist=SETTINGS_ALLOWLIST):
-    """Non-secret settings snapshot; keys matching secret patterns are dropped even if allowlisted."""
+def exported_settings(
+    env: Mapping[str, str] | None = None,
+    allowlist: Sequence[str] = SETTINGS_ALLOWLIST,
+) -> dict[str, str]:
+    """Non-secret settings snapshot; secret-pattern keys are dropped even if allowlisted."""
     source = os.environ if env is None else env
     return {
         key: str(source[key])
@@ -166,10 +178,14 @@ def exported_settings(env=None, allowlist=SETTINGS_ALLOWLIST):
     }
 
 
-def dump(store, app_version=None, now=None):
+def dump(store: Any, app_version: str | None = None, now: datetime | None = None) -> bytes:
+    """Export all tables and safe settings as gzipped v2 backup JSON."""
     store.bust_cache()
     tables = {
-        table: sorted((_encode_row(row) for row in store.rows(table)), key=lambda row: str(row.get("RowKey", "")))
+        table: sorted(
+            (_encode_row(row) for row in store.rows(table)),
+            key=lambda row: str(row.get("RowKey", "")),
+        )
         for table in PARTITIONS
     }
     payload = {
@@ -185,11 +201,12 @@ def dump(store, app_version=None, now=None):
     return gzip.compress(json.dumps(payload, ensure_ascii=False).encode("utf-8"), mtime=0)
 
 
-def is_empty(store):
+def is_empty(store: Any) -> bool:
+    """Return True if no tracked table contains any entities."""
     return not any(store.has_rows(table) for table in PARTITIONS)
 
 
-def parse_backup(data):
+def parse_backup(data: bytes | bytearray) -> dict[str, Any]:
     """Validate and decode a v1 JSON or v2 gzipped-JSON backup without touching storage."""
     if not isinstance(data, (bytes, bytearray)) or not data:
         raise BackupError("empty backup")
@@ -212,12 +229,16 @@ def parse_backup(data):
         tables = parsed.get("tables")
         counts = parsed.get("counts")
         digest = parsed.get("sha256")
-        if not isinstance(tables, dict) or not isinstance(counts, dict) or not isinstance(digest, str):
+        if (
+            not isinstance(tables, dict)
+            or not isinstance(counts, dict)
+            or not isinstance(digest, str)
+        ):
             raise BackupError("missing backup envelope fields")
         unknown = [table for table in tables if table not in PARTITIONS]
         if unknown:
             raise BackupError(f"unknown tables: {', '.join(unknown)}")
-        actual_counts = {}
+        actual_counts: dict[str, int] = {}
         for table, rows in tables.items():
             if not isinstance(rows, list):
                 raise BackupError(f"invalid table list: {table}")
@@ -226,12 +247,16 @@ def parse_backup(data):
             raise BackupError("backup counts mismatch")
         if hashlib.sha256(_canonical_json(tables)).hexdigest() != digest:
             raise BackupError("backup checksum mismatch")
-        decoded = {table: [_decode_row(table, row) for row in rows] for table, rows in tables.items()}
+        decoded = {
+            table: [_decode_row(table, row) for row in rows] for table, rows in tables.items()
+        }
         raw_settings = parsed.get("settings") or {}
         if not isinstance(raw_settings, dict):
             raise BackupError("invalid settings field")
         safe_settings = {
-            str(k): str(v) for k, v in raw_settings.items() if isinstance(k, str) and not _SECRET_KEY_RE.search(k)
+            str(k): str(v)
+            for k, v in raw_settings.items()
+            if isinstance(k, str) and not _SECRET_KEY_RE.search(k)
         }
         return {
             "version": 2,
@@ -241,7 +266,6 @@ def parse_backup(data):
             "settings": safe_settings,
         }
 
-    # v1 plain JSON ({table: rows})
     unknown = [table for table in parsed if table not in PARTITIONS]
     if unknown:
         raise BackupError(f"unknown tables: {', '.join(unknown)}")
@@ -259,7 +283,8 @@ def parse_backup(data):
     }
 
 
-def restore(store, data, *, force=False):
+def restore(store: Any, data: bytes | bytearray, *, force: bool = False) -> dict[str, Any]:
+    """Restore a parsed v1/v2 backup into Table Storage."""
     parsed = parse_backup(data)
     if not force and not is_empty(store):
         raise BackupError("storage is not empty")

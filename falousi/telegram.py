@@ -1,10 +1,13 @@
-"""Telegram port: turns updates into core calls. Never log a URL or an exception message here,
-because Telegram URLs contain the bot token."""
+"""Telegram port: turns updates into core calls. Never log a URL or exception message."""
+
+from __future__ import annotations
 
 import logging
 import os
 import re
 import time
+from datetime import datetime
+from typing import Any
 
 import httpx
 
@@ -16,17 +19,23 @@ log = logging.getLogger(__name__)
 
 
 class Telegram:
-    def __init__(self, token=None, http=None):
-        token = token or os.environ["TELEGRAM_BOT_TOKEN"]
-        self.base = f"https://api.telegram.org/bot{token}"
-        self.files = f"https://api.telegram.org/file/bot{token}"
+    """Thin Telegram Bot API client."""
+
+    def __init__(self, token: str | None = None, http: Any = None) -> None:
+        resolved = token or os.environ["TELEGRAM_BOT_TOKEN"]
+        self.base = f"https://api.telegram.org/bot{resolved}"
+        self.files = f"https://api.telegram.org/file/bot{resolved}"
         self.http = http or httpx.Client()
 
-    def call(self, method, **params):
-        response = with_retry(lambda: self.http.post(f"{self.base}/{method}", json=params, timeout=40))
+    def call(self, method: str, **params: Any) -> Any:
+        """Invoke a Telegram Bot API JSON method."""
+        response = with_retry(
+            lambda: self.http.post(f"{self.base}/{method}", json=params, timeout=40)
+        )
         return response.json()["result"]
 
-    def download(self, file_id):
+    def download(self, file_id: str) -> bytes:
+        """Fetch file bytes for a Telegram file_id."""
         info = self.call("getFile", file_id=file_id)
         for _ in range(2):
             if "file_path" in info:
@@ -36,10 +45,14 @@ class Telegram:
         path = info["file_path"]
         return with_retry(lambda: self.http.get(f"{self.files}/{path}", timeout=40)).content
 
-    def send_document(self, chat_id, filename, data):
+    def send_document(self, chat_id: int, filename: str, data: bytes) -> None:
+        """Upload a binary document attachment to Telegram."""
         with_retry(
             lambda: self.http.post(
-                f"{self.base}/sendDocument", data={"chat_id": chat_id}, files={"document": (filename, data)}, timeout=40
+                f"{self.base}/sendDocument",
+                data={"chat_id": chat_id},
+                files={"document": (filename, data)},
+                timeout=40,
             )
         )
 
@@ -48,40 +61,64 @@ BUTTON = re.compile(r"(undo|del|keep|restore|cancel_restore|prop_yes|prop_no):([
 BACKUP_DOCUMENT = re.compile(r"^falousi-backup-.*\.json(\.gz)?$", re.IGNORECASE)
 
 
-def proposal_buttons(proposal_id):
+def proposal_buttons(proposal_id: str) -> dict[str, Any]:
+    """Return approve/reject inline buttons for an agent proposal."""
     return messages.proposal_buttons(proposal_id)
 
 
-def restore_buttons(token):
+def restore_buttons(token: str) -> dict[str, Any]:
+    """Return confirm/cancel buttons for a Telegram backup restore prompt."""
     return {
         "inline_keyboard": [
             [
                 {"text": messages.RESTORE_CONFIRM_BUTTON, "callback_data": f"restore:{token}"},
-                {"text": messages.RESTORE_CANCEL_BUTTON, "callback_data": f"cancel_restore:{token}"},
+                {
+                    "text": messages.RESTORE_CANCEL_BUTTON,
+                    "callback_data": f"cancel_restore:{token}",
+                },
             ]
         ]
     }
 
 
-def undo_button(run_id):
-    """An inline Undo under a chat reply that changed entries; pressing it reverts that whole run."""
-    return {"inline_keyboard": [[{"text": messages.UNDO_BUTTON, "callback_data": f"undo:{run_id}"}]]}
+def undo_button(run_id: str) -> dict[str, Any]:
+    """An inline Undo button reverting all changes of `run_id`."""
+    return {
+        "inline_keyboard": [[{"text": messages.UNDO_BUTTON, "callback_data": f"undo:{run_id}"}]]
+    }
 
 
-def duplicate_buttons(row_key):
-    """Under an alert about a likely duplicate: delete the new entry, or keep it."""
-    return {"inline_keyboard": [[
-        {"text": messages.DELETE_BUTTON, "callback_data": f"del:{row_key}"},
-        {"text": messages.KEEP_BUTTON, "callback_data": f"keep:{row_key}"},
-    ]]}
+def duplicate_buttons(row_key: str) -> dict[str, Any]:
+    """Inline buttons under a duplicate alert: delete the new entry, or keep it."""
+    return {
+        "inline_keyboard": [
+            [
+                {"text": messages.DELETE_BUTTON, "callback_data": f"del:{row_key}"},
+                {"text": messages.KEEP_BUTTON, "callback_data": f"keep:{row_key}"},
+            ]
+        ]
+    }
 
 
-def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, read_photo=None, read_sms=None, on_button=None):
-    """`listen` turns audio into a transcript. Other chats and repeats are ignored without a word."""
+def handle_update(
+    update: dict[str, Any],
+    core: Any,
+    telegram: Any,
+    listen: Any,
+    chat_id: int,
+    now: datetime,
+    on_ask: Any = None,
+    read_photo: Any = None,
+    read_sms: Any = None,
+    on_button: Any = None,
+) -> None:
+    """Process one Telegram webhook update from the allowed owner chat."""
     if "callback_query" in update:
-        return _handle_button(update["callback_query"], telegram, chat_id, on_button, core=core, now=now)
+        _handle_button(update["callback_query"], telegram, chat_id, on_button, core=core, now=now)
+        return
     if "message_reaction" in update:
-        return _handle_reaction(update["message_reaction"], core, telegram, chat_id, now)
+        _handle_reaction(update["message_reaction"], core, telegram, chat_id, now)
+        return
     message = update.get("message")
     if not message or message.get("chat", {}).get("id") != chat_id:
         if message:
@@ -92,7 +129,7 @@ def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, rea
         return
     try:
         reply = _route(message, core, telegram, listen, now, on_ask, read_photo, read_sms)
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:
         log.error("message %s failed: %s", message_id, type(error).__name__)
         reply = Reply(messages.FAILURE)
     if reply.document:
@@ -106,7 +143,9 @@ def handle_update(update, core, telegram, listen, chat_id, now, on_ask=None, rea
     log.info("message %s handled", message_id)
 
 
-def _handle_reaction(reaction, core, telegram, chat_id, now):
+def _handle_reaction(
+    reaction: dict[str, Any], core: Any, telegram: Any, chat_id: int, now: datetime
+) -> None:
     """An emoji reaction added to a confirmation prompt confirms it as Yes."""
     if reaction.get("chat", {}).get("id") != chat_id:
         trace.outsider("other_chat")
@@ -121,7 +160,7 @@ def _handle_reaction(reaction, core, telegram, chat_id, now):
     trace.label("reaction")
     try:
         reply = core.confirm_pending_reaction(message_id, now)
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:
         log.error("reaction %s failed: %s", message_id, type(error).__name__)
         reply = messages.FAILURE
     if reply:
@@ -130,9 +169,15 @@ def _handle_reaction(reaction, core, telegram, chat_id, now):
     log.info("reaction %s handled", message_id)
 
 
-def _handle_button(query, telegram, chat_id, on_button, core=None, now=None):
-    """A pressed button (Undo, Delete, Keep, Restore, Proposal). A press from another chat, or with data we did not send, is ignored.
-    `on_button(action, id)` does it and returns the reply, or "" for none."""
+def _handle_button(
+    query: dict[str, Any],
+    telegram: Any,
+    chat_id: int,
+    on_button: Any,
+    core: Any = None,
+    now: datetime | None = None,
+) -> None:
+    """Handle an inline callback button press from the allowed chat."""
     message = query.get("message") or {}
     if message.get("chat", {}).get("id") != chat_id:
         trace.outsider("other_chat")
@@ -156,19 +201,37 @@ def _handle_button(query, telegram, chat_id, on_button, core=None, now=None):
         reply = messages.ENTRY_DELETED if core.delete_entry(target_id) else messages.UNDO_NOTHING
     else:
         return
-    telegram.call("editMessageReplyMarkup", chat_id=chat_id, message_id=message["message_id"], reply_markup={"inline_keyboard": []})
+    telegram.call(
+        "editMessageReplyMarkup",
+        chat_id=chat_id,
+        message_id=message["message_id"],
+        reply_markup={"inline_keyboard": []},
+    )
     if reply:
         telegram.call("sendMessage", chat_id=chat_id, text=reply)
 
 
-def _merchant_reply(text, saved):
+def _merchant_reply(text: str, saved: list[dict[str, Any]]) -> Reply:
     buttons = None
     if saved and text.startswith("سجلت "):
-        buttons = {"inline_keyboard": [[{"text": messages.UNDO_BUTTON, "callback_data": f"del:{saved[0]['RowKey']}"}]]}
+        buttons = {
+            "inline_keyboard": [
+                [{"text": messages.UNDO_BUTTON, "callback_data": f"del:{saved[0]['RowKey']}"}]
+            ]
+        }
     return Reply(text, buttons=buttons)
 
 
-def _route(message, core, telegram, listen, now, on_ask, read_photo, read_sms=None):
+def _route(
+    message: dict[str, Any],
+    core: Any,
+    telegram: Any,
+    listen: Any,
+    now: datetime,
+    on_ask: Any,
+    read_photo: Any,
+    read_sms: Any = None,
+) -> Reply:
     message_id = message["message_id"]
     text = message.get("text")
     if text:
@@ -176,12 +239,10 @@ def _route(message, core, telegram, listen, now, on_ask, read_photo, read_sms=No
         if text.startswith("/"):
             trace.label("command")
             return core.command(text, now)
-        # Bot API 7 sends forward_origin; forward_date is the field older updates used.
         forwarded = "forward_origin" in message or "forward_date" in message
         if read_sms and (forwarded or policy.looks_like_sms(text)):
             trace.label("sms")
             result = read_sms(text)
-            # A reader failure is not a verdict: the parser gets the text, as for one that is not from a bank.
             if result.kind != "unknown" and (forwarded or result.kind != "not_bank"):
                 return Reply(core.handle_sms(result, text, "telegram", message_id, now))
         trace.label("text")
@@ -198,7 +259,6 @@ def _route(message, core, telegram, listen, now, on_ask, read_photo, read_sms=No
         caption = (message.get("caption") or "").strip()
         if caption and on_ask and result.doc_type == "receipt":
             trace.searchable(caption)
-            # The caption says who paid or shared it; the chat reads it with the receipt just saved in view.
             reply = messages.join(reply, on_ask(caption))
         return _merchant_reply(reply, saved)
     document = message.get("document")
@@ -208,8 +268,8 @@ def _route(message, core, telegram, listen, now, on_ask, read_photo, read_sms=No
         if not core.is_empty_for_restore():
             return Reply(messages.RESTORE_NOT_EMPTY)
         raw = telegram.download(document["file_id"])
-        token, text = core.prepare_telegram_restore(document["file_id"], raw, now)
-        return Reply(text=text, buttons=restore_buttons(token) if token else None)
+        token, resp_text = core.prepare_telegram_restore(document["file_id"], raw, now)
+        return Reply(text=resp_text, buttons=restore_buttons(token) if token else None)
     voice = message.get("voice")
     if not voice:
         return Reply(messages.HELP)

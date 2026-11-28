@@ -487,7 +487,7 @@ class Agent:
             ran.append("followup")
         return ran
 
-    def _new_entries(self, state: dict[str, Any]) -> int:
+    def _new_entries(self, state: dict[str, Any], _now: datetime | None = None) -> int:
         return sum(
             1
             for row in self.store.transactions_since(int(state["entries_since"]))

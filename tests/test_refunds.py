@@ -52,7 +52,12 @@ def test_refund_lowers_used_and_raises_remaining_in_monthly_and_income_modes(sto
     bot.core.set_mode("income", NOW)
     client.post("entries", {"kind": "income", "amount": 10000, "note": "مرتب"}, at=NOW)
     income_row = next(r for r in bot.saved() if r["kind"] == "income")
-    bot.core.save_allocation(income_row["RowKey"], {"free": 500_000, "fixed": 500_000, "invest": 0, "safety": 0}, "manual", NOW)
+    bot.core.save_allocation(
+        income_row["RowKey"],
+        {"free": 500_000, "fixed": 500_000, "invest": 0, "safety": 0},
+        "manual",
+        NOW,
+    )
 
     pool = bot.core.free(NOW)
     assert pool.split_in_pt == 500_000
@@ -101,7 +106,11 @@ def test_refund_subtracts_charts_categories_items_and_merchants(store):
 
     day1 = NOW - timedelta(days=2)
     day2 = NOW - timedelta(days=1)
-    bot.say("جزمة", _parsed(item(500, "جزمة", category="شوبينج › لبس") | {"merchant": "Amazon"}), at=day1)
+    bot.say(
+        "جزمة",
+        _parsed(item(500, "جزمة", category="شوبينج › لبس") | {"merchant": "Amazon"}),
+        at=day1,
+    )
     bot.say("قهوة", add(100, "قهوة", category="أكل › قهوة"), at=day1)
     bot.say("refund", _parsed(item(200, "جزمة", kind="refund") | {"merchant": "Amazon"}), at=day2)
 
@@ -143,7 +152,17 @@ def test_refund_sms_uses_validated_bool_schema_and_saves_kind_refund(world, stor
     assert "refund" in schema["json_schema"]["schema"]["properties"]
     assert "refund" in readers.SMS_PROMPT.lower()
 
-    store.merge("accounts", "bank", {"name": "بنك", "type": "bank", "is_default": False, "opening_balance_pt": 100_000, "archived": False})
+    store.merge(
+        "accounts",
+        "bank",
+        {
+            "name": "بنك",
+            "type": "bank",
+            "is_default": False,
+            "opening_balance_pt": 100_000,
+            "archived": False,
+        },
+    )
     sms_text = "Your CIB card ending 1234 received a refund of EGP 200.00 from AMAZON. Available balance EGP 1,200.00"
     sms_world = SmsWorld(world)
     import test_sms
@@ -182,12 +201,22 @@ def test_refund_sms_uses_validated_bool_schema_and_saves_kind_refund(world, stor
 def test_refund_matches_60_day_free_entry_and_enriches_unmatched(store):
     bot = Bot(store)
     bot.core._categorize = lambda **_: "شوبينج › أونلاين"
-    bot.core.record_merchant({"merchant": "Amazon", "store_type": "أونلاين"}, "2026-10-01", category="شوبينج › أونلاين")
+    bot.core.record_merchant(
+        {"merchant": "Amazon", "store_type": "أونلاين"}, "2026-10-01", category="شوبينج › أونلاين"
+    )
 
     p_merchant = NOW - timedelta(days=15)
-    bot.say("amazon purchase", _parsed(item(500, "سماعة", category="إلكترونيات") | {"merchant": "Amazon"}), at=p_merchant)
+    bot.say(
+        "amazon purchase",
+        _parsed(item(500, "سماعة", category="إلكترونيات") | {"merchant": "Amazon"}),
+        at=p_merchant,
+    )
     orig_amazon = next(r for r in bot.saved() if r["note"] == "سماعة")
-    store.merge("transactions", orig_amazon["RowKey"], {"category": "إلكترونيات", "category_source": "owner"})
+    store.merge(
+        "transactions",
+        orig_amazon["RowKey"],
+        {"category": "إلكترونيات", "category_source": "owner"},
+    )
 
     p_old = NOW - timedelta(days=70)
     bot.say("old jacket", add(900, "جاكيت قديم", category="لبس › قديم"), at=p_old)
@@ -198,14 +227,23 @@ def test_refund_matches_60_day_free_entry_and_enriches_unmatched(store):
 
     bot.say(
         "refund 200 from Amazon",
-        _parsed(item(200, "استرداد من Amazon", kind="refund", category="دخل غلط") | {"merchant": "Amazon"}),
+        _parsed(
+            item(200, "استرداد من Amazon", kind="refund", category="دخل غلط")
+            | {"merchant": "Amazon"}
+        ),
         at=NOW,
     )
-    r_amazon = next(r for r in bot.saved() if r["kind"] == "refund" and r.get("merchant") == "Amazon")
+    r_amazon = next(
+        r for r in bot.saved() if r["kind"] == "refund" and r.get("merchant") == "Amazon"
+    )
     assert r_amazon["category"] == "إلكترونيات"
     assert r_amazon["refund_of"] == orig_amazon["RowKey"]
 
-    bot.say("رجّعت الجزمة وأخدت ٢٠٠", _parsed(item(200, "رجّعت الجزمة", kind="refund", category="")), at=NOW)
+    bot.say(
+        "رجّعت الجزمة وأخدت ٢٠٠",
+        _parsed(item(200, "رجّعت الجزمة", kind="refund", category="")),
+        at=NOW,
+    )
     r_shoes = next(r for r in bot.saved() if r["kind"] == "refund" and r["note"] == "رجّعت الجزمة")
     assert r_shoes["category"] == "لبس › أحذية"
     assert r_shoes["refund_of"] == orig_shoes["RowKey"]
@@ -234,29 +272,44 @@ def test_refund_matches_60_day_free_entry_and_enriches_unmatched(store):
 
 def test_refund_form_edit_preserves_category_and_docs_match(store):
     client = Client(store)
-    created_resp = client.call("POST", "/api/entries", {"kind": "refund", "amount": 150, "note": "مرتجع", "category": "لبس"}, at=NOW)
+    created_resp = client.call(
+        "POST",
+        "/api/entries",
+        {"kind": "refund", "amount": 150, "note": "مرتجع", "category": "لبس"},
+        at=NOW,
+    )
     assert created_resp.status == 200, created_resp.body
     created = json.loads(created_resp.body)
     assert created["entry"]["kind"] == "refund"
     assert created["entry"]["category"] == "لبس"
 
-    edited = client.post(f"entries/{created['entry']['id']}", {"amount": 175}, method="PATCH", at=NOW)
+    edited = client.post(
+        f"entries/{created['entry']['id']}", {"amount": 175}, method="PATCH", at=NOW
+    )
     assert edited["ok"] is True
-    entries = client.get("entries", query={"month": NOW.astimezone(TZ).strftime("%Y-%m")}, at=NOW)["entries"]
+    entries = client.get("entries", query={"month": NOW.astimezone(TZ).strftime("%Y-%m")}, at=NOW)[
+        "entries"
+    ]
     updated = next(e for e in entries if e["id"] == created["entry"]["id"])
     assert updated["kind"] == "refund"
     assert updated["amount_pt"] == 17_500
     assert updated["category"] == "لبس"
 
     assert "refund_of" in TRANSACTION_DEFAULTS
-    assert parsing.type_to_response_format_param(parser.ParseResult)["json_schema"]["strict"] is True
-    assert "refund" in (ROOT / "falousi" / "capture" / "prompts" / "parse_text.yml").read_text(encoding="utf-8")
+    assert (
+        parsing.type_to_response_format_param(parser.ParseResult)["json_schema"]["strict"] is True
+    )
+    assert "refund" in (ROOT / "falousi" / "capture" / "prompts" / "parse_text.yml").read_text(
+        encoding="utf-8"
+    )
     spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
     assert "refund_of" in spec and "`refund`" in spec
 
     phrases = [
         json.loads(line)
-        for line in (ROOT / "tests" / "fixtures" / "phrases.jsonl").read_text(encoding="utf-8").splitlines()
+        for line in (ROOT / "tests" / "fixtures" / "phrases.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
         if line.strip()
     ]
     texts = {row["text"]: row for row in phrases}
@@ -264,7 +317,9 @@ def test_refund_form_edit_preserves_category_and_docs_match(store):
         assert phrase in texts, f"Missing refund eval case: {phrase}"
         assert texts[phrase]["kind"] == "refund"
 
-    entry_sheet = (ROOT / "web" / "src" / "components" / "EntrySheet.jsx").read_text(encoding="utf-8")
+    entry_sheet = (ROOT / "web" / "src" / "components" / "EntrySheet.jsx").read_text(
+        encoding="utf-8"
+    )
     assert re.search(r'KINDS\s*=\s*\[[^\]]*"refund"', entry_sheet)
     i18n = (ROOT / "web" / "src" / "lib" / "i18n.jsx").read_text(encoding="utf-8")
     assert 'refund: "Refund"' in i18n

@@ -52,7 +52,9 @@ def decision_from_string(raw: str, ctx: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _invoke_decision_llm(core: Any, payload: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any] | None:
+def _invoke_decision_llm(
+    core: Any, payload: dict[str, Any], ctx: dict[str, Any]
+) -> dict[str, Any] | None:
     fn = getattr(core, "_categorize_decision", None) or core._categorize
     if not fn:
         return None
@@ -96,7 +98,7 @@ def decide_action(state: CategorizeState) -> dict[str, Any]:
     }
     try:
         validated = CategorizeDecision.model_validate(raw).model_dump()
-    except Exception:  # noqa: BLE001 - closed LLM fallback treats invalid schema as uncertain
+    except Exception:
         validated = {"action": "uncertain", "confidence": 0.0, "reason": "invalid decision schema"}
     record_node_span(
         "decide_action",
@@ -130,6 +132,6 @@ def llm_decide_category(
             on_usage=on_usage,
             subject="category decision",
         )
-    except Exception:  # noqa: BLE001 - closed model call degrades cleanly to None on transport errors
+    except Exception:
         return None
     return parsed.model_dump() if parsed is not None else None

@@ -10,8 +10,10 @@ from pydantic import BaseModel, ValidationError
 from falousi.llm.refusal import ContentRefusedError, raise_if_refused
 
 
-def validation_feedback_messages(raw_content: str, error: Exception, subject: str) -> list[dict[str, str]]:
-    """Build follow-up messages carrying XML-wrapped validation errors for a self-correction retry."""
+def validation_feedback_messages(
+    raw_content: str, error: Exception, subject: str
+) -> list[dict[str, str]]:
+    """Build follow-up messages with XML validation errors for a self-correction retry."""
     return [
         {"role": "assistant", "content": raw_content},
         {
@@ -124,7 +126,9 @@ def parse_structured[TModel: BaseModel, TFallback](
         except ValidationError as err:
             if attempt >= max_retries:
                 return fallback
-            conversation.extend(validation_feedback_messages(_extract_raw_content(err), err, subject))
+            conversation.extend(
+                validation_feedback_messages(_extract_raw_content(err), err, subject)
+            )
             continue
 
         if on_usage and getattr(completion, "usage", None):

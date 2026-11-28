@@ -71,7 +71,13 @@ def _income_to_split(core: Any, income_id: str | None) -> dict[str, Any]:
 
 
 def _goal_amounts(args: Any) -> dict[str, int]:
-    values = [args.free, args.fixed, args.invest, args.safety, *(g.amount for g in args.goals or [])]
+    values = [
+        args.free,
+        args.fixed,
+        args.invest,
+        args.safety,
+        *(g.amount for g in args.goals or []),
+    ]
     if any(value is not None and value < 0 for value in values):
         raise Refused("Amounts can't be negative.")
     goals: dict[str, int] = {}
@@ -258,7 +264,8 @@ def _apply_cat_rule_suggest(core: Any, payload: dict[str, Any], now: datetime) -
     core.store.merge(
         "catrules",
         rid,
-        validated.model_dump() | {"created_utc": now.isoformat(), "hits": int(payload.get("hits") or 0)},
+        validated.model_dump()
+        | {"created_utc": now.isoformat(), "hits": int(payload.get("hits") or 0)},
     )
 
 

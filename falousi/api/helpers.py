@@ -42,13 +42,20 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "same-origin",
     "X-Content-Type-Options": "nosniff",
 }
-LOGIN_PAGE = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>فلوسي</title>
-<link rel="stylesheet" href="/login.css"></head><body><main>
-<div class="brand"><span class="dot"></span><span>FALOUSI LEDGER</span></div><h1>فلوسي</h1><p class="sub">دفتر المصاريف والثروة الشخصي</p><p class="msg">{message}</p>{form}</main></body></html>"""
-LOGIN_FORM = """<form method="post" action="/login"><label for="password">كلمة السر</label>
-<input id="password" type="password" name="password" autocomplete="current-password" required autofocus>
-<button type="submit">دخول</button></form>"""
+LOGIN_PAGE = (
+    '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">\n'
+    '<meta name="viewport" content="width=device-width,initial-scale=1"><title>فلوسي</title>\n'
+    '<link rel="stylesheet" href="/login.css"></head><body><main>\n'
+    '<div class="brand"><span class="dot"></span><span>FALOUSI LEDGER</span></div>'
+    '<h1>فلوسي</h1><p class="sub">دفتر المصاريف والثروة الشخصي</p>'
+    '<p class="msg">{message}</p>{form}</main></body></html>'
+)
+LOGIN_FORM = (
+    '<form method="post" action="/login"><label for="password">كلمة السر</label>\n'
+    '<input id="password" type="password" name="password" '
+    'autocomplete="current-password" required autofocus>\n'
+    '<button type="submit">دخول</button></form>'
+)
 LOGIN_WRONG = "كلمة السر غلط."
 LOGIN_LOCKED = "محاولات كتير غلط. جرّب تاني بعد 15 دقيقة."
 

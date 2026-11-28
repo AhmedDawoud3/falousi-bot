@@ -31,13 +31,23 @@ def main():
     arguments.add_argument("--deployment", help="parser deployment, instead of PARSE_DEPLOYMENT")
     arguments.add_argument("--effort", default="low", help="reasoning_effort for the parser call")
     arguments.add_argument("--ids", type=int, nargs="*", help="only these fixture ids")
-    arguments.add_argument("--private", action="store_true", help="run the real cases in private/evals instead (pass/fail only)")
+    arguments.add_argument(
+        "--private",
+        action="store_true",
+        help="run the real cases in private/evals instead (pass/fail only)",
+    )
     options = arguments.parse_args()
 
     load_settings("FOUNDRY_BASE_URL", "FOUNDRY_API_KEY", "PARSE_DEPLOYMENT")
     client = foundry_client()
-    print(f"served model: {served_model(client, options.deployment or os.environ['PARSE_DEPLOYMENT'])}")
-    rows = private_cases() if options.private else load_jsonl(ROOT / "tests" / "fixtures" / "phrases.jsonl")
+    print(
+        f"served model: {served_model(client, options.deployment or os.environ['PARSE_DEPLOYMENT'])}"
+    )
+    rows = (
+        private_cases()
+        if options.private
+        else load_jsonl(ROOT / "tests" / "fixtures" / "phrases.jsonl")
+    )
     if options.ids:
         rows = [row for row in rows if row["id"] in options.ids]
 
@@ -64,8 +74,10 @@ def main():
             continue
         if failures:
             amounts = [item.amount for item in parsed.items]
-            print(f"FAIL {row['id']:>2} {row['text']} | wrong: {failures} | got {parsed.intent} {amounts} "
-                  f"offset={parsed.date_offset_days} {parsed.confidence} trade={parsed.trade}")
+            print(
+                f"FAIL {row['id']:>2} {row['text']} | wrong: {failures} | got {parsed.intent} {amounts} "
+                f"offset={parsed.date_offset_days} {parsed.confidence} trade={parsed.trade}"
+            )
             if row["id"] in SAFETY_IDS:
                 safety_failed.append(row["id"])
         else:

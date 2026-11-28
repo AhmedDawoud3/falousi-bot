@@ -28,8 +28,16 @@ def test_resolve_merchant_defaults_fixed_variable_and_auto():
         "rule_mode": "fixed",
         "count": 1,
     }
-    assert policy.resolve_merchant_defaults(fixed_row, 41800) == ("أكل › بقالة", "free", "بقالة النور")
-    assert policy.resolve_merchant_defaults(fixed_row, 9500) == ("أكل › بقالة", "free", "بقالة النور")
+    assert policy.resolve_merchant_defaults(fixed_row, 41800) == (
+        "أكل › بقالة",
+        "free",
+        "بقالة النور",
+    )
+    assert policy.resolve_merchant_defaults(fixed_row, 9500) == (
+        "أكل › بقالة",
+        "free",
+        "بقالة النور",
+    )
 
     variable_row = {
         "RowKey": "dealapp",
@@ -38,7 +46,10 @@ def test_resolve_merchant_defaults_fixed_variable_and_auto():
         "default_kind": "free",
         "rule_mode": "variable",
         "count": 5,
-        "amount_rules": json.dumps([{"pt": 8600, "category": "أكل › قهوة", "kind": "free", "note": "قهوة"}], ensure_ascii=False),
+        "amount_rules": json.dumps(
+            [{"pt": 8600, "category": "أكل › قهوة", "kind": "free", "note": "قهوة"}],
+            ensure_ascii=False,
+        ),
     }
     assert policy.resolve_merchant_defaults(variable_row, 8600) == ("أكل › قهوة", "free", "قهوة")
     assert policy.resolve_merchant_defaults(variable_row, 8500) == ("أكل › قهوة", "free", "قهوة")
@@ -53,7 +64,11 @@ def test_resolve_merchant_defaults_fixed_variable_and_auto():
         "rule_mode": "auto",
         "count": 2,
     }
-    assert policy.resolve_merchant_defaults(auto_consistent, 40000) == ("صحة › جيم", "fixed", "اشتراك الجيم")
+    assert policy.resolve_merchant_defaults(auto_consistent, 40000) == (
+        "صحة › جيم",
+        "fixed",
+        "اشتراك الجيم",
+    )
 
     auto_conflicted = {
         "RowKey": "dealapp",
@@ -107,7 +122,9 @@ def test_cross_script_alias_resolution_persists_zero_dollar_alias(store):
 
 def test_merchants_api_and_entry_rule_learning(store):
     web = Client(store)
-    created = web.post("entries", {"amount": 86, "note": "قهوة", "merchant": "DealApp", "category": "أكل › قهوة"})
+    created = web.post(
+        "entries", {"amount": 86, "note": "قهوة", "merchant": "DealApp", "category": "أكل › قهوة"}
+    )
     eid = created["entry"]["id"]
 
     # Mark entry with amount-specific rule on Save.
@@ -134,7 +151,12 @@ def test_merchants_api_and_entry_rule_learning(store):
     # Patch merchant rule_mode and defaults via Settings API.
     patched = web.post(
         "merchants/dealapp",
-        {"rule_mode": "fixed", "default_kind": "free", "default_note": "قهوة", "aliases": ["DealApp"]},
+        {
+            "rule_mode": "fixed",
+            "default_kind": "free",
+            "default_note": "قهوة",
+            "aliases": ["DealApp"],
+        },
         method="PATCH",
     )
     assert patched["ok"] is True

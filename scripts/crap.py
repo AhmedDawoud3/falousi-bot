@@ -20,9 +20,24 @@ from pathlib import Path
 from radon.complexity import cc_visit
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCES = [ROOT / "function_app.py", *sorted((ROOT / "falousi").glob("*.py"))]
+SOURCES = [ROOT / "function_app.py", *sorted((ROOT / "falousi").rglob("*.py"))]
 MIN_DUP_TOKENS = 40
-KEYWORDS = {"if", "else", "elif", "for", "while", "return", "try", "except", "with", "def", "in", "not", "and", "or"}
+KEYWORDS = {
+    "if",
+    "else",
+    "elif",
+    "for",
+    "while",
+    "return",
+    "try",
+    "except",
+    "with",
+    "def",
+    "in",
+    "not",
+    "and",
+    "or",
+}
 
 
 def crap(complexity, coverage):
@@ -49,7 +64,15 @@ def scores(cov):
             lines = set(range(fn.lineno, fn.endline + 1))
             run, miss = len(lines & executed), len(lines & missing)
             coverage = run / (run + miss) if run + miss else 0.0
-            rows.append((crap(fn.complexity, coverage), fn.complexity, coverage, f"{rel}:{fn.lineno}", fn.fullname))
+            rows.append(
+                (
+                    crap(fn.complexity, coverage),
+                    fn.complexity,
+                    coverage,
+                    f"{rel}:{fn.lineno}",
+                    fn.fullname,
+                )
+            )
     return sorted(set(rows), reverse=True)
 
 
@@ -57,9 +80,19 @@ def _tokens(source):
     kinds = {tokenize.NAME: "N", tokenize.NUMBER: "0", tokenize.STRING: "S"}
     keep = []
     for tok in tokenize.generate_tokens(io.StringIO(source).readline):
-        if tok.type in (tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT):
+        if tok.type in (
+            tokenize.COMMENT,
+            tokenize.NL,
+            tokenize.NEWLINE,
+            tokenize.INDENT,
+            tokenize.DEDENT,
+        ):
             continue
-        keep.append(tok.string if tok.type == tokenize.OP or tok.string in KEYWORDS else kinds.get(tok.type, ""))
+        keep.append(
+            tok.string
+            if tok.type == tokenize.OP or tok.string in KEYWORDS
+            else kinds.get(tok.type, "")
+        )
     return keep
 
 

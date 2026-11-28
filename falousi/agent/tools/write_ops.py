@@ -228,9 +228,7 @@ class WriteOpsMixin:
             agent_run_id=run_id,
         )
         key = fields["RowKey"]
-        self.store.add_transactions(
-            [{k: v for k, v in fields.items() if k != "PartitionKey"}]
-        )
+        self.store.add_transactions([{k: v for k, v in fields.items() if k != "PartitionKey"}])
         self.audit.record(run_id, "transactions", key, "add", None, fields, now)
         guard.done(entry_id=key)
         return {"ok": True, "id": key}
@@ -323,9 +321,7 @@ class WriteOpsMixin:
                 agent_run_id=run_id,
                 group_id=group,
             )
-            self.store.add_transactions(
-                [{k: v for k, v in fields.items() if k != "PartitionKey"}]
-            )
+            self.store.add_transactions([{k: v for k, v in fields.items() if k != "PartitionKey"}])
             self.audit.record(run_id, "transactions", fields["RowKey"], "add", None, fields, now)
             settled[key] = account["name"]
         return settled

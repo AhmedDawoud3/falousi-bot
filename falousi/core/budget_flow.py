@@ -630,7 +630,7 @@ class BudgetFlowMixin(_CoreBase):
     def _safe_notify(notify: Any, text: str) -> None:
         try:
             notify(text)
-        except Exception as err:  # noqa: BLE001 — backup failure notice must never mask error
+        except Exception as err:
             log.error("backup alert failed: %s", type(err).__name__)
 
     def send_backup(
@@ -659,7 +659,7 @@ class BudgetFlowMixin(_CoreBase):
                 raise RuntimeError("NoBackupTransport")
             deliver(filename, data)
             return {"ok": True, "file": filename, "bytes": len(data), "reply": ""}
-        except Exception as error:  # noqa: BLE001 — log error class only, notify owner
+        except Exception as error:
             error_name = type(error).__name__
             log.error("backup failed: %s", error_name)
             reply = messages.BACKUP_FAILED.format(error=error_name)

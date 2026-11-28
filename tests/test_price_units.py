@@ -22,8 +22,8 @@ def test_infer_and_record_units_for_kg_pcs_and_each(store):
                 merchant="دلتا",
                 lines=[
                     SpokenLine(name="جبنة رومي", qty=0.5, amount=200),  # -> 400 EGP/kg
-                    SpokenLine(name="تونة", qty=2, amount=120),        # -> 60 EGP/pcs
-                    SpokenLine(name="عيش", qty=None, amount=20),       # -> 20 EGP/each
+                    SpokenLine(name="تونة", qty=2, amount=120),  # -> 60 EGP/pcs
+                    SpokenLine(name="عيش", qty=None, amount=20),  # -> 20 EGP/each
                 ],
             )
         ]

@@ -18,7 +18,12 @@ def test_small_expense_saves_at_once(bot):
     assert bot.say("قهوة بخمسين", add(50)) == f"تمام. 50 ج على «قهوة».\n{remaining_line('7,950')}"
     assert not bot.pending()
     row = bot.saved()[0]
-    assert (row["amount_pt"], row["kind"], row["date"], row["source"]) == (5000, "free", "2026-10-15", "text")
+    assert (row["amount_pt"], row["kind"], row["date"], row["source"]) == (
+        5000,
+        "free",
+        "2026-10-15",
+        "text",
+    )
     assert row["account"] == "cash"
     assert row["raw_text"] == "قهوة بخمسين"
 
@@ -35,7 +40,9 @@ def test_several_items_are_newest_last_said(bot):
 
 def test_fixed_does_not_touch_the_free_number(bot):
     reply = bot.say("إيجار الجراج", add(1000, "جراج", kind="fixed"))
-    assert reply == f"تمام. 1,000 ج على «جراج».\n{remaining_line('8,000')}\n(ثابت، مش من الرقم الحر)"
+    assert (
+        reply == f"تمام. 1,000 ج على «جراج».\n{remaining_line('8,000')}\n(ثابت، مش من الرقم الحر)"
+    )
 
 
 def test_goal_purchase_does_not_touch_the_free_number(bot, store):
@@ -54,7 +61,9 @@ def test_goal_the_store_does_not_know_counts_as_free(bot):
 def test_income_and_transfer_kinds_are_set_by_code(bot):
     assert bot.say("جالي", result("income", [item(500, "هدية", kind="free")])) == "تمام. دخل 500 ج."
     assert bot.saved()[0]["kind"] == "income"
-    reply = bot.say("حطيت في ثاندر", result("transfer", [item(300, "", kind="free")], to_account="ثاندر"))
+    reply = bot.say(
+        "حطيت في ثاندر", result("transfer", [item(300, "", kind="free")], to_account="ثاندر")
+    )
     assert reply == "تمام. حولت 300 ج لـ «ثاندر»."
     row = bot.saved()[0]
     assert (row["kind"], row["account"], row["to_account"]) == ("transfer", "cash", "thndr")
@@ -79,13 +88,21 @@ def test_named_account_is_used(bot):
 
 
 def test_category_is_remembered_and_passed_to_the_parser(bot, store, monkeypatch):
-    monkeypatch.setattr(core_module, "HABITS_SECONDS", 0)  # habits are cached for minutes; here every parse reads them
+    monkeypatch.setattr(
+        core_module, "HABITS_SECONDS", 0
+    )  # habits are cached for minutes; here every parse reads them
     bot.say("قهوة", add(50, category="قهوة"))
     bot.say("قهوه", add(50, category="قهوه"))
     assert [row["canonical"] for row in store.rows("categories")] == ["قهوة"]
     assert {row["category"] for row in bot.saved()} == {"قهوة"}
     bot.say("أي حاجة")
-    assert bot.labels == {"categories": ["قهوة"], "goals": [], "accounts": ["فلوس", "ثاندر"], "people": [], "examples": ["«قهوة» → category «قهوة», kind free (2 times)"]}
+    assert bot.labels == {
+        "categories": ["قهوة"],
+        "goals": [],
+        "accounts": ["فلوس", "ثاندر"],
+        "people": [],
+        "examples": ["«قهوة» → category «قهوة», kind free (2 times)"],
+    }
 
 
 def test_model_never_gets_a_saved_entry_from_unknown(bot):
@@ -97,7 +114,10 @@ def test_model_never_gets_a_saved_entry_from_unknown(bot):
 
 
 def test_threshold_waits_and_saves_nothing(bot):
-    assert bot.say("شحن", add(2000, "شحن عداد")) == "سمعت 2,000 ج على «شحن عداد». صح؟ قول «أيوه» أو ابعت المبلغ الصح."
+    assert (
+        bot.say("شحن", add(2000, "شحن عداد"))
+        == "سمعت 2,000 ج على «شحن عداد». صح؟ قول «أيوه» أو ابعت المبلغ الصح."
+    )
     assert bot.pending()
     assert not bot.saved()
 
@@ -137,7 +157,9 @@ def test_income_and_transfer_follow_the_same_rules(bot):
     assert bot.say("أيوه") == "تمام. دخل 30,000 ج."
 
 
-@pytest.mark.parametrize("word", ["أيوه", "ايوة", "آه", "صح", "تمام", "OK", "أيوه.", "❤️", "👍", "🔥"])
+@pytest.mark.parametrize(
+    "word", ["أيوه", "ايوة", "آه", "صح", "تمام", "OK", "أيوه.", "❤️", "👍", "🔥"]
+)
 def test_confirm_words_need_no_model_call(bot, word):
     bot.say("شحن", add(2200, "شحن"))
     calls = bot.model_calls
@@ -158,7 +180,9 @@ def test_cancel(bot, word):
 
 def test_number_replaces_the_pending_amount_and_saves(bot):
     bot.say("شحن", add(2200, "شحن"))
-    assert bot.say("2300", add(2300, note="", confidence="low")).startswith("تمام. 2,300 ج على «شحن».")
+    assert bot.say("2300", add(2300, note="", confidence="low")).startswith(
+        "تمام. 2,300 ج على «شحن»."
+    )
     assert [row["amount_pt"] for row in bot.saved()] == [230000]
     assert not bot.pending()
 
@@ -174,7 +198,10 @@ def test_correction_with_a_note_also_applies_to_pending(bot):
     bot.say("قهوة", add(50))
     bot.say("شحن", add(2200, "شحن"))
     bot.say("لا غلط الكهربا 2300", result("correct_last", [item(2300, "كهربا")]))
-    assert [(row["amount_pt"], row["note"]) for row in bot.saved()] == [(230000, "كهربا"), (5000, "قهوة")]
+    assert [(row["amount_pt"], row["note"]) for row in bot.saved()] == [
+        (230000, "كهربا"),
+        (5000, "قهوة"),
+    ]
 
 
 def test_several_item_pending_accepts_only_yes_or_no(bot):
@@ -194,7 +221,10 @@ def test_suspect_replacement_asks_again(bot):
 def test_new_expense_while_pending_saves_with_a_reminder(bot):
     bot.say("شحن", add(2200, "شحن عداد"))
     reply = bot.say("قهوة", add(50))
-    assert reply == f"تمام. 50 ج على «قهوة».\n{remaining_line('7,950')}\nلسه مستني تأكيد 2,200 ج على «شحن عداد»."
+    assert (
+        reply
+        == f"تمام. 50 ج على «قهوة».\n{remaining_line('7,950')}\nلسه مستني تأكيد 2,200 ج على «شحن عداد»."
+    )
     assert bot.pending()
     assert "2,200" in bot.say("أيوه")
     assert sorted(row["amount_pt"] for row in bot.saved()) == [5000, 220000]
@@ -209,7 +239,10 @@ def test_commands_and_other_intents_keep_the_reminder(bot):
 def test_second_question_replaces_the_first_and_says_so(bot):
     bot.say("شحن", add(2200, "شحن"))
     reply = bot.say("تلاجة", add(5000, "تلاجة"))
-    assert reply == "لغيت: 2,200 ج على «شحن».\nسمعت 5,000 ج على «تلاجة». صح؟ قول «أيوه» أو ابعت المبلغ الصح."
+    assert (
+        reply
+        == "لغيت: 2,200 ج على «شحن».\nسمعت 5,000 ج على «تلاجة». صح؟ قول «أيوه» أو ابعت المبلغ الصح."
+    )
     assert "5,000" in bot.say("أيوه")
     assert [row["amount_pt"] for row in bot.saved()] == [500000]
 
@@ -236,7 +269,9 @@ def test_yes_after_expiry_saves_nothing(bot):
 
 
 def test_date_is_kept_when_confirming_after_midnight(bot):
-    bot.say("شحن", add(2200, "شحن"), at=datetime(2026, 10, 15, 20, 55, tzinfo=UTC))  # 23:55 in Cairo, summer
+    bot.say(
+        "شحن", add(2200, "شحن"), at=datetime(2026, 10, 15, 20, 55, tzinfo=UTC)
+    )  # 23:55 in Cairo, summer
     bot.say("أيوه", at=datetime(2026, 10, 15, 21, 2, tzinfo=UTC))
     assert bot.saved()[0]["date"] == "2026-10-15"
 
@@ -268,7 +303,10 @@ def test_income_may_exceed_the_spending_limit(bot):
 def test_correct_last_changes_amount_and_keeps_note(bot):
     bot.say("قهوة", add(50))
     bot.say("ميه", add(5, "ميه"))
-    assert bot.say("لا غلط", result("correct_last", [item(75)])) == "عدّلت لـ 75 ج على «ميه». فاضل 7,875 ج."
+    assert (
+        bot.say("لا غلط", result("correct_last", [item(75)]))
+        == "عدّلت لـ 75 ج على «ميه». فاضل 7,875 ج."
+    )
     assert [row["amount_pt"] for row in bot.saved()] == [7500, 5000]
 
 
@@ -284,7 +322,11 @@ def test_correct_with_nothing_saved(bot):
 
 @pytest.mark.parametrize(
     "parsed",
-    [result("correct_last", []), result("correct_last", [item(75), item(80)]), result("correct_last", [item(75)], "low")],
+    [
+        result("correct_last", []),
+        result("correct_last", [item(75), item(80)]),
+        result("correct_last", [item(75)], "low"),
+    ],
 )
 def test_correct_needs_one_confident_amount(bot, parsed):
     bot.say("قهوة", add(50))
@@ -313,15 +355,21 @@ def test_undo_by_voice_and_twice_by_command(bot):
 def test_previous_month_entry_counts_there_not_here(bot):
     first = datetime(2026, 11, 1, 10, tzinfo=UTC)
     reply = bot.say("امبارح قهوة", add(50, offset=-1), at=first)
-    assert reply == f"تمام. 50 ج على «قهوة».\n{remaining_line('8,000')}\n(اتسجل على الشهر اللي فات.)"
+    assert (
+        reply == f"تمام. 50 ج على «قهوة».\n{remaining_line('8,000')}\n(اتسجل على الشهر اللي فات.)"
+    )
     assert bot.saved()[0]["date"] == "2026-10-31"
     assert "صرفت 0 ج" in bot.command("/month", at=first).text
     assert "صرفت 50 ج" in bot.command("/month", at=datetime(2026, 10, 31, 12, tzinfo=UTC)).text
 
 
 def test_month_starts_at_cairo_midnight_not_utc(bot):
-    bot.say("قبل", add(10, "قبل"), at=datetime(2026, 10, 31, 21, 30, tzinfo=UTC))  # 23:30 in Cairo, winter
-    bot.say("بعد", add(20, "بعد"), at=datetime(2026, 10, 31, 22, 30, tzinfo=UTC))  # 00:30 on Nov 1 in Cairo
+    bot.say(
+        "قبل", add(10, "قبل"), at=datetime(2026, 10, 31, 21, 30, tzinfo=UTC)
+    )  # 23:30 in Cairo, winter
+    bot.say(
+        "بعد", add(20, "بعد"), at=datetime(2026, 10, 31, 22, 30, tzinfo=UTC)
+    )  # 00:30 on Nov 1 in Cairo
     assert "صرفت 20 ج" in bot.command("/month", at=datetime(2026, 11, 2, tzinfo=UTC)).text
 
 
@@ -348,7 +396,10 @@ def test_each_month_keeps_its_own_budget_and_a_new_month_copies(bot):
 def test_month_summary_counts_free_rows_only(bot):
     bot.say("قهوة", add(50))
     bot.say("جراج", add(1000, "جراج", kind="fixed"))
-    assert bot.say("فاضل كام", result("remaining")) == "الشهر ده: صرفت 50 ج من 8,000 ج. فاضل 7,950 ج. (1 عملية)"
+    assert (
+        bot.say("فاضل كام", result("remaining"))
+        == "الشهر ده: صرفت 50 ج من 8,000 ج. فاضل 7,950 ج. (1 عملية)"
+    )
 
 
 # Balance check
@@ -377,7 +428,12 @@ def test_balance_gap_saves_one_flagged_entry_on_yes(bot):
     )
     assert bot.say("أيوه") == f"تمام. 500 ج «مش متسجل». {remaining_line('7,500')}"
     row = bot.saved()[0]
-    assert (row["kind"], row["source"], row["estimated"], row["note"]) == ("free", "reconcile", True, "مش متسجل")
+    assert (row["kind"], row["source"], row["estimated"], row["note"]) == (
+        "free",
+        "reconcile",
+        True,
+        "مش متسجل",
+    )
     assert len(bot.saved()) == 2
 
 
@@ -397,7 +453,17 @@ def test_balance_surplus_becomes_estimated_income(bot):
 
 
 def test_balance_total_skips_investment_accounts_but_a_named_one_counts(bot, store):
-    store.merge("accounts", "bank", {"name": "بنك", "type": "bank", "is_default": False, "opening_balance_pt": 0, "archived": False})
+    store.merge(
+        "accounts",
+        "bank",
+        {
+            "name": "بنك",
+            "type": "bank",
+            "is_default": False,
+            "opening_balance_pt": 0,
+            "archived": False,
+        },
+    )
     income(bot, 500)
     income(bot, 200, account="بنك")
     income(bot, 1000, account="ثاندر")
@@ -406,7 +472,17 @@ def test_balance_total_skips_investment_accounts_but_a_named_one_counts(bot, sto
 
 
 def test_balance_entry_goes_to_the_named_account(bot, store):
-    store.merge("accounts", "bank", {"name": "بنك", "type": "bank", "is_default": False, "opening_balance_pt": 0, "archived": False})
+    store.merge(
+        "accounts",
+        "bank",
+        {
+            "name": "بنك",
+            "type": "bank",
+            "is_default": False,
+            "opening_balance_pt": 0,
+            "archived": False,
+        },
+    )
     income(bot, 500, account="بنك")
     bot.say("في البنك", balance(400, account="بنك"))
     bot.say("أيوه")
@@ -436,7 +512,12 @@ def test_spoken_trade_always_waits_then_saves(bot, store):
     assert not store.rows("trades")
     assert bot.say("أيوه") == "تمام. شراء 10 التجاري بـ 200 ج."
     row = store.rows("trades")[0]
-    assert (row["ticker"], row["side"], row["quantity"], row["price_pt"]) == ("التجاري", "buy", 10.0, 20000)
+    assert (row["ticker"], row["side"], row["quantity"], row["price_pt"]) == (
+        "التجاري",
+        "buy",
+        10.0,
+        20000,
+    )
     assert not bot.saved()
 
 
@@ -457,7 +538,11 @@ def test_number_cannot_replace_a_pending_trade(bot):
 
 
 def spend(bot, amount, **kwargs):
-    return bot.say("حاجة", add(amount, "حاجة", **kwargs), **({"at": kwargs.pop("at")} if "at" in kwargs else {}))
+    return bot.say(
+        "حاجة",
+        add(amount, "حاجة", **kwargs),
+        **({"at": kwargs.pop("at")} if "at" in kwargs else {}),
+    )
 
 
 def test_alerts_fire_once_per_threshold_and_reset_next_month(bot):
@@ -505,7 +590,9 @@ def test_category_limit_fires_once_a_month(bot, store):
     assert "عدّيت" not in bot.say("قهوة", add(50, category="قهوة"))
     assert "عدّيت حد «قهوة»: صرفت 150 ج من 100 ج." in bot.say("قهوة", add(50, category="قهوة"))
     assert "عدّيت" not in bot.say("قهوة", add(50, category="قهوة"))
-    assert "عدّيت" in bot.say("قهوة", add(150, category="قهوة"), at=datetime(2026, 11, 2, tzinfo=UTC))
+    assert "عدّيت" in bot.say(
+        "قهوة", add(150, category="قهوة"), at=datetime(2026, 11, 2, tzinfo=UTC)
+    )
 
 
 # Commands

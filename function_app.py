@@ -1,4 +1,7 @@
-"""Azure Functions entry points. Every rule lives in falousi/; this file only wires requests to it."""
+"""Azure Functions entry points.
+
+Every rule lives in falousi/; this file only wires requests to it.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +12,7 @@ import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cache
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import azure.functions as func
 
@@ -40,7 +43,7 @@ class Deps:
     read_sms: object
 
 
-def build(http):
+def build(http: Any) -> Deps:
     from falousi import api, trace, usage
     from falousi.agent import Agent
     from falousi.core import Core, Settings
@@ -68,12 +71,12 @@ def build(http):
         store.create_tables()
         traces.create()
 
-    def counted(name):
+    def counted(name: str) -> Any:
         return count_usage(store, name)
 
     model_step = tracked_step
 
-    def parse(text, **labels):
+    def parse(text: str, **labels: Any) -> Any:
         from falousi.capture.parser import parse_text
 
         trace.searchable(text)
@@ -85,7 +88,7 @@ def build(http):
             is_unknown=lambda out: out.intent == "unknown",
         )
 
-    def fit_category(label, tree=(), note="", merchant=""):
+    def fit_category(label: str, tree: Any = (), note: str = "", merchant: str = "") -> Any:
         from falousi.capture.parser import fit_category as fit
 
         return model_step(
@@ -104,7 +107,7 @@ def build(http):
             is_unknown=lambda out: not out,
         )
 
-    def tidy_categories(tree=()):
+    def tidy_categories(tree: Any = ()) -> Any:
         from falousi.capture.parser import tidy_categories as tidy
 
         return model_step(
@@ -115,7 +118,14 @@ def build(http):
             is_unknown=lambda out: not out,
         )
 
-    def categorize(note, examples=(), merchant="", kind="free", amount=None, items=()):
+    def categorize(
+        note: str,
+        examples: Any = (),
+        merchant: str = "",
+        kind: str = "free",
+        amount: float | None = None,
+        items: Any = (),
+    ) -> Any:
         from falousi.capture.parser import categorize_entry
 
         trace.searchable(note)
@@ -137,7 +147,7 @@ def build(http):
             is_unknown=lambda out: not out,
         )
 
-    def categorize_lines(lines, examples=(), merchant=""):
+    def categorize_lines(lines: Any, examples: Any = (), merchant: str = "") -> Any:
         from falousi.capture.parser import categorize_receipt_lines
 
         return model_step(
@@ -155,7 +165,7 @@ def build(http):
             is_unknown=lambda out: not out,
         )
 
-    def estimate_price(item_name, city="Cairo"):
+    def estimate_price(item_name: str, city: str = "Cairo") -> Any:
         from falousi.capture.parser import estimate_unit_price
 
         return model_step(
@@ -172,7 +182,7 @@ def build(http):
             is_unknown=lambda out: out is None,
         )
 
-    def categorize_decision(payload):
+    def categorize_decision(payload: dict[str, Any]) -> Any:
         from falousi.categories import llm_decide_category
 
         entry = payload.get("entry") or {}
@@ -191,7 +201,7 @@ def build(http):
             is_unknown=lambda out: not out or out.get("action") == "uncertain",
         )
 
-    def plan_category_command(payload):
+    def plan_category_command(payload: dict[str, Any]) -> Any:
         from falousi.categories import llm_plan_category_command
 
         trace.searchable(payload.get("instruction", ""))
@@ -205,14 +215,14 @@ def build(http):
             is_unknown=lambda out: not out,
         )
 
-    def listen(audio, content_type="audio/ogg"):
+    def listen(audio: bytes, content_type: str = "audio/ogg") -> str:
         from falousi.capture.transcribe import transcribe
 
         with trace.step("speech_to_text", "model", input=trace.Media(audio, content_type)) as step:
             step.output = transcribe(http, base_url, api_key, audio, content_type)
             return step.output
 
-    def guess(notes, gap):
+    def guess(notes: list[str], gap: str) -> str:
         if not analysis or usage.over_cap(store, datetime.now(UTC)):
             return ""
         from falousi.agent import guess_unlogged
@@ -225,13 +235,17 @@ def build(http):
         )
 
     # Both readers stay off until Gate G1b measures them on real samples.
-    active_accounts = lambda: [
-        f"{row['name']}: {row['type']}" for row in core.read_accounts() if not row.get("archived")
-    ]
+    def active_accounts() -> list[str]:
+        return [
+            f"{row['name']}: {row['type']}"
+            for row in core.read_accounts()
+            if not row.get("archived")
+        ]
+
     read_photo = None
     if vision:
 
-        def read_photo(image, media_type):
+        def read_photo(image: bytes, media_type: str) -> Any:
             from falousi.capture import readers
 
             return model_step(
@@ -251,7 +265,7 @@ def build(http):
                 is_unknown=lambda out: out.doc_type == "unknown",
             )
 
-    def read_sms(text):
+    def read_sms(text: str) -> Any:
         from falousi.capture import readers
 
         accounts = active_accounts()
@@ -267,7 +281,7 @@ def build(http):
             is_unknown=lambda out: out.kind == "unknown",
         )
 
-    def read_mapping(columns, rows):
+    def read_mapping(columns: list[str], rows: list[list[str]]) -> Any:
         from falousi.capture import readers
 
         return model_step(
@@ -280,7 +294,7 @@ def build(http):
     read_email = None
     if analysis and os.environ.get("THNDR_READER_ENABLED") == "1":
 
-        def read_email(subject, body):
+        def read_email(subject: str, body: str) -> Any:
             from falousi.capture import readers
 
             trace.searchable(subject)
@@ -295,7 +309,7 @@ def build(http):
     chat_id = int(os.environ["ALLOWED_CHAT_ID"])
     telegram = Telegram(os.environ["TELEGRAM_BOT_TOKEN"], http)
 
-    def send(text, reply_markup=None):
+    def send(text: str, reply_markup: Any = None) -> None:
         telegram.call(
             "sendMessage",
             chat_id=chat_id,
@@ -303,10 +317,10 @@ def build(http):
             **({"reply_markup": reply_markup} if reply_markup else {}),
         )
 
-    def send_document(filename, data):
+    def send_document(filename: str, data: bytes) -> None:
         telegram.send_document(chat_id, filename, data)
 
-    def _capped_match_step(step_name, fn, meta, *args):
+    def _capped_match_step(step_name: str, fn: Any, meta: dict[str, Any], *args: Any) -> Any:
         if usage.over_cap(store, datetime.now(UTC)):
             return None
         return model_step(
@@ -316,7 +330,7 @@ def build(http):
             lambda: fn(foundry(), deployment, *args, on_usage=counted(deployment)),
         )
 
-    def match_merchant_alias(spoken, known):
+    def match_merchant_alias(spoken: str, known: list[dict[str, Any]]) -> Any:
         from falousi.capture import parser as parser_mod
 
         trace.searchable(spoken)
@@ -328,7 +342,7 @@ def build(http):
             known,
         )
 
-    def match_sms_candidate(incoming, candidates):
+    def match_sms_candidate(incoming: dict[str, Any], candidates: list[dict[str, Any]]) -> Any:
         from falousi.capture import parser as parser_mod
 
         return _capped_match_step(
@@ -371,7 +385,7 @@ def build(http):
             reasoning_effort=os.environ.get("AGENT_REASONING_EFFORT", "medium"),
         )
 
-    def translate(texts, target):
+    def translate(texts: list[str], target: str) -> dict[str, str]:
         from falousi import translate as tr_mod
 
         with trace.step(
@@ -385,7 +399,7 @@ def build(http):
                 )
             return step.output
 
-    def suggest_budget(ctx, *, lang="ar"):
+    def suggest_budget(ctx: dict[str, Any], *, lang: str = "ar") -> Any:
         from falousi.capture import parser as parser_mod
 
         budget_model = analysis or deployment
@@ -436,17 +450,23 @@ def build(http):
 
 
 @cache
-def deps():
+def deps() -> Deps:
     import httpx
 
     return build(httpx.Client())
 
 
-def secret_matches(given, expected):
+def secret_matches(given: str, expected: str) -> bool:
     return bool(expected) and hmac.compare_digest(given.encode(), expected.encode())
 
 
-def _build_work_payload(d, job, income, spending=(), enrich=()):
+def _build_work_payload(
+    d: Deps,
+    job: dict[str, Any],
+    income: list[str],
+    spending: list[str] | tuple[str, ...] = (),
+    enrich: list[str] | tuple[str, ...] = (),
+) -> dict[str, Any]:
     """Combine queued jobs for a request into one JSON payload dict."""
     if income and d.agent:
         job["income"] = income
@@ -462,8 +482,15 @@ def _build_work_payload(d, job, income, spending=(), enrich=()):
     return job
 
 
-def queue_work(d, work, job, income, spending=(), enrich=()):
-    """One queue message per request: a question, enrich jobs, any income saved in income mode and new spending."""
+def queue_work(
+    d: Deps,
+    work: func.Out[str],
+    job: dict[str, Any],
+    income: list[str],
+    spending: list[str] | tuple[str, ...] = (),
+    enrich: list[str] | tuple[str, ...] = (),
+) -> None:
+    """One queue message per request covering questions, enrich jobs, and agent hooks."""
     payload = _build_work_payload(d, job, income, spending, enrich)
     if payload:
         from falousi import trace
@@ -474,7 +501,7 @@ def queue_work(d, work, job, income, spending=(), enrich=()):
 @app.route(route="api/telegram", methods=["POST"])
 @app.queue_output(arg_name="work", queue_name="work", connection="AzureWebJobsStorage")
 def telegram_webhook(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
-    """Always an empty 200: an outsider learns nothing, and Telegram doesn't retry after an internal error."""
+    """Always empty 200 so outsiders learn nothing and Telegram skips retries."""
     try:
         from falousi import messages, trace
         from falousi.telegram import handle_update
@@ -489,7 +516,7 @@ def telegram_webhook(req: func.HttpRequest, work: func.Out[str]) -> func.HttpRes
 
             job = {}
 
-            def on_ask(question):
+            def on_ask(question: str) -> str:
                 job["question"] = question
                 return messages.ASK_QUEUED
 
@@ -512,21 +539,21 @@ def telegram_webhook(req: func.HttpRequest, work: func.Out[str]) -> func.HttpRes
                     d.agent.on_button if d.agent else None,
                 )
             queue_work(d, work, job, income, spending, enrich)
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:
         log.error("webhook failed: %s", type(error).__name__)
     return func.HttpResponse(status_code=200)
 
 
 @app.queue_trigger(arg_name="message", queue_name="work", connection="AzureWebJobsStorage")
 def answer_question(message: func.QueueMessage) -> None:
-    """Slow work runs here, so the webhook answers quickly. The question and each income fail on their own."""
+    """Run slow work here so webhook answers fast; question and income fail independently."""
     try:
         from falousi import trace
         from falousi.telegram import undo_button
 
         d = deps()
         work = json.loads(message.get_body())
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:
         log.error("queued work failed: %s", type(error).__name__)
         return
     enrich_rows = []
@@ -541,10 +568,10 @@ def answer_question(message: func.QueueMessage) -> None:
                 d.traces, "job", "enrich", input=row_key, parent=work.get("trace", "")
             ) as traced:
                 traced.root.output = d.core.enrich_entry(row_key, datetime.now(UTC))
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:
             log.error("queued enrich failed: %s", type(error).__name__)
     question = work.get("question")
-    if question:
+    if question and d.agent:
         try:
             with trace.request(
                 d.traces, "job", "question", input=question, parent=work.get("trace", "")
@@ -554,29 +581,30 @@ def answer_question(message: func.QueueMessage) -> None:
                 traced.root.output = turn["text"]
                 buttons = {"reply_markup": undo_button(turn["run_id"])} if turn["changes"] else {}
                 d.telegram.call("sendMessage", chat_id=d.chat_id, text=turn["text"], **buttons)
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:
             log.error("queued question failed: %s", type(error).__name__)
-    if work.get("entries"):
+    if work.get("entries") and d.agent:
         try:
             with trace.request(
                 d.traces, "job", "entry check", input=work["entries"], parent=work.get("trace", "")
             ) as traced:
                 traced.root.output = d.agent.check_entries(work["entries"], datetime.now(UTC))
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:
             log.error("queued entry check failed: %s", type(error).__name__)
-    for income in work.get("income", []):
+    for income in work.get("income", []) if d.agent else ():
+        assert d.agent is not None
         try:
             with trace.request(
                 d.traces, "job", "income", input=income, parent=work.get("trace", "")
             ) as traced:
                 traced.root.output = d.agent.split_income(income, datetime.now(UTC))
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:
             log.error("queued income failed: %s", type(error).__name__)
     save_trace = work.get("save_trace") or (work if work.get("job") == "save_trace" else None)
     if save_trace:
         try:
             d.traces.write_offloaded(save_trace)
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:
             log.error("queued trace save failed: %s", type(error).__name__)
 
 
@@ -589,7 +617,7 @@ def agent_tick(timer: func.TimerRequest) -> None:
         if d.agent:
             with trace.request(d.traces, "job", "agent tick") as traced:
                 traced.root.output = d.agent.tick(datetime.now(UTC))
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:
         log.error("agent tick failed: %s", type(error).__name__)
 
 
@@ -609,7 +637,7 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
         path = req.route_params.get("path") or ""
         headers = {name.lower(): value for name, value in req.headers.items()}
         body = req.get_body()
-        # The login form carries the password and restore carries backup rows, so their bodies are never kept.
+        # Login form carries the password and restore carries backup rows: never keep bodies.
         clean_path = path.strip("/")
         trace_source = "sms" if clean_path == "api/inbound/sms" else "web"
         kept = (
@@ -621,7 +649,7 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
         pending_work = {}
         trace_timing = {}
 
-        def enqueue_trace(payload):
+        def enqueue_trace(payload: dict[str, Any]) -> bool:
             candidate = dict(pending_work) | {"save_trace": payload, "trace": payload["id"]}
             if "job" not in candidate:
                 candidate["job"] = "save_trace"
@@ -657,7 +685,7 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
                 pending_work["trace"] = traced.id
         if pending_work:
             work.set(json.dumps(pending_work, ensure_ascii=False))
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:
         log.error("web request failed: %s", type(error).__name__)
         return func.HttpResponse(status_code=500)
     resp_headers = dict(answer.headers)
@@ -687,5 +715,5 @@ def weekly_backup(timer: func.TimerRequest) -> None:
                 "bytes": result.get("bytes", 0),
                 "ok": result.get("ok", False),
             }
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:
         log.error("backup failed: %s", type(error).__name__)

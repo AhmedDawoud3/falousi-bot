@@ -33,14 +33,20 @@ def test_render_prompt_supports_strict_undefined_and_partials(tmp_path: Path):
 
 
 def test_raise_if_refused_handles_openai_and_metadata():
-    ok = SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(refusal=None))])
+    ok = SimpleNamespace(
+        choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(refusal=None))]
+    )
     raise_if_refused(ok)
 
-    filtered = SimpleNamespace(choices=[SimpleNamespace(finish_reason="content_filter", message=SimpleNamespace())])
+    filtered = SimpleNamespace(
+        choices=[SimpleNamespace(finish_reason="content_filter", message=SimpleNamespace())]
+    )
     with pytest.raises(ContentRefusedError):
         raise_if_refused(filtered)
 
-    refused_msg = SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(refusal="no"))])
+    refused_msg = SimpleNamespace(
+        choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(refusal="no"))]
+    )
     with pytest.raises(ContentRefusedError):
         raise_if_refused(refused_msg)
 
@@ -61,7 +67,12 @@ def test_parse_structured_retries_with_validation_feedback():
             if calls == 1:
                 _SampleOut.model_validate({"value": "bad"})
             return SimpleNamespace(
-                choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(parsed=_SampleOut(value=42), refusal=None))],
+                choices=[
+                    SimpleNamespace(
+                        finish_reason="stop",
+                        message=SimpleNamespace(parsed=_SampleOut(value=42), refusal=None),
+                    )
+                ],
                 usage=SimpleNamespace(prompt_tokens=3, completion_tokens=2),
             )
 
@@ -101,7 +112,9 @@ def test_parse_structured_returns_fallback_after_validation_exhausted():
 
 
 def test_all_llm_yaml_prompts_render():
-    rendered = llm_prompts.render_prompt(ROOT / "llm" / "prompts", "translate", target_language="English")
+    rendered = llm_prompts.render_prompt(
+        ROOT / "llm" / "prompts", "translate", target_language="English"
+    )
     assert "English" in rendered
     assert "Falousi" in rendered
 

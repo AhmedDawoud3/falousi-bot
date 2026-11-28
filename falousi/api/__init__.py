@@ -268,7 +268,8 @@ class WebApi(
         ]
         if self.agent:
             return routes + self.agent.web_routes()
-        return routes + [
+        return [
+            *routes,
             (r"inbox", {"GET": self._fallback_inbox}),
             (r"proposals/([\w-]+)/approve", {"POST": self._fallback_approve}),
             (r"proposals/([\w-]+)/reject", {"POST": self._fallback_reject}),

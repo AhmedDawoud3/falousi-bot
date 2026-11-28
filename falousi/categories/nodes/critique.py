@@ -24,7 +24,9 @@ def _check_assign_action(
 
 
 def _subtree_allows(nodes: dict[str, dict[str, Any]], pid: str, allowed_root: str) -> bool:
-    return not allowed_root or pid == allowed_root or taxonomy.is_descendant(nodes, pid, allowed_root)
+    return (
+        not allowed_root or pid == allowed_root or taxonomy.is_descendant(nodes, pid, allowed_root)
+    )
 
 
 def _check_create_action(

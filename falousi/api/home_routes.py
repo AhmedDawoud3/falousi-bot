@@ -404,7 +404,7 @@ class HomeRoutesMixin(_ApiHost):
             _text(data.get("subject", ""), "subject", 300),
             _text(data.get("body", ""), "body", 100_000),
         )
-        trades = [
+        trades: list[dict[str, Any]] = [
             {
                 "ticker": trade.ticker,
                 "side": trade.side,

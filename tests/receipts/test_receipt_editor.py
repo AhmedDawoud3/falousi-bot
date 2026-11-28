@@ -104,7 +104,9 @@ def test_patch_receipt_recomputes_amount_validates_and_audits(store):
         channel="telegram",
         message_id="rc1",
         account="cash",
-        receipt=json.dumps({"merchant": "Delta", "lines": [{"name": "Juice", "pt": 10000}], "total_pt": 10000}),
+        receipt=json.dumps(
+            {"merchant": "Delta", "lines": [{"name": "Juice", "pt": 10000}], "total_pt": 10000}
+        ),
     )
     store.add_transactions([row])
 
@@ -114,11 +116,20 @@ def test_patch_receipt_recomputes_amount_validates_and_audits(store):
         "lines": [{"id": "l1", "name": "Juice", "qty": -1, "unit_pt": 5000}],
     }
     assert _call(api, "PATCH", f"/api/entries/{row['RowKey']}/receipt", bad_qty)[0] == 400
-    bad_zero_qty = {"merchant": "Delta", "lines": [{"id": "l1", "name": "Juice", "qty": 0, "unit_pt": 5000}]}
+    bad_zero_qty = {
+        "merchant": "Delta",
+        "lines": [{"id": "l1", "name": "Juice", "qty": 0, "unit_pt": 5000}],
+    }
     assert _call(api, "PATCH", f"/api/entries/{row['RowKey']}/receipt", bad_zero_qty)[0] == 400
-    bad_money = {"merchant": "Delta", "lines": [{"id": "l1", "name": "Juice", "qty": 1, "unit_pt": -50}]}
+    bad_money = {
+        "merchant": "Delta",
+        "lines": [{"id": "l1", "name": "Juice", "qty": 1, "unit_pt": -50}],
+    }
     assert _call(api, "PATCH", f"/api/entries/{row['RowKey']}/receipt", bad_money)[0] == 400
-    too_many = {"merchant": "Delta", "lines": [{"id": f"l{i}", "name": "x", "qty": 1, "unit_pt": 100} for i in range(101)]}
+    too_many = {
+        "merchant": "Delta",
+        "lines": [{"id": f"l{i}", "name": "x", "qty": 1, "unit_pt": 100} for i in range(101)],
+    }
     assert _call(api, "PATCH", f"/api/entries/{row['RowKey']}/receipt", too_many)[0] == 400
 
     # Patch with tampered total_pt/pt & stated_total_pt mismatch: code recomputes total_pt and entry amount_pt
@@ -190,9 +201,33 @@ def test_enrich_prefills_per_line_categories_once_without_touching_owner_or_tota
         "v": 2,
         "merchant": "Metro",
         "lines": [
-            {"id": "l1", "name": "Thing", "qty": 1, "unit_pt": 1000, "pt": 1000, "category": "", "category_source": ""},
-            {"id": "l2", "name": "Milk", "qty": 1, "unit_pt": 2000, "pt": 2000, "category": "", "category_source": ""},
-            {"id": "l3", "name": "Owner Choice", "qty": 1, "unit_pt": 3000, "pt": 3000, "category": "بقالة", "category_source": "owner"},
+            {
+                "id": "l1",
+                "name": "Thing",
+                "qty": 1,
+                "unit_pt": 1000,
+                "pt": 1000,
+                "category": "",
+                "category_source": "",
+            },
+            {
+                "id": "l2",
+                "name": "Milk",
+                "qty": 1,
+                "unit_pt": 2000,
+                "pt": 2000,
+                "category": "",
+                "category_source": "",
+            },
+            {
+                "id": "l3",
+                "name": "Owner Choice",
+                "qty": 1,
+                "unit_pt": 3000,
+                "pt": 3000,
+                "category": "بقالة",
+                "category_source": "owner",
+            },
         ],
         "total_pt": 6000,
     }
@@ -247,9 +282,33 @@ def test_enrich_receipt_lines_two_step_blind_propose_deduped_fit_and_empty_tree(
         "v": 2,
         "merchant": "Metro",
         "lines": [
-            {"id": "l1", "name": "Milk", "qty": 1, "unit_pt": 2000, "pt": 2000, "category": "", "category_source": ""},
-            {"id": "l2", "name": "Yogurt", "qty": 1, "unit_pt": 1500, "pt": 1500, "category": "", "category_source": ""},
-            {"id": "l3", "name": "Dish soap", "qty": 1, "unit_pt": 2500, "pt": 2500, "category": "", "category_source": ""},
+            {
+                "id": "l1",
+                "name": "Milk",
+                "qty": 1,
+                "unit_pt": 2000,
+                "pt": 2000,
+                "category": "",
+                "category_source": "",
+            },
+            {
+                "id": "l2",
+                "name": "Yogurt",
+                "qty": 1,
+                "unit_pt": 1500,
+                "pt": 1500,
+                "category": "",
+                "category_source": "",
+            },
+            {
+                "id": "l3",
+                "name": "Dish soap",
+                "qty": 1,
+                "unit_pt": 2500,
+                "pt": 2500,
+                "category": "",
+                "category_source": "",
+            },
         ],
         "total_pt": 6000,
     }
@@ -333,8 +392,24 @@ def test_enrich_receipt_lines_fit_reuses_stored_spelling_and_rejects_bad_output(
         "v": 2,
         "merchant": "Metro",
         "lines": [
-            {"id": "l1", "name": "Groceries", "qty": 1, "unit_pt": 2000, "pt": 2000, "category": "", "category_source": ""},
-            {"id": "l2", "name": "Unknown", "qty": 1, "unit_pt": 1000, "pt": 1000, "category": "", "category_source": ""},
+            {
+                "id": "l1",
+                "name": "Groceries",
+                "qty": 1,
+                "unit_pt": 2000,
+                "pt": 2000,
+                "category": "",
+                "category_source": "",
+            },
+            {
+                "id": "l2",
+                "name": "Unknown",
+                "qty": 1,
+                "unit_pt": 1000,
+                "pt": 1000,
+                "category": "",
+                "category_source": "",
+            },
         ],
         "total_pt": 3000,
     }
@@ -381,9 +456,13 @@ def test_parser_categorize_receipt_lines_valid_and_invalid():
                 usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2),
             )
 
-    parsed_ok = parser.ReceiptLinesCategories(lines=[parser.LineCategory(id="l1", category="بقالة")])
+    parsed_ok = parser.ReceiptLinesCategories(
+        lines=[parser.LineCategory(id="l1", category="بقالة")]
+    )
     ok_client = FakeClient(parsed_ok)
-    assert parser.categorize_receipt_lines(ok_client, "dep", [{"id": "l1", "name": "milk"}]) == {"l1": "بقالة"}
+    assert parser.categorize_receipt_lines(ok_client, "dep", [{"id": "l1", "name": "milk"}]) == {
+        "l1": "بقالة"
+    }
     sys_prompt = ok_client.seen_messages[0][0]["content"]
     assert "Categories:" not in sys_prompt
     assert "not shown any existing categories" in sys_prompt
@@ -391,7 +470,10 @@ def test_parser_categorize_receipt_lines_valid_and_invalid():
         parser.ReceiptLinesCategories.model_validate({"lines": "bad"})
     except ValidationError as exc:
         err = exc
-    assert parser.categorize_receipt_lines(FakeClient(err), "dep", [{"id": "l1", "name": "milk"}]) == {}
+    assert (
+        parser.categorize_receipt_lines(FakeClient(err), "dep", [{"id": "l1", "name": "milk"}])
+        == {}
+    )
 
 
 def test_patch_receipt_keeps_sms_bank_amount_fixed_and_reports_mismatch(store):
@@ -409,7 +491,9 @@ def test_patch_receipt_keeps_sms_bank_amount_fixed_and_reports_mismatch(store):
         channel="telegram",
         message_id="sms-1",
         account="bank",
-        receipt=json.dumps({"merchant": "Carrefour", "lines": [{"name": "Milk", "pt": 10_000}], "total_pt": 10_000}),
+        receipt=json.dumps(
+            {"merchant": "Carrefour", "lines": [{"name": "Milk", "pt": 10_000}], "total_pt": 10_000}
+        ),
     )
     store.add_transactions([row])
 
@@ -452,7 +536,6 @@ def test_receipt_editor_shows_bank_charge_mismatch_for_sms():
     editor = (root / "web" / "src" / "components" / "ReceiptEditor.jsx").read_text(encoding="utf-8")
     i18n = (root / "web" / "src" / "lib" / "i18n.jsx").read_text(encoding="utf-8")
 
-    assert 'entry?.source === "sms"' in editor or "source === \"sms\"" in editor
+    assert 'entry?.source === "sms"' in editor or 'source === "sms"' in editor
     assert "bankMismatch" in editor
     assert "Lines add up to" in i18n and "the bank charged" in i18n
-

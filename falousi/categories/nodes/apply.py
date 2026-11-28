@@ -28,7 +28,9 @@ def _apply_decision_to_tree(
     if action == "create_category":
         spec = decision["new_category"]
         if policy.CATEGORY_SEP.strip() in spec["name_ar"] and not spec.get("parent_id"):
-            node = taxonomy.ensure_path(core.store, spec["name_ar"], now, audit=audit, run_id=run_id)
+            node = taxonomy.ensure_path(
+                core.store, spec["name_ar"], now, audit=audit, run_id=run_id
+            )
             assert node is not None
             return node, 0
         node = taxonomy.create_node(
@@ -194,7 +196,9 @@ def commit(state: CategorizeState) -> dict[str, Any]:
         "proposal_id": "",
         "rule_suggestion_id": rule_sugg,
     }
-    record_node_span("commit", {"action": info["action"], "dry_run": bool(ctx.get("dry_run"))}, result)
+    record_node_span(
+        "commit", {"action": info["action"], "dry_run": bool(ctx.get("dry_run"))}, result
+    )
     return {"result": result, "execution": [*state.get("execution", []), "commit"]}
 
 
@@ -206,7 +210,9 @@ def _save_split_proposal(ctx: dict[str, Any], decision: dict[str, Any]) -> str:
         f"Split category with {len(plan.get('reassignments') or [])} entries: "
         f"{decision.get('reason') or ''}"
     )[:240]
-    return proposals.save(ctx["core"].store, "cat_split", plan, msg, ctx.get("run_id") or "", ctx["now"])
+    return proposals.save(
+        ctx["core"].store, "cat_split", plan, msg, ctx.get("run_id") or "", ctx["now"]
+    )
 
 
 def _review_candidates(nodes: dict[str, dict[str, Any]], decision: dict[str, Any]) -> list[str]:
@@ -298,10 +304,16 @@ def categorize_receipt_lines_v2(core: Any, row: dict[str, Any], *, now: datetime
     if not v2_raw:
         return ""
     v2 = policy.receipt_v2(v2_raw)
-    pending = [ln for ln in v2["lines"] if not ln.get("category") and ln.get("category_source") != "owner"]
+    pending = [
+        ln for ln in v2["lines"] if not ln.get("category") and ln.get("category_source") != "owner"
+    ]
     if not pending:
         return ""
     merchant = v2.get("merchant") or ""
     examples = core.examples(f"{row.get('note', '')} {merchant}", only_matching=True)
     chosen = core._categorize_lines(lines=pending, examples=examples, merchant=merchant) or {}
-    return json.dumps(v2, ensure_ascii=False) if _apply_line_categories(core.store, v2["lines"], chosen, now) else ""
+    return (
+        json.dumps(v2, ensure_ascii=False)
+        if _apply_line_categories(core.store, v2["lines"], chosen, now)
+        else ""
+    )

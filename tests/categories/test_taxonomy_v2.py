@@ -18,9 +18,30 @@ def test_node_id_and_path_computation():
     assert not taxonomy.is_node_id("اكل›قهوه")
 
     nodes = [
-        {"RowKey": "cat_food0001", "parent_id": "", "name_en": "Food", "name_ar": "أكل", "pinned": False, "limit_pt": 0},
-        {"RowKey": "cat_coff0001", "parent_id": "cat_food0001", "name_en": "Coffee", "name_ar": "قهوة", "pinned": False, "limit_pt": 50000},
-        {"RowKey": "cat_bean0001", "parent_id": "cat_coff0001", "name_en": "Beans", "name_ar": "بن", "pinned": True, "limit_pt": 0},
+        {
+            "RowKey": "cat_food0001",
+            "parent_id": "",
+            "name_en": "Food",
+            "name_ar": "أكل",
+            "pinned": False,
+            "limit_pt": 0,
+        },
+        {
+            "RowKey": "cat_coff0001",
+            "parent_id": "cat_food0001",
+            "name_en": "Coffee",
+            "name_ar": "قهوة",
+            "pinned": False,
+            "limit_pt": 50000,
+        },
+        {
+            "RowKey": "cat_bean0001",
+            "parent_id": "cat_coff0001",
+            "name_en": "Beans",
+            "name_ar": "بن",
+            "pinned": True,
+            "limit_pt": 0,
+        },
     ]
     computed = taxonomy.compute_paths(nodes)
     assert computed["cat_food0001"]["canonical"] == "أكل"
@@ -38,14 +59,37 @@ def test_node_id_and_path_computation():
 
 
 def test_duplicate_sibling_and_pinned_conflict_detection():
-    nodes = taxonomy.compute_paths([
-        {"RowKey": "cat_food", "parent_id": "", "name_en": "Food", "name_ar": "أكل", "pinned": False},
-        {"RowKey": "cat_cof", "parent_id": "", "name_en": "Coffee", "name_ar": "قهوة", "pinned": True},
-        {"RowKey": "cat_tea", "parent_id": "cat_food", "name_en": "Tea", "name_ar": "شاي", "pinned": False},
-    ])
+    nodes = taxonomy.compute_paths(
+        [
+            {
+                "RowKey": "cat_food",
+                "parent_id": "",
+                "name_en": "Food",
+                "name_ar": "أكل",
+                "pinned": False,
+            },
+            {
+                "RowKey": "cat_cof",
+                "parent_id": "",
+                "name_en": "Coffee",
+                "name_ar": "قهوة",
+                "pinned": True,
+            },
+            {
+                "RowKey": "cat_tea",
+                "parent_id": "cat_food",
+                "name_en": "Tea",
+                "name_ar": "شاي",
+                "pinned": False,
+            },
+        ]
+    )
     assert taxonomy.find_duplicate_sibling(nodes, "cat_food", "Tea", "شاي")["id"] == "cat_tea"
     assert taxonomy.find_duplicate_sibling(nodes, "cat_food", "tea", "شاى")["id"] == "cat_tea"
-    assert taxonomy.find_duplicate_sibling(nodes, "cat_food", "Tea", "شاي", exclude_id="cat_tea") is None
+    assert (
+        taxonomy.find_duplicate_sibling(nodes, "cat_food", "Tea", "شاي", exclude_id="cat_tea")
+        is None
+    )
     assert taxonomy.find_pinned_conflict(nodes, "cat_food", "Coffee", "قهوة")["id"] == "cat_cof"
     assert taxonomy.find_pinned_conflict(nodes, "", "Coffee", "قهوة") is None
 
@@ -55,9 +99,45 @@ def test_create_promote_split_merge_and_undo_syncs_transactions(store):
     r1 = "run_create_1"
     food = taxonomy.create_node(store, audit, r1, "", "Food", "أكل", NOW)
     coffee = taxonomy.create_node(store, audit, r1, food["id"], "Coffee", "قهوة", NOW)
-    tx1 = transaction_row(NOW, "tx1", date="2026-11-28", amount_pt=5000, my_share_pt=5000, kind="free", category=coffee["canonical"], category_id=coffee["id"], category_source="ai", note="latte", account="cash")
-    tx2 = transaction_row(NOW, "tx2", date="2026-11-28", amount_pt=6000, my_share_pt=6000, kind="free", category=coffee["canonical"], category_id=coffee["id"], category_source="ai", note="espresso", account="cash")
-    tx3 = transaction_row(NOW, "tx3", date="2026-11-28", amount_pt=30000, my_share_pt=30000, kind="free", category="", category_id="", category_source="", note="brazilian beans", account="cash")
+    tx1 = transaction_row(
+        NOW,
+        "tx1",
+        date="2026-11-28",
+        amount_pt=5000,
+        my_share_pt=5000,
+        kind="free",
+        category=coffee["canonical"],
+        category_id=coffee["id"],
+        category_source="ai",
+        note="latte",
+        account="cash",
+    )
+    tx2 = transaction_row(
+        NOW,
+        "tx2",
+        date="2026-11-28",
+        amount_pt=6000,
+        my_share_pt=6000,
+        kind="free",
+        category=coffee["canonical"],
+        category_id=coffee["id"],
+        category_source="ai",
+        note="espresso",
+        account="cash",
+    )
+    tx3 = transaction_row(
+        NOW,
+        "tx3",
+        date="2026-11-28",
+        amount_pt=30000,
+        my_share_pt=30000,
+        kind="free",
+        category="",
+        category_id="",
+        category_source="",
+        note="brazilian beans",
+        account="cash",
+    )
     store.add_transactions([tx1, tx2, tx3])
 
     # Split leaf Coffee into Drinks and Beans, reassigning tx1 & tx2 to Drinks and tx3 to Beans
@@ -108,9 +188,26 @@ def test_create_promote_split_merge_and_undo_syncs_transactions(store):
 
 
 def test_migrate_legacy_categories_is_idempotent(store):
-    store.merge("categories", "اكل", {"canonical": "أكل", "parent": "", "name": "أكل", "limit_pt": 100000})
-    store.merge("categories", "اكل›قهوه", {"canonical": "أكل › قهوة", "parent": "أكل", "name": "قهوة", "limit_pt": 40000})
-    tx = transaction_row(NOW, "leg1", date="2026-11-28", amount_pt=5000, my_share_pt=5000, kind="free", category="أكل › قهوة", category_source="owner", note="latte", account="cash")
+    store.merge(
+        "categories", "اكل", {"canonical": "أكل", "parent": "", "name": "أكل", "limit_pt": 100000}
+    )
+    store.merge(
+        "categories",
+        "اكل›قهوه",
+        {"canonical": "أكل › قهوة", "parent": "أكل", "name": "قهوة", "limit_pt": 40000},
+    )
+    tx = transaction_row(
+        NOW,
+        "leg1",
+        date="2026-11-28",
+        amount_pt=5000,
+        my_share_pt=5000,
+        kind="free",
+        category="أكل › قهوة",
+        category_source="owner",
+        note="latte",
+        account="cash",
+    )
     store.add_transactions([tx])
 
     res1 = taxonomy.migrate_categories_v2(store)

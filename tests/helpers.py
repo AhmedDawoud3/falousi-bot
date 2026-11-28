@@ -1,8 +1,8 @@
 from datetime import UTC, datetime, timedelta
 from itertools import count
 
-from falousi.core import Core, Settings
 from falousi.capture.parser import UNKNOWN, ParseResult
+from falousi.core import Core, Settings
 
 NOW = datetime(2026, 10, 15, 12, 0, tzinfo=UTC)
 
@@ -11,7 +11,9 @@ def item(amount, note="", kind="free", category="", goal=None):
     return {"amount": amount, "note": note, "kind": kind, "category": category, "goal": goal}
 
 
-def result(intent="add", items=(), confidence="high", offset=0, account=None, to_account=None, trade=None):
+def result(
+    intent="add", items=(), confidence="high", offset=0, account=None, to_account=None, trade=None
+):
     return ParseResult(
         intent=intent,
         items=list(items),
@@ -24,7 +26,9 @@ def result(intent="add", items=(), confidence="high", offset=0, account=None, to
 
 
 def add(amount, note="قهوة", kind="free", category="", confidence="high", offset=0, goal=None):
-    return result(items=[item(amount, note, kind, category, goal)], confidence=confidence, offset=offset)
+    return result(
+        items=[item(amount, note, kind, category, goal)], confidence=confidence, offset=offset
+    )
 
 
 class Bot:

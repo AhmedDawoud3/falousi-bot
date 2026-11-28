@@ -14,14 +14,25 @@ from helpers import NOW, Bot, add
 import function_app
 from falousi import auth, webapi
 
-ROOT_FILES_NEVER_TRACKED = re.compile(r"^(local\.settings\.json|\.env.*|private/.*|tests/audio/.*|tests/samples/.*)$")
+ROOT_FILES_NEVER_TRACKED = re.compile(
+    r"^(local\.settings\.json|\.env.*|private/.*|tests/audio/.*|tests/samples/.*)$"
+)
 TOKEN_SHAPE = re.compile(r"\b\d{8,12}:[A-Za-z0-9_-]{30,}\b")
-AZURITE_PUBLIC_KEY = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=="
+AZURITE_PUBLIC_KEY = (
+    "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=="
+)
 LONG_KEY_SHAPE = re.compile(r"[A-Za-z0-9+/]{80,}={0,2}")
 
 
 def git(*args):
-    return subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout
+    return subprocess.run(
+        ["git", *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    ).stdout
 
 
 def test_private_files_were_never_committed():
@@ -47,8 +58,15 @@ def test_web_failures_log_only_the_error_class(monkeypatch, caplog):
         raise RuntimeError("قهوة 50 secret-token-value")
 
     monkeypatch.setattr(function_app, "deps", explode)
-    request = func.HttpRequest("GET", "/api/home", headers={}, body=b"", route_params={"path": "api/home"})
-    assert function_app.web.build().get_user_function()(request, SimpleNamespace(set=lambda _: None)).status_code == 500
+    request = func.HttpRequest(
+        "GET", "/api/home", headers={}, body=b"", route_params={"path": "api/home"}
+    )
+    assert (
+        function_app.web.build()
+        .get_user_function()(request, SimpleNamespace(set=lambda _: None))
+        .status_code
+        == 500
+    )
     assert "RuntimeError" in caplog.text
     assert "secret-token-value" not in caplog.text
     assert "قهوة" not in caplog.text
@@ -67,12 +85,20 @@ def test_timers_log_only_the_error_class(monkeypatch, caplog, name):
 
 def test_a_password_never_reaches_the_logs_or_storage(store, caplog):
     caplog.set_level(logging.DEBUG)
-    api = webapi.WebApi(Bot(store).core, "s", "https://x", None, password_hash=auth.hash_password("right-password-here"))
+    api = webapi.WebApi(
+        Bot(store).core,
+        "s",
+        "https://x",
+        None,
+        password_hash=auth.hash_password("right-password-here"),
+    )
     headers = {"origin": "https://x"}
     api.handle("POST", "/login", {}, headers, b"password=wrong-password-here", NOW)
     api.handle("POST", "/login", {}, headers, b"password=right-password-here", NOW)
     assert "password-here" not in caplog.text
-    assert "password-here" not in json.dumps([dict(row) for row in store.rows("state")], default=str)
+    assert "password-here" not in json.dumps(
+        [dict(row) for row in store.rows("state")], default=str
+    )
 
 
 def test_logging_an_entry_writes_no_amount_or_words(store, caplog):
@@ -82,7 +108,9 @@ def test_logging_an_entry_writes_no_amount_or_words(store, caplog):
     bot.say("أيوه")
     api = webapi.WebApi(bot.core, "s", "https://x", None)
     api.handle("GET", "/api/home", {}, {}, b"", NOW)
-    logged = "\n".join(record.getMessage() for record in caplog.records if record.name.startswith("falousi"))
+    logged = "\n".join(
+        record.getMessage() for record in caplog.records if record.name.startswith("falousi")
+    )
     assert "قهوة" not in logged
     assert "5,012" not in logged
     assert "5012" not in logged

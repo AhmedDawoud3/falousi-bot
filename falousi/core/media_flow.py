@@ -426,9 +426,10 @@ class MediaFlowMixin(_CoreBase):
         return new_amt
 
     def merge_sms_match(
-        self, target_key: str, sms_fields: dict[str, Any], now: datetime
+        self, target_key: str, sms_fields: dict[str, Any], now: datetime | None = None
     ) -> dict[str, Any]:
         """Merge bank SMS authority fields onto a manually logged entry (undoable)."""
+        eff_now = now or datetime.now(dates.TZ)
         target = self.store.get("transactions", target_key)
         if not target or target.get("deleted"):
             raise ValueError("target not found")
@@ -453,8 +454,8 @@ class MediaFlowMixin(_CoreBase):
             patch["merchant_key"] = sms_fields.get("merchant_key") or policy.merchant_key(
                 sms_fields["merchant"]
             )
-        run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
-        Audit(self.store).write(run_id, "transactions", target_key, "merge", patch, now)
+        run_id = time_key(dates.epoch_ms(eff_now), uuid4().hex[:8])
+        Audit(self.store).write(run_id, "transactions", target_key, "merge", patch, eff_now)
         return self.store.get("transactions", target_key) or target
 
     def _pick_sms_candidate(
@@ -519,8 +520,9 @@ class MediaFlowMixin(_CoreBase):
             )
         if receipt_json:
             patch["receipt"] = receipt_json
-        run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
-        Audit(self.store).write(run_id, "transactions", chosen["RowKey"], "merge", patch, now)
+        eff_now = now or datetime.now(dates.TZ)
+        run_id = time_key(dates.epoch_ms(eff_now), uuid4().hex[:8])
+        Audit(self.store).write(run_id, "transactions", chosen["RowKey"], "merge", patch, eff_now)
         return self.store.get("transactions", chosen["RowKey"])
 
     def link_reimbursement(
@@ -543,7 +545,8 @@ class MediaFlowMixin(_CoreBase):
         person_key = self._person(
             str(person_name or trf.get("merchant") or trf.get("note") or "تعويض")[:40]
         )
-        run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
+        eff_now = now or datetime.now(dates.TZ)
+        run_id = time_key(dates.epoch_ms(eff_now), uuid4().hex[:8])
         audit = Audit(self.store)
         audit.write(
             run_id,
@@ -557,7 +560,7 @@ class MediaFlowMixin(_CoreBase):
                 ),
                 "reimbursed_by": transfer_key,
             },
-            now,
+            eff_now,
         )
         audit.write(
             run_id,
@@ -572,7 +575,7 @@ class MediaFlowMixin(_CoreBase):
                 ),
                 "reimbursed_of": expense_key,
             },
-            now,
+            eff_now,
         )
         for waiting in proposals.open_splits(self.store, transfer_key):
             self.store.merge("proposals", waiting["RowKey"], {"status": "rejected"})

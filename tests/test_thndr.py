@@ -18,7 +18,13 @@ TRADE = ReadTrade(side="buy", ticker="COMI", quantity=10, price=80.5, fees=2, da
 
 
 def email(**overrides):
-    return {"id": "gmail-1", "from": "Thndr <no-reply@system.thndr.app>", "authentication_results": GOOD_AUTH, "subject": "Order", "body": "filled"} | overrides
+    return {
+        "id": "gmail-1",
+        "from": "Thndr <no-reply@system.thndr.app>",
+        "authentication_results": GOOD_AUTH,
+        "subject": "Order",
+        "body": "filled",
+    } | overrides
 
 
 @pytest.fixture
@@ -36,9 +42,18 @@ def box(store):
 
     def post(data, secret=INBOUND):
         headers = {"x-inbound-secret": secret} if secret else {}
-        return api.handle("POST", "/api/inbound/thndr", {}, headers, json.dumps(data, ensure_ascii=False).encode(), NOW)
+        return api.handle(
+            "POST",
+            "/api/inbound/thndr",
+            {},
+            headers,
+            json.dumps(data, ensure_ascii=False).encode(),
+            NOW,
+        )
 
-    return SimpleNamespace(bot=bot, store=store, told=told, outcome=outcome, reads=reads, post=post, api=api)
+    return SimpleNamespace(
+        bot=bot, store=store, told=told, outcome=outcome, reads=reads, post=post, api=api
+    )
 
 
 @pytest.mark.parametrize(
@@ -65,8 +80,18 @@ def test_forged_email_changes_nothing(box, data, secret):
 def test_valid_email_saves_the_trade_and_reports_it(box):
     assert box.post(email()).status == 200
     row = box.store.rows("trades")[0]
-    assert (row["ticker"], row["side"], row["quantity"], row["price_pt"], row["fees_pt"]) == ("COMI", "buy", 10.0, 8050, 200)
-    assert (row["source"], row["source_ref"], row["trade_date"]) == ("email", "gmail-1", "2026-10-14")
+    assert (row["ticker"], row["side"], row["quantity"], row["price_pt"], row["fees_pt"]) == (
+        "COMI",
+        "buy",
+        10.0,
+        8050,
+        200,
+    )
+    assert (row["source"], row["source_ref"], row["trade_date"]) == (
+        "email",
+        "gmail-1",
+        "2026-10-14",
+    )
     assert box.told == ["من ثاندر: شراء 10 COMI بـ 80.5 ج."]
 
 
@@ -87,7 +112,9 @@ def test_low_confidence_goes_to_the_inbox_without_raw_text(box):
 
 
 def test_approving_a_review_saves_its_trades_and_balance(box):
-    box.outcome["result"] = EmailResult(doc="statement", trades=[TRADE], balance=51000.5, confidence="low")
+    box.outcome["result"] = EmailResult(
+        doc="statement", trades=[TRADE], balance=51000.5, confidence="low"
+    )
     box.post(email())
     proposal = box.store.rows("proposals")[0]
     proposals.apply(box.bot.core, proposal["type"], json.loads(proposal["payload"]), NOW)
@@ -104,10 +131,17 @@ def test_unrelated_low_confidence_mail_is_dropped(box):
 
 
 def test_statement_balance_becomes_a_value(box):
-    box.outcome["result"] = EmailResult(doc="statement", trades=[], balance=51000.5, confidence="high")
+    box.outcome["result"] = EmailResult(
+        doc="statement", trades=[], balance=51000.5, confidence="high"
+    )
     box.post(email())
     row = box.store.rows("valuations")[0]
-    assert (row["account"], row["ticker"], row["value_pt"], row["source"]) == ("thndr", "", 5100050, "email")
+    assert (row["account"], row["ticker"], row["value_pt"], row["source"]) == (
+        "thndr",
+        "",
+        5100050,
+        "email",
+    )
 
 
 def test_reader_off_until_the_gate_keeps_the_mail_for_later(box):
@@ -118,7 +152,13 @@ def test_reader_off_until_the_gate_keeps_the_mail_for_later(box):
 
 def test_invalid_reader_output_becomes_unknown():
     class Client:
-        chat = SimpleNamespace(completions=SimpleNamespace(parse=lambda **_: (_ for _ in ()).throw(ValidationError.from_exception_data("x", []))))
+        chat = SimpleNamespace(
+            completions=SimpleNamespace(
+                parse=lambda **_: (_ for _ in ()).throw(
+                    ValidationError.from_exception_data("x", [])
+                )
+            )
+        )
 
     assert readers.read_email(Client, "parse", "s", "b").doc == "other"
     assert readers.read_screenshot(Client, "parse", b"i", "image/png").doc_type == "unknown"
@@ -129,7 +169,9 @@ def test_reader_treats_the_email_as_data_and_has_no_tools():
 
     def parse(**kwargs):
         seen.append(kwargs)
-        message = SimpleNamespace(parsed=EmailResult(doc="other", trades=[], balance=None, confidence="low"))
+        message = SimpleNamespace(
+            parsed=EmailResult(doc="other", trades=[], balance=None, confidence="low")
+        )
         return SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=None)
 
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(parse=parse)))
@@ -144,14 +186,33 @@ def test_reader_treats_the_email_as_data_and_has_no_tools():
 
 def shot(**fields):
     base = {
-        "doc_type": "holdings", "holdings": [], "balance": None, "receipt_amount": None, "receipt_note": None, "receipt_date": None,
-        "receipt_lines": [], "receipt_vat": None, "receipt_service": None, "receipt_category": None, "trade": None, "confidence": "high",
+        "doc_type": "holdings",
+        "holdings": [],
+        "balance": None,
+        "receipt_amount": None,
+        "receipt_note": None,
+        "receipt_date": None,
+        "receipt_lines": [],
+        "receipt_vat": None,
+        "receipt_service": None,
+        "receipt_category": None,
+        "trade": None,
+        "confidence": "high",
     }
     return ScreenshotResult(**(base | fields))
 
 
 def holding(value, **fields):
-    base = {"ticker": "COMI", "asset_class": "stock", "profit_loss": None, "profit_loss_percent": None, "quantity": None, "average_cost": None, "purchase_value": None, "last_price": None}
+    base = {
+        "ticker": "COMI",
+        "asset_class": "stock",
+        "profit_loss": None,
+        "profit_loss_percent": None,
+        "quantity": None,
+        "average_cost": None,
+        "purchase_value": None,
+        "last_price": None,
+    }
     return ReadHolding(value=value, **(base | fields))
 
 
@@ -184,13 +245,20 @@ def test_screenshot_upload_from_the_web(store):
     cookie = auth.session_cookie("s", NOW).split(";")[0]
 
     def upload(message_id, image=b"png-bytes"):
-        headers = {"origin": BASE, "cookie": cookie, "x-message-id": message_id, "content-type": "image/png"}
+        headers = {
+            "origin": BASE,
+            "cookie": cookie,
+            "x-message-id": message_id,
+            "content-type": "image/png",
+        }
         return api.handle("POST", "/api/screenshot", {}, headers, image, NOW)
 
     first = upload("s1")
     assert first.status == 200 and json.loads(first.body)["reply"].startswith("قريت:")
     assert seen == [(b"png-bytes", "image/png")]
-    assert json.loads(upload("s1").body) == json.loads(first.body)  # a repeat is not read twice and keeps its reply
+    assert json.loads(upload("s1").body) == json.loads(
+        first.body
+    )  # a repeat is not read twice and keeps its reply
     assert len(seen) == 1
     assert upload("s2", b"x" * (webapi.MAX_AUDIO_BYTES + 1)).status == 400
     assert upload("s-empty", b"").status == 400
@@ -198,7 +266,12 @@ def test_screenshot_upload_from_the_web(store):
         "POST",
         "/api/screenshot",
         {},
-        {"origin": BASE, "cookie": cookie, "x-message-id": "s-jpg", "content-type": "image/jpg; charset=utf-8"},
+        {
+            "origin": BASE,
+            "cookie": cookie,
+            "x-message-id": "s-jpg",
+            "content-type": "image/jpg; charset=utf-8",
+        },
         b"jpg-bytes",
         NOW,
     )
@@ -211,7 +284,9 @@ def test_screenshot_upload_from_the_web(store):
 def test_low_confidence_screenshot_always_asks(store):
     bot = Bot(store)
     bot.core.save_valuation("thndr", "COMI", 100000, "2026-10-01", "form", NOW)
-    assert "صح؟" in bot.core.handle_screenshot(shot(holdings=[holding(1000)], confidence="low"), "web", "s1", NOW)
+    assert "صح؟" in bot.core.handle_screenshot(
+        shot(holdings=[holding(1000)], confidence="low"), "web", "s1", NOW
+    )
 
 
 def test_unreadable_screenshot_gets_help(store):
@@ -221,7 +296,9 @@ def test_unreadable_screenshot_gets_help(store):
 
 def test_screenshot_trade_asks_then_saves(store):
     bot = Bot(store)
-    assert "شراء 10 COMI" in bot.core.handle_screenshot(shot(doc_type="trade", trade=TRADE), "web", "s1", NOW)
+    assert "شراء 10 COMI" in bot.core.handle_screenshot(
+        shot(doc_type="trade", trade=TRADE), "web", "s1", NOW
+    )
     bot.say("أيوه")
     row = store.rows("trades")[0]
     assert (row["price_pt"], row["fees_pt"]) == (8050, 200)
@@ -231,17 +308,31 @@ def test_screenshot_trade_asks_then_saves(store):
 
 
 def trade(side, quantity, price_pt, fees=0, date="2026-10-01", key="a"):
-    return {"RowKey": key, "side": side, "ticker": "X", "quantity": quantity, "price_pt": price_pt, "fees_pt": fees, "trade_date": date}
+    return {
+        "RowKey": key,
+        "side": side,
+        "ticker": "X",
+        "quantity": quantity,
+        "price_pt": price_pt,
+        "fees_pt": fees,
+        "trade_date": date,
+    }
 
 
 def test_weighted_average_cost_with_fees():
-    book = investments.positions([trade("buy", 10, 10000, 500, "2026-10-01"), trade("buy", 10, 20000, 0, "2026-10-02")])["X"]
+    book = investments.positions(
+        [trade("buy", 10, 10000, 500, "2026-10-01"), trade("buy", 10, 20000, 0, "2026-10-02")]
+    )["X"]
     assert (book["quantity"], book["cost_pt"], book["average_cost_pt"]) == (20, 300500, 15025)
 
 
 def test_partial_sell_realizes_against_average_cost():
     book = investments.positions(
-        [trade("buy", 10, 10000, 0, "2026-10-01"), trade("buy", 10, 20000, 0, "2026-10-02"), trade("sell", 5, 30000, 1000, "2026-10-03")]
+        [
+            trade("buy", 10, 10000, 0, "2026-10-01"),
+            trade("buy", 10, 20000, 0, "2026-10-02"),
+            trade("sell", 5, 30000, 1000, "2026-10-03"),
+        ]
     )["X"]
     assert book["quantity"] == 15
     assert book["cost_pt"] == 225000
@@ -250,12 +341,24 @@ def test_partial_sell_realizes_against_average_cost():
 
 
 def test_selling_everything_leaves_no_cost():
-    book = investments.positions([trade("buy", 10, 10000), trade("sell", 10, 12000, 0, "2026-10-02")])["X"]
-    assert (book["quantity"], book["cost_pt"], book["realized_pt"], book["average_cost_pt"]) == (0, 0, 20000, 0)
+    book = investments.positions(
+        [trade("buy", 10, 10000), trade("sell", 10, 12000, 0, "2026-10-02")]
+    )["X"]
+    assert (book["quantity"], book["cost_pt"], book["realized_pt"], book["average_cost_pt"]) == (
+        0,
+        0,
+        20000,
+        0,
+    )
 
 
 def test_loss_is_negative_and_order_is_by_date():
-    book = investments.positions([trade("sell", 10, 8000, 0, "2026-10-02", "b"), trade("buy", 10, 10000, 0, "2026-10-01", "c")])["X"]
+    book = investments.positions(
+        [
+            trade("sell", 10, 8000, 0, "2026-10-02", "b"),
+            trade("buy", 10, 10000, 0, "2026-10-01", "c"),
+        ]
+    )["X"]
     assert book["realized_pt"] == -20000
 
 
@@ -271,14 +374,27 @@ def test_holdings_show_unrealized_only_with_a_value():
 
 
 def test_a_holding_can_come_from_a_screen_with_no_trades_logged():
-    row = {"value_pt": 90000, "cost_pt": 100000, "quantity": 10.0, "average_cost_pt": 10000, "asset_class": "stock"}
+    row = {
+        "value_pt": 90000,
+        "cost_pt": 100000,
+        "quantity": 10.0,
+        "average_cost_pt": 10000,
+        "asset_class": "stock",
+    }
     view = investments.holdings_view([], {"X": row})[0]
-    assert (view["quantity"], view["cost_pt"], view["unrealized_pt"], view["realized_pt"]) == (10.0, 100000, -10000, 0)
+    assert (view["quantity"], view["cost_pt"], view["unrealized_pt"], view["realized_pt"]) == (
+        10.0,
+        100000,
+        -10000,
+        0,
+    )
 
 
 def test_the_brokers_cost_wins_over_a_partial_trade_history():
     row = {"value_pt": 90000, "cost_pt": 100000, "quantity": 10.0}
-    view = investments.holdings_view([trade("buy", 2, 5000), trade("sell", 1, 8000, 0, "2026-10-02")], {"X": row})[0]
+    view = investments.holdings_view(
+        [trade("buy", 2, 5000), trade("sell", 1, 8000, 0, "2026-10-02")], {"X": row}
+    )[0]
     assert (view["quantity"], view["cost_pt"]) == (10.0, 100000)
     assert view["realized_pt"] == 3000
 
@@ -325,23 +441,45 @@ def test_numbers_that_disagree_always_ask_even_when_close_to_the_last_value(stor
 def test_a_screen_saves_everything_it_states(store):
     bot = Bot(store)
     bot.core.save_valuation("thndr", "COMI", 90000, "2026-10-01", "form", NOW)
-    row = holding(900, profit_loss=-100, profit_loss_percent=-10, quantity=10, average_cost=100, purchase_value=1000, last_price=90)
+    row = holding(
+        900,
+        profit_loss=-100,
+        profit_loss_percent=-10,
+        quantity=10,
+        average_cost=100,
+        purchase_value=1000,
+        last_price=90,
+    )
     later = NOW + timedelta(seconds=1)
-    assert bot.core.handle_screenshot(shot(holdings=[row]), "web", "s1", later) == "تمام. سجلت اللي في الصورة."
+    assert (
+        bot.core.handle_screenshot(shot(holdings=[row]), "web", "s1", later)
+        == "تمام. سجلت اللي في الصورة."
+    )
     saved = store.rows("valuations")[0]
-    assert (saved["value_pt"], saved["cost_pt"], saved["quantity"], saved["average_cost_pt"], saved["price_pt"], saved["asset_class"]) == (90000, 100000, 10.0, 10000, 9000, "stock")
+    assert (
+        saved["value_pt"],
+        saved["cost_pt"],
+        saved["quantity"],
+        saved["average_cost_pt"],
+        saved["price_pt"],
+        saved["asset_class"],
+    ) == (90000, 100000, 10.0, 10000, 9000, "stock")
 
 
 def test_cost_is_worked_out_from_value_and_gain_when_not_stated(store):
     bot = Bot(store)
-    bot.core.handle_screenshot(shot(holdings=[holding(900, profit_loss=-100, profit_loss_percent=-10)]), "web", "s1", NOW)
+    bot.core.handle_screenshot(
+        shot(holdings=[holding(900, profit_loss=-100, profit_loss_percent=-10)]), "web", "s1", NOW
+    )
     bot.say("أيوه")
     assert store.rows("valuations")[0]["cost_pt"] == 100000
 
 
 def test_total_on_a_screen_is_labelled_and_saved(store):
     bot = Bot(store)
-    reply = bot.core.handle_screenshot(shot(balance=5000, holdings=[holding(900)]), "web", "s1", NOW)
+    reply = bot.core.handle_screenshot(
+        shot(balance=5000, holdings=[holding(900)]), "web", "s1", NOW
+    )
     assert "• 5,000 ج: الإجمالي" in reply
     bot.say("أيوه")
     assert sorted(row["value_pt"] for row in store.rows("valuations")) == [90000, 500000]
@@ -355,12 +493,20 @@ def value_row(ticker, pt, as_of, account="thndr"):
 
 
 def test_a_total_and_its_holdings_are_not_added_together():
-    rows = [value_row("", 500000, "2026-10-10"), value_row("A", 300000, "2026-10-10"), value_row("B", 200000, "2026-10-10")]
+    rows = [
+        value_row("", 500000, "2026-10-10"),
+        value_row("A", 300000, "2026-10-10"),
+        value_row("B", 200000, "2026-10-10"),
+    ]
     assert planner.invested_value(rows) == 500000
 
 
 def test_holdings_read_after_the_total_win():
-    rows = [value_row("A", 350000, "2026-10-12"), value_row("B", 200000, "2026-10-12"), value_row("", 500000, "2026-10-10")]
+    rows = [
+        value_row("A", 350000, "2026-10-12"),
+        value_row("B", 200000, "2026-10-12"),
+        value_row("", 500000, "2026-10-10"),
+    ]
     assert planner.invested_value(rows) == 550000
 
 

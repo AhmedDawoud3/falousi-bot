@@ -30,7 +30,15 @@ def got_paid(bot, amount, note="شغل", at=None):
 
 
 def allocation(income_id, free=None, fixed=None, invest=None, safety=None, goals=None):
-    fields = {"type": "allocation", "income_id": income_id, "free": free, "fixed": fixed, "invest": invest, "safety": safety, "goals": goals}
+    fields = {
+        "type": "allocation",
+        "income_id": income_id,
+        "free": free,
+        "fixed": fixed,
+        "invest": invest,
+        "safety": safety,
+        "goals": goals,
+    }
     base = {"income": None, "profile_text": None, "reason": "عشان المصاريف"}
     return ("CreateProposal", base | fields)
 
@@ -62,7 +70,13 @@ def test_a_split_leaves_the_rest_unassigned():
 
 @pytest.mark.parametrize(
     ("split", "error"),
-    [({"free": 1001}, "over income"), ({"free": 600, "goals": {"g": 500}}, "over income"), ({"free": -1}, "amount"), ({"goals": {"x": 1}}, "goal"), ({"free": 1.5}, "amount")],
+    [
+        ({"free": 1001}, "over income"),
+        ({"free": 600, "goals": {"g": 500}}, "over income"),
+        ({"free": -1}, "amount"),
+        ({"goals": {"x": 1}}, "goal"),
+        ({"free": 1.5}, "amount"),
+    ],
 )
 def test_a_wrong_split_is_refused(split, error):
     with pytest.raises(ValueError, match=error):
@@ -70,9 +84,21 @@ def test_a_wrong_split_is_refused(split, error):
 
 
 def test_the_last_split_scales_to_a_new_income_in_whole_pounds():
-    last = {"free": 500_000, "fixed": 300_000, "invest": 0, "safety": 100_000, "goals": {"g": 100_000, "gone": 50_000}}
+    last = {
+        "free": 500_000,
+        "fixed": 300_000,
+        "invest": 0,
+        "safety": 100_000,
+        "goals": {"g": 100_000, "gone": 50_000},
+    }
     scaled = planner.scaled_split(last, 1_000_000, 333_333, {"g"})
-    assert scaled == {"free": 166_600, "fixed": 99_900, "invest": 0, "safety": 33_300, "goals": {"g": 33_300}}
+    assert scaled == {
+        "free": 166_600,
+        "fixed": 99_900,
+        "invest": 0,
+        "safety": 33_300,
+        "goals": {"g": 33_300},
+    }
     assert planner.check_split(scaled, 333_333, {"g"}) >= 0
     assert planner.scaled_split(last, 0, 1000, {"g"})["free"] == 0
 
@@ -84,9 +110,14 @@ def test_runway_is_days_left_at_the_average_pace():
 
 
 def test_goal_savings_count_income_splits_up_to_that_month():
-    splits = [{"date": "2026-10-03", "goals": json.dumps({"g": 5000})}, {"date": "2026-11-02", "goals": json.dumps({"g": 7000})}]
+    splits = [
+        {"date": "2026-10-03", "goals": json.dumps({"g": 5000})},
+        {"date": "2026-11-02", "goals": json.dumps({"g": 7000})},
+    ]
     plans = [{"RowKey": "2026-10", "goal_allocations": json.dumps({"g": 1000})}]
-    view = planner.goal_view({"RowKey": "g", "name": "x", "price_pt": 20000}, plans, "2026-10", splits)
+    view = planner.goal_view(
+        {"RowKey": "g", "name": "x", "price_pt": 20000}, plans, "2026-10", splits
+    )
     assert view["saved_pt"] == 6000
 
 
@@ -137,9 +168,17 @@ def test_the_pool_is_split_free_money_minus_free_spending_since_it_started(web):
     web.post(f"income/{key}/split", {"free": 4000, "fixed": 3000})
     assert web.bot.say("قهوة", add(100)) == "تمام. 100 ج على «قهوة».\nفاضل 3,900 ج من 4,000 ج."
     home = web.get("home")
-    assert (home["mode"], home["pool_start"], home["budget_pt"], home["used_pt"], home["remaining_pt"]) == ("income", TODAY, 400_000, 10_000, 390_000)
+    assert (
+        home["mode"],
+        home["pool_start"],
+        home["budget_pt"],
+        home["used_pt"],
+        home["remaining_pt"],
+    ) == ("income", TODAY, 400_000, 10_000, 390_000)
     assert home["unsplit_count"] == 0
-    assert web.bot.say("لسه", add(30, offset=-5)).endswith("(قبل ما الرقم الحر يبدأ، فمش محسوب منه.)")
+    assert web.bot.say("لسه", add(30, offset=-5)).endswith(
+        "(قبل ما الرقم الحر يبدأ، فمش محسوب منه.)"
+    )
 
 
 def test_the_pool_crosses_months(web):
@@ -148,7 +187,10 @@ def test_the_pool_crosses_months(web):
     web.post(f"income/{key}/split", {"free": 5000})
     web.bot.say("قهوة", add(1000))
     later = NOW + timedelta(days=20)  # next calendar month
-    assert web.bot.say("قهوة", add(500), at=later) == "تمام. 500 ج على «قهوة».\nفاضل 3,500 ج من 5,000 ج."
+    assert (
+        web.bot.say("قهوة", add(500), at=later)
+        == "تمام. 500 ج على «قهوة».\nفاضل 3,500 ج من 5,000 ج."
+    )
 
 
 def test_remaining_and_month_answer_with_the_pool_and_runway(web):
@@ -176,9 +218,13 @@ def test_pool_alerts_fire_once_per_split_round(web):
     first, _ = got_paid(web.bot, 1000)
     web.post(f"income/{first}/split", {"free": 1000})
     assert "80%" not in web.bot.say("أكل", add(700))
-    assert web.bot.say("أكل", add(150)).endswith("صرفت 80% من الرقم الحر من آخر تقسيمة. فاضل 150 ج.")
+    assert web.bot.say("أكل", add(150)).endswith(
+        "صرفت 80% من الرقم الحر من آخر تقسيمة. فاضل 150 ج."
+    )
     assert "80%" not in web.bot.say("أكل", add(10))
-    assert web.bot.say("أكل", add(200)).endswith("الرقم الحر خلص وبقى بالسالب 60 ج. وقّف المصاريف الحرة لحد ما دخل جديد يتقسم.")
+    assert web.bot.say("أكل", add(200)).endswith(
+        "الرقم الحر خلص وبقى بالسالب 60 ج. وقّف المصاريف الحرة لحد ما دخل جديد يتقسم."
+    )
     assert "خلص" not in web.bot.say("أكل", add(10))
     second, _ = got_paid(web.bot, 1000, note="تاني")
     web.post(f"income/{second}/split", {"free": 1000})  # a new round: the pool holds 930 now
@@ -192,12 +238,26 @@ def test_each_income_gets_a_checked_split_proposal_in_chat_and_telegram(web):
     income_mode(web)
     laptop = goal(web)
     key, _ = got_paid(web.bot, 10000)
-    agent = web.make([allocation(key, free=4000, fixed=2500, invest=1000, safety=500, goals=[{"goal_id": laptop, "amount": 1500}])], "اقترحت")
+    agent = web.make(
+        [
+            allocation(
+                key,
+                free=4000,
+                fixed=2500,
+                invest=1000,
+                safety=500,
+                goals=[{"goal_id": laptop, "amount": 1500}],
+            )
+        ],
+        "اقترحت",
+    )
     text = agent.split_income(key, NOW)
     offered = {tool["name"] for tool in agent.client.calls[0]["tools"]}
     assert offered == {tool.__name__ for tool in INCOME_TOOLS}
     assert web.sent == [text]
-    assert text.startswith("دخل 10,000 ج. اقترحت تقسيمه كده:\n• حر: 4,000 ج\n• ثابت: 2,500 ج\n• استثمار: 1,000 ج\n• أمان: 500 ج\n• «لابتوب»: 1,500 ج\n• مش متقسم: 500 ج")
+    assert text.startswith(
+        "دخل 10,000 ج. اقترحت تقسيمه كده:\n• حر: 4,000 ج\n• ثابت: 2,500 ج\n• استثمار: 1,000 ج\n• أمان: 500 ج\n• «لابتوب»: 1,500 ج\n• مش متقسم: 500 ج"
+    )
     chat = json.loads(agent.web_chat(now=NOW).body)["messages"]
     assert chat[-1]["role"] == "assistant" and chat[-1]["text"] == text
     card = chat[-1]["proposals"][0]
@@ -207,7 +267,14 @@ def test_each_income_gets_a_checked_split_proposal_in_chat_and_telegram(web):
 
     agent.web_approve(card["id"], now=NOW)
     row = web.store.get("allocations", key)
-    assert (row["free_pt"], row["fixed_pt"], row["invest_pt"], row["safety_pt"], row["unassigned_pt"], row["source"]) == (400_000, 250_000, 100_000, 50_000, 50_000, "ai")
+    assert (
+        row["free_pt"],
+        row["fixed_pt"],
+        row["invest_pt"],
+        row["safety_pt"],
+        row["unassigned_pt"],
+        row["source"],
+    ) == (400_000, 250_000, 100_000, 50_000, 50_000, "ai")
     assert web.get("home")["budget_pt"] == 400_000
     saved = {g["id"]: g["saved_pt"] for g in web.get("planner")["goals"]}
     assert saved[laptop] == 150_000
@@ -230,7 +297,9 @@ def test_a_wrong_split_never_becomes_a_proposal(web, fields, error):
     agent.split_income(key, NOW)
     assert tool_results(agent.client) == [{"error": error}]
     assert web.store.rows("proposals") == []
-    assert web.sent == ["سجلت دخل 10,000 ج، بس معرفتش أقترح تقسيمه دلوقتي. قسّمه من الموقع في المخطط."]
+    assert web.sent == [
+        "سجلت دخل 10,000 ج، بس معرفتش أقترح تقسيمه دلوقتي. قسّمه من الموقع في المخطط."
+    ]
 
 
 def test_a_split_must_name_an_income_entry(web):
@@ -238,7 +307,9 @@ def test_a_split_must_name_an_income_entry(web):
     key, _ = got_paid(web.bot, 1000)
     web.bot.say("قهوة", add(50))
     coffee = next(row["RowKey"] for row in web.bot.saved() if row["kind"] == "free")
-    agent = web.make([allocation(coffee, free=10)], [allocation(key, free=100), allocation(key, free=100)], "x")
+    agent = web.make(
+        [allocation(coffee, free=10)], [allocation(key, free=100), allocation(key, free=100)], "x"
+    )
     agent.split_income(key, NOW)
     results = tool_results(agent.client)
     assert results[0] == {"error": "income_id is not an income entry."}
@@ -253,7 +324,9 @@ def test_over_the_cap_no_run_and_the_owner_splits_it_by_hand(web, monkeypatch):
     agent = web.make("x")
     agent.split_income(key, NOW)
     assert not agent.client.calls
-    assert web.sent[-1] == "سجلت دخل 2,000 ج، بس معرفتش أقترح تقسيمه دلوقتي. قسّمه من الموقع في المخطط."
+    assert (
+        web.sent[-1] == "سجلت دخل 2,000 ج، بس معرفتش أقترح تقسيمه دلوقتي. قسّمه من الموقع في المخطط."
+    )
 
 
 def test_monthly_mode_never_runs_a_split(web):
@@ -264,7 +337,25 @@ def test_monthly_mode_never_runs_a_split(web):
 
 
 def test_the_mode_itself_can_be_proposed(web):
-    agent = web.make([("CreateProposal", {"type": "mode", "mode": "income", "free": None, "income": None, "fixed": None, "invest": None, "safety": None, "profile_text": None, "reason": "دخلك مش ثابت"})], "تمام")
+    agent = web.make(
+        [
+            (
+                "CreateProposal",
+                {
+                    "type": "mode",
+                    "mode": "income",
+                    "free": None,
+                    "income": None,
+                    "fixed": None,
+                    "invest": None,
+                    "safety": None,
+                    "profile_text": None,
+                    "reason": "دخلك مش ثابت",
+                },
+            )
+        ],
+        "تمام",
+    )
     agent.run("chat", "x", NOW)
     proposal = web.store.rows("proposals")[0]
     assert json.loads(proposal["payload"]) == {"mode": "income"}
@@ -281,7 +372,12 @@ def test_month_summary_tool_reports_the_pool(web):
     agent.run("ask", "x", NOW, read_only=True)
     summary = tool_results(agent.client)[0]
     assert summary["mode"] == "income"
-    assert (summary["split_into_free"], summary["used"], summary["remaining"], summary["days_it_lasts_at_that_pace"]) == ("3,000", "300", "2,700", 270)
+    assert (
+        summary["split_into_free"],
+        summary["used"],
+        summary["remaining"],
+        summary["days_it_lasts_at_that_pace"],
+    ) == ("3,000", "300", "2,700", 270)
 
 
 # Manual split
@@ -293,12 +389,24 @@ def test_the_manual_split_form_is_prefilled_from_the_last_split(web):
     first, _ = got_paid(web.bot, 10000)
     planner_view = web.get("planner")
     assert planner_view["budget_mode"] == "income"
-    assert planner_view["unsplit"][0]["prefill"] == {"free": 0, "fixed": 0, "invest": 0, "safety": 0, "goals": {}}
+    assert planner_view["unsplit"][0]["prefill"] == {
+        "free": 0,
+        "fixed": 0,
+        "invest": 0,
+        "safety": 0,
+        "goals": {},
+    }
     web.post(f"income/{first}/split", {"free": 5000, "fixed": 3000, "goals": {laptop: 1000}})
     second, _ = got_paid(web.bot, 4000, note="تاني")
     unsplit = web.get("planner")["unsplit"]
     assert [row["id"] for row in unsplit] == [second]
-    assert unsplit[0]["prefill"] == {"free": 200_000, "fixed": 120_000, "invest": 0, "safety": 0, "goals": {laptop: 40_000}}
+    assert unsplit[0]["prefill"] == {
+        "free": 200_000,
+        "fixed": 120_000,
+        "invest": 0,
+        "safety": 0,
+        "goals": {laptop: 40_000},
+    }
     splits = web.get("planner")["splits"]
     assert splits[0]["unassigned_pt"] == 100_000 and splits[0]["source"] == "manual"
 
@@ -333,7 +441,9 @@ def test_income_mode_goals_fill_only_from_splits_in_a_new_month(web):
     income_mode(web)
     later = NOW + timedelta(days=20)
     saved = {g["id"]: g["saved_pt"] for g in web.get("planner", at=later)["goals"]}
-    assert saved[laptop] == 100_000  # October's plan only; November carries no plan money in income mode
+    assert (
+        saved[laptop] == 100_000
+    )  # October's plan only; November carries no plan money in income mode
 
 
 # The queue path
@@ -348,12 +458,16 @@ def test_telegram_income_goes_through_the_work_queue(world, monkeypatch):
     world.say("قبضت عشرة آلاف وستمية")
     world.type("أيوه")
     jobs = [json.loads(job) for job in world.queued]
-    key = next(row["RowKey"] for row in built.core.store.rows("transactions") if row["kind"] == "income")
+    key = next(
+        row["RowKey"] for row in built.core.store.rows("transactions") if row["kind"] == "income"
+    )
     assert [job["income"] for job in jobs] == [[key]]
     agent.client.turns = [[allocation(key, free=5000)], "تمام"]
     message = SimpleNamespace(get_body=lambda: world.queued[-1].encode())
     session.function_app.answer_question.build().get_user_function()(message)
-    assert sent[0].startswith("دخل 10,600 ج. اقترحت تقسيمه كده:\n• حر: 5,000 ج\n• مش متقسم: 5,600 ج")
+    assert sent[0].startswith(
+        "دخل 10,600 ج. اقترحت تقسيمه كده:\n• حر: 5,000 ج\n• مش متقسم: 5,600 ج"
+    )
 
 
 world = session.world
@@ -370,13 +484,18 @@ def test_a_split_stops_counting_when_its_income_is_edited_or_deleted(web):
     assert web.get("home")["budget_pt"] == 400_000
     web.post(f"entries/{key}", {"amount": 8000}, method="PATCH")
     home = web.get("home")
-    assert (home["budget_pt"], home["unsplit_pt"]) == (0, 800_000)  # the old split is void; the income waits again
+    assert (home["budget_pt"], home["unsplit_pt"]) == (
+        0,
+        800_000,
+    )  # the old split is void; the income waits again
     view = web.get("planner")
     assert [row["id"] for row in view["unsplit"]] == [key] and view["splits"] == []
     assert {g["id"]: g["saved_pt"] for g in view["goals"]}[laptop] == 0
     web.post(f"income/{key}/split", {"free": 3000})
     assert web.get("home")["budget_pt"] == 300_000
-    assert json.loads(web.store.get("allocations", key)["voided"])["free_pt"] == 400_000  # the void split is recorded
+    assert (
+        json.loads(web.store.get("allocations", key)["voided"])["free_pt"] == 400_000
+    )  # the void split is recorded
     web.call("DELETE", f"/api/entries/{key}")
     assert web.get("home")["budget_pt"] == 0
     assert web.get("planner")["splits"] == []
@@ -435,5 +554,7 @@ def test_a_failing_question_or_income_does_not_stop_the_other_incomes(world, mon
     agent = Flaky()
     monkeypatch.setattr(session.function_app, "deps", lambda: replace(built, agent=agent))
     job = json.dumps({"question": "صرفت كام", "income": ["a", "b", "c"]})
-    session.function_app.answer_question.build().get_user_function()(SimpleNamespace(get_body=lambda: job.encode()))
+    session.function_app.answer_question.build().get_user_function()(
+        SimpleNamespace(get_body=lambda: job.encode())
+    )
     assert agent.split == ["a", "b", "c"]

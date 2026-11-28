@@ -73,7 +73,7 @@ def scaled_split(
 ) -> dict[str, Any]:
     """An earlier split's proportions applied to a new income, rounded down to whole pounds."""
     if base_pt <= 0:
-        return {name: 0 for name in SPLIT_BUCKETS} | {"goals": {}}
+        return dict.fromkeys(SPLIT_BUCKETS, 0) | {"goals": {}}
 
     def scale(pt: int) -> int:
         return pt * income_pt // base_pt // 100 * 100

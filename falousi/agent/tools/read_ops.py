@@ -257,19 +257,21 @@ class ReadOpsMixin:
         paths = []
         for path in self.store.rows("paths"):
             view = planner.path_figures(path, money, saving, goals_left, today)
-            paths.append({
-                "name": view["name"],
-                "income_end_date": view["income_end_date"],
-                "salaries_left": view["salaries_left"],
-                "needed": fmt(view["needed_pt"]),
-                "normal": {
-                    k: fmt(v) if k.endswith("_pt") else v for k, v in view["normal"].items()
-                },
-                "investments_down_20": {
-                    k: fmt(v) if k.endswith("_pt") else v
-                    for k, v in view["investments_down"].items()
-                },
-            })
+            paths.append(
+                {
+                    "name": view["name"],
+                    "income_end_date": view["income_end_date"],
+                    "salaries_left": view["salaries_left"],
+                    "needed": fmt(view["needed_pt"]),
+                    "normal": {
+                        k: fmt(v) if k.endswith("_pt") else v for k, v in view["normal"].items()
+                    },
+                    "investments_down_20": {
+                        k: fmt(v) if k.endswith("_pt") else v
+                        for k, v in view["investments_down"].items()
+                    },
+                }
+            )
         return {"paths": paths}
 
     def _tool_WhatIf(self, args: Any, _run: str, now: datetime) -> dict[str, Any]:

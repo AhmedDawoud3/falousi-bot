@@ -22,8 +22,8 @@ sys.path.insert(0, str(ROOT / "tests"))
 from azure.core.exceptions import ResourceNotFoundError
 
 from falousi import categorizer, policy
-from falousi.core import Core, Settings
 from falousi.capture.parser import UNKNOWN
+from falousi.core import Core, Settings
 from falousi.store import Store, transaction_row
 
 
@@ -38,7 +38,9 @@ class _MemTable:
 
     def upsert_entity(self, entity, mode="merge"):
         rk = entity["RowKey"]
-        self._rows[rk] = dict(entity) if mode == "replace" else ({**self._rows.get(rk, {}), **entity})
+        self._rows[rk] = (
+            dict(entity) if mode == "replace" else ({**self._rows.get(rk, {}), **entity})
+        )
 
     def create_entity(self, entity):
         self._rows[entity["RowKey"]] = dict(entity)
@@ -77,6 +79,7 @@ class _MemService:
 
     def create_table_if_not_exists(self, name):
         return self.get_table_client(name)
+
 
 FIXTURES_PATH = ROOT / "tests" / "fixtures" / "categorize_cases.jsonl"
 NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
@@ -127,7 +130,11 @@ def _offline_decide(payload):
     if allowed_root == "cat_coffee":
         return {
             "action": "create_category",
-            "new_category": {"parent_id": "cat_coffee", "name_en": "Coffee Beans", "name_ar": "بن قهوة"},
+            "new_category": {
+                "parent_id": "cat_coffee",
+                "name_en": "Coffee Beans",
+                "name_ar": "بن قهوة",
+            },
             "confidence": 0.91,
             "reason": "coffee beans under subtree rule",
         }
@@ -163,10 +170,25 @@ def _offline_decide(payload):
         ("كهرباء", "cat_bills"),
     ):
         if kw in text:
-            return {"action": "assign_existing", "target_category_id": cid, "confidence": 0.92, "reason": f"matched {kw}"}
+            return {
+                "action": "assign_existing",
+                "target_category_id": cid,
+                "confidence": 0.92,
+                "reason": f"matched {kw}",
+            }
     if "جيم" in text:
-        return {"action": "create_category", "new_category": {"parent_id": "cat_health", "name_en": "Fitness", "name_ar": "رياضة"}, "confidence": 0.86, "reason": "fitness"}
-    return {"action": "create_category", "new_category": {"parent_id": "", "name_en": "Other Spend", "name_ar": "مصاريف أخرى"}, "confidence": 0.85, "reason": "new leaf"}
+        return {
+            "action": "create_category",
+            "new_category": {"parent_id": "cat_health", "name_en": "Fitness", "name_ar": "رياضة"},
+            "confidence": 0.86,
+            "reason": "fitness",
+        }
+    return {
+        "action": "create_category",
+        "new_category": {"parent_id": "", "name_en": "Other Spend", "name_ar": "مصاريف أخرى"},
+        "confidence": 0.85,
+        "reason": "new leaf",
+    }
 
 
 def run_eval(cases, *, live=False):
@@ -178,19 +200,23 @@ def run_eval(cases, *, live=False):
         store = _seed_store()
         if case.get("rule"):
             rule = case["rule"]
-            store.put("catrules", f"rule_{case['id']}", {
-                "name": case["id"],
-                "match_type": rule["match_type"],
-                "pattern": rule["pattern"],
-                "scope": rule.get("scope", "exact"),
-                "target_category_id": rule["target_category_id"],
-                "priority": 10,
-                "min_amount_pt": rule.get("min_amount_pt"),
-                "max_amount_pt": rule.get("max_amount_pt"),
-                "kind_filter": rule.get("kind_filter") or "",
-                "enabled": True,
-                "hits": 0,
-            })
+            store.put(
+                "catrules",
+                f"rule_{case['id']}",
+                {
+                    "name": case["id"],
+                    "match_type": rule["match_type"],
+                    "pattern": rule["pattern"],
+                    "scope": rule.get("scope", "exact"),
+                    "target_category_id": rule["target_category_id"],
+                    "priority": 10,
+                    "min_amount_pt": rule.get("min_amount_pt"),
+                    "max_amount_pt": rule.get("max_amount_pt"),
+                    "kind_filter": rule.get("kind_filter") or "",
+                    "enabled": True,
+                    "hits": 0,
+                },
+            )
         row = transaction_row(
             NOW,
             f"ev_{case['id']}",
@@ -207,8 +233,16 @@ def run_eval(cases, *, live=False):
         if live:
             from openai import AzureOpenAI
 
-            client = AzureOpenAI(azure_endpoint=os.environ["AZURE_OPENAI_ENDPOINT"], api_key=os.environ["AZURE_OPENAI_API_KEY"], api_version="2024-10-21")
-            decide_fn = partial(categorizer.llm_decide_category, client, os.environ.get("PARSE_DEPLOYMENT", "gpt-4.1"))
+            client = AzureOpenAI(
+                azure_endpoint=os.environ["AZURE_OPENAI_ENDPOINT"],
+                api_key=os.environ["AZURE_OPENAI_API_KEY"],
+                api_version="2024-10-21",
+            )
+            decide_fn = partial(
+                categorizer.llm_decide_category,
+                client,
+                os.environ.get("PARSE_DEPLOYMENT", "gpt-4.1"),
+            )
         core = Core(store, lambda *_a, **_k: UNKNOWN, Settings(), categorize_decision=decide_fn)
         res = categorizer.run_categorize_graph(core, row, now=NOW)
         if res.get("source") == "rule":
@@ -241,10 +275,16 @@ def run_eval(cases, *, live=False):
 def main():
     ap = argparse.ArgumentParser()
     mode = ap.add_mutually_exclusive_group()
-    mode.add_argument("--offline", action="store_true", help="Run deterministic offline harness (default)")
+    mode.add_argument(
+        "--offline", action="store_true", help="Run deterministic offline harness (default)"
+    )
     mode.add_argument("--live", action="store_true", help="Run live against Azure OpenAI env vars")
     args = ap.parse_args()
-    cases = [json.loads(line) for line in FIXTURES_PATH.read_text(encoding="utf-8").splitlines() if line.strip()]
+    cases = [
+        json.loads(line)
+        for line in FIXTURES_PATH.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
     summary = run_eval(cases, live=bool(args.live))
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0 if not summary["failures"] else 1

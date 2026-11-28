@@ -49,7 +49,9 @@ def _preview_merge(
     _subtree: list[str],
 ) -> list[dict[str, str]]:
     tgt = taxonomy.resolve_node(nodes, op.into_id)
-    return [{"id": node["id"], "before": node["canonical"], "after": tgt["canonical"]}] if tgt else []
+    return (
+        [{"id": node["id"], "before": node["canonical"], "after": tgt["canonical"]}] if tgt else []
+    )
 
 
 def _preview_rename(
@@ -59,10 +61,18 @@ def _preview_rename(
     _subtree: list[str],
 ) -> list[dict[str, str]]:
     prefix = f"{node['parent']} › " if node["parent"] else ""
-    return [{"id": node["id"], "before": node["canonical"], "after": prefix + (op.name_ar or node["name_ar"])}]
+    return [
+        {
+            "id": node["id"],
+            "before": node["canonical"],
+            "after": prefix + (op.name_ar or node["name_ar"]),
+        }
+    ]
 
 
-def _preview_simple(after_label: Callable[[dict[str, Any]], str]) -> Callable[..., list[dict[str, str]]]:
+def _preview_simple(
+    after_label: Callable[[dict[str, Any]], str],
+) -> Callable[..., list[dict[str, str]]]:
     return lambda _op, node, _nodes, _subtree: [
         {"id": node["id"], "before": node["canonical"], "after": after_label(node)}
     ]
@@ -286,6 +296,6 @@ def llm_plan_category_command(
             on_usage=on_usage,
             subject="category command plan",
         )
-    except Exception:  # noqa: BLE001 - closed model call degrades cleanly to None on transport errors
+    except Exception:
         return None
     return parsed.model_dump() if parsed is not None else None

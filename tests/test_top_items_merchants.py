@@ -8,8 +8,22 @@ from falousi import dates, planner, policy
 from falousi.store import TRANSACTION_DEFAULTS, time_key
 
 
-def _tx(idx, day, amount_pt, *, note="", category="", merchant="", merchant_key="", receipt=None, kind="free", my_share_pt=None):
-    rec_json = json.dumps(receipt, ensure_ascii=False) if isinstance(receipt, dict) else (receipt or "")
+def _tx(
+    idx,
+    day,
+    amount_pt,
+    *,
+    note="",
+    category="",
+    merchant="",
+    merchant_key="",
+    receipt=None,
+    kind="free",
+    my_share_pt=None,
+):
+    rec_json = (
+        json.dumps(receipt, ensure_ascii=False) if isinstance(receipt, dict) else (receipt or "")
+    )
     row = TRANSACTION_DEFAULTS | {
         "id": f"e{idx}",
         "created_utc": f"{day}T12:00:00+02:00",
@@ -44,8 +58,24 @@ def test_top_items_and_top_merchants_aggregation():
                 "v": 2,
                 "merchant": "سعودي ماركت",
                 "lines": [
-                    {"id": "l1", "name": "جهينة لبن", "original": "جهينة لبن", "item_key": "لبن", "qty": 2, "unit_pt": 5000, "pt": 10000},
-                    {"id": "l2", "name": "شامبو", "original": "شامبو", "item_key": "شامبو", "qty": 1, "unit_pt": 20000, "pt": 20000},
+                    {
+                        "id": "l1",
+                        "name": "جهينة لبن",
+                        "original": "جهينة لبن",
+                        "item_key": "لبن",
+                        "qty": 2,
+                        "unit_pt": 5000,
+                        "pt": 10000,
+                    },
+                    {
+                        "id": "l2",
+                        "name": "شامبو",
+                        "original": "شامبو",
+                        "item_key": "شامبو",
+                        "qty": 1,
+                        "unit_pt": 20000,
+                        "pt": 20000,
+                    },
                 ],
                 "total_pt": 30000,
             },
@@ -62,8 +92,24 @@ def test_top_items_and_top_merchants_aggregation():
                 "v": 2,
                 "merchant": "سوبر ماركت دلتا",
                 "lines": [
-                    {"id": "l1", "name": "لبن", "original": "لبن", "item_key": "لبن", "qty": 1, "unit_pt": 5000, "pt": 5000},
-                    {"id": "l2", "name": "عيش", "original": "عيش", "item_key": "عيش", "qty": 1, "unit_pt": 7000, "pt": 7000},
+                    {
+                        "id": "l1",
+                        "name": "لبن",
+                        "original": "لبن",
+                        "item_key": "لبن",
+                        "qty": 1,
+                        "unit_pt": 5000,
+                        "pt": 5000,
+                    },
+                    {
+                        "id": "l2",
+                        "name": "عيش",
+                        "original": "عيش",
+                        "item_key": "عيش",
+                        "qty": 1,
+                        "unit_pt": 7000,
+                        "pt": 7000,
+                    },
                 ],
                 "total_pt": 12000,
             },
@@ -75,7 +121,10 @@ def test_top_items_and_top_merchants_aggregation():
     by_key = {item["key"]: item for item in items}
     assert by_key["شامبو"]["total_pt"] == 20000 and by_key["شامبو"]["count"] == 1
     assert by_key["لبن"]["total_pt"] == 15000 and by_key["لبن"]["count"] == 2
-    assert by_key[policy.normalize("قهوة")]["total_pt"] == 14000 and by_key[policy.normalize("قهوة")]["count"] == 2
+    assert (
+        by_key[policy.normalize("قهوة")]["total_pt"] == 14000
+        and by_key[policy.normalize("قهوة")]["count"] == 2
+    )
     assert items[0]["key"] == "شامبو"
 
     by_count = planner.top_items(rows, sort="count")
@@ -102,9 +151,30 @@ def test_line_level_by_category_avoids_double_counting():
                 "v": 2,
                 "merchant": "سعودي",
                 "lines": [
-                    {"id": "l1", "name": "شامبو", "item_key": "شامبو", "unit_pt": 20000, "pt": 20000, "category": "عناية شخصية"},
-                    {"id": "l2", "name": "لبن", "item_key": "لبن", "unit_pt": 10000, "pt": 10000, "category": "أكل › بقالة"},
-                    {"id": "l3", "name": "عيش", "item_key": "عيش", "unit_pt": 10000, "pt": 10000, "category": ""},
+                    {
+                        "id": "l1",
+                        "name": "شامبو",
+                        "item_key": "شامبو",
+                        "unit_pt": 20000,
+                        "pt": 20000,
+                        "category": "عناية شخصية",
+                    },
+                    {
+                        "id": "l2",
+                        "name": "لبن",
+                        "item_key": "لبن",
+                        "unit_pt": 10000,
+                        "pt": 10000,
+                        "category": "أكل › بقالة",
+                    },
+                    {
+                        "id": "l3",
+                        "name": "عيش",
+                        "item_key": "عيش",
+                        "unit_pt": 10000,
+                        "pt": 10000,
+                        "category": "",
+                    },
                 ],
                 "total_pt": 40000,
             },
@@ -121,7 +191,18 @@ def test_line_level_by_category_avoids_double_counting():
 
 
 def test_dashboard_returns_top_items_merchants_and_entries_filter_drilldown(store):
-    store.merge("merchants", "دلتا", {"name": "سوبر ماركت دلتا", "aliases": '["دلتا","دلتا ماركت"]', "store_type": "بقالة", "category": "أكل › بقالة", "count": 1, "last_date": "2026-10-10"})
+    store.merge(
+        "merchants",
+        "دلتا",
+        {
+            "name": "سوبر ماركت دلتا",
+            "aliases": '["دلتا","دلتا ماركت"]',
+            "store_type": "بقالة",
+            "category": "أكل › بقالة",
+            "count": 1,
+            "last_date": "2026-10-10",
+        },
+    )
     tx1 = _tx(
         1,
         "2026-10-10",
@@ -134,8 +215,26 @@ def test_dashboard_returns_top_items_merchants_and_entries_filter_drilldown(stor
             "v": 2,
             "merchant": "سوبر ماركت دلتا",
             "lines": [
-                {"id": "l1", "name": "لبن", "original": "لبن", "item_key": "لبن", "qty": 1, "unit_pt": 5000, "pt": 5000, "category": "أكل › بقالة"},
-                {"id": "l2", "name": "شامبو", "original": "شامبو", "item_key": "شامبو", "qty": 1, "unit_pt": 25000, "pt": 25000, "category": "عناية شخصية"},
+                {
+                    "id": "l1",
+                    "name": "لبن",
+                    "original": "لبن",
+                    "item_key": "لبن",
+                    "qty": 1,
+                    "unit_pt": 5000,
+                    "pt": 5000,
+                    "category": "أكل › بقالة",
+                },
+                {
+                    "id": "l2",
+                    "name": "شامبو",
+                    "original": "شامبو",
+                    "item_key": "شامبو",
+                    "qty": 1,
+                    "unit_pt": 25000,
+                    "pt": 25000,
+                    "category": "عناية شخصية",
+                },
             ],
             "total_pt": 30000,
         },

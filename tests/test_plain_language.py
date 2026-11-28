@@ -57,7 +57,9 @@ function describe(node, prefix = "") {
 console.log(JSON.stringify({ en: describe(TEXT.en), ar: describe(TEXT.ar) }));
 """
     )
-    proc = subprocess.run(["node", "-"], input=script, capture_output=True, text=True, encoding="utf-8", check=True)
+    proc = subprocess.run(
+        ["node", "-"], input=script, capture_output=True, text=True, encoding="utf-8", check=True
+    )
     return json.loads(proc.stdout)
 
 
@@ -146,9 +148,17 @@ def test_api_formula_inputs_for_help_popovers(store):
 
     store.merge("state", "config", {"monthly_budget_pt": 500_000, "budget_mode": "monthly"})
     store.merge("plans", "2026-10", {"income_pt": 700_000, "free_pt": 500_000, "fixed_pt": 190_000})
-    store.merge("accounts", "cash", {"name": "Cash", "type": "cash", "opening_balance_pt": 100_000, "is_default": True})
-    store.merge("accounts", "thndr", {"name": "Thndr", "type": "investment", "opening_balance_pt": 0})
-    store.merge("goals", "g1", {"name": "Laptop", "price_pt": 200_000, "priority": 1, "status": "active"})
+    store.merge(
+        "accounts",
+        "cash",
+        {"name": "Cash", "type": "cash", "opening_balance_pt": 100_000, "is_default": True},
+    )
+    store.merge(
+        "accounts", "thndr", {"name": "Thndr", "type": "investment", "opening_balance_pt": 0}
+    )
+    store.merge(
+        "goals", "g1", {"name": "Laptop", "price_pt": 200_000, "priority": 1, "status": "active"}
+    )
     store.merge("people", "ali", {"name": "Ali"})
     store.merge(
         "paths",
@@ -180,7 +190,13 @@ def test_api_formula_inputs_for_help_popovers(store):
     store.merge(
         "valuations",
         "v1",
-        {"account": "thndr", "ticker": "COMI", "asset_class": "stock", "value_pt": 60_000, "as_of": "2026-10-10"},
+        {
+            "account": "thndr",
+            "ticker": "COMI",
+            "asset_class": "stock",
+            "value_pt": 60_000,
+            "as_of": "2026-10-10",
+        },
     )
     # Shared expense: I paid 100 EGP, my share 60 EGP, Ali owes me 40 EGP.
     store.merge(
@@ -213,7 +229,9 @@ def test_api_formula_inputs_for_help_popovers(store):
     assert fig["investments_down_pt"] == 48_000
     assert fig["months_cost_pt"] == 120_000
     assert fig["normal"]["spendable_pt"] == fig["normal"]["available_pt"] - 10_000
-    assert fig["investments_down"]["spendable_pt"] == fig["investments_down"]["available_pt"] - 10_000
+    assert (
+        fig["investments_down"]["spendable_pt"] == fig["investments_down"]["available_pt"] - 10_000
+    )
 
     client = Client(store)
     plan_res = client.get("planner", at=now)

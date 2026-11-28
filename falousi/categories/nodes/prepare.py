@@ -85,12 +85,14 @@ def _bucket_by_category(
         if cid in nodes and (
             not allowed_root_id or taxonomy.is_descendant(nodes, cid, allowed_root_id)
         ):
-            by_cat[cid].append({
-                "row_key": tx["RowKey"],
-                "note": tx.get("note", ""),
-                "merchant": tx.get("merchant", ""),
-                "amount_egp": round((tx.get("amount_pt") or 0) / 100, 2),
-            })
+            by_cat[cid].append(
+                {
+                    "row_key": tx["RowKey"],
+                    "note": tx.get("note", ""),
+                    "merchant": tx.get("merchant", ""),
+                    "amount_egp": round((tx.get("amount_pt") or 0) / 100, 2),
+                }
+            )
     return by_cat
 
 
@@ -153,7 +155,9 @@ def retrieve_evidence(state: CategorizeState) -> dict[str, Any]:
     query = f"{feat['note']} {feat['merchant']} {' '.join(feat['items'])}".strip()
     evidence = {
         "tree": _candidate_tree_nodes(nodes, allowed_root, counts),
-        "allowed_root": node_summary(nodes[allowed_root], counts) if allowed_root in nodes else None,
+        "allowed_root": node_summary(nodes[allowed_root], counts)
+        if allowed_root in nodes
+        else None,
         "pinned_nodes": [node_summary(n, counts) for n in nodes.values() if n.get("pinned")],
         "similar_entries": _similar_entries_for_query(txs, feat),
         "leaf_siblings": _sibling_samples(nodes, txs, query, allowed_root),

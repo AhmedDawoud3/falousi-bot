@@ -16,7 +16,11 @@ def _setup(store, **injected):
 
 
 def _call(api, method, path, payload=None):
-    headers = {"origin": "https://x", "content-type": "application/json", "cookie": auth.session_cookie("test-secret", NOW).split(";")[0]}
+    headers = {
+        "origin": "https://x",
+        "content-type": "application/json",
+        "cookie": auth.session_cookie("test-secret", NOW).split(";")[0],
+    }
     body = json.dumps(payload).encode() if payload is not None else b""
     resp = api.handle(method, path, {}, headers, body, NOW)
     return resp.status, json.loads(resp.body) if resp.body else None
@@ -24,8 +28,19 @@ def _call(api, method, path, payload=None):
 
 def _row(store, key, category, amount_pt=10000, source="owner", note="x"):
     row = transaction_row(
-        NOW, key, date="2026-10-10", amount_pt=amount_pt, my_share_pt=amount_pt, kind="free", category=category,
-        category_source=source, note=note, source="form", channel="web", message_id=key, account="cash",
+        NOW,
+        key,
+        date="2026-10-10",
+        amount_pt=amount_pt,
+        my_share_pt=amount_pt,
+        kind="free",
+        category=category,
+        category_source=source,
+        note=note,
+        source="form",
+        channel="web",
+        message_id=key,
+        account="cash",
     )
     store.add_transactions([row])
     return row["RowKey"]
@@ -46,7 +61,11 @@ def test_tree_reports_counts_and_totals_with_rollups(store):
     nodes = {n["canonical"]: n for n in body["categories"]}
     assert status == 200
     assert (nodes["أكل › قهوة"]["count"], nodes["أكل › قهوة"]["total_pt"]) == (2, 12000)
-    assert (nodes["أكل"]["count"], nodes["أكل"]["count_all"], nodes["أكل"]["total_all_pt"]) == (1, 3, 13000)
+    assert (nodes["أكل"]["count"], nodes["أكل"]["count_all"], nodes["أكل"]["total_all_pt"]) == (
+        1,
+        3,
+        13000,
+    )
     assert nodes["مواصلات"]["count_all"] == 0
 
 
@@ -55,7 +74,9 @@ def test_move_renames_subtree_and_entries_and_undo_restores(store):
     core.category("أكل › قهوة › بن")
     a = _row(store, "a", "أكل › قهوة › بن")
     b = _row(store, "b", "أكل › قهوة")
-    status, body = _call(api, "POST", "/api/categories/move", {"from": "أكل › قهوة", "to": "مشروبات › كافيه"})
+    status, body = _call(
+        api, "POST", "/api/categories/move", {"from": "أكل › قهوة", "to": "مشروبات › كافيه"}
+    )
     assert status == 200 and body["moved"] == 2
     assert _cat(store, a) == "مشروبات › كافيه › بن"
     assert _cat(store, b) == "مشروبات › كافيه"
@@ -68,7 +89,10 @@ def test_move_renames_subtree_and_entries_and_undo_restores(store):
 def test_move_into_itself_or_unknown_source_is_rejected(store):
     core, api = _setup(store)
     core.category("أكل › قهوة")
-    assert _call(api, "POST", "/api/categories/move", {"from": "أكل", "to": "أكل › قهوة › بن"})[0] == 400
+    assert (
+        _call(api, "POST", "/api/categories/move", {"from": "أكل", "to": "أكل › قهوة › بن"})[0]
+        == 400
+    )
     assert _call(api, "POST", "/api/categories/move", {"from": "nope", "to": "x"})[0] == 400
 
 

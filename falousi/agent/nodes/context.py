@@ -114,9 +114,9 @@ def summarize_chat(
 def render_run_instructions(store: Any, now: datetime, guide: str = "") -> str:
     """Render full system prompt for an agent/chat run including live owner memory."""
     profile = ((store.get("state", "config") or {}).get("profile") or "")[:MEMORY_CHARS]
-    notes = "\n".join(
-        f"- [{row['RowKey']}] {row['text']}" for row in store.rows("agentnotes")
-    )[:MEMORY_CHARS]
+    notes = "\n".join(f"- [{row['RowKey']}] {row['text']}" for row in store.rows("agentnotes"))[
+        :MEMORY_CHARS
+    ]
     lessons = "\n".join(
         f"- {line}"
         for line in policy.relevant_examples("", store.rows("lessons"), [], MEMORY_LESSONS)

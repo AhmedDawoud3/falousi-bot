@@ -25,7 +25,9 @@ def main():
     for path in sorted(RAW.iterdir()):
         target = MASKED / path.name
         if path.suffix.lower() in TEXT_TYPES:
-            target.write_text(mask(path.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
+            target.write_text(
+                mask(path.read_text(encoding="utf-8", errors="replace")), encoding="utf-8"
+            )
             print(f"masked {path.name}")
         else:
             print(f"skipped {path.name}: blur images yourself, then put them in {MASKED.name}/")

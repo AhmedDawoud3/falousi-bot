@@ -48,18 +48,47 @@ SCREENSHOT_PROMPT = load_prompt(PROMPTS_DIR, "read_screenshot")
 SMS_PROMPT = load_prompt(PROMPTS_DIR, "read_sms")
 
 _MONTH_NAMES: dict[str, int] = {
-    "jan": 1, "january": 1, "يناير": 1,
-    "feb": 2, "february": 2, "فبراير": 2,
-    "mar": 3, "march": 3, "مارس": 3,
-    "apr": 4, "april": 4, "أبريل": 4, "ابريل": 4,
-    "may": 5, "مايو": 5,
-    "jun": 6, "june": 6, "يونيو": 6, "يونيه": 6,
-    "jul": 7, "july": 7, "يوليو": 7, "يوليه": 7,
-    "aug": 8, "august": 8, "أغسطس": 8, "اغسطس": 8,
-    "sep": 9, "sept": 9, "september": 9, "سبتمبر": 9,
-    "oct": 10, "october": 10, "أكتوبر": 10, "اكتوبر": 10,
-    "nov": 11, "november": 11, "نوفمبر": 11,
-    "dec": 12, "december": 12, "ديسمبر": 12,
+    "jan": 1,
+    "january": 1,
+    "يناير": 1,
+    "feb": 2,
+    "february": 2,
+    "فبراير": 2,
+    "mar": 3,
+    "march": 3,
+    "مارس": 3,
+    "apr": 4,
+    "april": 4,
+    "أبريل": 4,
+    "ابريل": 4,
+    "may": 5,
+    "مايو": 5,
+    "jun": 6,
+    "june": 6,
+    "يونيو": 6,
+    "يونيه": 6,
+    "jul": 7,
+    "july": 7,
+    "يوليو": 7,
+    "يوليه": 7,
+    "aug": 8,
+    "august": 8,
+    "أغسطس": 8,
+    "اغسطس": 8,
+    "sep": 9,
+    "sept": 9,
+    "september": 9,
+    "سبتمبر": 9,
+    "oct": 10,
+    "october": 10,
+    "أكتوبر": 10,
+    "اكتوبر": 10,
+    "nov": 11,
+    "november": 11,
+    "نوفمبر": 11,
+    "dec": 12,
+    "december": 12,
+    "ديسمبر": 12,
 }
 
 _clean_receipt_time = clean_receipt_time
@@ -250,7 +279,9 @@ def read_screenshot(
         {"role": "system", "content": prompt},
         {
             "role": "user",
-            "content": [{"type": "image_url", "image_url": {"url": f"data:{media_type};base64,{data}"}}],
+            "content": [
+                {"type": "image_url", "image_url": {"url": f"data:{media_type};base64,{data}"}}
+            ],
         },
     ]
     result = parse_structured(
@@ -309,7 +340,9 @@ def read_mapping(
 ) -> ColumnMapping | None:
     """Identify column roles for a spreadsheet header and sample rows."""
     sheet = {
-        "columns": [f"{index}: {str(name)[:MAPPING_CELL_CHARS]}" for index, name in enumerate(columns)],
+        "columns": [
+            f"{index}: {str(name)[:MAPPING_CELL_CHARS]}" for index, name in enumerate(columns)
+        ],
         "rows": [[str(cell)[:MAPPING_CELL_CHARS] for cell in row] for row in rows],
     }
     prompt = render_prompt(PROMPTS_DIR, "read_mapping")

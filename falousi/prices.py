@@ -1,9 +1,13 @@
 """Price history lookups and learning for receipt lines (SPEC section 3)."""
 
+from __future__ import annotations
+
 import json
+from collections.abc import Callable, Iterable
 from decimal import ROUND_HALF_UP, Decimal
 from difflib import SequenceMatcher
 from statistics import median
+from typing import Any
 
 from falousi import policy
 
@@ -12,7 +16,7 @@ LEARNABLE_SOURCES = frozenset({"printed", "owner"})
 VALID_UNITS = frozenset({"kg", "pcs", "each"})
 
 
-def infer_unit(qty=None, explicit=""):
+def infer_unit(qty: Any = None, explicit: str = "") -> str:
     """Infer price unit: fractional qty -> 'kg', int qty -> 'pcs', missing qty -> 'each'."""
     if qty is not None and not float(qty).is_integer():
         return "kg"
@@ -24,8 +28,8 @@ def infer_unit(qty=None, explicit=""):
     return "pcs"
 
 
-def price_row_key(item_key, merchant_key="", unit=""):
-    """Table-safe composite key `<item_key>|<merchant_key>[|<unit>]` (`_` when merchant is unknown)."""
+def price_row_key(item_key: str, merchant_key: str = "", unit: str = "") -> str:
+    """Table-safe key `<item_key>|<merchant_key>[|<unit>]` (`_` when merchant unknown)."""
     ik = policy.table_key(policy.normalize(str(item_key or "")))
     if not ik:
         return ""
@@ -35,16 +39,16 @@ def price_row_key(item_key, merchant_key="", unit=""):
     return policy.table_key(raw)[:100]
 
 
-def _median_int(values):
+def _median_int(values: Iterable[int | None]) -> int:
     nums = [int(v) for v in values if v is not None]
     if not nums:
         return 0
     return int(Decimal(str(median(nums))).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
-def _row_keys(row):
-    ik = row.get("item_key") or ""
-    mk = row.get("merchant_key") or ""
+def _row_keys(row: dict[str, Any]) -> tuple[str, str]:
+    ik = str(row.get("item_key") or "")
+    mk = str(row.get("merchant_key") or "")
     raw_rk = str(row.get("RowKey") or "")
     if not ik and "|" in raw_rk:
         parts = raw_rk.split("|")
@@ -54,7 +58,7 @@ def _row_keys(row):
     return ik, "" if mk == "_" else mk
 
 
-def _row_unit(row):
+def _row_unit(row: dict[str, Any]) -> str:
     u = str(row.get("unit") or "").strip().lower()
     if u in VALID_UNITS:
         return u
@@ -64,7 +68,7 @@ def _row_unit(row):
     return ""
 
 
-def _unit_compatible(row, target_unit):
+def _unit_compatible(row: dict[str, Any], target_unit: str) -> bool:
     if not target_unit:
         return True
     ru = _row_unit(row)
@@ -73,14 +77,14 @@ def _unit_compatible(row, target_unit):
     return target_unit in ("each", "pcs") and ru == ""
 
 
-def _prefer_exact_unit(rows, target_unit):
+def _prefer_exact_unit(rows: list[dict[str, Any]], target_unit: str) -> list[dict[str, Any]]:
     if not target_unit:
         return rows
     exact = [r for r in rows if _row_unit(r) == target_unit]
     return exact or rows
 
 
-def _row_value(row):
+def _row_value(row: dict[str, Any]) -> int:
     if int(row.get("count") or 0) >= 3 and row.get("median_pt"):
         return int(row["median_pt"])
     if row.get("unit_pt"):
@@ -88,14 +92,15 @@ def _row_value(row):
     return int(row.get("median_pt") or 0)
 
 
-def lookup(store, item_key, merchant_key="", display_name="", estimate=None, unit=""):
-    """Look up a unit price filtered by compatible unit in order:
-    1) same item at same merchant (unit_pt, or median_pt if count >= 3) -> merchant_history
-    2) same item at any merchant (median of medians) -> any_merchant
-    3) similar item (shared token or difflib >= 0.85), merchant first then any -> similar
-    4) closed model estimate for Cairo -> estimate
-    Returns (unit_pt | None, price_source).
-    """
+def lookup(
+    store: Any,
+    item_key: str,
+    merchant_key: str = "",
+    display_name: str = "",
+    estimate: Callable[[str], int | None] | None = None,
+    unit: str = "",
+) -> tuple[int | None, str]:
+    """Look up a unit price filtered by compatible unit across tiers."""
     ik = policy.table_key(policy.normalize(str(item_key or display_name or "")))
     mk = policy.table_key(str(merchant_key or ""))
     req_unit = str(unit or "").strip().lower()
@@ -105,7 +110,8 @@ def lookup(store, item_key, merchant_key="", display_name="", estimate=None, uni
 
     if ik and mk:
         matching = [
-            r for r in rows
+            r
+            for r in rows
             if _row_keys(r) == (ik, mk) and _unit_compatible(r, req_unit) and _row_value(r) > 0
         ]
         if matching:
@@ -113,19 +119,21 @@ def lookup(store, item_key, merchant_key="", display_name="", estimate=None, uni
 
     if ik:
         exact_rows = [
-            r for r in rows
+            r
+            for r in rows
             if _row_keys(r)[0] == ik
             and _unit_compatible(r, req_unit)
             and int(r.get("median_pt") or r.get("unit_pt") or 0) > 0
         ]
         if exact_rows:
             picked = _prefer_exact_unit(exact_rows, req_unit)
-            return _median_int([int(r.get("median_pt") or r.get("unit_pt") or 0) for r in picked]), "any_merchant"
+            vals = [int(r.get("median_pt") or r.get("unit_pt") or 0) for r in picked]
+            return _median_int(vals), "any_merchant"
 
     if ik:
         tokens = set(ik.split())
-        merchant_sim = []
-        any_sim = []
+        merchant_sim: list[tuple[tuple[bool, int, float, int], int]] = []
+        any_sim: list[tuple[tuple[bool, int, float, int], int]] = []
         for row in rows:
             if not _unit_compatible(row, req_unit):
                 continue
@@ -160,8 +168,8 @@ def lookup(store, item_key, merchant_key="", display_name="", estimate=None, uni
     return None, "none"
 
 
-def record(store, receipt, day, row_key=""):
-    """Idempotently learn real (printed/owner) unit prices from a receipt into the prices table."""
+def record(store: Any, receipt: dict[str, Any], day: str, row_key: str = "") -> int:
+    """Idempotently learn printed/owner unit prices from a receipt into the prices table."""
     if not isinstance(receipt, dict):
         return 0
     v2 = policy.receipt_v2(receipt)
@@ -189,7 +197,9 @@ def record(store, receipt, day, row_key=""):
                 history = {}
         except (TypeError, ValueError):
             history = {}
-        sig = f"{row_key}:{line['id']}" if row_key else f"{day}:{key_mk}:{line['id']}:{int(unit_pt)}"
+        sig = (
+            f"{row_key}:{line['id']}" if row_key else f"{day}:{key_mk}:{line['id']}:{int(unit_pt)}"
+        )
         history[sig] = int(unit_pt)
         if len(history) > MAX_HISTORY:
             trimmed_keys = list(history.keys())[-MAX_HISTORY:]

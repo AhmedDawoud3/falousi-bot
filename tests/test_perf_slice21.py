@@ -47,7 +47,9 @@ def test_web_bundle_splits_lazy_screens_and_main_chunk_under_350kb():
         "ImportScreen",
         "ChatScreen",
     ):
-        assert re.search(rf"lazy\(\s*\(\)\s*=>\s*import\([^)]*{lazy_screen}", app_src), f"{lazy_screen} not lazy"
+        assert re.search(rf"lazy\(\s*\(\)\s*=>\s*import\([^)]*{lazy_screen}", app_src), (
+            f"{lazy_screen} not lazy"
+        )
     assert "<Suspense" in app_src
     assert 'from "./screens/HomeScreen.jsx"' in app_src
     assert 'from "./screens/EntriesScreen.jsx"' in app_src
@@ -59,8 +61,18 @@ def test_web_bundle_splits_lazy_screens_and_main_chunk_under_350kb():
     assert main_chunks[0].stat().st_size < 350 * 1024
 
     chunk_names = [path.name for path in dist_assets.glob("*.js")]
-    for expected in ("ChartsScreen", "PlannerScreen", "InvestmentsScreen", "TracesScreen", "ImportScreen", "ChatScreen", "HomeBurnChart"):
-        assert any(name.startswith(f"{expected}-") for name in chunk_names), f"missing lazy chunk for {expected}"
+    for expected in (
+        "ChartsScreen",
+        "PlannerScreen",
+        "InvestmentsScreen",
+        "TracesScreen",
+        "ImportScreen",
+        "ChatScreen",
+        "HomeBurnChart",
+    ):
+        assert any(name.startswith(f"{expected}-") for name in chunk_names), (
+            f"missing lazy chunk for {expected}"
+        )
 
 
 def test_static_assets_gzip_and_cache_control(store, tmp_path, monkeypatch):
@@ -75,7 +87,12 @@ def test_static_assets_gzip_and_cache_control(store, tmp_path, monkeypatch):
 
     client = Client(store)
 
-    gz = client.call("GET", "/assets/app-abc123.js", headers={"accept-encoding": "gzip, deflate, br"}, cookie=False)
+    gz = client.call(
+        "GET",
+        "/assets/app-abc123.js",
+        headers={"accept-encoding": "gzip, deflate, br"},
+        cookie=False,
+    )
     assert gz.status == 200
     assert gz.headers["Content-Encoding"] == "gzip"
     assert "Accept-Encoding" in gz.headers["Vary"]
@@ -83,7 +100,9 @@ def test_static_assets_gzip_and_cache_control(store, tmp_path, monkeypatch):
     assert gzip.decompress(gz.body) == js_bytes
     assert len(gz.body) < len(js_bytes)
 
-    gz_cached = client.call("GET", "/assets/app-abc123.js", headers={"accept-encoding": "gzip"}, cookie=False)
+    gz_cached = client.call(
+        "GET", "/assets/app-abc123.js", headers={"accept-encoding": "gzip"}, cookie=False
+    )
     assert gz_cached.body == gz.body
 
     plain = client.call("GET", "/assets/app-abc123.js", headers={}, cookie=False)
@@ -92,7 +111,9 @@ def test_static_assets_gzip_and_cache_control(store, tmp_path, monkeypatch):
     assert "Accept-Encoding" in plain.headers["Vary"]
     assert plain.body == js_bytes
 
-    font = client.call("GET", "/assets/font-abc123.woff2", headers={"accept-encoding": "gzip"}, cookie=False)
+    font = client.call(
+        "GET", "/assets/font-abc123.woff2", headers={"accept-encoding": "gzip"}, cookie=False
+    )
     assert font.status == 200
     assert "Content-Encoding" not in font.headers
     assert font.body == woff2_bytes
@@ -129,7 +150,9 @@ def test_dashboard_cache_hit_miss_and_write_invalidation(store):
     assert next_day.status == 200
     assert int(_parse_server_timing(next_day.headers.get("Server-Timing"))["store"]["desc"]) > 0
 
-    created = client.call("POST", "/api/entries", data={"amount": 120, "note": "شاي", "kind": "free"}, at=NOW)
+    created = client.call(
+        "POST", "/api/entries", data={"amount": 120, "note": "شاي", "kind": "free"}, at=NOW
+    )
     assert created.status == 200
 
     after_write = client.call("GET", "/api/dashboard", at=NOW)
@@ -149,7 +172,14 @@ def test_trace_save_timing_in_server_timing_and_slow_offload(trace_app, traces, 
             "content-type": "application/json",
             "cookie": auth.session_cookie(WEB_SECRET, datetime.now(UTC)).split(";")[0],
         }
-        req = func.HttpRequest(method, f"/{path}", headers=headers, body=json.dumps(payload).encode(), route_params={"path": path}, params={})
+        req = func.HttpRequest(
+            method,
+            f"/{path}",
+            headers=headers,
+            body=json.dumps(payload).encode(),
+            route_params={"path": path},
+            params={},
+        )
         work = SimpleNamespace(set=lambda msg: queued.append(msg))
         return function_app.web.build().get_user_function()(req, work)
 
@@ -165,7 +195,9 @@ def test_trace_save_timing_in_server_timing_and_slow_offload(trace_app, traces, 
     monkeypatch.setattr(sink, "last_save_ms", 250.0)
     sync_calls = []
     orig_save = sink.save
-    monkeypatch.setattr(sink, "save", lambda traced: sync_calls.append(traced.id) or orig_save(traced))
+    monkeypatch.setattr(
+        sink, "save", lambda traced: sync_calls.append(traced.id) or orig_save(traced)
+    )
 
     slow_resp = invoke_web("POST", "api/message", {"id": "slow-1", "text": "قهوة بخمسين"})
     assert slow_resp.status_code == 200
@@ -173,11 +205,18 @@ def test_trace_save_timing_in_server_timing_and_slow_offload(trace_app, traces, 
     slow_timing = _parse_server_timing(slow_resp.headers.get("Server-Timing"))
     assert slow_timing["trace"]["desc"] == "queued"
 
-    trace_jobs = [json.loads(msg)["save_trace"] for msg in queued if json.loads(msg).get("save_trace")]
+    trace_jobs = [
+        json.loads(msg)["save_trace"] for msg in queued if json.loads(msg).get("save_trace")
+    ]
     assert len(trace_jobs) == 1
     assert WEB_SECRET not in json.dumps(trace_jobs[0], ensure_ascii=False)
 
-    function_app.answer_question.build().get_user_function()(func.QueueMessage(body=json.dumps({"save_trace": trace_jobs[0]}).encode("utf-8")))
+    function_app.answer_question.build().get_user_function()(
+        func.QueueMessage(body=json.dumps({"save_trace": trace_jobs[0]}).encode("utf-8"))
+    )
     rows, blobs = saved(sink)
     assert len(rows) == 2
-    assert any(row["RowKey"] == trace_jobs[0]["index"]["RowKey"] and f"{row['RowKey']}/trace.json" in blobs for row in rows)
+    assert any(
+        row["RowKey"] == trace_jobs[0]["index"]["RowKey"] and f"{row['RowKey']}/trace.json" in blobs
+        for row in rows
+    )

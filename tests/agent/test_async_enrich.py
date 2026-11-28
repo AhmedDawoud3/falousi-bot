@@ -57,7 +57,9 @@ def _setup_app(monkeypatch, service, *, parse_fn=None):
             "cookie": auth.session_cookie(secret, datetime.now(UTC)).split(";")[0],
         }
         body = json.dumps(payload).encode() if payload is not None else b""
-        req = func.HttpRequest(method, f"/{path}", headers=headers, body=body, route_params={"path": path}, params={})
+        req = func.HttpRequest(
+            method, f"/{path}", headers=headers, body=body, route_params={"path": path}, params={}
+        )
         work = SimpleNamespace(set=queued.append)
         return function_app.web.build().get_user_function()(req, work)
 
@@ -85,12 +87,16 @@ def test_add_entry_and_message_return_entry_undo_and_queue_enrich(monkeypatch, s
                 "to_account": None,
                 "trade": None,
                 "date_offset_days": 0,
-                "items": [{"amount": 50, "note": "قهوة", "kind": "free", "category": "", "goal": None}],
+                "items": [
+                    {"amount": 50, "note": "قهوة", "kind": "free", "category": "", "goal": None}
+                ],
             }
         )
 
     deps, queued, call_web, run_queue = _setup_app(monkeypatch, service, parse_fn=fake_parse)
-    monkeypatch.setattr(deps.core, "enrich_entry", lambda key, now: enrich_calls.append(key) or {"updated": True})
+    monkeypatch.setattr(
+        deps.core, "enrich_entry", lambda key, now: enrich_calls.append(key) or {"updated": True}
+    )
 
     # Form save without category saves immediately with category_source == "" and queues enrich.
     res = call_web("POST", "api/entries", {"amount": 35, "note": "فطار", "kind": "free"})
@@ -137,7 +143,11 @@ def test_enrich_never_overwrites_owner_category(monkeypatch, service):
     deps, queued, call_web, run_queue = _setup_app(monkeypatch, service)
     monkeypatch.setattr(deps.core, "suggest_category", lambda _row: "مواصلات")
 
-    res = call_web("POST", "api/entries", {"amount": 40, "note": "بن", "kind": "free", "category": "أكل › قهوة"})
+    res = call_web(
+        "POST",
+        "api/entries",
+        {"amount": 40, "note": "بن", "kind": "free", "category": "أكل › قهوة"},
+    )
     assert res.status_code == 200
     assert queued == []
     body = json.loads(res.get_body())
@@ -182,7 +192,8 @@ def test_enrich_is_idempotent(monkeypatch, service):
 def test_enrich_missing_or_deleted_row_is_noop(monkeypatch, service):
     deps, _queued, _call_web, run_queue = _setup_app(monkeypatch, service)
     calls = []
-    monkeypatch.setattr(deps.core, "suggest_category", lambda row: calls.append(row["RowKey"]) or "أكل")
+    monkeypatch.setattr(
+        deps.core, "suggest_category", lambda row: calls.append(row["RowKey"]) or "أكل"
+    )
     run_queue(json.dumps({"job": "enrich", "row": "missing-key"}))
     assert calls == []
-

@@ -101,7 +101,9 @@ class SpokenLine(BaseModel):
 class Item(BaseModel):
     amount: float | None
     note: str
-    kind: Literal["free", "fixed", "goal", "refund", "income", "transfer", "to_person", "from_person"]
+    kind: Literal[
+        "free", "fixed", "goal", "refund", "income", "transfer", "to_person", "from_person"
+    ]
     category: str = ""
     goal: str | None
     person: str | None = None
@@ -369,9 +371,12 @@ class SmsResult(BaseModel):
     time: str | None = None
     reference: str | None = None
     card_last4: str | None = None
-    kind_hint: Literal[
-        "purchase", "transfer_out", "transfer_in", "atm_withdrawal", "salary", "refund", "fee"
-    ] | None = None
+    kind_hint: (
+        Literal[
+            "purchase", "transfer_out", "transfer_in", "atm_withdrawal", "salary", "refund", "fee"
+        ]
+        | None
+    ) = None
 
     @field_validator("amount")
     @classmethod

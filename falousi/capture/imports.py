@@ -89,7 +89,9 @@ def _xml(book: zipfile.ZipFile, name: str) -> ElementTree.Element:
 
 
 def _text_of(node: ElementTree.Element) -> str:
-    return "".join(t.text or "" for t in [*node.findall(f"{MAIN}t"), *node.findall(f"{MAIN}r/{MAIN}t")])
+    return "".join(
+        t.text or "" for t in [*node.findall(f"{MAIN}t"), *node.findall(f"{MAIN}r/{MAIN}t")]
+    )
 
 
 def _column(reference: str | None) -> int:
@@ -107,7 +109,9 @@ def _first_sheet(book: zipfile.ZipFile, names: set[str]) -> str:
         first = sheet_node.get(RELATION) if sheet_node is not None else None
         rels = _xml(book, "xl/_rels/workbook.xml.rels")
         target = next(
-            rel.get("Target") for rel in rels.iter(f"{PACKAGE}Relationship") if rel.get("Id") == first
+            rel.get("Target")
+            for rel in rels.iter(f"{PACKAGE}Relationship")
+            if rel.get("Id") == first
         )
         if target:
             name = target.lstrip("/") if target.startswith("/") else f"xl/{target}"
@@ -194,7 +198,11 @@ def parse_amount(value: Any) -> Decimal | None:
         digits = digits.replace("," if decimal == "." else ".", "").replace(decimal, ".")
     elif "," in digits:
         parts = digits.split(",")
-        digits = digits.replace(",", "") if len(parts) > 2 or len(parts[-1]) == 3 else digits.replace(",", ".")
+        digits = (
+            digits.replace(",", "")
+            if len(parts) > 2 or len(parts[-1]) == 3
+            else digits.replace(",", ".")
+        )
     elif digits.count(".") > 1:
         digits = digits.replace(".", "")
     try:
@@ -216,7 +224,9 @@ def parse_date(value: Any, order: str, today: date) -> date | None:
         if words and len(numbers) == 2:
             month = MONTHS[words[0][:3].lower()]
             year, day = (
-                (numbers[1], numbers[0]) if numbers[1] > 31 or numbers[0] <= 31 else (numbers[0], numbers[1])
+                (numbers[1], numbers[0])
+                if numbers[1] > 31 or numbers[0] <= 31
+                else (numbers[0], numbers[1])
             )
         elif len(numbers) == 3:
             parts = re.findall(r"\d+", text)
@@ -253,14 +263,25 @@ def empty_mapping() -> ColumnMapping:
 
 def check_mapping(mapping: ColumnMapping, width: int) -> ColumnMapping:
     single = [
-        mapping.date, mapping.amount, mapping.debit, mapping.credit,
-        mapping.type, mapping.note, mapping.account,
+        mapping.date,
+        mapping.amount,
+        mapping.debit,
+        mapping.credit,
+        mapping.type,
+        mapping.note,
+        mapping.account,
     ]
     if any(index is not None and not 0 <= index < width for index in [*single, *mapping.category]):
         raise ValueError("column")
-    if mapping.date is None or (mapping.amount is None and mapping.debit is None and mapping.credit is None):
+    if mapping.date is None or (
+        mapping.amount is None and mapping.debit is None and mapping.credit is None
+    ):
         raise ValueError("missing")
-    if len(mapping.category) > 3 or len(mapping.income_values) > 50 or len(mapping.transfer_values) > 50:
+    if (
+        len(mapping.category) > 3
+        or len(mapping.income_values) > 50
+        or len(mapping.transfer_values) > 50
+    ):
         raise ValueError("too many")
     return mapping
 
@@ -340,13 +361,17 @@ def _mapped(
     category = policy.CATEGORY_SEP.join(
         cells[index] for index in mapping.category if cells[index].strip()
     )
-    account = accounts.get(_value_key(cells[mapping.account])) if mapping.account is not None else None
+    account = (
+        accounts.get(_value_key(cells[mapping.account])) if mapping.account is not None else None
+    )
     return {
         "date": day.isoformat(),
         "amount_pt": pt,
         "kind": kind,
         "note": cells[mapping.note].strip()[:80] if mapping.note is not None else "",
-        "category": policy.CATEGORY_SEP.join(policy.category_parts(category)) if kind == "free" else "",
+        "category": policy.CATEGORY_SEP.join(policy.category_parts(category))
+        if kind == "free"
+        else "",
         "account": account or default_account,
         "to_account": "",
         "raw_text": "",

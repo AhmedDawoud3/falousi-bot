@@ -26,10 +26,21 @@ def trades_match(got, want):
     if len(got) != len(want):
         return False
     pairs = zip(sorted(got, key=lambda t: t.price), sorted(want, key=lambda t: t["price"]))
-    return all(a.side == b["side"] and same(a.quantity, b["quantity"]) and same(a.price, b["price"]) for a, b in pairs)
+    return all(
+        a.side == b["side"] and same(a.quantity, b["quantity"]) and same(a.price, b["price"])
+        for a, b in pairs
+    )
 
 
-HOLDING_FIELDS = ("value", "profit_loss", "profit_loss_percent", "quantity", "average_cost", "purchase_value", "last_price")
+HOLDING_FIELDS = (
+    "value",
+    "profit_loss",
+    "profit_loss_percent",
+    "quantity",
+    "average_cost",
+    "purchase_value",
+    "last_price",
+)
 
 
 def holding_fields(got, want):
@@ -56,18 +67,27 @@ def main():
         media = mimetypes.guess_type(path.name)[0] or ""
         if media.startswith("image/"):
             result = readers.read_screenshot(client, image_model, path.read_bytes(), media)
-            fields = holding_fields(result.holdings, label.get("holdings", [])) | {"balance": same(result.balance, label.get("balance"))}
+            fields = holding_fields(result.holdings, label.get("holdings", [])) | {
+                "balance": same(result.balance, label.get("balance"))
+            }
             fields["adds_up"] = all(readers.holding_adds_up(row) for row in result.holdings)
         else:
             body = path.read_text(encoding="utf-8", errors="replace")
             result = readers.read_email(client, text_model, label.get("subject", ""), body)
-            fields = {"trades": trades_match(result.trades, label.get("trades", [])), "balance": same(result.balance, label.get("balance"))}
+            fields = {
+                "trades": trades_match(result.trades, label.get("trades", [])),
+                "balance": same(result.balance, label.get("balance")),
+            }
         right = all(fields.values())
         exact += right
         silent_wrong += not right and result.confidence != "low"
-        shown = " ".join(f"{name}={'pass' if passed else 'FAIL'}" for name, passed in fields.items())
+        shown = " ".join(
+            f"{name}={'pass' if passed else 'FAIL'}" for name, passed in fields.items()
+        )
         print(f"{label['file']}: {shown} confidence={result.confidence}")
-    print(f"exact {exact}/{len(labels)} (target {TARGET:.0%}), silent wrong values: {silent_wrong} (target 0)")
+    print(
+        f"exact {exact}/{len(labels)} (target {TARGET:.0%}), silent wrong values: {silent_wrong} (target 0)"
+    )
 
 
 if __name__ == "__main__":

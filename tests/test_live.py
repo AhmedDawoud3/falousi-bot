@@ -49,7 +49,9 @@ def test_the_agent_splits_a_receipt_the_way_the_owner_says(store, said, mine, om
     load_settings("FOUNDRY_BASE_URL", "FOUNDRY_API_KEY", "PARSE_DEPLOYMENT")
     bot = Bot(store)
     row = dinner(bot)
-    deployment = os.environ.get("ANALYSIS_DEPLOYMENT") or os.environ["PARSE_DEPLOYMENT"]  # the same model in production
+    deployment = (
+        os.environ.get("ANALYSIS_DEPLOYMENT") or os.environ["PARSE_DEPLOYMENT"]
+    )  # the same model in production
     agent = Agent(bot.core, foundry_client(), deployment, [].append)
     agent.chat(said, NOW + timedelta(minutes=2), source="telegram")
     entry = next(item for item in bot.saved() if item["RowKey"] == row["RowKey"])

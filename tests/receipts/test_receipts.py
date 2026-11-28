@@ -12,12 +12,24 @@ from falousi import policy, readers, telegram, tools, webapi
 from falousi.agent import Agent
 from falousi.capture.readers import ReceiptLine, ScreenshotResult, SmsResult
 
-LINES = [ReceiptLine(name="برجر", amount=300), ReceiptLine(name="بيتزا", amount=500), ReceiptLine(name="خصم", amount=-100)]
+LINES = [
+    ReceiptLine(name="برجر", amount=300),
+    ReceiptLine(name="بيتزا", amount=500),
+    ReceiptLine(name="خصم", amount=-100),
+]
 
 
 def receipt(**fields):
-    base = {"doc_type": "receipt", "receipt_amount": 875.6, "receipt_note": "مطعم الحسين", "receipt_date": None,
-            "receipt_lines": LINES, "receipt_vat": 98.0, "receipt_service": 77.6, "receipt_category": "أكل › مطاعم"}
+    base = {
+        "doc_type": "receipt",
+        "receipt_amount": 875.6,
+        "receipt_note": "مطعم الحسين",
+        "receipt_date": None,
+        "receipt_lines": LINES,
+        "receipt_vat": 98.0,
+        "receipt_service": 77.6,
+        "receipt_category": "أكل › مطاعم",
+    }
     return shot(**(base | fields))
 
 
@@ -26,10 +38,24 @@ def test_a_clear_receipt_saves_as_mine_with_its_lines(store):
     reply = bot.core.handle_screenshot(receipt(), "telegram", "p1", NOW)
     assert reply.startswith("تمام. 875.6 ج على «مطعم الحسين»") and "قولي مين" in reply
     [row] = bot.saved()
-    assert (row["amount_pt"], row["my_share_pt"], row["category"], row["source"]) == (87560, 87560, "أكل › مطاعم", "screenshot")
+    assert (row["amount_pt"], row["my_share_pt"], row["category"], row["source"]) == (
+        87560,
+        87560,
+        "أكل › مطاعم",
+        "screenshot",
+    )
     kept = json.loads(row["receipt"])
-    assert kept == {"merchant": "مطعم الحسين", "lines": [{"name": "برجر", "pt": 30000}, {"name": "بيتزا", "pt": 50000}, {"name": "خصم", "pt": -10000}],
-                    "vat_pt": 9800, "service_pt": 7760, "total_pt": 87560}
+    assert kept == {
+        "merchant": "مطعم الحسين",
+        "lines": [
+            {"name": "برجر", "pt": 30000},
+            {"name": "بيتزا", "pt": 50000},
+            {"name": "خصم", "pt": -10000},
+        ],
+        "vat_pt": 9800,
+        "service_pt": 7760,
+        "total_pt": 87560,
+    }
     assert store.get("state", "last-receipt")["row"] == row["RowKey"]
 
 
@@ -39,7 +65,9 @@ def test_lines_that_do_not_make_the_total_ask_first(store):
     assert "صح؟" in reply and not bot.saved()
     bot.say("أيوه")
     [row] = bot.saved()
-    assert json.loads(row["receipt"])["total_pt"] == 120000  # kept for a split, even though the lines are unsure
+    assert (
+        json.loads(row["receipt"])["total_pt"] == 120000
+    )  # kept for a split, even though the lines are unsure
 
 
 def test_an_unclear_receipt_asks_first(store):
@@ -50,8 +78,20 @@ def test_an_unclear_receipt_asks_first(store):
 
 def test_a_receipt_for_a_payment_a_bank_sms_logged_goes_onto_that_entry(store):
     bot = Bot(store)
-    sms = SmsResult(kind="money", direction="spend", amount=875.6, merchant="CIB POS 4411", account=None, to_account=None,
-                    category=None, day=None, month=None, year=None, balance=None, confidence="high")
+    sms = SmsResult(
+        kind="money",
+        direction="spend",
+        amount=875.6,
+        merchant="CIB POS 4411",
+        account=None,
+        to_account=None,
+        category=None,
+        day=None,
+        month=None,
+        year=None,
+        balance=None,
+        confidence="high",
+    )
     bot.core.handle_sms(sms, "CIB: EGP 875.60 at POS 4411", "telegram", 1, NOW)
     reply = bot.core.handle_screenshot(receipt(), "telegram", "p1", NOW + timedelta(minutes=3))
     assert "رسالة البنك" in reply
@@ -82,12 +122,22 @@ def test_a_photo_caption_goes_to_the_chat_after_the_receipt_is_saved(store):
         asked.append((text, len(bot.saved())))
         return "بشوف وأرد عليك."
 
-    message = {"message_id": 5, "photo": [{"file_id": "a", "file_size": 10}], "caption": "عمر عليه البرجر وحولهم إنستاباي"}
-    reply = telegram._route(message, bot.core, FakeTelegram(), None, NOW, on_ask, lambda image, kind: receipt())
-    assert asked == [("عمر عليه البرجر وحولهم إنستاباي", 1)]  # the receipt was saved before the chat reads the caption
+    message = {
+        "message_id": 5,
+        "photo": [{"file_id": "a", "file_size": 10}],
+        "caption": "عمر عليه البرجر وحولهم إنستاباي",
+    }
+    reply = telegram._route(
+        message, bot.core, FakeTelegram(), None, NOW, on_ask, lambda image, kind: receipt()
+    )
+    assert asked == [
+        ("عمر عليه البرجر وحولهم إنستاباي", 1)
+    ]  # the receipt was saved before the chat reads the caption
     assert reply.text.endswith("بشوف وأرد عليك.")
     holdings = {"message_id": 6, "photo": [{"file_id": "b", "file_size": 10}], "caption": "ثاندر"}
-    telegram._route(holdings, bot.core, FakeTelegram(), None, NOW, on_ask, lambda image, kind: shot())
+    telegram._route(
+        holdings, bot.core, FakeTelegram(), None, NOW, on_ask, lambda image, kind: shot()
+    )
     assert len(asked) == 1  # only a receipt's caption is a split
 
 
@@ -106,37 +156,72 @@ def test_the_chat_knows_the_latest_receipt_for_ten_minutes(store):
 # Splitting through the chat: the agent picks the method, code works out every part
 
 
-DINNER = [ReceiptLine(name="برجر", amount=300), ReceiptLine(name="بيتزا", amount=500), ReceiptLine(name="سلطة", amount=200)]
+DINNER = [
+    ReceiptLine(name="برجر", amount=300),
+    ReceiptLine(name="بيتزا", amount=500),
+    ReceiptLine(name="سلطة", amount=200),
+]
 
 
 def dinner(bot):
-    bot.core.handle_screenshot(receipt(receipt_amount=1280, receipt_lines=DINNER, receipt_vat=140, receipt_service=140), "telegram", "p1", NOW)
+    bot.core.handle_screenshot(
+        receipt(receipt_amount=1280, receipt_lines=DINNER, receipt_vat=140, receipt_service=140),
+        "telegram",
+        "p1",
+        NOW,
+    )
     return bot.saved()[0]
 
 
 def split(entry_id, **fields):
-    base = {"id": entry_id, "method": "items", "shares": [{"person": "عمر", "lines": [0], "amount": None}], "include_extras": True,
-            "paid": None, "repaid": None, "reason": "طلب"}
+    base = {
+        "id": entry_id,
+        "method": "items",
+        "shares": [{"person": "عمر", "lines": [0], "amount": None}],
+        "include_extras": True,
+        "paid": None,
+        "repaid": None,
+        "reason": "طلب",
+    }
     return ("SplitBill", base | fields)
 
 
 def test_omar_had_the_burger_and_paid_me_back_on_instapay(store):
     bot = Bot(store)
     row = dinner(bot)
-    model = Model([split(row["RowKey"], repaid=[{"person": "عمر", "account": "InstaPay"}])], "عمر عليه 384 ورجعهم، وإنت عليك 896")
+    model = Model(
+        [split(row["RowKey"], repaid=[{"person": "عمر", "account": "InstaPay"}])],
+        "عمر عليه 384 ورجعهم، وإنت عليك 896",
+    )
     agent = Agent(bot.core, model, "parse", [].append)
-    turn = agent.chat_turn("عمر عليه البرجر وحولهم إنستاباي", NOW + timedelta(minutes=2), source="telegram")
+    turn = agent.chat_turn(
+        "عمر عليه البرجر وحولهم إنستاباي", NOW + timedelta(minutes=2), source="telegram"
+    )
     result = json.loads(model.calls[-1]["input"][-1]["output"])
-    assert result["your_part"] == "896" and result["people"][0] == {"name": "عمر", "part": "384", "paid_at_counter": "0", "owes_you": "384", "settled_through": "فلوس"}
+    assert result["your_part"] == "896" and result["people"][0] == {
+        "name": "عمر",
+        "part": "384",
+        "paid_at_counter": "0",
+        "owes_you": "384",
+        "settled_through": "فلوس",
+    }
     by_kind = {item["kind"]: item for item in bot.saved()}
     entry, back = by_kind["free"], by_kind["from_person"]
     assert (entry["amount_pt"], entry["my_share_pt"]) == (128000, 89600)
-    assert (back["kind"], back["amount_pt"], back["group_id"]) == ("from_person", 38400, entry["group_id"])
+    assert (back["kind"], back["amount_pt"], back["group_id"]) == (
+        "from_person",
+        38400,
+        entry["group_id"],
+    )
     assert policy.person_balances(bot.saved())["عمر"] == 0  # he owed 384 and paid it
     assert turn["changes"] == 1 and turn["run_id"]
     agent.undo_run(turn["run_id"])
     [restored] = bot.saved()
-    assert (restored["amount_pt"], restored["my_share_pt"], restored.get("shares", "")) == (128000, 128000, "")
+    assert (restored["amount_pt"], restored["my_share_pt"], restored.get("shares", "")) == (
+        128000,
+        128000,
+        "",
+    )
 
 
 def test_omar_paid_the_whole_bill_so_i_owe_him_my_part(store):
@@ -144,7 +229,9 @@ def test_omar_paid_the_whole_bill_so_i_owe_him_my_part(store):
     row = dinner(bot)
     paid = [{"person": "عمر", "amount": 1280}]
     model = Model([split(row["RowKey"], paid=paid)], "عمر دفع، وإنت عليك له 896")
-    Agent(bot.core, model, "parse", [].append).chat("عمر اللي دفع، وأنا عليا غير البرجر", NOW + timedelta(minutes=1))
+    Agent(bot.core, model, "parse", [].append).chat(
+        "عمر اللي دفع، وأنا عليا غير البرجر", NOW + timedelta(minutes=1)
+    )
     [entry] = bot.saved()
     assert (entry["amount_pt"], entry["my_share_pt"]) == (0, 89600)
     assert policy.person_balances([entry])["عمر"] == -89600
@@ -153,9 +240,18 @@ def test_omar_paid_the_whole_bill_so_i_owe_him_my_part(store):
 def test_a_wrong_or_repeated_split_changes_nothing(store):
     bot = Bot(store)
     row = dinner(bot)
-    model = Model([split(row["RowKey"], shares=[{"person": "عمر", "lines": [9], "amount": None}])], [split(row["RowKey"])], [split(row["RowKey"])], "تمام")
+    model = Model(
+        [split(row["RowKey"], shares=[{"person": "عمر", "lines": [9], "amount": None}])],
+        [split(row["RowKey"])],
+        [split(row["RowKey"])],
+        "تمام",
+    )
     Agent(bot.core, model, "parse", [].append).chat("قسمها", NOW + timedelta(minutes=1))
-    bad, good, again = [json.loads(item["output"]) for item in model.calls[-1]["input"] if isinstance(item, dict) and item.get("type") == "function_call_output"]
+    bad, good, again = [
+        json.loads(item["output"])
+        for item in model.calls[-1]["input"]
+        if isinstance(item, dict) and item.get("type") == "function_call_output"
+    ]
     assert bad["error"].startswith("That split doesn't fit") and good["ok"]
     assert again["error"].startswith("That entry is already shared")
 
@@ -164,8 +260,12 @@ def test_an_old_receipt_is_split_only_once_found_or_confirmed(store):
     bot = Bot(store)
     row = dinner(bot)
     model = Model([split(row["RowKey"])], "أنهي فاتورة؟")
-    Agent(bot.core, model, "parse", [].append).chat("عمر عليه البرجر بتاع الحد", NOW + timedelta(days=3))
-    assert json.loads(model.calls[-1]["input"][-1]["output"])["error"].startswith("Ask the owner first")
+    Agent(bot.core, model, "parse", [].append).chat(
+        "عمر عليه البرجر بتاع الحد", NOW + timedelta(days=3)
+    )
+    assert json.loads(model.calls[-1]["input"][-1]["output"])["error"].startswith(
+        "Ask the owner first"
+    )
     assert not bot.saved()[0].get("shares")
 
 
@@ -260,7 +360,12 @@ def test_read_screenshot_normalizes_egyptian_dates_arabic_numerals_and_delivery_
         confidence="high",
     )
     res = readers.read_screenshot(
-        client, "vision", b"img", "image/jpeg", categories=["أكل › بقالة"], accounts=["كاش: cash", "بنك: bank"]
+        client,
+        "vision",
+        b"img",
+        "image/jpeg",
+        categories=["أكل › بقالة"],
+        accounts=["كاش: cash", "بنك: bank"],
     )
     assert res.receipt_date == "2026-10-13"
     assert res.receipt_time == "21:30"

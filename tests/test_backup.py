@@ -61,21 +61,76 @@ def _seed_all_partitions(store):
             "digest": b"\x01\x02\xab",
             "uid": uuid.UUID("11111111-2222-3333-4444-555555555555"),
         },
-        "accounts": {"RowKey": "cash", "name": "فلوس", "type": "cash", "is_default": True, "opening_balance_pt": 150000, "archived": False},
-        "trades": {"RowKey": "tr1", "account": "thndr", "ticker": "COMI", "side": "buy", "quantity": 10.0, "price_pt": 8500, "date": "2026-10-10"},
-        "valuations": {"RowKey": "val1", "account": "thndr", "ticker": "COMI", "value_pt": 90000, "as_of": "2026-10-15", "source": "form"},
-        "goals": {"RowKey": "g1", "name": "سفرية", "price_pt": 3000000, "priority": 1, "status": "active"},
-        "plans": {"RowKey": "2026-10", "free_pt": 800000, "fixed_pt": 300000, "goal_allocations": "{}"},
+        "accounts": {
+            "RowKey": "cash",
+            "name": "فلوس",
+            "type": "cash",
+            "is_default": True,
+            "opening_balance_pt": 150000,
+            "archived": False,
+        },
+        "trades": {
+            "RowKey": "tr1",
+            "account": "thndr",
+            "ticker": "COMI",
+            "side": "buy",
+            "quantity": 10.0,
+            "price_pt": 8500,
+            "date": "2026-10-10",
+        },
+        "valuations": {
+            "RowKey": "val1",
+            "account": "thndr",
+            "ticker": "COMI",
+            "value_pt": 90000,
+            "as_of": "2026-10-15",
+            "source": "form",
+        },
+        "goals": {
+            "RowKey": "g1",
+            "name": "سفرية",
+            "price_pt": 3000000,
+            "priority": 1,
+            "status": "active",
+        },
+        "plans": {
+            "RowKey": "2026-10",
+            "free_pt": 800000,
+            "fixed_pt": 300000,
+            "goal_allocations": "{}",
+        },
         "paths": {"RowKey": "p1", "name": "خطة", "monthly_saving_pt": 500000},
-        "categories": {"RowKey": "cat1", "canonical": "أكل وشرب › قهوة", "name": "قهوة", "parent": "أكل وشرب"},
+        "categories": {
+            "RowKey": "cat1",
+            "canonical": "أكل وشرب › قهوة",
+            "name": "قهوة",
+            "parent": "أكل وشرب",
+        },
         "people": {"RowKey": "carmen", "name": "كارمن"},
-        "agentruns": {"RowKey": "run1", "status": "done", "kind": "daily", "created_utc": now.isoformat()},
-        "audit": {"RowKey": "au1", "action": "edit", "table": "transactions", "row": "tx1", "at": now.isoformat()},
+        "agentruns": {
+            "RowKey": "run1",
+            "status": "done",
+            "kind": "daily",
+            "created_utc": now.isoformat(),
+        },
+        "audit": {
+            "RowKey": "au1",
+            "action": "edit",
+            "table": "transactions",
+            "row": "tx1",
+            "at": now.isoformat(),
+        },
         "proposals": {"RowKey": "pr1", "type": "budget", "status": "open", "payload": "{}"},
         "agentnotes": {"RowKey": "n1", "text": "بيشرب قهوة الصبح", "created_utc": now.isoformat()},
         "state": {"RowKey": "config", "monthly_budget_pt": 950000, "profile": "مصروف شخصي"},
         "chat": {"RowKey": "ch1", "role": "user", "text": "فاضل كام؟", "at": now.isoformat()},
-        "allocations": {"RowKey": "al1", "date": "2026-10-01", "income_pt": 2000000, "free_pt": 800000, "goals": "{}"},
+        "allocations": {
+            "RowKey": "al1",
+            "date": "2026-10-01",
+            "income_pt": 2000000,
+            "free_pt": 800000,
+            "goals": "{}",
+        },
         "lessons": {"RowKey": "le1", "note": "قهوة", "category": "أكل وشرب › قهوة", "hits": 3},
         "merchants": {
             "RowKey": "دلتا",
@@ -112,7 +167,11 @@ def _seed_all_partitions(store):
     }
     assert set(rows_by_table) == set(PARTITIONS)
     for table, row in rows_by_table.items():
-        store.upsert(table, row["RowKey"], {k: v for k, v in row.items() if k != "RowKey"}) if hasattr(store, "upsert") else store.tables[table].upsert_entity({"PartitionKey": PARTITIONS[table]} | row, mode="replace")
+        store.upsert(
+            table, row["RowKey"], {k: v for k, v in row.items() if k != "RowKey"}
+        ) if hasattr(store, "upsert") else store.tables[table].upsert_entity(
+            {"PartitionKey": PARTITIONS[table]} | row, mode="replace"
+        )
 
 
 def test_dump_covers_every_partition_and_is_gzip_v2(store, monkeypatch):
@@ -133,11 +192,18 @@ def test_dump_covers_every_partition_and_is_gzip_v2(store, monkeypatch):
     assert payload["app_version"] == "deadbeef1234"
     assert set(payload["tables"]) == set(PARTITIONS)
     assert payload["counts"] == {name: len(payload["tables"][name]) for name in PARTITIONS}
-    canonical = json.dumps(payload["tables"], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    canonical = json.dumps(
+        payload["tables"], sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
     assert payload["sha256"] == hashlib.sha256(canonical).hexdigest()
     assert payload["settings"]["ALLOWED_CHAT_ID"] == "987654"
     assert payload["settings"]["WEB_BASE_URL"] == "https://falousi.example"
-    for leaked in ("FOUNDRY_API_KEY", "TELEGRAM_BOT_TOKEN", "WEB_SESSION_SECRET", "WEB_PASSWORD_HASH"):
+    for leaked in (
+        "FOUNDRY_API_KEY",
+        "TELEGRAM_BOT_TOKEN",
+        "WEB_SESSION_SECRET",
+        "WEB_PASSWORD_HASH",
+    ):
         assert leaked not in payload["settings"]
 
 
@@ -204,7 +270,9 @@ def test_tampered_or_truncated_backup_rejected_before_any_write(store):
     bad_edm = json.loads(json.dumps(good))
     bad_edm["tables"]["state"][0]["bad"] = {"_t": "Int64", "v": "not-an-int"}
     bad_edm["sha256"] = hashlib.sha256(
-        json.dumps(bad_edm["tables"], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        json.dumps(
+            bad_edm["tables"], sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
     ).hexdigest()
 
     samples = [
@@ -252,7 +320,10 @@ def test_restore_supports_v1_plain_json_and_100_row_batching(store):
         }
         for i in range(125)
     ]
-    v1_bytes = json.dumps({"transactions": tx_rows, "state": [{"RowKey": "config", "monthly_budget_pt": 800000}]}, ensure_ascii=False).encode("utf-8")
+    v1_bytes = json.dumps(
+        {"transactions": tx_rows, "state": [{"RowKey": "config", "monthly_budget_pt": 800000}]},
+        ensure_ascii=False,
+    ).encode("utf-8")
     export.restore(store, v1_bytes)
     assert len(store.rows("transactions")) == 125
 
@@ -281,7 +352,9 @@ class FakeTelegramWorld:
                 data = self.files.get(path)
                 if data is None:
                     return httpx.Response(404)
-                return httpx.Response(200, content=data, headers={"content-type": "application/octet-stream"})
+                return httpx.Response(
+                    200, content=data, headers={"content-type": "application/octet-stream"}
+                )
             if path == "sendMessage":
                 body = json.loads(request.content)
                 self.sent.append(body)
@@ -296,7 +369,9 @@ class FakeTelegramWorld:
                 body_start = header_end + 4
                 body_end = raw.find(b"\r\n--", body_start)
                 self.documents.append((fname, raw[body_start:body_end]))
-                return httpx.Response(200, json={"result": {"message_id": 200 + len(self.documents)}})
+                return httpx.Response(
+                    200, json={"result": {"message_id": 200 + len(self.documents)}}
+                )
             if path == "getFile":
                 file_id = json.loads(request.content)["file_id"]
                 return httpx.Response(200, json={"result": {"file_path": file_id}})
@@ -361,7 +436,12 @@ def test_telegram_backup_command_and_restore_flow(store, traces, monkeypatch):
         method="POST",
         url="https://x/api/telegram",
         headers={"X-Telegram-Bot-Api-Secret-Token": WEBHOOK_SECRET},
-        body=json.dumps({"update_id": 1, "message": {"message_id": 1, "chat": {"id": CHAT_ID}, "text": "/backup"}}).encode(),
+        body=json.dumps(
+            {
+                "update_id": 1,
+                "message": {"message_id": 1, "chat": {"id": CHAT_ID}, "text": "/backup"},
+            }
+        ).encode(),
     )
     function_app.telegram_webhook.build().get_user_function()(req, w.work)
     assert len(w.documents) == 1
@@ -375,7 +455,14 @@ def test_telegram_backup_command_and_restore_flow(store, traces, monkeypatch):
         url="https://x/api/telegram",
         headers={"X-Telegram-Bot-Api-Secret-Token": WEBHOOK_SECRET},
         body=json.dumps(
-            {"update_id": 2, "message": {"message_id": 2, "chat": {"id": CHAT_ID}, "document": {"file_id": "f1", "file_name": "falousi-backup-2026-10-15.json.gz"}}}
+            {
+                "update_id": 2,
+                "message": {
+                    "message_id": 2,
+                    "chat": {"id": CHAT_ID},
+                    "document": {"file_id": "f1", "file_name": "falousi-backup-2026-10-15.json.gz"},
+                },
+            }
         ).encode(),
     )
     function_app.telegram_webhook.build().get_user_function()(req_nonempty, w.work)
@@ -391,7 +478,14 @@ def test_telegram_backup_command_and_restore_flow(store, traces, monkeypatch):
         url="https://x/api/telegram",
         headers={"X-Telegram-Bot-Api-Secret-Token": WEBHOOK_SECRET},
         body=json.dumps(
-            {"update_id": 3, "message": {"message_id": 3, "chat": {"id": CHAT_ID + 1}, "document": {"file_id": "f1", "file_name": "falousi-backup-2026-10-15.json.gz"}}}
+            {
+                "update_id": 3,
+                "message": {
+                    "message_id": 3,
+                    "chat": {"id": CHAT_ID + 1},
+                    "document": {"file_id": "f1", "file_name": "falousi-backup-2026-10-15.json.gz"},
+                },
+            }
         ).encode(),
     )
     function_app.telegram_webhook.build().get_user_function()(req_outsider, w.work)
@@ -404,7 +498,14 @@ def test_telegram_backup_command_and_restore_flow(store, traces, monkeypatch):
         url="https://x/api/telegram",
         headers={"X-Telegram-Bot-Api-Secret-Token": WEBHOOK_SECRET},
         body=json.dumps(
-            {"update_id": 4, "message": {"message_id": 4, "chat": {"id": CHAT_ID}, "document": {"file_id": "f1", "file_name": "statement.pdf"}}}
+            {
+                "update_id": 4,
+                "message": {
+                    "message_id": 4,
+                    "chat": {"id": CHAT_ID},
+                    "document": {"file_id": "f1", "file_name": "statement.pdf"},
+                },
+            }
         ).encode(),
     )
     function_app.telegram_webhook.build().get_user_function()(req_other, w.work)
@@ -418,7 +519,14 @@ def test_telegram_backup_command_and_restore_flow(store, traces, monkeypatch):
         url="https://x/api/telegram",
         headers={"X-Telegram-Bot-Api-Secret-Token": WEBHOOK_SECRET},
         body=json.dumps(
-            {"update_id": 5, "message": {"message_id": 5, "chat": {"id": CHAT_ID}, "document": {"file_id": "f1", "file_name": "falousi-backup-2026-10-15.json.gz"}}}
+            {
+                "update_id": 5,
+                "message": {
+                    "message_id": 5,
+                    "chat": {"id": CHAT_ID},
+                    "document": {"file_id": "f1", "file_name": "falousi-backup-2026-10-15.json.gz"},
+                },
+            }
         ).encode(),
     )
     function_app.telegram_webhook.build().get_user_function()(req_valid, w.work)
@@ -433,7 +541,16 @@ def test_telegram_backup_command_and_restore_flow(store, traces, monkeypatch):
         method="POST",
         url="https://x/api/telegram",
         headers={"X-Telegram-Bot-Api-Secret-Token": WEBHOOK_SECRET},
-        body=json.dumps({"update_id": 6, "callback_query": {"id": "cb1", "data": cb_data, "message": {"message_id": 101, "chat": {"id": CHAT_ID + 1}}}}).encode(),
+        body=json.dumps(
+            {
+                "update_id": 6,
+                "callback_query": {
+                    "id": "cb1",
+                    "data": cb_data,
+                    "message": {"message_id": 101, "chat": {"id": CHAT_ID + 1}},
+                },
+            }
+        ).encode(),
     )
     function_app.telegram_webhook.build().get_user_function()(req_cb_outsider, w.work)
     assert len(store.rows("transactions")) == 0
@@ -443,7 +560,16 @@ def test_telegram_backup_command_and_restore_flow(store, traces, monkeypatch):
         method="POST",
         url="https://x/api/telegram",
         headers={"X-Telegram-Bot-Api-Secret-Token": WEBHOOK_SECRET},
-        body=json.dumps({"update_id": 7, "callback_query": {"id": "cb2", "data": cb_data, "message": {"message_id": 101, "chat": {"id": CHAT_ID}}}}).encode(),
+        body=json.dumps(
+            {
+                "update_id": 7,
+                "callback_query": {
+                    "id": "cb2",
+                    "data": cb_data,
+                    "message": {"message_id": 101, "chat": {"id": CHAT_ID}},
+                },
+            }
+        ).encode(),
     )
     function_app.telegram_webhook.build().get_user_function()(req_cb, w.work)
     assert len(store.rows("transactions")) == 1
@@ -489,9 +615,15 @@ def test_web_home_empty_backup_send_and_restore_api(store, monkeypatch):
 
     # Auth & origin checks on POST /api/restore and POST /api/backup/send
     assert api.handle("POST", "/api/restore", {}, {"origin": BASE}, backup_gz, NOW).status == 401
-    assert call("POST", "/api/restore", backup_gz, headers={"origin": "https://evil.example"}).status == 403
+    assert (
+        call("POST", "/api/restore", backup_gz, headers={"origin": "https://evil.example"}).status
+        == 403
+    )
     assert api.handle("POST", "/api/backup/send", {}, {"origin": BASE}, b"{}", NOW).status == 401
-    assert call("POST", "/api/backup/send", b"{}", headers={"origin": "https://evil.example"}).status == 403
+    assert (
+        call("POST", "/api/backup/send", b"{}", headers={"origin": "https://evil.example"}).status
+        == 403
+    )
 
     # Corrupted upload -> 400 and leaves storage empty
     assert call("POST", "/api/restore", b"corrupted").status == 400

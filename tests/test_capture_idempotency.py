@@ -17,12 +17,16 @@ def test_repeated_message_id_returns_cached_reply_and_undo_within_10_min(web):  
     assert first["entry"]["amount_pt"] == 5_000
     calls_after_first = web.bot.model_calls
 
-    repeat = web.post("message", {"id": "m-idem-1", "text": "قهوة بخمسين"}, at=NOW + timedelta(minutes=9))
+    repeat = web.post(
+        "message", {"id": "m-idem-1", "text": "قهوة بخمسين"}, at=NOW + timedelta(minutes=9)
+    )
     assert repeat == first
     assert web.bot.model_calls == calls_after_first
     assert len(web.bot.saved()) == 1
 
-    expired = web.post("message", {"id": "m-idem-1", "text": "قهوة بخمسين"}, at=NOW + timedelta(minutes=11))
+    expired = web.post(
+        "message", {"id": "m-idem-1", "text": "قهوة بخمسين"}, at=NOW + timedelta(minutes=11)
+    )
     assert expired == {"reply": ""}
     assert len(web.bot.saved()) == 1
 
@@ -33,7 +37,9 @@ def test_repeated_message_question_returns_cached_question_and_choices(web):  # 
     assert "صح" in first["reply"]
     assert first.get("question")
 
-    repeat = web.post("message", {"id": "m-q-1", "text": "تذكرة ١٥٠٠"}, at=NOW + timedelta(minutes=2))
+    repeat = web.post(
+        "message", {"id": "m-q-1", "text": "تذكرة ١٥٠٠"}, at=NOW + timedelta(minutes=2)
+    )
     assert repeat == first
 
 

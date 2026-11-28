@@ -25,7 +25,9 @@ QUESTION_SECONDS = 120
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
-    load_settings("TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "ALLOWED_CHAT_ID", "WEB_SESSION_SECRET")
+    load_settings(
+        "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "ALLOWED_CHAT_ID", "WEB_SESSION_SECRET"
+    )
     base = sys.argv[1].rstrip("/")
     webhook = f"{base}/api/telegram"
     chat_id = int(os.environ["ALLOWED_CHAT_ID"])
@@ -44,7 +46,10 @@ def main():
             next_id += 1
             message_id = next_id
             created.append(message_id)
-        body = {"update_id": message_id, "message": {"message_id": message_id, "chat": {"id": chat}} | message}
+        body = {
+            "update_id": message_id,
+            "message": {"message_id": message_id, "chat": {"id": chat}} | message,
+        }
         started = time.perf_counter()
         response = http.post(webhook, json=body, headers={SECRET_HEADER: header})
         return response, time.perf_counter() - started, message_id
@@ -63,12 +68,22 @@ def main():
     check("webhook no error", not info.get("last_error_message"))
 
     response, seconds, wrong_id = post({"text": "قهوة بخمسين"}, header="wrong")
-    check("wrong secret: empty 200, nothing saved", response.status_code == 200 and not response.content
-          and not rows(wrong_id) and not store.get("state", f"msg-telegram-{wrong_id}"))
+    check(
+        "wrong secret: empty 200, nothing saved",
+        response.status_code == 200
+        and not response.content
+        and not rows(wrong_id)
+        and not store.get("state", f"msg-telegram-{wrong_id}"),
+    )
 
     response, seconds, other_id = post({"text": "قهوة بخمسين"}, chat=chat_id + 1)
-    check("other chat: empty 200, nothing saved", response.status_code == 200 and not response.content
-          and not rows(other_id) and not store.get("state", f"msg-telegram-{other_id}"))
+    check(
+        "other chat: empty 200, nothing saved",
+        response.status_code == 200
+        and not response.content
+        and not rows(other_id)
+        and not store.get("state", f"msg-telegram-{other_id}"),
+    )
 
     response, seconds, _ = post({"text": "/month"})
     check("command", response.status_code == 200, f"{seconds:.2f}s")
@@ -78,7 +93,9 @@ def main():
 
     audio = (ROOT / "tests" / "audio" / "01.ogg").read_bytes()
     sent = http.post(
-        f"{telegram.base}/sendVoice", data={"chat_id": chat_id, "caption": "اختبار"}, files={"voice": ("note.ogg", audio)}
+        f"{telegram.base}/sendVoice",
+        data={"chat_id": chat_id, "caption": "اختبار"},
+        files={"voice": ("note.ogg", audio)},
     )
     sent.raise_for_status()
     file_id = sent.json()["result"]["voice"]["file_id"]
@@ -86,7 +103,11 @@ def main():
     voice = {"voice": {"file_id": file_id, "duration": 3}}
     response, seconds, voice_id = post(voice)
     saved = rows(voice_id)
-    check("real voice note saved one row", response.status_code == 200 and len(saved) == 1, f"{seconds:.2f}s")
+    check(
+        "real voice note saved one row",
+        response.status_code == 200 and len(saved) == 1,
+        f"{seconds:.2f}s",
+    )
     check("amount is right", bool(saved) and saved[0]["amount_pt"] == 5000)
 
     post(voice, message_id=voice_id)
@@ -94,13 +115,20 @@ def main():
 
     answer = http.get(base)
     check("web app loads", answer.status_code == 200 and "root" in answer.text)
-    check("security headers", "default-src 'self'" in answer.headers.get("content-security-policy", ""))
+    check(
+        "security headers",
+        "default-src 'self'" in answer.headers.get("content-security-policy", ""),
+    )
     answer = http.get(f"{base}/api/home")
     check("API without a session: empty 401", answer.status_code == 401 and not answer.content)
     check("login page asks for a password", 'type="password"' in http.get(f"{base}/login").text)
-    answer = http.post(f"{base}/login", data={"password": "x"}, headers={"Origin": "https://evil.example"})
+    answer = http.post(
+        f"{base}/login", data={"password": "x"}, headers={"Origin": "https://evil.example"}
+    )
     check("login from another site is refused", answer.status_code == 403)
-    answer = http.post(f"{base}/api/inbound/thndr", json={"id": "x"}, headers={"X-Inbound-Secret": "wrong"})
+    answer = http.post(
+        f"{base}/api/inbound/thndr", json={"id": "x"}, headers={"X-Inbound-Secret": "wrong"}
+    )
     check("forged email: empty 200", answer.status_code == 200 and not answer.content)
 
     # A wrong password here would count toward your lockout, and the script doesn't know the right one.
@@ -110,7 +138,10 @@ def main():
     answer = http.get(f"{base}/api/home", headers=session)
     check("signed in, home loads", answer.status_code == 200 and "remaining_pt" in answer.json())
     for route in ("planner", "dashboard", "investments", "people", "settings", "inbox", "entries"):
-        check(f"signed in, {route} loads", http.get(f"{base}/api/{route}", headers=session).status_code == 200)
+        check(
+            f"signed in, {route} loads",
+            http.get(f"{base}/api/{route}", headers=session).status_code == 200,
+        )
     answer = http.post(f"{base}/api/entries", json={"amount": 1}, headers=session)
     check("a write without Origin is refused", answer.status_code == 403)
 
@@ -120,7 +151,10 @@ def main():
     while time.monotonic() < deadline and len(store.rows("agentruns")) == runs_before:
         time.sleep(3)
     runs = store.rows("agentruns")
-    check("a question goes through the queue to the agent", len(runs) > runs_before and runs[0]["status"] == "done")
+    check(
+        "a question goes through the queue to the agent",
+        len(runs) > runs_before and runs[0]["status"] == "done",
+    )
 
     for message_id in created:
         for row in rows(message_id):

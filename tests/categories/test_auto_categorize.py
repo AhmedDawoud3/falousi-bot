@@ -14,7 +14,13 @@ NOW = datetime(2026, 10, 15, 12, 0, tzinfo=UTC)
 
 
 def _setup(store, categorize=None, fit_category=None):
-    core = Core(store, lambda *_a, **_k: parser.UNKNOWN, Settings(), categorize=categorize, fit_category=fit_category)
+    core = Core(
+        store,
+        lambda *_a, **_k: parser.UNKNOWN,
+        Settings(),
+        categorize=categorize,
+        fit_category=fit_category,
+    )
     api = webapi.WebApi(core, "test-secret", "https://x", None)
     return core, api
 
@@ -47,7 +53,14 @@ def test_lesson_beats_model(store):
     store.merge(
         "lessons",
         policy.normalize("subway"),
-        {"note": "subway", "was": "", "category": "قهوة", "kind": "free", "count": 1, "updated_utc": NOW.isoformat()},
+        {
+            "note": "subway",
+            "was": "",
+            "category": "قهوة",
+            "kind": "free",
+            "count": 1,
+            "updated_utc": NOW.isoformat(),
+        },
     )
     core.bust_caches()
     assert core.suggest_category({"note": "subway", "kind": "free"}) == "قهوة"
@@ -134,7 +147,18 @@ def test_bulk_categorize_respects_month_and_owner_and_undo_restores(store):
     core, api = _setup(store, categorize=lambda **_k: "قهوة")
     core.category("قهوة")
     core.category("أكل بره")
-    store.merge("lessons", policy.normalize("koshary"), {"note": "koshary", "was": "", "category": "أكل بره", "kind": "free", "count": 1, "updated_utc": NOW.isoformat()})
+    store.merge(
+        "lessons",
+        policy.normalize("koshary"),
+        {
+            "note": "koshary",
+            "was": "",
+            "category": "أكل بره",
+            "kind": "free",
+            "count": 1,
+            "updated_utc": NOW.isoformat(),
+        },
+    )
 
     past_match = transaction_row(
         NOW - timedelta(days=2),
@@ -268,7 +292,10 @@ def test_parser_categorize_entry_handles_valid_and_validation_error():
                 usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2),
             )
 
-    assert parser.categorize_entry(FakeClient(parser.CategoryChoice(category="قهوة")), "dep", "latte") == "قهوة"
+    assert (
+        parser.categorize_entry(FakeClient(parser.CategoryChoice(category="قهوة")), "dep", "latte")
+        == "قهوة"
+    )
     try:
         parser.CategoryChoice.model_validate({})
     except ValidationError as exc:
@@ -308,7 +335,10 @@ def test_ai_categorized_rows_do_not_poison_habits_or_past_note_lookup(store):
         )
 
     assert policy.habits(store.rows("transactions", "deleted eq false")) == []
-    assert core.suggest_category({"note": "مشوار أوبر", "kind": "free", "amount_pt": 6000}) == "مواصلات › أوبر"
+    assert (
+        core.suggest_category({"note": "مشوار أوبر", "kind": "free", "amount_pt": 6000})
+        == "مواصلات › أوبر"
+    )
     assert calls == ["مشوار أوبر"]
 
 
@@ -344,7 +374,15 @@ def test_suggest_category_sends_matching_only_examples_context_and_empty_tree(st
 
     # Works even with completely empty categories table and never leaks unrelated coffee habits.
     rec = json.dumps({"v": 2, "lines": [{"name": "اشتراك شهري"}]})
-    out = core.suggest_category({"note": "اشتراك الجيم", "kind": "fixed", "amount_pt": 40000, "merchant": "Gold Gym", "receipt": rec})
+    out = core.suggest_category(
+        {
+            "note": "اشتراك الجيم",
+            "kind": "fixed",
+            "amount_pt": 40000,
+            "merchant": "Gold Gym",
+            "receipt": rec,
+        }
+    )
     assert out == "صحة › جيم"
     assert len(captured) == 1
     assert captured[0]["examples"] == []
@@ -414,7 +452,12 @@ def test_bulk_categorize_records_lessons_and_respects_ai_cap(store, monkeypatch)
         account="cash",
     )
     store.add_transactions([r1])
-    status, res = _call(api, "POST", "/api/entries/bulk", {"action": "categorize", "ids": [r1["RowKey"]], "category": "مواصلات"})
+    status, res = _call(
+        api,
+        "POST",
+        "/api/entries/bulk",
+        {"action": "categorize", "ids": [r1["RowKey"]], "category": "مواصلات"},
+    )
     assert status == 200 and res["count"] == 1
     assert store.get("lessons", policy.normalize("تاكسي المطار"))["category"] == "مواصلات"
 
@@ -474,7 +517,9 @@ def test_save_receipt_respects_variable_merchant_rule_mode(store):
 
 
 def _fit_core(store, fit, propose=lambda **_k: "تاكسي"):
-    return Core(store, lambda *_a, **_k: parser.UNKNOWN, Settings(), categorize=propose, fit_category=fit)
+    return Core(
+        store, lambda *_a, **_k: parser.UNKNOWN, Settings(), categorize=propose, fit_category=fit
+    )
 
 
 def test_two_step_proposal_never_sees_tree_and_fit_gets_tree_with_counts(store):
@@ -558,8 +603,16 @@ def test_past_habits_no_longer_short_circuit_the_model(store):
 def test_auto_merchant_does_not_short_circuit_suggest_category_only_explicit_rules_do(store):
     calls = []
     core, _ = _setup(store, categorize=lambda **kw: calls.append(kw) or "مواصلات › تاكسي")
-    store.merge("merchants", "autom", {"name": "AutoM", "rule_mode": "auto", "category": "أكل › مطاعم", "count": 2})
-    store.merge("merchants", "fixedm", {"name": "FixedM", "rule_mode": "fixed", "category": "صحة › جيم", "count": 2})
+    store.merge(
+        "merchants",
+        "autom",
+        {"name": "AutoM", "rule_mode": "auto", "category": "أكل › مطاعم", "count": 2},
+    )
+    store.merge(
+        "merchants",
+        "fixedm",
+        {"name": "FixedM", "rule_mode": "fixed", "category": "صحة › جيم", "count": 2},
+    )
     store.merge(
         "merchants",
         "varm",
@@ -567,24 +620,73 @@ def test_auto_merchant_does_not_short_circuit_suggest_category_only_explicit_rul
             "name": "VarM",
             "rule_mode": "variable",
             "category": "أكل › مطاعم",
-            "amount_rules": json.dumps([{"pt": 8500, "category": "أكل › قهوة", "kind": "free", "note": "قهوة"}], ensure_ascii=False),
+            "amount_rules": json.dumps(
+                [{"pt": 8500, "category": "أكل › قهوة", "kind": "free", "note": "قهوة"}],
+                ensure_ascii=False,
+            ),
         },
     )
 
-    assert core.suggest_category({"note": "رحلة", "merchant": "AutoM", "merchant_key": "autom", "kind": "free", "amount_pt": 5000}) == "مواصلات › تاكسي"
+    assert (
+        core.suggest_category(
+            {
+                "note": "رحلة",
+                "merchant": "AutoM",
+                "merchant_key": "autom",
+                "kind": "free",
+                "amount_pt": 5000,
+            }
+        )
+        == "مواصلات › تاكسي"
+    )
     assert len(calls) == 1
 
-    assert core.suggest_category({"note": "اشتراك", "merchant": "FixedM", "merchant_key": "fixedm", "kind": "free", "amount_pt": 40000}) == "صحة › جيم"
+    assert (
+        core.suggest_category(
+            {
+                "note": "اشتراك",
+                "merchant": "FixedM",
+                "merchant_key": "fixedm",
+                "kind": "free",
+                "amount_pt": 40000,
+            }
+        )
+        == "صحة › جيم"
+    )
     assert len(calls) == 1
 
-    assert core.suggest_category({"note": "مشروب", "merchant": "VarM", "merchant_key": "varm", "kind": "free", "amount_pt": 8500}) == "أكل › قهوة"
+    assert (
+        core.suggest_category(
+            {
+                "note": "مشروب",
+                "merchant": "VarM",
+                "merchant_key": "varm",
+                "kind": "free",
+                "amount_pt": 8500,
+            }
+        )
+        == "أكل › قهوة"
+    )
     assert len(calls) == 1
 
-    assert core.suggest_category({"note": "مشوار", "merchant": "VarM", "merchant_key": "varm", "kind": "free", "amount_pt": 20000}) == "مواصلات › تاكسي"
+    assert (
+        core.suggest_category(
+            {
+                "note": "مشوار",
+                "merchant": "VarM",
+                "merchant_key": "varm",
+                "kind": "free",
+                "amount_pt": 20000,
+            }
+        )
+        == "مواصلات › تاكسي"
+    )
     assert len(calls) == 2
 
 
-def test_explicit_categorize_endpoints_force_ai_past_merchants_lessons_and_habits(store, monkeypatch):
+def test_explicit_categorize_endpoints_force_ai_past_merchants_lessons_and_habits(
+    store, monkeypatch
+):
     propose_calls, fit_calls = [], []
 
     def propose(**kw):
@@ -596,11 +698,22 @@ def test_explicit_categorize_endpoints_force_ai_past_merchants_lessons_and_habit
         return "مواصلات › أوبر"
 
     core, api = _setup(store, categorize=propose, fit_category=fit)
-    store.merge("merchants", "uber", {"name": "Uber", "rule_mode": "fixed", "category": "أكل › مطاعم", "count": 3})
+    store.merge(
+        "merchants",
+        "uber",
+        {"name": "Uber", "rule_mode": "fixed", "category": "أكل › مطاعم", "count": 3},
+    )
     store.merge(
         "lessons",
         policy.normalize("أوبر للمطار"),
-        {"note": "أوبر للمطار", "was": "", "category": "أكل › مطاعم", "kind": "free", "count": 2, "updated_utc": NOW.isoformat()},
+        {
+            "note": "أوبر للمطار",
+            "was": "",
+            "category": "أكل › مطاعم",
+            "kind": "free",
+            "count": 2,
+            "updated_utc": NOW.isoformat(),
+        },
     )
     for idx in range(3):
         store.add_transactions(
@@ -651,7 +764,9 @@ def test_explicit_categorize_endpoints_force_ai_past_merchants_lessons_and_habit
     assert propose_calls[0]["examples"] == []
     assert len(fit_calls) == 1
 
-    status_b, body_b = _call(api, "POST", "/api/entries/bulk", {"action": "categorize", "ids": [target["RowKey"]]})
+    status_b, body_b = _call(
+        api, "POST", "/api/entries/bulk", {"action": "categorize", "ids": [target["RowKey"]]}
+    )
     assert status_b == 200 and body_b["count"] == 1
     assert len(propose_calls) == 2
     assert propose_calls[1]["examples"] == []

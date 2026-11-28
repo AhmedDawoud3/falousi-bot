@@ -32,7 +32,10 @@ def app(world, traces, monkeypatch):  # noqa: F811
 def saved(traces):
     """Index rows newest first, and every stored blob by name."""
     rows = list(traces.table.list_entities())
-    blobs = {name: traces.container.download_blob(name).readall() for name in traces.container.list_blob_names()}
+    blobs = {
+        name: traces.container.download_blob(name).readall()
+        for name in traces.container.list_blob_names()
+    }
     return rows, blobs
 
 
@@ -50,8 +53,17 @@ def web(method, path, body=b"", cookie=True, content_type="application/json", pa
     headers = {"origin": "https://x", "content-type": content_type}
     if cookie:
         headers["cookie"] = auth.session_cookie(WEB_SECRET, datetime.now(UTC)).split(";")[0]
-    request = func.HttpRequest(method, f"/{path}", headers=headers, body=body, route_params={"path": path}, params=params or {})
-    return function_app.web.build().get_user_function()(request, SimpleNamespace(set=lambda _: None))
+    request = func.HttpRequest(
+        method,
+        f"/{path}",
+        headers=headers,
+        body=body,
+        route_params={"path": path},
+        params=params or {},
+    )
+    return function_app.web.build().get_user_function()(
+        request, SimpleNamespace(set=lambda _: None)
+    )
 
 
 def test_a_voice_note_is_one_tree_with_audio_transcript_parse_writes_and_reply(app, traces):
@@ -71,8 +83,14 @@ def test_a_voice_note_is_one_tree_with_audio_transcript_parse_writes_and_reply(a
     assert by_name["parse"]["output"]["items"][0]["amount"] == 50
     kinds = {span["kind"] for span in spans}
     assert {"request", "model", "http", "write"} <= kinds
-    model_call = next(span for span in spans if span["kind"] == "http" and span["name"].endswith("/chat/completions"))
-    assert model_call["input"]["messages"][-1]["content"] == "قهوة بخمسين"  # the full prompt is kept
+    model_call = next(
+        span
+        for span in spans
+        if span["kind"] == "http" and span["name"].endswith("/chat/completions")
+    )
+    assert (
+        model_call["input"]["messages"][-1]["content"] == "قهوة بخمسين"
+    )  # the full prompt is kept
     reply = next(span for span in spans if span["name"].endswith("/sendMessage"))
     assert reply["input"]["text"].startswith("تمام. 50 ج")
 
@@ -81,11 +99,26 @@ def test_no_secret_reaches_a_trace(app, traces):
     app.say("قهوة بخمسين")
     app.type("/export")
     web("POST", "api/message", json.dumps({"id": "w1", "text": "قهوة بخمسين"}).encode())
-    web("POST", "login", f"password={PASSWORD}".encode(), cookie=False, content_type="application/x-www-form-urlencoded")
+    web(
+        "POST",
+        "login",
+        f"password={PASSWORD}".encode(),
+        cookie=False,
+        content_type="application/x-www-form-urlencoded",
+    )
     rows, blobs = saved(traces)
-    stored = json.dumps(rows, default=str, ensure_ascii=False) + "".join(blob.decode("utf-8", "replace") for blob in blobs.values())
+    stored = json.dumps(rows, default=str, ensure_ascii=False) + "".join(
+        blob.decode("utf-8", "replace") for blob in blobs.values()
+    )
     cookie = auth.session_cookie(WEB_SECRET, datetime.now(UTC)).split(";")[0].split("=", 1)[1]
-    for secret in (session.TOKEN, session.SECRET, "test-key", WEB_SECRET, PASSWORD, cookie.split(".")[1]):
+    for secret in (
+        session.TOKEN,
+        session.SECRET,
+        "test-key",
+        WEB_SECRET,
+        PASSWORD,
+        cookie.split(".")[1],
+    ):
         assert secret not in stored
     assert "bot[secret]/sendMessage" in stored  # Telegram URLs carry the token: kept, but scrubbed
 
@@ -141,11 +174,17 @@ def test_a_failed_save_never_costs_the_reply(app, traces, monkeypatch, caplog):
 
 
 def test_a_failing_step_marks_the_trace_as_an_error(app, traces):
-    assert app.deliver({"text": "رسالة مش في السكريبت"}) == "حصلت مشكلة وأنا بسمع. جرّب تاني أو اكتب المبلغ."
+    assert (
+        app.deliver({"text": "رسالة مش في السكريبت"})
+        == "حصلت مشكلة وأنا بسمع. جرّب تاني أو اكتب المبلغ."
+    )
     rows, blobs = saved(traces)
     assert rows[0]["status"] == "error"
     assert "KeyError" in rows[0]["errors"]
-    assert next(span for span in flatten(tree(blobs, rows[0])) if span["name"] == "parse")["error"] == "KeyError"
+    assert (
+        next(span for span in flatten(tree(blobs, rows[0])) if span["name"] == "parse")["error"]
+        == "KeyError"
+    )
 
 
 def test_an_agent_run_shows_each_tool_call_with_its_arguments_result_and_cost(store, traces):
@@ -160,7 +199,9 @@ def test_an_agent_run_shows_each_tool_call_with_its_arguments_result_and_cost(st
     assert tool["name"] == "AddTransaction"
     assert json.loads(tool["input"])["amount"] == 120
     assert "error" not in tool["output"]
-    assert any(span["kind"] == "write" and "transactions/" in span["name"] for span in flatten(tool))
+    assert any(
+        span["kind"] == "write" and "transactions/" in span["name"] for span in flatten(tool)
+    )
     assert run["fields"]["tokens_in"] == 2000 and rows[0]["usd"] > 0
     assert store.rows("agentruns")[0]["trace"] == rows[0]["RowKey"]
 
@@ -181,13 +222,21 @@ def test_cost_adds_up_on_the_step_and_the_trace(traces):
         trace.cost("analysis", 50, 10, 0.5)
         trace.write("state", "ai-usage-2026-11", "merge")
     assert root.usd == 0.75
-    assert root.root.children[0].fields == {"tokens_in": 150, "tokens_out": 30, "usd": 0.75, "model": "analysis"}
+    assert root.root.children[0].fields == {
+        "tokens_in": 150,
+        "tokens_out": 30,
+        "usd": 0.75,
+        "model": "analysis",
+    }
     rows, _ = saved(traces)
     assert (rows[0]["usd"], rows[0]["models"]) == (0.75, "analysis")
 
 
 def test_a_step_with_no_call_and_no_write_is_not_saved(traces):
-    with trace.request(traces, "web", "POST /api/translate"), trace.step("translate", "model") as step:
+    with (
+        trace.request(traces, "web", "POST /api/translate"),
+        trace.step("translate", "model") as step,
+    ):
         step.output = {"قهوة": "Coffee"}  # answered from the cache
     assert saved(traces) == ([], {})
 
@@ -229,7 +278,10 @@ def test_the_viewer_lists_opens_plays_and_deletes_a_trace(app, traces, store):
 
 
 def test_stored_bytes_that_are_not_audio_or_images_only_download(app, traces):
-    with trace.request(traces, "web", "POST /api/voice") as made, trace.step("speech_to_text", input=trace.Media(b"<script>x</script>", "text/html")):
+    with (
+        trace.request(traces, "web", "POST /api/voice") as made,
+        trace.step("speech_to_text", input=trace.Media(b"<script>x</script>", "text/html")),
+    ):
         trace.write("state", "x", "merge")
     answer = web("GET", f"api/traces/{made.id}/media/0")
     assert answer.mimetype == "application/octet-stream"
@@ -268,7 +320,13 @@ def test_filters_by_text_source_status_flag_and_day(app, traces):
     today = datetime.now(UTC).date().isoformat()
     assert len(listed(**{"from": today, "to": today})) == 3
     assert listed(to="2000-01-01") == []
-    for bad in ({"source": "x' or 1"}, {"status": "nope"}, {"flag": "x"}, {"from": "2026-1-1"}, {"min_usd": "a"}):
+    for bad in (
+        {"source": "x' or 1"},
+        {"status": "nope"},
+        {"flag": "x"},
+        {"from": "2026-1-1"},
+        {"min_usd": "a"},
+    ):
         assert web("GET", "api/traces", params=bad).status_code == 400
 
 
@@ -281,7 +339,12 @@ def test_a_parse_that_gave_up_is_flagged_unknown(app, traces):
 def test_the_owner_flags_a_trace_with_a_note_and_clears_it(app, traces):
     app.say("قهوة بخمسين")
     [row] = listed()
-    assert web("POST", f"api/traces/{row['id']}/flag", json.dumps({"note": "المبلغ غلط"}).encode()).status_code == 200
+    assert (
+        web(
+            "POST", f"api/traces/{row['id']}/flag", json.dumps({"note": "المبلغ غلط"}).encode()
+        ).status_code
+        == 200
+    )
     detail = api_json(f"api/traces/{row['id']}")[1]["trace"]
     assert (detail["flags"], detail["note"]) == (["bad"], "المبلغ غلط")
     assert [found["id"] for found in listed(flag="bad")] == [row["id"]]
@@ -294,7 +357,9 @@ def test_editing_an_entry_flags_the_trace_that_made_it_with_before_and_after(app
     app.say("قهوة بخمسين")
     [made] = listed()
     entry = store.rows("transactions")[0]["RowKey"]
-    assert web("PATCH", f"api/entries/{entry}", json.dumps({"amount": 75}).encode()).status_code == 200
+    assert (
+        web("PATCH", f"api/entries/{entry}", json.dumps({"amount": 75}).encode()).status_code == 200
+    )
     detail = api_json(f"api/traces/{made['id']}")[1]["trace"]
     assert detail["flags"] == ["corrected"]
     [change] = detail["corrections"]
@@ -336,20 +401,45 @@ def test_stats_count_by_cairo_day_and_split_cost_by_step():
     from datetime import date
 
     def row(utc, **fields):
-        return {"created_utc": utc, "source": "telegram", "status": "ok", "ms": 100, "usd": 0.0, "flags": ""} | fields
+        return {
+            "created_utc": utc,
+            "source": "telegram",
+            "status": "ok",
+            "ms": 100,
+            "usd": 0.0,
+            "flags": "",
+        } | fields
 
     rows = [
-        row("2026-11-03T22:30:00+00:00", ms=900, usd=0.03, stepstats='{"parse": [400, 0.01], "speech_to_text": [300, 0.0]}'),
+        row(
+            "2026-11-03T22:30:00+00:00",
+            ms=900,
+            usd=0.03,
+            stepstats='{"parse": [400, 0.01], "speech_to_text": [300, 0.0]}',
+        ),
         row("2026-11-04T10:00:00+00:00", status="error", flags="failed,unknown"),
-        row("2026-11-04T11:00:00+00:00", source="web", flags="corrected", usd=0.02),  # saved before step stats: "other"
+        row(
+            "2026-11-04T11:00:00+00:00", source="web", flags="corrected", usd=0.02
+        ),  # saved before step stats: "other"
         row("2026-11-04T12:00:00+00:00", status="outsider", source="web"),
         row("2026-10-01T12:00:00+00:00"),  # outside the window
     ]
     figures = trace.stats(rows, date(2026, 11, 4), 7)
     today = figures["volume"][-1]
     assert figures["days"][-1] == "2026-11-04" and len(figures["days"]) == 7
-    assert (today["telegram"], today["web"], today["outsider"]) == (2, 1, 1)  # 22:30 UTC on the 3rd is the 4th in Cairo
-    assert figures["quality"][-1] == {"day": "2026-11-04", "traces": 3, "errors": 1, "unknown": 1, "corrected": 1, "bad": 0}
+    assert (today["telegram"], today["web"], today["outsider"]) == (
+        2,
+        1,
+        1,
+    )  # 22:30 UTC on the 3rd is the 4th in Cairo
+    assert figures["quality"][-1] == {
+        "day": "2026-11-04",
+        "traces": 3,
+        "errors": 1,
+        "unknown": 1,
+        "corrected": 1,
+        "bad": 0,
+    }
     spent = figures["cost"][-1]
     assert (spent["parse"], round(spent["other"], 6), spent["total"]) == (0.01, 0.04, 0.05)
     speed = {item["step"]: item for item in figures["speed"]}
@@ -363,7 +453,9 @@ def test_the_dashboard_endpoint_reports_todays_traffic(app, traces):
     figures = json.loads(answer.get_body())
     assert answer.status_code == 200
     assert (figures["volume"][-1]["telegram"], figures["volume"][-1]["outsider"]) == (1, 1)
-    assert {"parse", "speech_to_text", "request · telegram"} <= {item["step"] for item in figures["speed"]}
+    assert {"parse", "speech_to_text", "request · telegram"} <= {
+        item["step"] for item in figures["speed"]
+    }
     assert figures["cap_usd"] > 0
     assert web("GET", "api/traces/stats", params={"days": "1000"}).status_code == 400
 
@@ -371,7 +463,13 @@ def test_the_dashboard_endpoint_reports_todays_traffic(app, traces):
 # Eval cases (T5)
 
 
-CASE = {"text": "قهوة بخمسين", "intent": "add", "amounts": [75], "date_offset_days": 0, "kind": "free"}
+CASE = {
+    "text": "قهوة بخمسين",
+    "intent": "add",
+    "amounts": [75],
+    "date_offset_days": 0,
+    "kind": "free",
+}
 
 
 def save_case(trace_id, case=CASE):
@@ -387,7 +485,10 @@ def test_a_voice_trace_becomes_an_eval_case_that_outlives_the_trace(app, traces)
     assert "eval" in api_json(f"api/traces/{made}")[1]["trace"]["flags"]
     assert api_json(f"api/traces/{made}", "DELETE")[0] == 200
     audio = web("GET", f"api/evalcases/{made}/audio")
-    assert audio.get_body() == "قهوة بخمسين".encode() and audio.headers["Content-Disposition"] == "attachment"
+    assert (
+        audio.get_body() == "قهوة بخمسين".encode()
+        and audio.headers["Content-Disposition"] == "attachment"
+    )
     assert api_json(f"api/evalcases/{made}", "DELETE")[0] == 200
     assert api_json("api/evalcases")[1]["cases"] == []
     assert web("GET", f"api/evalcases/{made}/audio").status_code == 404
@@ -396,7 +497,14 @@ def test_a_voice_trace_becomes_an_eval_case_that_outlives_the_trace(app, traces)
 def test_an_eval_case_with_a_bad_answer_is_refused(app, traces):
     app.say("قهوة بخمسين")
     made = listed()[0]["id"]
-    for bad in ({"intent": "spend"}, {"amounts": [-5]}, {"amounts": "50"}, {"date_offset_days": 3}, {"kind": "gift"}, {"text": ""}):
+    for bad in (
+        {"intent": "spend"},
+        {"amounts": [-5]},
+        {"amounts": "50"},
+        {"date_offset_days": 3},
+        {"kind": "gift"},
+        {"text": ""},
+    ):
         assert save_case(made, CASE | bad).status_code == 400
     assert save_case("9999999999999-0000abcd").status_code == 404
 
@@ -409,11 +517,18 @@ def test_pull_writes_cases_and_audio_into_the_private_folder(app, traces, tmp_pa
 
     def through_the_app(request):
         answer = web(request.method, request.url.path.lstrip("/"))
-        return httpx.Response(answer.status_code, content=answer.get_body(), headers={"content-type": answer.mimetype or ""})
+        return httpx.Response(
+            answer.status_code,
+            content=answer.get_body(),
+            headers={"content-type": answer.mimetype or ""},
+        )
 
     http = httpx.Client(base_url="https://x", transport=httpx.MockTransport(through_the_app))
     assert pull_evals.pull(http, tmp_path) == (1, 1)
-    [case] = [json.loads(line) for line in (tmp_path / "cases.jsonl").read_text(encoding="utf-8").splitlines()]
+    [case] = [
+        json.loads(line)
+        for line in (tmp_path / "cases.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
     assert case["amounts"] == [75]
     assert (tmp_path / "audio" / f"{case['id']}.ogg").read_bytes() == "قهوة بخمسين".encode()
 

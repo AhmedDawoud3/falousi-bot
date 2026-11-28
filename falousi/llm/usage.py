@@ -30,7 +30,9 @@ def record(store: Any, now: datetime, deployment: str, usage: Any) -> None:
         return
     # Chat completions and the Responses API name these differently.
     prompt = getattr(usage, "prompt_tokens", None) or getattr(usage, "input_tokens", 0) or 0
-    completion = getattr(usage, "completion_tokens", None) or getattr(usage, "output_tokens", 0) or 0
+    completion = (
+        getattr(usage, "completion_tokens", None) or getattr(usage, "output_tokens", 0) or 0
+    )
     price_in, price_out = PRICES.get(deployment, PRICES["default"])
     spent = (prompt * price_in + completion * price_out) / MILLION
     trace.cost(deployment, prompt, completion, spent)

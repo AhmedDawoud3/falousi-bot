@@ -22,7 +22,20 @@ def test_export_has_bom_columns_and_arabic(bot):
     assert reply.filename == "falousi-2026-10.csv"
     header, row = read_csv(reply.document)
     assert ",".join(header) == COLUMNS
-    assert row[1:] == ["2026-10-15", "15:00", "50.00", "قهوة", "قهوة بخمسين", "text", "free", "قهوة", "cash", "False", "50.00", ""]
+    assert row[1:] == [
+        "2026-10-15",
+        "15:00",
+        "50.00",
+        "قهوة",
+        "قهوة بخمسين",
+        "text",
+        "free",
+        "قهوة",
+        "cash",
+        "False",
+        "50.00",
+        "",
+    ]
 
 
 def test_export_defaults_to_the_current_month_and_excludes_deleted(bot):
@@ -63,7 +76,10 @@ def snapshot(store):
 
 def test_backup_restores_into_empty_storage_and_matches(bot, store):
     bot.say("قهوة", add(50, category="قهوة"))
-    bot.say("اشتريت", result("trade", trade={"side": "buy", "ticker": "X", "quantity": 1.5, "price": 200}))
+    bot.say(
+        "اشتريت",
+        result("trade", trade={"side": "buy", "ticker": "X", "quantity": 1.5, "price": 200}),
+    )
     bot.say("أيوه")
     bot.say("شحن", add(2200, "شحن"))
     store.claim("telegram", 77)

@@ -45,7 +45,12 @@ def main():
     credential = AzureCliCredential()
     http = httpx.Client(timeout=60)
     az = shutil.which("az")
-    subscription = subprocess.run([az, "account", "show", "--query", "id", "-o", "tsv"], capture_output=True, text=True, check=True).stdout.strip()
+    subscription = subprocess.run(
+        [az, "account", "show", "--query", "id", "-o", "tsv"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
     session_secret = secrets.token_hex(32)
 
     token = vault_token(credential)
@@ -53,8 +58,12 @@ def main():
     put_secret(http, token, "web-session-secret", session_secret)
     remember_session_secret(session_secret)
     # A changed setting makes the app fetch its Key Vault secrets again right away.
-    write_app_settings(http, credential, subscription, {"WEB_PASSWORD_SET_AT": str(int(time.time()))})
-    print("Done. The new password works within about a minute, and every device has to sign in again.")
+    write_app_settings(
+        http, credential, subscription, {"WEB_PASSWORD_SET_AT": str(int(time.time()))}
+    )
+    print(
+        "Done. The new password works within about a minute, and every device has to sign in again."
+    )
 
 
 if __name__ == "__main__":

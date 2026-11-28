@@ -19,7 +19,9 @@ import httpx
 from common import run
 
 ENDPOINTS = ("home", "dashboard", "planner", "entries")
-SERVER_TIMING_RE = re.compile(r'total;dur=(\d+(?:\.\d+)?),\s*store;desc="(\d+)";dur=(\d+(?:\.\d+)?)')
+SERVER_TIMING_RE = re.compile(
+    r'total;dur=(\d+(?:\.\d+)?),\s*store;desc="(\d+)";dur=(\d+(?:\.\d+)?)'
+)
 
 
 def percentile(values, p):
@@ -85,7 +87,9 @@ def main():
     args = parser.parse_args()
 
     base_url = args.base_url.rstrip("/")
-    password = os.environ[args.password_env] if args.password_env else getpass.getpass("Web password: ")
+    password = (
+        os.environ[args.password_env] if args.password_env else getpass.getpass("Web password: ")
+    )
     if not password:
         raise SystemExit("Empty password.")
 

@@ -55,7 +55,9 @@ def test_repayment_clears_a_loan(bot):
 
 
 def test_borrowing_then_repaying(bot):
-    assert "عليك 1,000 ج لـ أحمد." in confirm(bot, "استلفت", from_person(1000, AHMED), intent="person")
+    assert "عليك 1,000 ج لـ أحمد." in confirm(
+        bot, "استلفت", from_person(1000, AHMED), intent="person"
+    )
     assert state(bot) == (1000, 0, {"احمد": -1000})
     confirm(bot, "رجعت", to_person(1000, AHMED), intent="person")
     assert state(bot) == (0, 0, {})
@@ -82,7 +84,10 @@ def test_their_part_is_only_topped_up_beyond_what_i_already_hold(bot):
     confirm(bot, "ماما إديتني", from_person(300, MOM), intent="person")
     confirm(bot, "بقالة", purchase(1200, "بقالة", [other(MOM, 1000, True)]))
     assert state(bot) == (-200, 200, {})
-    assert sorted(row["amount_pt"] for row in bot.saved() if row["kind"] == "from_person") == [30000, 70000]
+    assert sorted(row["amount_pt"] for row in bot.saved() if row["kind"] == "from_person") == [
+        30000,
+        70000,
+    ]
 
 
 def test_paying_for_a_friend_who_owes_their_part(bot):
@@ -104,7 +109,11 @@ def test_someone_else_paid_for_me(bot):
 
 
 def test_several_steps_in_one_message(bot):
-    steps = [from_person(500, MOM), purchase(300, "خضار", [other(MOM, 300, True)]), to_person(200, MOM)]
+    steps = [
+        from_person(500, MOM),
+        purchase(300, "خضار", [other(MOM, 300, True)]),
+        to_person(200, MOM),
+    ]
     assert "خالصين إنت وماما." in confirm(bot, "ماما إديتني", *steps, intent="person")
     assert state(bot) == (0, 0, {})
 
@@ -139,7 +148,9 @@ def test_a_number_cannot_replace_a_split_while_it_waits(bot):
 
 
 def test_digit_mismatch_on_a_part_still_shows_it(bot):
-    assert "أحمد 200 ج" in bot.say("أكل 300 وأحمد 100", result("add", [purchase(300, "أكل", [other(AHMED, 200)])]))
+    assert "أحمد 200 ج" in bot.say(
+        "أكل 300 وأحمد 100", result("add", [purchase(300, "أكل", [other(AHMED, 200)])])
+    )
 
 
 def test_undo_removes_every_row_of_a_compound_message(bot):
@@ -183,7 +194,10 @@ def test_people_command(bot):
     assert bot.command("/people").text == "مفيش فلوس بينك وبين حد."
     confirm(bot, "سلفت", to_person(500, AHMED), intent="person")
     confirm(bot, "ماما", from_person(1000, MOM), intent="person")
-    assert bot.command("/people").text == "الفلوس بينك وبين الناس:\n• عند أحمد 500 ج ليك.\n• عليك 1,000 ج لـ ماما."
+    assert (
+        bot.command("/people").text
+        == "الفلوس بينك وبين الناس:\n• عند أحمد 500 ج ليك.\n• عليك 1,000 ج لـ ماما."
+    )
 
 
 def test_spelling_variants_stay_one_person_and_reach_the_parser(bot, store):
@@ -210,7 +224,9 @@ def test_alerts_use_my_share_only(bot):
 
 def test_entry_dated_last_month_with_a_split(bot):
     first = datetime(2026, 11, 1, 10, tzinfo=UTC)
-    assert "صح؟" in bot.say("امبارح", result("add", [purchase(300, "أكل", [other(AHMED, 200)])], offset=-1), at=first)
+    assert "صح؟" in bot.say(
+        "امبارح", result("add", [purchase(300, "أكل", [other(AHMED, 200)])], offset=-1), at=first
+    )
     assert "(اتسجل على الشهر اللي فات.)" in bot.say("أيوه", at=first)
     assert "صرفت 0 ج" in bot.command("/month", at=first).text
 

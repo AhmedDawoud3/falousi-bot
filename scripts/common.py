@@ -49,7 +49,9 @@ def scrub(text):
 
 def describe_error(error):
     """Class and status only, plus the API's own message, with secrets removed."""
-    status = getattr(error, "status_code", None) or getattr(getattr(error, "response", None), "status_code", None)
+    status = getattr(error, "status_code", None) or getattr(
+        getattr(error, "response", None), "status_code", None
+    )
     detail = error.message if isinstance(error, openai.APIStatusError) else ""
     return scrub(f"{type(error).__name__} status={status} {detail}".strip())
 
@@ -58,19 +60,23 @@ def run(main):
     """Run a script so an uncaught error can't print a URL containing the token."""
     try:
         main()
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:
         sys.exit(describe_error(error))
 
 
 def foundry_client():
     return openai.OpenAI(
-        base_url=os.environ["FOUNDRY_BASE_URL"], api_key=os.environ["FOUNDRY_API_KEY"], max_retries=1
+        base_url=os.environ["FOUNDRY_BASE_URL"],
+        api_key=os.environ["FOUNDRY_API_KEY"],
+        max_retries=1,
     )
 
 
 def served_model(client, deployment):
     """Ask which model really answers. A reused deployment name keeps serving the old model for a while."""
-    reply = client.chat.completions.create(model=deployment, messages=[{"role": "user", "content": "Reply with OK"}])
+    reply = client.chat.completions.create(
+        model=deployment, messages=[{"role": "user", "content": "Reply with OK"}]
+    )
     return reply.model
 
 
@@ -91,7 +97,11 @@ def private_line(case_id, failures):
 
 
 def load_jsonl(path):
-    return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [
+        json.loads(line)
+        for line in Path(path).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
 
 
 def check(parsed, expected):
@@ -114,15 +124,23 @@ def check(parsed, expected):
     for field in ("side", "quantity", "price"):
         if field in expected and getattr(parsed.trade, field, None) != expected[field]:
             failures.append(field)
-    if "kinds" in expected and sorted(item.kind for item in parsed.items) != sorted(expected["kinds"]):
+    if "kinds" in expected and sorted(item.kind for item in parsed.items) != sorted(
+        expected["kinds"]
+    ):
         failures.append("kinds")
     if "others" in expected:
-        got_others = sorted([other.amount, other.paid] for item in parsed.items for other in item.others)
+        got_others = sorted(
+            [other.amount, other.paid] for item in parsed.items for other in item.others
+        )
         if got_others != sorted(expected["others"]):
             failures.append("others")
-    if "paid_by" in expected and not any(expected["paid_by"] in (item.paid_by or "") for item in parsed.items):
+    if "paid_by" in expected and not any(
+        expected["paid_by"] in (item.paid_by or "") for item in parsed.items
+    ):
         failures.append("paid_by")
-    if "person" in expected and not any(expected["person"] in (item.person or "") for item in parsed.items):
+    if "person" in expected and not any(
+        expected["person"] in (item.person or "") for item in parsed.items
+    ):
         failures.append("person")
     return failures
 

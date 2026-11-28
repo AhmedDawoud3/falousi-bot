@@ -114,7 +114,8 @@ def _matches_merchant(
         return True
     mrow = merchants_by_key.get(row_mk)
     return bool(
-        mrow and any((policy.merchant_key(a) or a) == pat_key for a in policy.merchant_aliases(mrow))
+        mrow
+        and any((policy.merchant_key(a) or a) == pat_key for a in policy.merchant_aliases(mrow))
     )
 
 
@@ -286,11 +287,13 @@ def evaluate_rules(
 def test_rule_against_rows(
     rule: dict[str, Any],
     rows: Sequence[dict[str, Any]],
-    merchants: Sequence[dict[str, Any]] = (),
+    merchants: Sequence[dict[str, Any]] = (),  # noqa: PT028  # non-pytest domain helper
 ) -> list[dict[str, Any]]:
     merchants_by_key = {m["RowKey"]: m for m in merchants if m.get("RowKey")}
     return [
-        row for row in rows if not row.get("deleted") and _rule_matches_row(row, rule, merchants_by_key)
+        row
+        for row in rows
+        if not row.get("deleted") and _rule_matches_row(row, rule, merchants_by_key)
     ]
 
 
@@ -357,22 +360,24 @@ def list_views(store: Any, nodes: dict[str, dict[str, Any]]) -> list[dict[str, A
     for r in rows:
         nid = r.get("target_category_id") or ""
         node = nodes.get(nid) or {}
-        out.append({
-            "id": r["RowKey"],
-            "name": r.get("name") or r.get("pattern") or "",
-            "match_type": r.get("match_type") or "keyword",
-            "pattern": r.get("pattern") or "",
-            "scope": r.get("scope") or "exact",
-            "target_category_id": nid,
-            "target_path": node.get("canonical") or nid,
-            "target_path_en": node.get("canonical_en") or node.get("canonical") or nid,
-            "priority": int(r.get("priority") or 100),
-            "min_amount_pt": r.get("min_amount_pt"),
-            "max_amount_pt": r.get("max_amount_pt"),
-            "kind_filter": r.get("kind_filter") or "",
-            "enabled": bool(r.get("enabled", True)),
-            "hits": int(r.get("hits") or 0),
-        })
+        out.append(
+            {
+                "id": r["RowKey"],
+                "name": r.get("name") or r.get("pattern") or "",
+                "match_type": r.get("match_type") or "keyword",
+                "pattern": r.get("pattern") or "",
+                "scope": r.get("scope") or "exact",
+                "target_category_id": nid,
+                "target_path": node.get("canonical") or nid,
+                "target_path_en": node.get("canonical_en") or node.get("canonical") or nid,
+                "priority": int(r.get("priority") or 100),
+                "min_amount_pt": r.get("min_amount_pt"),
+                "max_amount_pt": r.get("max_amount_pt"),
+                "kind_filter": r.get("kind_filter") or "",
+                "enabled": bool(r.get("enabled", True)),
+                "hits": int(r.get("hits") or 0),
+            }
+        )
     return out
 
 

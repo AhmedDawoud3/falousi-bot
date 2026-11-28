@@ -22,17 +22,42 @@ TYPED_LONG = "معايا رصيد في حسابك ده؟ لأ أنا قصدي د
 FORWARDED_SHORT = "سحب 2000 ATM"
 
 
-def sms(kind="money", direction="spend", amount=None, merchant=None, account=None, to_account=None, category=None,
-        day=None, month=None, confidence="high"):
+def sms(
+    kind="money",
+    direction="spend",
+    amount=None,
+    merchant=None,
+    account=None,
+    to_account=None,
+    category=None,
+    day=None,
+    month=None,
+    confidence="high",
+):
     return {
-        "kind": kind, "direction": direction if kind == "money" else None, "amount": amount, "merchant": merchant,
-        "account": account, "to_account": to_account, "category": category, "day": day, "month": month,
-        "year": None, "balance": None, "confidence": confidence,
+        "kind": kind,
+        "direction": direction if kind == "money" else None,
+        "amount": amount,
+        "merchant": merchant,
+        "account": account,
+        "to_account": to_account,
+        "category": category,
+        "day": day,
+        "month": month,
+        "year": None,
+        "balance": None,
+        "confidence": confidence,
     }
 
 
 READER = {
-    DEBIT: sms(amount=250, merchant="CARREFOUR MAADI", category="سوبرماركت", day=YESTERDAY.day, month=YESTERDAY.month),
+    DEBIT: sms(
+        amount=250,
+        merchant="CARREFOUR MAADI",
+        category="سوبرماركت",
+        day=YESTERDAY.day,
+        month=YESTERDAY.month,
+    ),
     ARABIC: sms(amount=1250, merchant="صيدلية العزبي", category="صحة"),
     OTP: sms("not_money"),
     PROMO: sms("not_money"),
@@ -41,7 +66,9 @@ READER = {
     TYPED_LONG: sms("not_bank"),
     FORWARDED_SHORT: sms(direction="own_transfer", amount=2000, account="بنك", to_account="فلوس"),
 }
-MODEL[TYPED_LONG] = parsed(items=[{"amount": 50, "note": "قهوة", "kind": "free", "category": "قهوة", "goal": None}])
+MODEL[TYPED_LONG] = parsed(
+    items=[{"amount": 50, "note": "قهوة", "kind": "free", "category": "قهوة", "goal": None}]
+)
 
 
 class SmsWorld:
@@ -61,14 +88,29 @@ class SmsWorld:
         if self.broken:
             content = json.dumps(READER[sent[-1]["content"]] | {"amount": -5})
         message = {"role": "assistant", "content": content}
-        body = {"id": "x", "object": "chat.completion", "created": 0, "model": "fake",
-                "choices": [{"index": 0, "finish_reason": "stop", "message": message}]}
+        body = {
+            "id": "x",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "fake",
+            "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
+        }
         return httpx.Response(200, json=body)
 
 
 @pytest.fixture
 def bank(world, store):  # noqa: F811
-    store.merge("accounts", "bank", {"name": "بنك", "type": "bank", "is_default": False, "opening_balance_pt": 0, "archived": False})
+    store.merge(
+        "accounts",
+        "bank",
+        {
+            "name": "بنك",
+            "type": "bank",
+            "is_default": False,
+            "opening_balance_pt": 0,
+            "archived": False,
+        },
+    )
     return SmsWorld(world)
 
 
@@ -80,7 +122,12 @@ def test_pasted_debit_saves_with_merchant_sms_source_and_stated_date(world, bank
     reply = world.deliver({"text": DEBIT})
     assert reply.startswith("من رسالة البنك:\nتمام. 250 ج على «CARREFOUR MAADI».")
     [row] = live(store)
-    assert (row["source"], row["note"], row["amount_pt"], row["kind"]) == ("sms", "CARREFOUR MAADI", 25_000, "free")
+    assert (row["source"], row["note"], row["amount_pt"], row["kind"]) == (
+        "sms",
+        "CARREFOUR MAADI",
+        25_000,
+        "free",
+    )
     assert row["account"] == "bank"
     assert row["date"] == YESTERDAY.isoformat()
 
@@ -128,9 +175,16 @@ def test_typed_text_the_reader_calls_not_bank_goes_to_the_parser(world, bank, st
 
 def test_forward_metadata_sends_a_short_message_to_the_reader(world, bank, store):  # noqa: F811
     origin = {"type": "hidden_user", "sender_user_name": "Bank", "date": 1}
-    assert "حولت 2,000 ج لـ «فلوس»" in world.deliver({"text": FORWARDED_SHORT, "forward_origin": origin})
+    assert "حولت 2,000 ج لـ «فلوس»" in world.deliver(
+        {"text": FORWARDED_SHORT, "forward_origin": origin}
+    )
     [row] = live(store)
-    assert (row["kind"], row["account"], row["to_account"], row["source"]) == ("transfer", "bank", "cash", "sms")
+    assert (row["kind"], row["account"], row["to_account"], row["source"]) == (
+        "transfer",
+        "bank",
+        "cash",
+        "sms",
+    )
 
 
 def test_no_sms_text_or_amount_in_logs(world, bank, caplog):  # noqa: F811
@@ -138,7 +192,11 @@ def test_no_sms_text_or_amount_in_logs(world, bank, caplog):  # noqa: F811
     logging.getLogger("httpx").setLevel(logging.WARNING)
     world.deliver({"text": DEBIT})
     world.deliver({"text": OTP})
-    logged = "\n".join(record.getMessage() for record in caplog.records if record.name.startswith(("falousi", "function")))
+    logged = "\n".join(
+        record.getMessage()
+        for record in caplog.records
+        if record.name.startswith(("falousi", "function"))
+    )
     assert logged
     for private in ("CARREFOUR", "250", "1234", "482913", "9,876"):
         assert private not in logged
@@ -147,14 +205,23 @@ def test_no_sms_text_or_amount_in_logs(world, bank, caplog):  # noqa: F811
 def test_looks_like_sms():
     for text in (DEBIT, ARABIC, OTP, DECLINED, COFFEE_SMS):
         assert policy.looks_like_sms(text)
-    for text in ("قهوة 50", "قهوة بخمسين", "عشا 500 جنيه", "coffee 50 EGP", "شحنت رصيد موبايل بـ 100 جنيه", "/month"):
+    for text in (
+        "قهوة 50",
+        "قهوة بخمسين",
+        "عشا 500 جنيه",
+        "coffee 50 EGP",
+        "شحنت رصيد موبايل بـ 100 جنيه",
+        "/month",
+    ):
         assert not policy.looks_like_sms(text)
 
 
 def test_sms_date():
     today = datetime(2026, 1, 3).date()
     assert policy.sms_date(2, 1, None, today) == "2026-01-02"
-    assert policy.sms_date(30, 12, None, today) == "2025-12-30"  # no year: the latest such day not after today
+    assert (
+        policy.sms_date(30, 12, None, today) == "2025-12-30"
+    )  # no year: the latest such day not after today
     assert policy.sms_date(30, 12, 25, today) == "2025-12-30"
     assert policy.sms_date(None, None, None, today) == "2026-01-03"
     assert policy.sms_date(31, 2, None, today) == "2026-01-03"  # no such day

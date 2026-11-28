@@ -12,8 +12,16 @@ def repair_investments(store):
     """Re-point valuations and trades whose account does not exist when one investment account exists."""
     accounts = store.rows("accounts")
     existing = {row["RowKey"] for row in accounts}
-    active_inv = [row["RowKey"] for row in accounts if row.get("type") == "investment" and not row.get("archived")]
-    inv = active_inv if len(active_inv) == 1 else [row["RowKey"] for row in accounts if row.get("type") == "investment"]
+    active_inv = [
+        row["RowKey"]
+        for row in accounts
+        if row.get("type") == "investment" and not row.get("archived")
+    ]
+    inv = (
+        active_inv
+        if len(active_inv) == 1
+        else [row["RowKey"] for row in accounts if row.get("type") == "investment"]
+    )
     if len(inv) != 1:
         return {"valuations_repointed": 0, "trades_repointed": 0}
     target = inv[0]

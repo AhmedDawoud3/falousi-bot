@@ -134,7 +134,7 @@ def account_investment_values(
             continue
         open_positions = [
             p
-            for p in investments_mod.positions(by_account.get(key, ())).values()
+            for p in investments_mod.positions(by_account.get(key, [])).values()
             if p.get("quantity", 0) > 0
         ]
         if open_positions:

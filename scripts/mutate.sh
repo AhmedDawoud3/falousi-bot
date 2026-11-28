@@ -15,7 +15,7 @@ git archive "${ref:-HEAD}" | MSYS_NO_PATHCONV=1 docker run --rm -i -v falousi-mu
   if [ $# -gt 0 ]; then python - "$@" <<PY
 import pathlib, re, sys
 keep = {f"falousi/{name}.py" for name in sys.argv[1:]}
-skip = sorted(p.as_posix() for p in pathlib.Path("falousi").glob("*.py") if p.as_posix() not in keep)
+skip = sorted(p.as_posix() for p in pathlib.Path("falousi").rglob("*.py") if p.as_posix() not in keep)
 toml = pathlib.Path("pyproject.toml")
 toml.write_text(re.sub(r"do_not_mutate = \[.*?\]", "do_not_mutate = " + repr(skip).replace("\x27", "\""), toml.read_text(), flags=re.S))
 PY

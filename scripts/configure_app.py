@@ -44,19 +44,29 @@ COPIED = (
 def app_settings():
     settings = {name: os.environ[name] for name in COPIED}
     for secret, name in SECRETS.items():
-        settings[name] = f"@Microsoft.KeyVault(SecretUri=https://{VAULT}.vault.azure.net/secrets/{secret}/)"
+        settings[name] = (
+            f"@Microsoft.KeyVault(SecretUri=https://{VAULT}.vault.azure.net/secrets/{secret}/)"
+        )
     for secret, name in OPTIONAL_SECRETS.items():
         if os.environ.get(name):
-            settings[name] = f"@Microsoft.KeyVault(SecretUri=https://{VAULT}.vault.azure.net/secrets/{secret}/)"
+            settings[name] = (
+                f"@Microsoft.KeyVault(SecretUri=https://{VAULT}.vault.azure.net/secrets/{secret}/)"
+            )
     # Set by scripts/set_web_password.py. Until then this reference matches no password, so nobody can sign in.
-    settings["WEB_PASSWORD_HASH"] = f"@Microsoft.KeyVault(SecretUri=https://{VAULT}.vault.azure.net/secrets/web-password-hash/)"
+    settings["WEB_PASSWORD_HASH"] = (
+        f"@Microsoft.KeyVault(SecretUri=https://{VAULT}.vault.azure.net/secrets/web-password-hash/)"
+    )
     settings["TABLES_ACCOUNT_URL"] = f"https://{STORAGE}.table.core.windows.net"
     settings["AzureWebJobsStorage__accountName"] = STORAGE
     settings["WEB_BASE_URL"] = f"https://{FUNCTION_APP}.azurewebsites.net"
     settings["ANALYSIS_DEPLOYMENT"] = os.environ["PARSE_DEPLOYMENT"]
     if os.environ.get("AGENT_REASONING_EFFORT"):
-        settings["AGENT_REASONING_EFFORT"] = os.environ["AGENT_REASONING_EFFORT"]  # "off" for Kimi, DeepSeek
-    settings["VISION_DEPLOYMENT"] = os.environ["PARSE_DEPLOYMENT"]  # screenshots passed Gate G1b; emails have not
+        settings["AGENT_REASONING_EFFORT"] = os.environ[
+            "AGENT_REASONING_EFFORT"
+        ]  # "off" for Kimi, DeepSeek
+    settings["VISION_DEPLOYMENT"] = os.environ[
+        "PARSE_DEPLOYMENT"
+    ]  # screenshots passed Gate G1b; emails have not
     return settings
 
 
@@ -80,7 +90,9 @@ def write_app_settings(http, credential, subscription, settings):
         f"https://management.azure.com/subscriptions/{subscription}/resourceGroups/{RESOURCE_GROUP}"
         f"/providers/Microsoft.Web/sites/{FUNCTION_APP}/config/appsettings"
     )
-    headers = {"Authorization": f"Bearer {credential.get_token('https://management.azure.com/.default').token}"}
+    headers = {
+        "Authorization": f"Bearer {credential.get_token('https://management.azure.com/.default').token}"
+    }
     params = {"api-version": "2023-12-01"}
     current = http.post(f"{site}/list", params=params, headers=headers)
     current.raise_for_status()

@@ -1,8 +1,16 @@
 """Telegram reply templates (SPEC section 7). Plain text, never parse_mode."""
 
+from __future__ import annotations
+
+from typing import Any
+
 from falousi.money import fmt
 
-HELP = "ابعت فويس أو اكتب المصروف، مثلاً: «قهوة بخمسين».\nأو اسأل: «فاضل كام».\n/month /last /undo /budget /people /export"
+HELP = (
+    "ابعت فويس أو اكتب المصروف، مثلاً: «قهوة بخمسين».\n"
+    "أو اسأل: «فاضل كام».\n"
+    "/month /last /undo /budget /people /export"
+)
 ASK_PEOPLE = "سمعت:\n{lines}\nصح؟ قول «أيوه» أو «لأ»."
 SAVED_PEOPLE = "تمام. سجلت:\n{lines}"
 LEFT = "فاضل {remaining} ج من {budget} ج."
@@ -20,7 +28,15 @@ RECEIPT_HINT = "لو حد شاركك فيها قولي مين ودفع كام، 
 RECEIPT_ATTACHED = "دي نفس {what} اللي اتسجلت من رسالة البنك، فحطيت تفاصيل الفاتورة عليها."
 ASK_FAILED = "معرفتش أجاوب دلوقتي. جرّب تاني بعد شوية."
 DAILY_CHANGES = "اللي غيرته النهارده:\n{lines}\nتقدر ترجعه من الوارد والنشاط في الموقع."
-AUDIT_ACTIONS = {"add": "ضفت", "edit": "عدّلت", "delete": "مسحت", "merge": "دمجت فئات", "note": "ملاحظات", "split": "قسمت فواتير", "followup": "متابعات"}
+AUDIT_ACTIONS = {
+    "add": "ضفت",
+    "edit": "عدّلت",
+    "delete": "مسحت",
+    "merge": "دمجت فئات",
+    "note": "ملاحظات",
+    "split": "قسمت فواتير",
+    "followup": "متابعات",
+}
 BALANCE_GUESS = "ممكن يكون: {guess}."
 SCREENSHOT_ASK = "قريت:\n{lines}\nصح؟ قول «أيوه» أو «لأ»."
 SCREENSHOT_SAVED = "تمام. سجلت اللي في الصورة."
@@ -29,13 +45,19 @@ SCREENSHOT_TOTAL = "الإجمالي"
 SMS_IGNORED = "تجاهلتها: مش عملية فلوس."
 SMS_SEEN = "الرسالة دي متسجلة قبل كده."
 SMS_FROM = "من رسالة البنك:"
-SMS_DUPLICATE = "فيه {earlier} متسجلة يوم {date}، وممكن تكون هي نفس العملية دي. أسجل {what} كمان؟ قول «أيوه» أو «لأ»."
+SMS_DUPLICATE = (
+    "فيه {earlier} متسجلة يوم {date}، وممكن تكون هي نفس العملية دي. "
+    "أسجل {what} كمان؟ قول «أيوه» أو «لأ»."
+)
 SMS_TRANSFER_UNKNOWN = "دي تحويلة بين حساباتك بس معرفتش الحسابين. سجلها من الموقع."
 SMS_LOGGED_NOTE = "من رسالة البنك: {what}"
 SMS_MATCHED_NOTE = "طابقت مع رسالة البنك: {what}"
 SMS_CONFIRM_PROMPT = "رسالة بنك بمبلغ {amount} {currency} عند {merchant}. أسجلها؟"
 SMS_MATCH_PROMPT = "رسالة بنك بـ {sms_amt} عند {merchant} — هل هي نفس «{old_note}» ({old_amt})؟"
-SMS_REIMBURSE_PROMPT = "تحويلة داخلة {in_amt} من {person} قريبة من مصروف «{exp_note}» ({exp_amt}). تعويض لبعض (صافي 0)؟"
+SMS_REIMBURSE_PROMPT = (
+    "تحويلة داخلة {in_amt} من {person} قريبة من مصروف «{exp_note}» ({exp_amt}). "
+    "تعويض لبعض (صافي 0)؟"
+)
 PROPOSAL_YES_BUTTON = "أيوه، نفّذ"
 PROPOSAL_NO_BUTTON = "لأ، تجاهل"
 PROPOSAL_APPROVED = "تم التنفيذ."
@@ -43,7 +65,7 @@ PROPOSAL_REJECTED = "اتجاهل."
 PROPOSAL_GONE = "الاقتراح ده اتقفل قبل كده."
 
 
-def proposal_buttons(proposal_id):
+def proposal_buttons(proposal_id: str) -> dict[str, Any]:
     return {
         "inline_keyboard": [
             [
@@ -52,6 +74,8 @@ def proposal_buttons(proposal_id):
             ]
         ]
     }
+
+
 EMAIL_REVIEW = "إيميل من ثاندر مش واضح. راجع اللي اتقرا منه."
 EMAIL_TRADE = "من ثاندر: {side} {quantity} {ticker} بـ {price} ج."
 SPLIT_CONFUSED = "مفهمتش التقسيمة. قولها تاني بالمبالغ وأسماء الناس."
@@ -78,8 +102,14 @@ NOTHING_TO_CORRECT = "مفيش حاجة أعدّلها."
 MONTH = "الشهر ده: صرفت {used} ج من {budget} ج. فاضل {remaining} ج. ({count} عملية)"
 LAST = "آخر {n}:\n{lines}"
 LAST_EMPTY = "مفيش مصاريف لسه."
-BALANCE_GAP = "المفروض معاك {expected} ج، وإنت قلت {stated} ج. يعني {gap} ج مش متسجلين. أسجلهم؟ قول «أيوه» أو «لأ»."
-BALANCE_SURPLUS = "المفروض معاك {expected} ج، وإنت قلت {stated} ج. يعني {gap} ج زيادة. أسجلهم دخل؟ قول «أيوه» أو «لأ»."
+BALANCE_GAP = (
+    "المفروض معاك {expected} ج، وإنت قلت {stated} ج. يعني {gap} ج مش متسجلين. "
+    "أسجلهم؟ قول «أيوه» أو «لأ»."
+)
+BALANCE_SURPLUS = (
+    "المفروض معاك {expected} ج، وإنت قلت {stated} ج. يعني {gap} ج زيادة. "
+    "أسجلهم دخل؟ قول «أيوه» أو «لأ»."
+)
 BALANCE_SAVED = "تمام. {gap} ج «مش متسجل». فاضل {remaining} ج من {budget} ج."
 BALANCE_MATCHES = "مظبوط. معاك {stated} ج."
 ALERT_80 = "صرفت 80% من الرقم الحر وفاضل {days_left} يوم في الشهر."
@@ -91,12 +121,17 @@ UNSPLIT = "فيه دخل لسه متقسمش: {amount} ج. قسّمه من ال�
 SAVED_BEFORE_POOL = "(قبل ما الرقم الحر يبدأ، فمش محسوب منه.)"
 POOL_80 = "صرفت 80% من الرقم الحر من آخر تقسيمة. فاضل {remaining} ج."
 POOL_100 = "الرقم الحر خلص. وقّف المصاريف الحرة لحد ما دخل جديد يتقسم."
-POOL_NEGATIVE = "الرقم الحر خلص وبقى بالسالب {abs_remaining} ج. وقّف المصاريف الحرة لحد ما دخل جديد يتقسم."
-SPLIT_PROPOSED = "دخل {amount} ج. اقترحت تقسيمه كده:\n{lines}\n{reason}\nتقدر تطبقه من الموقع: المساعد أو الوارد."
+POOL_NEGATIVE = (
+    "الرقم الحر خلص وبقى بالسالب {abs_remaining} ج. وقّف المصاريف الحرة لحد ما دخل جديد يتقسم."
+)
+SPLIT_PROPOSED = (
+    "دخل {amount} ج. اقترحت تقسيمه كده:\n"
+    "{lines}\n{reason}\nتقدر تطبقه من الموقع: المساعد أو الوارد."
+)
 SPLIT_MANUAL = "سجلت دخل {amount} ج، بس معرفتش أقترح تقسيمه دلوقتي. قسّمه من الموقع في المخطط."
 SPLIT_BUCKETS = {"free": "حر", "fixed": "ثابت", "invest": "استثمار", "safety": "أمان"}
 SPLIT_UNASSIGNED = "مش متقسم"
-CATEGORY_LIMIT ="عدّيت حد «{category}»: صرفت {used} ج من {limit} ج."
+CATEGORY_LIMIT = "عدّيت حد «{category}»: صرفت {used} ج من {limit} ج."
 BUDGET_SET = "الرقم الحر الشهري بقى {budget} ج."
 BUDGET_INVALID = "اكتبها كده: /budget 8000"
 EXPORT_INVALID = "اكتبها كده: /export all أو /export 2026-10"
@@ -110,23 +145,23 @@ UNLOGGED_NOTE = "مش متسجل"
 SURPLUS_NOTE = "زيادة"
 
 
-def what(amount_pt, note):
+def what(amount_pt: int, note: str) -> str:
     return f"{fmt(amount_pt)} ج على «{note}»" if note else f"{fmt(amount_pt)} ج"
 
 
-def item_line(amount_pt, note, estimated=False):
+def item_line(amount_pt: int | None, note: str, estimated: bool = False) -> str:
     if amount_pt is None:
         return f"• ؟ ج: {note}" if note else "• ؟ ج"
     prefix = "حوالي " if estimated else ""
     return f"• {prefix}{fmt(amount_pt)} ج: {note}" if note else f"• {prefix}{fmt(amount_pt)} ج"
 
 
-def last_line(date, amount_pt, note):
+def last_line(date: str, amount_pt: int, note: str) -> str:
     return f"{date}: {fmt(amount_pt)} ج: {note}" if note else f"{date}: {fmt(amount_pt)} ج"
 
 
-def people_line(item):
-    """One step of a message that involves other people, as shown when asking and when saved."""
+def people_line(item: dict[str, Any]) -> str:
+    """One step of a message that involves other people, shown when asking and saving."""
     amount = fmt(item["amount_pt"])
     if item["kind"] == "to_person":
         return f"• ادّيت {item['person']} {amount} ج"
@@ -143,7 +178,7 @@ def people_line(item):
     return f"• {label} (نصيبك {fmt(mine)} ج، {parts})"
 
 
-def balance_line(name, pt):
+def balance_line(name: str, pt: int) -> str:
     if pt > 0:
         return f"عند {name} {fmt(pt)} ج ليك."
     if pt < 0:
@@ -163,17 +198,19 @@ RESTORE_CANCELLED = "تمام، مرجّعتش حاجة."
 RESTORE_EXPIRED = "تأكيد الاسترجاع انتهى. ابعت الملف تاني لو لسه عايز ترجّعه."
 
 
-def backup_summary(counts):
+def backup_summary(counts: dict[str, int]) -> str:
     tx = counts.get("transactions", 0)
     acc = counts.get("accounts", 0)
-    other = sum(value for table, value in counts.items() if table not in ("transactions", "accounts"))
+    other = sum(
+        value for table, value in counts.items() if table not in ("transactions", "accounts")
+    )
     parts = [f"{tx} عملية", f"{acc} حساب"]
     if other:
         parts.append(f"و{other} سجل تاني")
     return "، ".join(parts)
 
 
-def join(*parts):
+def join(*parts: str) -> str:
     return "\n".join(part for part in parts if part)
 
 
@@ -184,7 +221,7 @@ SAVED_ESTIMATED = "تمام. حوالي {what}.\nفاضل {remaining} ج من {b
 RECEIPT_MISMATCH = "(ملحوظة: مجموع الأسعار المكتوبة أكبر من الإجمالي المذكور.)"
 
 
-def merchant_label(name, detail="", note="", spoken=""):
+def merchant_label(name: str, detail: str = "", note: str = "", spoken: str = "") -> str:
     """Display label for a matched merchant with optional type/category badge and distinct note."""
     base = f"{name} ({detail})" if detail else name
     if note:

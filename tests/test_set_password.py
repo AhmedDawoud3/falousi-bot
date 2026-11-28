@@ -13,19 +13,31 @@ PASSWORD = "a-long-test-password"
 
 @pytest.fixture
 def world(monkeypatch, tmp_path):
-    (tmp_path / "local.settings.json").write_text(json.dumps({"Values": {"WEB_SESSION_SECRET": "old", "OTHER": "kept"}}), encoding="utf-8-sig")
+    (tmp_path / "local.settings.json").write_text(
+        json.dumps({"Values": {"WEB_SESSION_SECRET": "old", "OTHER": "kept"}}), encoding="utf-8-sig"
+    )
     stored, settings = {}, {}
     answers = [PASSWORD, PASSWORD]
     monkeypatch.setattr(script, "ROOT", tmp_path)
     monkeypatch.setattr(script, "load_settings", lambda *names: None)
     monkeypatch.setattr(script, "AzureCliCredential", lambda: None)
     monkeypatch.setattr(script, "vault_token", lambda credential: "token")
-    monkeypatch.setattr(script, "put_secret", lambda http, token, name, value: stored.__setitem__(name, value))
-    monkeypatch.setattr(script, "write_app_settings", lambda http, credential, subscription, values: settings.update(values))
-    monkeypatch.setattr(script.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout="subscription\n"))
+    monkeypatch.setattr(
+        script, "put_secret", lambda http, token, name, value: stored.__setitem__(name, value)
+    )
+    monkeypatch.setattr(
+        script,
+        "write_app_settings",
+        lambda http, credential, subscription, values: settings.update(values),
+    )
+    monkeypatch.setattr(
+        script.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout="subscription\n")
+    )
     monkeypatch.setattr(script.shutil, "which", lambda name: name)
     monkeypatch.setattr(script.getpass, "getpass", lambda prompt: answers.pop(0))
-    return SimpleNamespace(stored=stored, settings=settings, answers=answers, path=tmp_path / "local.settings.json")
+    return SimpleNamespace(
+        stored=stored, settings=settings, answers=answers, path=tmp_path / "local.settings.json"
+    )
 
 
 def test_only_a_hash_is_stored_and_sessions_end(world, capsys):

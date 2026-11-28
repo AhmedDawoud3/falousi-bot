@@ -7,9 +7,9 @@ import pytest
 from pydantic import ValidationError
 
 from falousi import auth, dates, parser, planner, webapi
-from falousi.core import Core, Settings
 from falousi.capture.parser import ParseResult
 from falousi.capture.readers import ScreenshotResult
+from falousi.core import Core, Settings
 from falousi.store import transaction_row
 
 NOW = datetime(2026, 10, 15, 12, 0, tzinfo=UTC)
@@ -54,11 +54,17 @@ def test_parse_result_accepts_valid_time_and_rejects_bad():
 def test_add_and_edit_entry_validate_time_and_default_to_cairo(store):
     api, secret = _api(store)
 
-    status, _ = _call(api, secret, "POST", "/api/entries", {"amount": 50, "note": "tea", "time": "24:00"})
+    status, _ = _call(
+        api, secret, "POST", "/api/entries", {"amount": 50, "note": "tea", "time": "24:00"}
+    )
     assert status == 400
-    status, _ = _call(api, secret, "POST", "/api/entries", {"amount": 50, "note": "tea", "time": "9:00"})
+    status, _ = _call(
+        api, secret, "POST", "/api/entries", {"amount": 50, "note": "tea", "time": "9:00"}
+    )
     assert status == 400
-    status, _ = _call(api, secret, "POST", "/api/entries", {"amount": 50, "note": "tea", "time": "abc"})
+    status, _ = _call(
+        api, secret, "POST", "/api/entries", {"amount": 50, "note": "tea", "time": "abc"}
+    )
     assert status == 400
 
     status, created = _call(api, secret, "POST", "/api/entries", {"amount": 50, "note": "coffee"})
@@ -68,7 +74,9 @@ def test_add_and_edit_entry_validate_time_and_default_to_cairo(store):
     row = store.get("transactions", created["entry"]["id"])
     assert row["time"] == expected_cairo
 
-    status, custom = _call(api, secret, "POST", "/api/entries", {"amount": 70, "note": "lunch", "time": "14:25"})
+    status, custom = _call(
+        api, secret, "POST", "/api/entries", {"amount": 70, "note": "lunch", "time": "14:25"}
+    )
     assert status == 200
     assert custom["entry"]["time"] == "14:25"
 
@@ -248,4 +256,3 @@ def test_entries_endpoint_returns_day_free_totals_and_time_order(store):
         {"date": "2026-10-15", "free_pt": 10000, "count": 3},
         {"date": "2026-10-14", "free_pt": 3000, "count": 1},
     ]
-

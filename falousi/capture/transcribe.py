@@ -10,7 +10,7 @@ from falousi.net import with_retry
 
 API_URL = "https://{resource}.cognitiveservices.azure.com/speechtotext/transcriptions:transcribe"
 API_VERSION = "2025-10-15"
-# Words only: biasing toward number words once turned «تلاتين ألف» into «تلتمية ألف» (docs/DECISIONS.md).
+# Words only: number-word bias once turned «تلاتين ألف» into «تلتمية ألف» (DECISIONS.md).
 PHRASES = [
     "قبضت",
     "أبضت",

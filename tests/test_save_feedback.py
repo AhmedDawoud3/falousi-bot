@@ -133,12 +133,26 @@ def test_question_responses_expose_structured_buttons_not_dead_ends(store):
     store.put(
         "merchants",
         "دلتاالمعادي",
-        {"name": "دلتا المعادي", "aliases": "[]", "store_type": "بقالة", "category": "أكل", "count": 2, "last_date": "2026-10-10"},
+        {
+            "name": "دلتا المعادي",
+            "aliases": "[]",
+            "store_type": "بقالة",
+            "category": "أكل",
+            "count": 2,
+            "last_date": "2026-10-10",
+        },
     )
     store.put(
         "merchants",
         "دلتاالتجمع",
-        {"name": "دلتا التجمع", "aliases": "[]", "store_type": "بقالة", "category": "أكل", "count": 2, "last_date": "2026-10-10"},
+        {
+            "name": "دلتا التجمع",
+            "aliases": "[]",
+            "store_type": "بقالة",
+            "category": "أكل",
+            "count": 2,
+            "last_date": "2026-10-10",
+        },
     )
     client.bot.scripted = result(items=[item(150, "طلب من دلتا") | {"merchant": "دلتا"}])
     amb_res = client.post("message", {"id": "q1", "text": "دلتا 150"})

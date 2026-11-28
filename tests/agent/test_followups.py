@@ -33,7 +33,16 @@ def quiet_jobs(store, now):
     """The daily, weekly and monthly jobs already ran, so a tick only has follow-ups to do."""
     local = now.astimezone(dates.TZ)
     week = (local.date() - timedelta(days=local.weekday())).isoformat()
-    store.merge("state", "agent-state", {"last_daily": local.date().isoformat(), "last_weekly": week, "last_monthly": local.strftime("%Y-%m"), "entries_since": str(dates.epoch_ms(now))})
+    store.merge(
+        "state",
+        "agent-state",
+        {
+            "last_daily": local.date().isoformat(),
+            "last_weekly": week,
+            "last_monthly": local.strftime("%Y-%m"),
+            "entries_since": str(dates.epoch_ms(now)),
+        },
+    )
 
 
 def test_a_booked_check_in_runs_once_when_its_hour_comes(setup):
@@ -58,14 +67,24 @@ def test_bookings_stay_within_the_limits(setup):
         book(date=(today + timedelta(days=followups.MAX_DAYS + 1)).isoformat()),
         book(date="next friday"),
         book(hour=24),
-        *[book(date=(today + timedelta(days=n + 1)).isoformat()) for n in range(followups.MAX_PENDING + 1)],
+        *[
+            book(date=(today + timedelta(days=n + 1)).isoformat())
+            for n in range(followups.MAX_PENDING + 1)
+        ],
     ]
     agent, model = setup.make(asks, "تمام", max_steps=30)
     agent.run("daily", "job", NOW, max_steps=30)
     results = tool_results(model)
-    assert [row.get("error", "")[:12] for row in results[:4]] == ["The date mus", "The date mus", "The date mus", "The hour mus"]
+    assert [row.get("error", "")[:12] for row in results[:4]] == [
+        "The date mus",
+        "The date mus",
+        "The date mus",
+        "The hour mus",
+    ]
     assert all(row.get("ok") for row in results[4 : 4 + followups.MAX_PENDING])
-    assert results[-1]["error"].startswith(f"{followups.MAX_PENDING} follow-ups are already waiting")
+    assert results[-1]["error"].startswith(
+        f"{followups.MAX_PENDING} follow-ups are already waiting"
+    )
     assert len(followups.waiting(setup.store)) == followups.MAX_PENDING
 
 
@@ -79,7 +98,12 @@ def test_undoing_the_run_that_booked_it_cancels_it(setup):
 
 
 def test_the_owner_sees_and_cancels_check_ins_on_the_web(setup):
-    agent, model = setup.make([book()], "تمام", [("CancelFollowUp", {"id": "nope"}), ("CancelFollowUp", {"id": "a/b#c"})], "تمام")
+    agent, model = setup.make(
+        [book()],
+        "تمام",
+        [("CancelFollowUp", {"id": "nope"}), ("CancelFollowUp", {"id": "a/b#c"})],
+        "تمام",
+    )
     agent.run("daily", "job", NOW)
     call = chat_api(agent, setup.bot.core)
     [shown] = call("GET", "followups")["followups"]
@@ -87,4 +111,7 @@ def test_the_owner_sees_and_cancels_check_ins_on_the_web(setup):
     call("DELETE", f"followups/{shown['id']}")
     assert call("GET", "followups") == {"followups": []}
     agent.run("daily", "job", NOW)
-    assert tool_results(model) == [{"error": "No such waiting follow-up."}, {"error": "Invalid arguments."}]
+    assert tool_results(model) == [
+        {"error": "No such waiting follow-up."},
+        {"error": "Invalid arguments."},
+    ]

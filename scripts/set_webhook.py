@@ -18,7 +18,11 @@ def main():
         url=f"{sys.argv[1].rstrip('/')}/api/telegram",
         secret_token=os.environ["TELEGRAM_WEBHOOK_SECRET"],
         max_connections=1,
-        allowed_updates=["message", "callback_query", "message_reaction"],  # callback_query: Undo buttons; message_reaction: confirm prompts with emoji
+        allowed_updates=[
+            "message",
+            "callback_query",
+            "message_reaction",
+        ],  # callback_query: Undo buttons; message_reaction: confirm prompts with emoji
         drop_pending_updates=True,
     )
     info = telegram.call("getWebhookInfo")

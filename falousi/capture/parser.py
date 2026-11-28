@@ -224,7 +224,11 @@ def categorize_receipt_lines(
         examples="; ".join(examples) or "(none)",
     )
     compact = [
-        {"id": line.get("id", ""), "name": line.get("name", ""), "original": line.get("original", "")}
+        {
+            "id": line.get("id", ""),
+            "name": line.get("name", ""),
+            "original": line.get("original", ""),
+        }
         for line in lines
     ]
     user = f"Merchant: {merchant}\nLines: {compact}"

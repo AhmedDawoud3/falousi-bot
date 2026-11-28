@@ -32,7 +32,8 @@ class Titled(Model):
 def test_threads_keep_their_own_history_but_share_notes(store):
     web = Client(store)
     model = Titled(
-        [("WriteNote", {"id": None, "text": "عنده عربية"})], "تمام",
+        [("WriteNote", {"id": None, "text": "عنده عربية"})],
+        "تمام",
         "ده في الخيط السريع",
         "فاكر العربية",
     )
@@ -43,7 +44,11 @@ def test_threads_keep_their_own_history_but_share_notes(store):
     agent.chat("صرفت كام النهارده", NOW + timedelta(minutes=1), source="telegram")
     shown = call("POST", "chat", {"text": "والعربية؟", "thread": car}, NOW + timedelta(minutes=2))
     # Only this thread's turns go back to the model; the note made here is shared memory.
-    assert [row["content"] for row in model.calls[-1]["input"]] == ["عايز أخطط لصيانة العربية", "تمام", "والعربية؟"]
+    assert [row["content"] for row in model.calls[-1]["input"]] == [
+        "عايز أخطط لصيانة العربية",
+        "تمام",
+        "والعربية؟",
+    ]
     assert "عنده عربية" in model.calls[-1]["instructions"]
     assert shown["title"] == "ميزانية العربية" and model.titled == ["عايز أخطط لصيانة العربية"]
     quick = call("GET", "chat")
@@ -72,14 +77,28 @@ def test_threads_can_be_renamed_and_deleted_but_quick_stays(store):
 
 def test_the_old_conversation_becomes_the_quick_thread(store):
     web = Client(store)
-    store.merge("chat", "9999999999990-old", {"role": "user", "text": "قديمة", "proposals": "[]", "source": "chat", "created_utc": NOW.isoformat()})
+    store.merge(
+        "chat",
+        "9999999999990-old",
+        {
+            "role": "user",
+            "text": "قديمة",
+            "proposals": "[]",
+            "source": "chat",
+            "created_utc": NOW.isoformat(),
+        },
+    )
     store.merge("agentnotes", "chat-summary", {"text": "ملخص قديم"})
     store.merge("state", "chat-summary", {"through": "9999999999990-old"})
     store.merge("state", "ask-first-chat", {"asked": True})
     model = Model("أهلا")
     agent = Agent(web.bot.core, model, "parse", [].append)
     agent.chat("جديدة", NOW)
-    assert [row["text"] for row in reversed(threads.messages(store, threads.QUICK))] == ["قديمة", "جديدة", "أهلا"]
+    assert [row["text"] for row in reversed(threads.messages(store, threads.QUICK))] == [
+        "قديمة",
+        "جديدة",
+        "أهلا",
+    ]
     assert threads.get(store, threads.QUICK)["summary"] == "ملخص قديم"
     assert "ملخص قديم" in model.calls[0]["instructions"]
     assert not store.get("agentnotes", "chat-summary") and not store.get("state", "ask-first-chat")
@@ -88,11 +107,18 @@ def test_the_old_conversation_becomes_the_quick_thread(store):
 def test_a_new_thread_is_named_from_its_first_message_even_if_naming_fails(store):
     web = Client(store)
     model = Model("تمام")
-    model.chat = SimpleNamespace(completions=SimpleNamespace(parse=lambda **_: (_ for _ in ()).throw(openai.APITimeoutError(request=None))))
+    model.chat = SimpleNamespace(
+        completions=SimpleNamespace(
+            parse=lambda **_: (_ for _ in ()).throw(openai.APITimeoutError(request=None))
+        )
+    )
     agent = Agent(web.bot.core, model, "parse", [].append)
     call = chat_api(agent, web.bot.core)
     thread = call("POST", "threads")["id"]
     long_text = "خطة " * 40
     call("POST", "chat", {"text": long_text, "thread": thread})
     assert threads.get(store, thread)["title"] == long_text[: threads.TITLE_CHARS]
-    assert json.loads(json.dumps(call("GET", "threads")))["threads"][0]["title"] == long_text[: threads.TITLE_CHARS]
+    assert (
+        json.loads(json.dumps(call("GET", "threads")))["threads"][0]["title"]
+        == long_text[: threads.TITLE_CHARS]
+    )

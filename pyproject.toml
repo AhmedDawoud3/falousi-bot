@@ -9,6 +9,21 @@ line-length = 100
 target-version = "py312"
 extend-exclude = ["web", ".venv"]
 
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "N", "RUF", "PT", "C4", "ANN"]
+ignore = [
+    "ANN401", # Dynamic JSON, Azure Table entity, and LangGraph state boundaries require Any
+    "N818",   # Public domain exceptions Invalid and Unreadable keep their existing names
+    "RUF001", # Egyptian Arabic punctuation in strings is intentional
+    "RUF002", # Egyptian Arabic punctuation in docstrings is intentional
+    "RUF003", # Egyptian Arabic punctuation in comments is intentional
+]
+
+[tool.ruff.lint.per-file-ignores]
+"falousi/agent/tools/*.py" = ["N802"]
+"scripts/**" = ["ANN", "E402", "E501", "B905"]
+"tests/**" = ["ANN", "E402", "E501", "PT006", "PT011", "PT018", "B905", "SIM212"]
+
 [tool.ty.environment]
 python-version = "3.12"
 
@@ -19,12 +34,23 @@ possibly-missing-attribute = "error"
 possibly-missing-import = "error"
 
 [tool.mutmut]
-# Pure money, date, policy and planner logic. The rest is copied but not mutated.
+# Pure money, date, policy, and planner logic. Port/IO/LLM packages are skipped.
 source_paths = ["falousi"]
 do_not_mutate = [
-    "falousi/agent.py", "falousi/auth.py", "falousi/core.py", "falousi/messages.py", "falousi/net.py",
-    "falousi/parser.py", "falousi/store.py", "falousi/telegram.py", "falousi/trace.py", "falousi/transcribe.py",
-    "falousi/translate.py", "falousi/webapi.py",
+    "falousi/agent/**",
+    "falousi/api/**",
+    "falousi/capture/**",
+    "falousi/categories/**",
+    "falousi/core/**",
+    "falousi/llm/**",
+    "falousi/messages.py",
+    "falousi/net.py",
+    "falousi/store.py",
+    "falousi/telegram.py",
+    "falousi/trace.py",
 ]
 also_copy = ["scripts", "function_app.py", "host.json"]
-pytest_add_cli_args = ["--ignore=tests/test_no_leaks.py", "--deselect=tests/agent/test_session.py::test_functions_are_registered"]
+pytest_add_cli_args = [
+    "--ignore=tests/test_no_leaks.py",
+    "--deselect=tests/agent/test_session.py::test_functions_are_registered",
+]
