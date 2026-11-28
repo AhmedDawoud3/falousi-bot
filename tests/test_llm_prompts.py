@@ -147,3 +147,35 @@ def test_all_categories_yaml_prompts_render():
     assert "<critique_feedback>\n" in with_critique
     assert "must stay inside allowed_root" in with_critique
     assert llm_prompts.render_prompt(cat_prompts, "command")
+
+
+def test_all_agent_yaml_prompts_render():
+    agent_prompts = ROOT / "agent" / "prompts"
+    assert {p.stem for p in agent_prompts.glob("*.yml")} == {
+        "run_system",
+        "chat_system",
+        "guess_unlogged",
+        "title_thread",
+        "summarize_chat",
+    }
+    run_txt = llm_prompts.render_prompt(
+        agent_prompts,
+        "run_system",
+        guide="",
+        profile="AI engineer",
+        notes="(none)",
+        lessons="(none)",
+        today="2026-11-28",
+    )
+    assert "2026-11-28" in run_txt
+    chat_txt = llm_prompts.render_prompt(
+        agent_prompts,
+        "chat_system",
+        summary="",
+        receipt_id="tx1",
+        receipt_minutes=10,
+        where="Telegram",
+    )
+    assert "tx1" in chat_txt and "Telegram" in chat_txt
+    for name in ("guess_unlogged", "title_thread", "summarize_chat"):
+        assert llm_prompts.render_prompt(agent_prompts, name)

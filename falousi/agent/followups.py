@@ -1,8 +1,9 @@
-"""Check-ins the agent books for itself ("remind me Friday if the refund came", "look at fuel again in 10 days"). At most
-MAX_PENDING wait at once, none more than MAX_DAYS ahead. The hourly tick runs each one once, as a small job, and the
-owner sees and cancels them on the web. A follow-up is a `state` row "followup-<id>"."""
+"""Scheduled agent self check-ins persisted under `state` as `followup-<id>`."""
 
-from datetime import date, timedelta
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from typing import Any
 
 MAX_PENDING = 10
 MAX_DAYS = 90
@@ -11,19 +12,19 @@ TASK_CHARS = 300
 _PREFIX = "followup-"
 
 
-def key(followup_id):
+def key(followup_id: str) -> str:
     return _PREFIX + followup_id
 
 
-def waiting(store):
-    """Pending follow-ups, soonest first."""
+def waiting(store: Any) -> list[dict[str, Any]]:
+    """Pending follow-ups sorted soonest first."""
     rows = store.rows("state", f"RowKey ge '{_PREFIX}' and RowKey lt 'followup.'")
     pending = [row for row in rows if row.get("status") == "pending"]
     return sorted(pending, key=lambda row: (row["due_date"], row["hour"]))
 
 
-def check(store, due_date, hour, today):
-    """Why a booking can't be made, or None."""
+def check(store: Any, due_date: str, hour: int, today: date) -> str | None:
+    """Return refusal reason if invalid, else None."""
     try:
         when = date.fromisoformat(due_date)
     except ValueError:
@@ -37,11 +38,17 @@ def check(store, due_date, hour, today):
     return None
 
 
-def due(store, local_now):
-    """Follow-ups whose Cairo date and hour have come."""
+def due(store: Any, local_now: datetime) -> list[dict[str, Any]]:
+    """Follow-ups whose Cairo date and hour have arrived."""
     today, hour = local_now.date().isoformat(), local_now.hour
     return [row for row in waiting(store) if (row["due_date"], row["hour"]) <= (today, hour)]
 
 
-def view(row):
-    return {"id": row["RowKey"][len(_PREFIX) :], "date": row["due_date"], "hour": row["hour"], "task": row["task"], "booked_utc": row.get("booked_utc", "")}
+def view(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["RowKey"][len(_PREFIX) :],
+        "date": row["due_date"],
+        "hour": row["hour"],
+        "task": row["task"],
+        "booked_utc": row.get("booked_utc", ""),
+    }

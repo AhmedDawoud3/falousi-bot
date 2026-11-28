@@ -1,8 +1,10 @@
-"""Chat threads. Each keeps its own messages and its own summary of older turns; the profile, the agent's notes and
-the lessons are shared by all of them. Telegram and the capture bar always write to QUICK, which also holds the one
-conversation from before threads. A thread is a `state` row "thread-<id>"; its messages are `chat` rows with `thread`."""
+"""Chat threads sharing agent memory while keeping separate message histories and summaries."""
+
+from __future__ import annotations
 
 import re
+from datetime import datetime
+from typing import Any
 from uuid import uuid4
 
 QUICK = "quick"
@@ -11,63 +13,76 @@ TITLE_CHARS = 60
 _PREFIX = "thread-"
 
 
-def _key(thread):
+def _key(thread: str) -> str:
     return _PREFIX + thread
 
 
-def get(store, thread):
+def get(store: Any, thread: str) -> dict[str, Any] | None:
     return store.get("state", _key(thread))
 
 
-def ensure(store, thread, now):
-    """The thread's row, made if it is new."""
+def ensure(store: Any, thread: str, now: datetime) -> dict[str, Any]:
+    """Return the thread's state row, creating it if new."""
     row = get(store, thread)
     if row:
         return row
-    fields = {"title": "", "summary": "", "through": "", "created_utc": now.isoformat(), "updated_utc": now.isoformat()}
+    fields: dict[str, Any] = {
+        "title": "",
+        "summary": "",
+        "through": "",
+        "created_utc": now.isoformat(),
+        "updated_utc": now.isoformat(),
+    }
     store.merge("state", _key(thread), fields)
     return fields
 
 
-def create(store, now):
+def create(store: Any, now: datetime) -> str:
     thread = uuid4().hex[:12]
     ensure(store, thread, now)
     return thread
 
 
-def update(store, thread, **fields):
+def update(store: Any, thread: str, **fields: Any) -> None:
     store.merge("state", _key(thread), fields)
 
 
-def listed(store):
-    """Newest activity first."""
+def listed(store: Any) -> list[dict[str, Any]]:
+    """Return thread summaries sorted newest activity first."""
     rows = store.rows("state", f"RowKey ge '{_PREFIX}' and RowKey lt 'thread.'")
-    views = [{"id": row["RowKey"][len(_PREFIX) :], "title": row.get("title", ""), "updated_utc": row.get("updated_utc", "")} for row in rows]
+    views = [
+        {
+            "id": row["RowKey"][len(_PREFIX) :],
+            "title": row.get("title", ""),
+            "updated_utc": row.get("updated_utc", ""),
+        }
+        for row in rows
+    ]
     return sorted(views, key=lambda view: view["updated_utc"], reverse=True)
 
 
-def messages(store, thread):
-    """Newest first."""
+def messages(store: Any, thread: str) -> list[dict[str, Any]]:
+    """Return thread chat rows newest first."""
     return store.rows("chat", f"thread eq '{thread}'")
 
 
-def clear(store, thread):
-    """Start over: the messages and summary go, the thread and the shared memory stay."""
+def clear(store: Any, thread: str) -> None:
+    """Clear thread messages and summary while keeping shared memory."""
     for row in messages(store, thread):
         store.delete("chat", row["RowKey"])
     if get(store, thread):
         update(store, thread, summary="", through="")
 
 
-def delete(store, thread):
+def delete(store: Any, thread: str) -> None:
     clear(store, thread)
     for row in (_key(thread), f"ask-first-{thread}"):
         if store.get("state", row):
             store.delete("state", row)
 
 
-def migrate(store, now):
-    """Once: messages from before threads join QUICK, with the summary that was kept as a shared note."""
+def migrate(store: Any, now: datetime) -> None:
+    """Once: move pre-thread chat rows into QUICK with their summary."""
     if store.get("state", "threads-v1"):
         return
     legacy = [row for row in store.rows("chat") if not row.get("thread")]
@@ -78,7 +93,11 @@ def migrate(store, now):
         update(store, QUICK, summary=note.get("text", ""), through=marker.get("through", ""))
         for row in legacy:
             store.merge("chat", row["RowKey"], {"thread": QUICK})
-    for table, row in (("agentnotes", "chat-summary"), ("state", "chat-summary"), ("state", "ask-first-chat")):
+    for table, row in (
+        ("agentnotes", "chat-summary"),
+        ("state", "chat-summary"),
+        ("state", "ask-first-chat"),
+    ):
         if store.get(table, row):
             store.delete(table, row)
     store.merge("state", "threads-v1", {"at": now.isoformat()})

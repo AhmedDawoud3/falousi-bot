@@ -297,7 +297,7 @@ def test_functions_are_registered():
 
 
 def test_core_imports_no_port():
-    folder = Path(__file__).parent.parent / "falousi"
+    folder = Path(__file__).resolve().parents[2] / "falousi"
     port_import = re.compile(r"^\s*(from|import)\s+(falousi\.telegram|function_app|azure\.functions)", re.MULTILINE)
     for name in ("core", "policy", "store", "money", "dates", "export", "messages"):
         assert not port_import.search((folder / f"{name}.py").read_text(encoding="utf-8"))

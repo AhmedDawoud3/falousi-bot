@@ -1,5 +1,5 @@
 [tool.pytest.ini_options]
-pythonpath = [".", "scripts", "tests", "tests/categories"]
+pythonpath = [".", "scripts", "tests", "tests/categories", "tests/agent"]
 testpaths = ["tests"]
 addopts = "-m 'not live'"
 markers = ["live: real Foundry and Telegram calls, costs cents (run with -m live)"]
@@ -26,5 +26,5 @@ do_not_mutate = [
     "falousi/parser.py", "falousi/store.py", "falousi/telegram.py", "falousi/trace.py", "falousi/transcribe.py",
     "falousi/translate.py", "falousi/webapi.py",
 ]
-also_copy = ["scripts", "prompts", "function_app.py", "host.json"]
-pytest_add_cli_args = ["--ignore=tests/test_no_leaks.py", "--deselect=tests/test_session.py::test_functions_are_registered"]
+also_copy = ["scripts", "function_app.py", "host.json"]
+pytest_add_cli_args = ["--ignore=tests/test_no_leaks.py", "--deselect=tests/agent/test_session.py::test_functions_are_registered"]
