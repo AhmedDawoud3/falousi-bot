@@ -10,10 +10,7 @@ from falousi import policy, trace
 from falousi.categories import taxonomy
 from falousi.categories.state import CANDIDATE_LEAVES_LIMIT, SIBLINGS_PER_LEAF, CategorizeState
 
-
-def record_node_span(name: str, input_data: Any, output_data: Any) -> None:
-    with trace.step(name, "graph_node", input=input_data) as sp:
-        sp.output = output_data
+record_node_span = trace.record_graph_node_span
 
 
 def node_summary(node: dict[str, Any], counts: dict[str, int]) -> dict[str, Any]:

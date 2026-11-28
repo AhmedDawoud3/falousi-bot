@@ -12,6 +12,7 @@ from typing import Any
 
 from falousi import planner, policy
 from falousi.categories import taxonomy
+from falousi.money import delta_pct as _delta_pct
 
 UNCATEGORIZED_ID = "__uncategorized__"
 OTHER_ID = "__other__"
@@ -155,12 +156,6 @@ def _aggregate_by_node(
             if pt > 0:
                 tickets[cid].append(pt)
     return own_pt, {k: len(v) for k, v in seen_rows.items()}, tickets
-
-
-def _delta_pct(cur: int, prev: int) -> float | None:
-    if prev <= 0:
-        return None
-    return round(((cur - prev) / prev) * 100, 1)
 
 
 def _build_hierarchy_maps(

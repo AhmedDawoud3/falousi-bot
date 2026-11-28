@@ -26,48 +26,34 @@ from falousi.money import fmt
 from falousi.store import time_key, transaction_row
 
 
+@contextmanager
+def _collect_list(var: Any) -> Generator[list[Any]]:
+    items: list[Any] = []
+    token = var.set(items)
+    try:
+        yield items
+    finally:
+        var.reset(token)
+
+
 class LedgerFlowMixin(_CoreBase):
     """Handle persistence of transactions, shared bills, imports, trades, and valuations."""
 
-    @contextmanager
-    def collecting_income(self) -> Generator[list[str]]:
+    def collecting_income(self) -> Any:
         """Collect income keys saved inside this block for off-request split proposals."""
-        keys: list[str] = []
-        token = _new_income.set(keys)
-        try:
-            yield keys
-        finally:
-            _new_income.reset(token)
+        return _collect_list(_new_income)
 
-    @contextmanager
-    def collecting_spending(self) -> Generator[list[str]]:
+    def collecting_spending(self) -> Any:
         """Collect free-spending keys saved inside this block for Agent.check_entries."""
-        keys: list[str] = []
-        token = _new_spending.set(keys)
-        try:
-            yield keys
-        finally:
-            _new_spending.reset(token)
+        return _collect_list(_new_spending)
 
-    @contextmanager
-    def collecting_enrich(self) -> Generator[list[str]]:
+    def collecting_enrich(self) -> Any:
         """Collect transaction keys queued for background categorization/enrichment."""
-        keys: list[str] = []
-        token = _new_enrich.set(keys)
-        try:
-            yield keys
-        finally:
-            _new_enrich.reset(token)
+        return _collect_list(_new_enrich)
 
-    @contextmanager
-    def collecting_saved(self) -> Generator[list[dict[str, Any]]]:
+    def collecting_saved(self) -> Any:
         """Collect transaction rows written via _save_items inside this block."""
-        rows: list[dict[str, Any]] = []
-        token = _saved_rows.set(rows)
-        try:
-            yield rows
-        finally:
-            _saved_rows.reset(token)
+        return _collect_list(_saved_rows)
 
     def _set_deleted(self, row_key: str, deleted: bool) -> int:
         row = self.store.get("transactions", row_key)

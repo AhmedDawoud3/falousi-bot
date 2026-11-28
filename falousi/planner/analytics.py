@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+from falousi.money import delta_pct as _delta_pct
 from falousi.planner.budget import _month_index, add_months
 from falousi.policy import (
     CATEGORY_SEP,
@@ -463,12 +464,6 @@ def filter_rows(
             continue
         out.append(row)
     return out
-
-
-def _delta_pct(current: int, previous: int) -> float | None:
-    if previous <= 0:
-        return None
-    return round(((current - previous) / previous) * 100, 1)
 
 
 def _series_points(

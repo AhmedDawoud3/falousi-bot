@@ -754,3 +754,32 @@ def _http_step(response: Any) -> None:
         parent.children.append(span)
     except Exception as error:
         log.error("trace http step failed: %s", type(error).__name__)
+
+
+def graph_topology(compiled: Any) -> dict[str, Any]:
+    """Extract serializable LangGraph nodes and edges for TraceGraphView."""
+    drawable = compiled.get_graph()
+    nodes = [
+        {
+            "id": nid,
+            "label": nid.replace("_", " ").title(),
+            "type": "boundary" if nid in ("__start__", "__end__") else "node",
+        }
+        for nid in drawable.nodes
+    ]
+    edges = [
+        {
+            "source": edge.source,
+            "target": edge.target,
+            "conditional": bool(getattr(edge, "conditional", False)),
+            "label": str(getattr(edge, "data", "") or ""),
+        }
+        for edge in drawable.edges
+    ]
+    return {"nodes": nodes, "edges": edges}
+
+
+def record_graph_node_span(name: str, input_data: Any, output_data: Any) -> None:
+    """Record one LangGraph step span into the active trace."""
+    with step(name, "graph_node", input=input_data) as sp:
+        sp.output = output_data

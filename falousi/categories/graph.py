@@ -55,28 +55,6 @@ def _compile_graph() -> Any:
     return builder.compile()
 
 
-def _extract_topology(compiled: Any) -> dict[str, Any]:
-    drawable = compiled.get_graph()
-    nodes = [
-        {
-            "id": nid,
-            "label": nid.replace("_", " ").title(),
-            "type": "boundary" if nid in ("__start__", "__end__") else "node",
-        }
-        for nid in drawable.nodes
-    ]
-    edges = [
-        {
-            "source": edge.source,
-            "target": edge.target,
-            "conditional": bool(getattr(edge, "conditional", False)),
-            "label": str(getattr(edge, "data", "") or ""),
-        }
-        for edge in drawable.edges
-    ]
-    return {"nodes": nodes, "edges": edges}
-
-
 def run_categorize_graph(
     core: Any,
     row: dict[str, Any],
@@ -89,7 +67,7 @@ def run_categorize_graph(
 ) -> dict[str, Any]:
     """Execute the LangGraph categorization pipeline for one row and emit trace metadata."""
     compiled = _compile_graph()
-    topology = _extract_topology(compiled)
+    topology = trace.graph_topology(compiled)
     config = core._config(create=False)
     nodes = taxonomy.load_nodes(core.store)
     txs = core.store.rows("transactions", "deleted eq false")

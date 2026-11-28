@@ -53,11 +53,6 @@ def _create_response(
         return agent.client.responses.create(**kwargs)
 
 
-def _record_node(name: str, input_data: Any, output_data: Any) -> None:
-    with trace.step(name, "graph_node", input=input_data) as sp:
-        sp.output = output_data
-
-
 def _precheck_stop_reason(state: AgentGraphState) -> str | None:
     ctx = state["ctx"]
     agent, now = ctx["agent"], ctx["now"]
@@ -80,7 +75,9 @@ def call_model(state: AgentGraphState) -> dict[str, Any]:
     agent, now = ctx["agent"], ctx["now"]
     exec_log = [*state.get("execution", []), "call_model"]
     if stop_status := _precheck_stop_reason(state):
-        _record_node("call_model", {"step": state.get("steps", 0)}, {"status": stop_status})
+        trace.record_graph_node_span(
+            "call_model", {"step": state.get("steps", 0)}, {"status": stop_status}
+        )
         return {"status": stop_status, "pending_calls": [], "execution": exec_log}
 
     deadline = state.get("deadline")
@@ -96,17 +93,23 @@ def call_model(state: AgentGraphState) -> dict[str, Any]:
         )
     except openai.OpenAIError as error:
         log.error("agent run failed: %s", type(error).__name__)
-        _record_node("call_model", {"step": state.get("steps", 0)}, {"status": "failed"})
+        trace.record_graph_node_span(
+            "call_model", {"step": state.get("steps", 0)}, {"status": "failed"}
+        )
         return {"status": "failed", "pending_calls": [], "execution": exec_log}
 
     usage.record(agent.store, now, agent.deployment, response.usage)
     calls = [item for item in response.output if item.type == "function_call"]
     if not calls:
         final_text = (response.output_text or "").strip()
-        _record_node("call_model", {"step": state.get("steps", 0)}, {"status": "done"})
+        trace.record_graph_node_span(
+            "call_model", {"step": state.get("steps", 0)}, {"status": "done"}
+        )
         return {"status": "done", "final": final_text, "pending_calls": [], "execution": exec_log}
 
-    _record_node("call_model", {"step": state.get("steps", 0)}, {"tool_calls": len(calls)})
+    trace.record_graph_node_span(
+        "call_model", {"step": state.get("steps", 0)}, {"tool_calls": len(calls)}
+    )
     return {
         "history": [*state["history"], *response.output],
         "pending_calls": calls,

@@ -19,3 +19,10 @@ def fmt(pt: int) -> str:
 def csv_amount(pt: int) -> str:
     """Format integer piasters as fixed 2-decimal EGP string for CSV."""
     return f"{Decimal(pt) / 100:.2f}"
+
+
+def delta_pct(current_pt: int, previous_pt: int) -> float | None:
+    """Percentage delta from previous to current piasters, or None when baseline <= 0."""
+    if previous_pt <= 0:
+        return None
+    return round(((current_pt - previous_pt) / previous_pt) * 100, 1)

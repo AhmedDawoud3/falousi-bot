@@ -9,7 +9,7 @@ from functools import cache
 from typing import Any, cast
 from uuid import uuid4
 
-from falousi import dates, usage
+from falousi import dates, trace, usage
 from falousi.agent.nodes.context import render_run_instructions
 from falousi.agent.nodes.finalize import finalize
 from falousi.agent.nodes.model import call_model
@@ -37,28 +37,6 @@ def _compile_agent_graph() -> Any:
     builder.add_edge("execute_tools", "call_model")
     builder.add_edge("finalize", END)
     return builder.compile()
-
-
-def _extract_topology(compiled: Any) -> dict[str, Any]:
-    drawable = compiled.get_graph()
-    nodes = [
-        {
-            "id": nid,
-            "label": nid.replace("_", " ").title(),
-            "type": "boundary" if nid in ("__start__", "__end__") else "node",
-        }
-        for nid in drawable.nodes
-    ]
-    edges = [
-        {
-            "source": edge.source,
-            "target": edge.target,
-            "conditional": bool(getattr(edge, "conditional", False)),
-            "label": str(getattr(edge, "data", "") or ""),
-        }
-        for edge in drawable.edges
-    ]
-    return {"nodes": nodes, "edges": edges}
 
 
 def run_agent_graph(
@@ -118,7 +96,7 @@ def run_agent_graph(
         config={"recursion_limit": max(50, eff_max_steps * 4 + 10)},
     )
     if trace_step is not None:
-        trace_step.fields["graph"] = _extract_topology(compiled) | {
+        trace_step.fields["graph"] = trace.graph_topology(compiled) | {
             "execution": final_state.get("execution", []),
         }
     return str(final_state.get("final") or "")
