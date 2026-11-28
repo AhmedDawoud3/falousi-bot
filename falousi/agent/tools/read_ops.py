@@ -2,56 +2,16 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
 from falousi import planner
+from falousi.agent.tools.formatters import _category_view, _receipt_view, _shown, format_entry
 from falousi.domain import dates, investments, policy
 from falousi.domain.money import fmt, to_pt
 
 QUERY_LIMIT = 200
-
-
-def _receipt_view(text: str) -> dict[str, Any]:
-    receipt = json.loads(text)
-    lines: list[dict[str, Any]] = []
-    for index, line in enumerate(receipt.get("lines") or []):
-        row: dict[str, Any] = {"index": index, "name": line["name"], "amount": fmt(line["pt"])}
-        if line.get("item"):
-            row["item"] = line["item"]
-        if line.get("qty") is not None:
-            row["qty"] = line["qty"]
-        lines.append(row)
-    view: dict[str, Any] = {
-        "merchant": receipt.get("merchant", ""),
-        "lines": lines,
-        "vat": fmt(receipt.get("vat_pt", 0)),
-        "service": fmt(receipt.get("service_pt", 0)),
-        "total": fmt(receipt.get("total_pt", 0)),
-    }
-    for key in ("store_type", "date", "time", "payment"):
-        if receipt.get(key):
-            view[key] = receipt[key]
-    if receipt.get("delivery_pt"):
-        view["delivery"] = fmt(receipt["delivery_pt"])
-    if receipt.get("discount_pt"):
-        view["discount"] = fmt(receipt["discount_pt"])
-    return view
-
-
-def _shown(figures: dict[str, Any]) -> dict[str, Any]:
-    """Convert piaster integers to display amounts for model inspection."""
-    shown: dict[str, Any] = {}
-    for key, value in figures.items():
-        if key.endswith("_pt"):
-            shown[key[:-3]] = fmt(value)
-        elif key == "goals":
-            shown[key] = [_shown(goal) for goal in value]
-        else:
-            shown[key] = value
-    return shown
 
 
 class ReadOpsMixin:
@@ -65,22 +25,7 @@ class ReadOpsMixin:
         raise NotImplementedError
 
     def _entry(self, row: dict[str, Any], names: dict[str, str]) -> dict[str, Any]:
-        base = {
-            "id": row["RowKey"],
-            "date": row["date"],
-            "amount": fmt(row["amount_pt"]),
-            "my_share": fmt(policy.my_share(row)),
-            "kind": row["kind"],
-            "category": row.get("category", ""),
-            "note": row.get("note", ""),
-            "source": row.get("source", ""),
-            "estimated": row.get("estimated", False),
-            "people": {
-                names.get(share["person"], share["person"]): fmt(share["pt"])
-                for share in policy.shares_of(row)
-            },
-        }
-        return base | ({"receipt": _receipt_view(row["receipt"])} if row.get("receipt") else {})
+        return format_entry(row, names)
 
     def _names(self) -> dict[str, str]:
         return {row["RowKey"]: row["name"] for row in self.store.rows("people")}
@@ -90,11 +35,7 @@ class ReadOpsMixin:
 
     @staticmethod
     def _category_view(node: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "category": node["category"],
-            "total": fmt(node["total_pt"]),
-            "limit": fmt(node["limit_pt"]) if node["limit_pt"] else None,
-        }
+        return _category_view(node)
 
     def _money(self) -> dict[str, int]:
         return planner.money_now(
@@ -373,3 +314,6 @@ class ReadOpsMixin:
             ],
             "habits": [policy.habit_line(habit) for habit in usual[:30]],
         }
+
+
+__all__ = ["QUERY_LIMIT", "ReadOpsMixin", "_receipt_view", "_shown"]

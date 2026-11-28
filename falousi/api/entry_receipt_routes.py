@@ -1,4 +1,4 @@
-"""Receipt line editing and reimbursement candidate/linking routes."""
+"""Receipt line editing, shared split parsing, and reimbursement candidate/linking routes."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from falousi.api.helpers import (
     _empty,
     _json,
     _parse_receipt,
+    _pt,
     _text,
     entry_view,
 )
@@ -26,7 +27,90 @@ from falousi.storage import store as store_mod
 
 
 class EntryReceiptRoutesMixin(_ApiHost):
-    """Handle receipt editing and reimbursement candidate/linking endpoints."""
+    """Handle receipt patching, shared bill validation helpers, and reimbursements."""
+
+    def _resolve_person_key(self, data: dict[str, Any], row: dict[str, Any]) -> str:
+        if data.get("person"):
+            return self.core._person(_text(data["person"], "person", 40, True))
+        if "person" in data:
+            raise Invalid("person")
+        raw_shares = data.get("shares")
+        if (
+            isinstance(raw_shares, list)
+            and len(raw_shares) == 1
+            and isinstance(raw_shares[0], dict)
+            and raw_shares[0].get("person")
+        ):
+            return self.core._person(_text(raw_shares[0]["person"], "person", 40, True))
+        existing = policy.shares_of(row)
+        if existing:
+            return existing[0]["person"]
+        raise Invalid("person")
+
+    def _parse_share_item(self, item: Any) -> dict[str, Any] | None:
+        if not isinstance(item, dict):
+            raise Invalid("shares")
+        p_name = _text(item.get("person"), "person", 40, True)
+        if item.get("pt") is not None:
+            val = item["pt"]
+            if isinstance(val, bool) or not isinstance(val, int) or abs(val) > policy.MAX_STORED_PT:
+                raise Invalid("shares")
+            spt = val
+        else:
+            amt = item.get("amount")
+            if amt is None:
+                raise Invalid("shares")
+            try:
+                raw_num = float(amt)
+            except (TypeError, ValueError) as error:
+                raise Invalid("shares") from error
+            spt = -_pt(-raw_num, "shares", 0) if raw_num < 0 else _pt(amt, "shares", 0)
+        return {"person": self.core._person(p_name), "pt": spt} if spt else None
+
+    def _parse_edit_shares(
+        self, data: dict[str, Any], row: dict[str, Any], eff_amount: int
+    ) -> dict[str, Any]:
+        if "shares" in data:
+            raw_shares = data["shares"]
+            if not isinstance(raw_shares, list):
+                raise Invalid("shares")
+        else:
+            raw_shares = policy.shares_of(row)
+        paid_by = _text(data.get("paid_by", ""), "paid_by", 40)
+        parsed = [entry for s in raw_shares if (entry := self._parse_share_item(s)) is not None]
+        if paid_by and paid_by != "me":
+            payer = (
+                parsed[0]["person"]
+                if (paid_by == "other" and parsed)
+                else self.core._person(
+                    paid_by if paid_by != "other" else _text(data.get("person"), "person", 40, True)
+                )
+            )
+            return {
+                "amount_pt": 0,
+                "my_share_pt": eff_amount,
+                "shares": json.dumps([{"person": payer, "pt": -eff_amount}], ensure_ascii=False),
+            }
+        if not parsed:
+            return {"amount_pt": eff_amount, "my_share_pt": eff_amount, "shares": ""}
+        if all(s["pt"] < 0 for s in parsed) and (
+            data.get("amount") == 0 or ("amount" not in data and row.get("amount_pt") == 0)
+        ):
+            return {
+                "amount_pt": 0,
+                "my_share_pt": sum(-s["pt"] for s in parsed),
+                "shares": json.dumps(parsed, ensure_ascii=False),
+            }
+        if any(s["pt"] < 0 for s in parsed):
+            raise Invalid("shares")
+        others = sum(s["pt"] for s in parsed)
+        if others > eff_amount:
+            raise Invalid("others")
+        return {
+            "amount_pt": eff_amount,
+            "my_share_pt": eff_amount - others,
+            "shares": json.dumps(parsed, ensure_ascii=False),
+        }
 
     def reimburse_candidates_view(self, row_key: str, **_: Any) -> Response:
         row = self.store.get("transactions", row_key)

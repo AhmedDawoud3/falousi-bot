@@ -1,4 +1,4 @@
-"""Budget split math, pace tracking, runway, and AI budget calculation context."""
+"""Budget split math, pace tracking, runway, and budget suggestion re-exports."""
 
 from __future__ import annotations
 
@@ -7,10 +7,14 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from falousi.domain import dates
-from falousi.domain.dates import TZ
-from falousi.domain.money import fmt, to_pt
-from falousi.domain.policy import free_delta, my_share
+from falousi.domain.money import fmt
+from falousi.domain.policy import free_delta
+from falousi.planner.suggestions import (
+    _extract_goal_allocs,
+    _trailing_averages,
+    budget_calculator_context,
+    normalize_budget_suggestion,
+)
 
 SPLIT_BUCKETS = ("free", "fixed", "invest", "safety")
 POOL_PACE_DAYS = 30
@@ -37,6 +41,8 @@ def recent_months(month: str, count: int) -> list[str]:
 
 def guidance(used_pt: int, budget_pt: int, now: datetime) -> dict[str, Any]:
     """Safe per day counts today; pace projection appears from day 5."""
+    from falousi.domain.dates import TZ
+
     today = now.astimezone(TZ).date()
     days_in_month = calendar.monthrange(today.year, today.month)[1]
     days_left = days_in_month - today.day + 1
@@ -290,107 +296,26 @@ def spending_pace(
     return on_track(free_rows, budget_pt, month, today, pace_start=pace_start)
 
 
-def _trailing_averages(rows: list[dict[str, Any]], month: str) -> tuple[int, int]:
-    recent = set(recent_months(month, 3))
-    by_month: dict[str, list[int]] = defaultdict(lambda: [0, 0])
-    for row in rows:
-        m = (row.get("date") or "")[:7]
-        if m not in recent or row.get("deleted"):
-            continue
-        val = my_share(row)
-        if row.get("kind") == "fixed":
-            by_month[m][0] += val
-        elif row.get("kind") == "free":
-            by_month[m][1] += val
-    count = len(by_month)
-    if not count:
-        return 0, 0
-    return (
-        sum(v[0] for v in by_month.values()) // count,
-        sum(v[1] for v in by_month.values()) // count,
-    )
-
-
-def budget_calculator_context(
-    store: Any,
-    income_pt: int,
-    mode: str,
-    now: datetime,
-    note: str = "",
-    splits: list[dict[str, Any]] | None = None,
-) -> dict[str, Any]:
-    """Assemble strictly bounded household planning context for the AI budget calculator."""
-    from falousi.planner.goals import goal_view, money_now
-
-    month = dates.current_month(now)
-    config = store.get("state", "config") or {}
-    plans = store.rows("plans")
-    txs = store.rows("transactions", "deleted eq false")
-    if splits is None:
-        splits = store.rows("allocations")
-    accounts = store.rows("accounts")
-    valuations = store.rows("valuations")
-    trades = store.rows("trades")
-    goals = [
-        goal_view(g, plans, month, splits)
-        for g in store.rows("goals")
-        if g.get("status", "active") == "active"
-    ]
-    goals.sort(key=lambda g: (g.get("priority", 0), g.get("id", "")))
-    active_goals = [
-        {"id": g["id"], "name": g["name"], "left_pt": g["left_pt"], "priority": g["priority"]}
-        for g in goals
-        if g["left_pt"] > 0
-    ]
-    avg_fixed_pt, avg_free_pt = _trailing_averages(txs, month)
-    money = money_now(accounts, txs, valuations, trades)
-    return {
-        "income_pt": income_pt,
-        "mode": mode,
-        "month": month,
-        "profile": str(config.get("profile") or "")[:1200],
-        "note": str(note or "")[:400],
-        "avg_fixed_pt": avg_fixed_pt,
-        "avg_free_pt": avg_free_pt,
-        "cash_pt": money["cash_pt"],
-        "investments_pt": money["investments_pt"],
-        "goals": active_goals,
-    }
-
-
-def _extract_goal_allocs(raw: dict[str, Any], active_goals: list[dict[str, Any]]) -> dict[str, int]:
-    goal_caps = {g["id"]: max(0, int(g.get("left_pt") or 0)) for g in active_goals}
-    out: dict[str, int] = {}
-    for item in raw.get("goals") or ():
-        is_d = isinstance(item, dict)
-        gid = str(item.get("id") or "") if is_d else str(getattr(item, "id", "") or "")
-        amt = float((item.get("amount_egp") if is_d else getattr(item, "amount_egp", 0)) or 0)
-        if gid in goal_caps and amt > 0:
-            pt = min(goal_caps[gid], to_pt(round(amt, 2)))
-            if pt > 0:
-                out[gid] = pt
-    return out
-
-
-def normalize_budget_suggestion(
-    raw: dict[str, Any] | None, income_pt: int, active_goals: list[dict[str, Any]]
-) -> dict[str, Any]:
-    """Clamp negatives, cap active goals at remaining cost, and scale in integer piasters."""
-    data = raw or {}
-    buckets = {
-        f"{name}_pt": to_pt(round(max(0.0, float(data.get(f"{name}_egp") or 0)), 2))
-        for name in SPLIT_BUCKETS
-    }
-    goal_allocs = _extract_goal_allocs(data, active_goals)
-    total = sum(buckets.values()) + sum(goal_allocs.values())
-    if total > income_pt > 0:
-        buckets = {k: (v * income_pt) // total for k, v in buckets.items()}
-        goal_allocs = {
-            k: scaled for k, v in goal_allocs.items() if (scaled := (v * income_pt) // total) > 0
-        }
-        total = sum(buckets.values()) + sum(goal_allocs.values())
-    return buckets | {
-        "goal_allocations": goal_allocs,
-        "unallocated_pt": max(0, income_pt - total),
-        "explanation": str(data.get("explanation") or "").strip()[:500],
-    }
+__all__ = [
+    "POOL_PACE_DAYS",
+    "SPLIT_BUCKETS",
+    "_build_pace_track",
+    "_extract_goal_allocs",
+    "_month_index",
+    "_month_key",
+    "_pace_fields",
+    "_parse_pace_start",
+    "_trailing_averages",
+    "add_months",
+    "budget_calculator_context",
+    "check_split",
+    "guidance",
+    "normalize_budget_suggestion",
+    "on_track",
+    "pool_formula_inputs",
+    "pool_on_track",
+    "recent_months",
+    "runway",
+    "scaled_split",
+    "spending_pace",
+]

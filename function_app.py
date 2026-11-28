@@ -299,3 +299,11 @@ def weekly_backup(timer: func.TimerRequest) -> None:
             }
     except Exception as error:
         log.error("backup failed: %s", type(error).__name__)
+
+
+def __getattr__(name: str) -> Any:
+    if name == "Deps":
+        from falousi.runtime.wiring import Deps
+
+        return Deps
+    raise AttributeError(f"module 'function_app' has no attribute {name!r}")
