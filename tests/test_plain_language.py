@@ -9,17 +9,17 @@ from test_web import Client
 from falousi import planner
 from falousi.store import TRANSACTION_DEFAULTS
 
-I18N_PATH = Path(__file__).resolve().parent.parent / "web" / "src" / "lib" / "i18n.jsx"
+I18N_DIR = Path(__file__).resolve().parent.parent / "web" / "src" / "i18n"
 
 
-def _load_i18n_schema():
-    """Evaluate only the static TEXT map in i18n.jsx via Node so parity checks work without npm_modules."""
-    src = I18N_PATH.read_text(encoding="utf-8")
-    start = src.index("const TEXT = {")
-    end = src.index("\nconst SEED_AR_TO_EN", start)
-    snippet = src[start:end]
+def _load_i18n_schema() -> dict:
+    """Import static en/ar dictionaries via Node ESM so parity checks need no node_modules."""
+    en_uri = (I18N_DIR / "en.js").as_uri()
+    ar_uri = (I18N_DIR / "ar.js").as_uri()
     script = (
-        snippet
+        f'import {{ en }} from "{en_uri}";\n'
+        f'import {{ ar }} from "{ar_uri}";\n'
+        "const TEXT = { en, ar };\n"
         + """
 function describe(node, prefix = "") {
   const out = {};
@@ -58,7 +58,12 @@ console.log(JSON.stringify({ en: describe(TEXT.en), ar: describe(TEXT.ar) }));
 """
     )
     proc = subprocess.run(
-        ["node", "-"], input=script, capture_output=True, text=True, encoding="utf-8", check=True
+        ["node", "--input-type=module", "-"],
+        input=script,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
     )
     return json.loads(proc.stdout)
 

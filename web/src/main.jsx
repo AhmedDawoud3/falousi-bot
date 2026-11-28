@@ -20,7 +20,7 @@ import "@fontsource/ibm-plex-mono/latin-600.css";
 import "./index.css";
 
 import { App } from "./App.jsx";
-import { LanguageProvider, useLanguage } from "./lib/i18n.jsx";
+import { LanguageProvider, useLanguage } from "./i18n/index.jsx";
 
 function AppToaster() {
   const { lang } = useLanguage();

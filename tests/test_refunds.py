@@ -317,11 +317,9 @@ def test_refund_form_edit_preserves_category_and_docs_match(store):
         assert phrase in texts, f"Missing refund eval case: {phrase}"
         assert texts[phrase]["kind"] == "refund"
 
-    entry_sheet = (ROOT / "web" / "src" / "components" / "EntrySheet.jsx").read_text(
-        encoding="utf-8"
-    )
+    entry_sheet = (ROOT / "web" / "src" / "entries" / "EntrySheet.jsx").read_text(encoding="utf-8")
     assert re.search(r'KINDS\s*=\s*\[[^\]]*"refund"', entry_sheet)
-    i18n = (ROOT / "web" / "src" / "lib" / "i18n.jsx").read_text(encoding="utf-8")
+    i18n = (ROOT / "web" / "src" / "i18n" / "en.js").read_text(encoding="utf-8")
     assert 'refund: "Refund"' in i18n
-    money_js = (ROOT / "web" / "src" / "lib" / "money.js").read_text(encoding="utf-8")
+    money_js = (ROOT / "web" / "src" / "ui" / "money.js").read_text(encoding="utf-8")
     assert '"refund"' in money_js

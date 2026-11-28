@@ -92,9 +92,9 @@ def test_repeated_screenshot_id_returns_cached_reply(web):  # noqa: F811
 
 
 def test_quick_capture_and_api_implement_draft_reuse_localstorage_and_voice_retry():
-    api_js = (ROOT / "web" / "src" / "lib" / "api.js").read_text(encoding="utf-8")
-    qc_js = (ROOT / "web" / "src" / "components" / "QuickCapture.jsx").read_text(encoding="utf-8")
-    i18n_js = (ROOT / "web" / "src" / "lib" / "i18n.jsx").read_text(encoding="utf-8")
+    api_js = (ROOT / "web" / "src" / "api" / "api.js").read_text(encoding="utf-8")
+    qc_js = (ROOT / "web" / "src" / "app" / "QuickCapture.jsx").read_text(encoding="utf-8")
+    i18n_js = (ROOT / "web" / "src" / "i18n" / "en.js").read_text(encoding="utf-8")
 
     # sendAudio accepts caller-supplied draft message id
     assert "export async function sendAudio(blob, seconds, messageId" in api_js

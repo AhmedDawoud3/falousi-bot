@@ -1,31 +1,31 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { AppShell } from "./components/AppShell.jsx";
-import { api } from "./lib/api.js";
-import { EntriesScreen } from "./screens/EntriesScreen.jsx";
-import { HomeScreen } from "./screens/HomeScreen.jsx";
+import { AppShell } from "./app/AppShell.jsx";
+import { api } from "./api/api.js";
+import { EntriesScreen } from "./entries/EntriesScreen.jsx";
+import { HomeScreen } from "./home/HomeScreen.jsx";
 
 const CommandPalette = lazy(() =>
-  import("./components/CommandPalette.jsx").then((m) => ({ default: m.CommandPalette })),
+  import("./app/CommandPalette.jsx").then((m) => ({ default: m.CommandPalette })),
 );
 const EntryFormSheet = lazy(() =>
-  import("./components/EntrySheet.jsx").then((m) => ({ default: m.EntryFormSheet })),
+  import("./entries/EntrySheet.jsx").then((m) => ({ default: m.EntryFormSheet })),
 );
-const ChartsScreen = lazy(() => import("./screens/ChartsScreen.jsx").then((m) => ({ default: m.ChartsScreen })));
+const ChartsScreen = lazy(() => import("./charts/ChartsScreen.jsx").then((m) => ({ default: m.ChartsScreen })));
 const CategoriesScreen = lazy(() =>
-  import("./screens/CategoriesScreen.jsx").then((m) => ({ default: m.CategoriesScreen })),
+  import("./categories/CategoriesScreen.jsx").then((m) => ({ default: m.CategoriesScreen })),
 );
-const ChatScreen = lazy(() => import("./screens/ChatScreen.jsx").then((m) => ({ default: m.ChatScreen })));
-const ImportScreen = lazy(() => import("./screens/ImportScreen.jsx").then((m) => ({ default: m.ImportScreen })));
-const InboxScreen = lazy(() => import("./screens/InboxScreen.jsx").then((m) => ({ default: m.InboxScreen })));
+const ChatScreen = lazy(() => import("./chat/ChatScreen.jsx").then((m) => ({ default: m.ChatScreen })));
+const ImportScreen = lazy(() => import("./import/ImportScreen.jsx").then((m) => ({ default: m.ImportScreen })));
+const InboxScreen = lazy(() => import("./inbox/InboxScreen.jsx").then((m) => ({ default: m.InboxScreen })));
 const InvestmentsScreen = lazy(() =>
-  import("./screens/InvestmentsScreen.jsx").then((m) => ({ default: m.InvestmentsScreen })),
+  import("./investments/InvestmentsScreen.jsx").then((m) => ({ default: m.InvestmentsScreen })),
 );
-const PeopleScreen = lazy(() => import("./screens/PeopleScreen.jsx").then((m) => ({ default: m.PeopleScreen })));
-const PlannerScreen = lazy(() => import("./screens/PlannerScreen.jsx").then((m) => ({ default: m.PlannerScreen })));
+const PeopleScreen = lazy(() => import("./people/PeopleScreen.jsx").then((m) => ({ default: m.PeopleScreen })));
+const PlannerScreen = lazy(() => import("./planner/PlannerScreen.jsx").then((m) => ({ default: m.PlannerScreen })));
 const SettingsScreen = lazy(() =>
-  import("./screens/SettingsScreen.jsx").then((m) => ({ default: m.SettingsScreen })),
+  import("./settings/SettingsScreen.jsx").then((m) => ({ default: m.SettingsScreen })),
 );
-const TracesScreen = lazy(() => import("./screens/TracesScreen.jsx").then((m) => ({ default: m.TracesScreen })));
+const TracesScreen = lazy(() => import("./traces/TracesScreen.jsx").then((m) => ({ default: m.TracesScreen })));
 
 const VALID_TABS = [
   "home",
