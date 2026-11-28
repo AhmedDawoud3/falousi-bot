@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { api, onDataChanged } from "../api/api.js";
 import { catPathLabel, useLanguage } from "../i18n/index.jsx";
-import { egp } from "../ui/money.js";
 import { IconPlus, IconTrash } from "../ui/Icons.jsx";
+import { egp } from "../ui/money.js";
 import { Badge, Button, Field, Input, Panel, PanelHeader, Select } from "../ui/ui.jsx";
 
 export function CategoryRulesPanel({ categories: propCategories = null, showGuardrails = true }) {
@@ -39,9 +39,11 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
       const cfgRes = showGuardrails ? (propCategories ? secondRes : thirdRes) : null;
       if (catsRes?.categories) setCategories(catsRes.categories);
       if (cfgRes) {
-        if (cfgRes.cat_confidence_threshold != null) setConfThreshold(String(cfgRes.cat_confidence_threshold));
+        if (cfgRes.cat_confidence_threshold != null)
+          setConfThreshold(String(cfgRes.cat_confidence_threshold));
         if (cfgRes.cat_max_auto_split != null) setMaxAutoSplit(String(cfgRes.cat_max_auto_split));
-        if (cfgRes.cat_rule_suggest_min != null) setRuleSuggestMin(String(cfgRes.cat_rule_suggest_min));
+        if (cfgRes.cat_rule_suggest_min != null)
+          setRuleSuggestMin(String(cfgRes.cat_rule_suggest_min));
       }
     } catch {
       toast.error(t.loadFailed);
@@ -153,10 +155,21 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
   return (
     <div className="space-y-4">
       <Panel>
-        <PanelHeader title={t.categoriesUi.rulesUi.addRule} subtitle={t.categoriesUi.rulesUi.desc} />
-        <form onSubmit={handleCreateRule} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+        <PanelHeader
+          title={t.categoriesUi.rulesUi.addRule}
+          subtitle={t.categoriesUi.rulesUi.desc}
+        />
+        <form
+          onSubmit={handleCreateRule}
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end"
+        >
           <Field label={t.categoriesUi.rulesUi.ruleName}>
-            <Input compact value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. X Beans" />
+            <Input
+              compact
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. X Beans"
+            />
           </Field>
           <Field label={t.categoriesUi.rulesUi.matchType}>
             <Select compact value={matchType} onChange={(e) => setMatchType(e.target.value)}>
@@ -168,7 +181,13 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
             </Select>
           </Field>
           <Field label={t.categoriesUi.rulesUi.pattern}>
-            <Input compact value={pattern} onChange={(e) => setPattern(e.target.value)} required placeholder="x beans" />
+            <Input
+              compact
+              value={pattern}
+              onChange={(e) => setPattern(e.target.value)}
+              required
+              placeholder="x beans"
+            />
           </Field>
           <Field label={t.categoriesUi.rulesUi.scope}>
             <Select compact value={scope} onChange={(e) => setScope(e.target.value)}>
@@ -187,7 +206,13 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
             </Select>
           </Field>
           <Field label={t.categoriesUi.rulesUi.priority}>
-            <Input compact type="number" value={priority} onChange={(e) => setPriority(e.target.value)} className="num" />
+            <Input
+              compact
+              type="number"
+              value={priority}
+              onChange={(e) => setPriority(e.target.value)}
+              className="num"
+            />
           </Field>
           <Field label={t.categoriesUi.rulesUi.kindFilter}>
             <Select compact value={kindFilter} onChange={(e) => setKindFilter(e.target.value)}>
@@ -200,16 +225,41 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
             </Select>
           </Field>
           <Field label={t.categoriesUi.rulesUi.minAmount}>
-            <Input compact type="number" step="0.01" value={minEgp} onChange={(e) => setMinEgp(e.target.value)} className="num" />
+            <Input
+              compact
+              type="number"
+              step="0.01"
+              value={minEgp}
+              onChange={(e) => setMinEgp(e.target.value)}
+              className="num"
+            />
           </Field>
           <Field label={t.categoriesUi.rulesUi.maxAmount}>
-            <Input compact type="number" step="0.01" value={maxEgp} onChange={(e) => setMaxEgp(e.target.value)} className="num" />
+            <Input
+              compact
+              type="number"
+              step="0.01"
+              value={maxEgp}
+              onChange={(e) => setMaxEgp(e.target.value)}
+              className="num"
+            />
           </Field>
           <div className="sm:col-span-2 flex flex-wrap items-center gap-2">
-            <Button type="button" size="sm" variant="secondary" disabled={busy || !pattern.trim() || !targetId} onClick={handleTestRule}>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={busy || !pattern.trim() || !targetId}
+              onClick={handleTestRule}
+            >
               {t.categoriesUi.rulesUi.testRule}
             </Button>
-            <Button type="submit" size="sm" variant="primary" disabled={busy || !pattern.trim() || !targetId}>
+            <Button
+              type="submit"
+              size="sm"
+              variant="primary"
+              disabled={busy || !pattern.trim() || !targetId}
+            >
               <IconPlus className="w-4 h-4" />
               <span>{t.categoriesUi.rulesUi.addRule}</span>
             </Button>
@@ -218,7 +268,9 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
 
         {testResult && (
           <div className="mt-3 pt-3 border-t border-rule text-xs space-y-1.5">
-            <div className="font-medium text-brand">{t.categoriesUi.rulesUi.testMatches(testResult.count || 0)}</div>
+            <div className="font-medium text-brand">
+              {t.categoriesUi.rulesUi.testMatches(testResult.count || 0)}
+            </div>
             {(testResult.matches || testResult.sample || []).slice(0, 5).map((m) => (
               <div key={m.id} className="text-muted flex items-center justify-between gap-2">
                 <span className="truncate">{m.note || m.merchant || m.id}</span>
@@ -244,11 +296,20 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
                     <span className="font-semibold text-ink">{r.name || r.pattern}</span>
                     <Badge tone={r.scope === "exact" ? "positive" : "brand"}>{r.scope}</Badge>
                     <Badge tone="neutral">{r.match_type}</Badge>
-                    <span className="text-faint num">p={r.priority} · {r.hits || 0} {t.categoriesUi.rulesUi.hits}</span>
+                    <span className="text-faint num">
+                      p={r.priority} · {r.hits || 0} {t.categoriesUi.rulesUi.hits}
+                    </span>
                   </div>
                   <div className="text-muted">
-                    <span className="font-mono" dir="ltr">"{r.pattern}"</span> →{" "}
-                    <span>{lang === "en" ? r.target_path_en || r.target_path : r.target_path || r.target_path_en}</span>
+                    <span className="font-mono" dir="ltr">
+                      "{r.pattern}"
+                    </span>{" "}
+                    →{" "}
+                    <span>
+                      {lang === "en"
+                        ? r.target_path_en || r.target_path
+                        : r.target_path || r.target_path_en}
+                    </span>
                   </div>
                 </div>
 
@@ -261,7 +322,12 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
                   >
                     {r.enabled ? t.categoriesUi.rulesUi.enabled : "Off"}
                   </Button>
-                  <Button size="xs" variant="ghost" disabled={busy} onClick={() => deleteRule(r.id)}>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => deleteRule(r.id)}
+                  >
                     <IconTrash className="w-3.5 h-3.5" />
                   </Button>
                 </div>
@@ -274,15 +340,43 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
       {showGuardrails && (
         <Panel>
           <PanelHeader title={t.categoriesUi.rulesUi.guardrailsTitle} />
-          <form onSubmit={saveGuardrails} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+          <form
+            onSubmit={saveGuardrails}
+            className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+          >
             <Field label={t.categoriesUi.rulesUi.confThreshold}>
-              <Input compact type="number" step="0.05" min="0.1" max="0.99" value={confThreshold} onChange={(e) => setConfThreshold(e.target.value)} className="num" />
+              <Input
+                compact
+                type="number"
+                step="0.05"
+                min="0.1"
+                max="0.99"
+                value={confThreshold}
+                onChange={(e) => setConfThreshold(e.target.value)}
+                className="num"
+              />
             </Field>
             <Field label={t.categoriesUi.rulesUi.maxAutoSplit}>
-              <Input compact type="number" min="1" max="100" value={maxAutoSplit} onChange={(e) => setMaxAutoSplit(e.target.value)} className="num" />
+              <Input
+                compact
+                type="number"
+                min="1"
+                max="100"
+                value={maxAutoSplit}
+                onChange={(e) => setMaxAutoSplit(e.target.value)}
+                className="num"
+              />
             </Field>
             <Field label={t.categoriesUi.rulesUi.ruleSuggestMin}>
-              <Input compact type="number" min="2" max="20" value={ruleSuggestMin} onChange={(e) => setRuleSuggestMin(e.target.value)} className="num" />
+              <Input
+                compact
+                type="number"
+                min="2"
+                max="20"
+                value={ruleSuggestMin}
+                onChange={(e) => setRuleSuggestMin(e.target.value)}
+                className="num"
+              />
             </Field>
             <Button type="submit" size="sm" variant="primary" disabled={busy}>
               {t.save}

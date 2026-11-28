@@ -1,0 +1,93 @@
+import { toast } from "sonner";
+import { api } from "../api/api.js";
+import { useLanguage } from "../i18n/index.jsx";
+import { IconDownload, IconImport, IconPlus } from "../ui/Icons.jsx";
+import { egp, formatNumber } from "../ui/money.js";
+import { Button, DividedStrip, PageHeader } from "../ui/ui.jsx";
+
+export function EntriesHeader({
+  filteredCount,
+  uncategorizedCount,
+  categorizing,
+  setCategorizing,
+  month,
+  load,
+  showUndoToast,
+  onNavigate,
+  onOpenNewEntry,
+  summary,
+}) {
+  const { t } = useLanguage();
+  return (
+    <>
+      <PageHeader
+        title={t.nav.entries}
+        subtitle={t.navDesc.entries}
+        meta={t.filteredCount(filteredCount)}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {uncategorizedCount > 0 && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={categorizing}
+                onClick={async () => {
+                  setCategorizing(true);
+                  try {
+                    const res = await api("entries/categorize", {
+                      method: "POST",
+                      body: { month: month || "all" },
+                    });
+                    await load();
+                    if (res?.count > 0) {
+                      showUndoToast(t.categorizedCount(res.count), res?.undo?.run_id);
+                    } else {
+                      toast.message(t.categorizeNone);
+                    }
+                  } catch {
+                    toast.error(t.chatUi.failed);
+                  } finally {
+                    setCategorizing(false);
+                  }
+                }}
+              >
+                <span>{t.categorizeCount(uncategorizedCount)}</span>
+              </Button>
+            )}
+            <Button size="sm" variant="secondary" onClick={() => onNavigate("import")}>
+              <IconImport className="w-4 h-4" />
+              <span>{t.importUi.open}</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                window.location.href = `/api/export?month=${encodeURIComponent(month || "all")}`;
+              }}
+            >
+              <IconDownload className="w-4 h-4" />
+              <span>{t.exportCsv}</span>
+            </Button>
+            <Button size="sm" variant="primary" onClick={onOpenNewEntry}>
+              <IconPlus className="w-4 h-4" />
+              <span>{t.addEntry}</span>
+            </Button>
+          </div>
+        }
+      />
+
+      <DividedStrip
+        items={[
+          { label: t.entriesUi.spentLabel, value: `${egp(summary.spentPt)} ${t.egp}`, tone: "ink" },
+          {
+            label: t.entriesUi.incomeLabel,
+            value: `${egp(summary.incomePt)} ${t.egp}`,
+            tone: "positive",
+          },
+          { label: t.entriesUi.freeLabel, value: `${egp(summary.freePt)} ${t.egp}`, tone: "ink" },
+          { label: t.entriesUi.countLabel, value: formatNumber(summary.count), tone: "muted" },
+        ]}
+      />
+    </>
+  );
+}

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
 import clsx from "clsx";
+import { useEffect, useState } from "react";
 import { useLanguage } from "../i18n/index.jsx";
 import {
   BrandMark,
@@ -45,7 +45,7 @@ function NavItemButton({ id, active, count, onClick }) {
         "w-full flex items-center justify-between gap-2.5 h-9 px-2.5 rounded-control text-[13px] pressable text-start",
         active
           ? "bg-active text-ink font-medium"
-          : "text-muted hover:bg-raised hover:text-ink font-normal"
+          : "text-muted hover:bg-raised hover:text-ink font-normal",
       )}
     >
       <span className="inline-flex items-center gap-2.5 min-w-0">
@@ -123,7 +123,11 @@ function SidebarContent({ activeTab, counts, onSelect, onOpenCommand }) {
           title={t.themeLabel}
           className="h-8 w-8 rounded-control border border-border bg-surface inline-flex items-center justify-center text-muted hover:text-ink pressable"
         >
-          {resolvedTheme === "dark" ? <IconSun className="w-4 h-4" /> : <IconMoon className="w-4 h-4" />}
+          {resolvedTheme === "dark" ? (
+            <IconSun className="w-4 h-4" />
+          ) : (
+            <IconMoon className="w-4 h-4" />
+          )}
         </button>
       </div>
     </div>
@@ -141,6 +145,7 @@ export function AppShell({
   const { t } = useLanguage();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: close mobile drawer when activeTab changes
   useEffect(() => {
     setDrawerOpen(false);
   }, [activeTab]);
@@ -179,7 +184,9 @@ export function AppShell({
           </button>
           <div className="flex items-center gap-2 min-w-0">
             <BrandMark className="w-4 h-4 text-ink shrink-0" />
-            <span className="text-sm font-semibold text-ink truncate">{t.nav[activeTab] || t.brand}</span>
+            <span className="text-sm font-semibold text-ink truncate">
+              {t.nav[activeTab] || t.brand}
+            </span>
           </div>
         </div>
 
@@ -231,9 +238,7 @@ export function AppShell({
 
       {/* Fluid Workspace Canvas */}
       <main className="flex-1 min-w-0 pb-24 md:pb-10">
-        <div className="max-w-[1220px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7">
-          {children}
-        </div>
+        <div className="max-w-[1220px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7">{children}</div>
       </main>
 
       {/* Phone Bottom Dock */}
@@ -253,7 +258,7 @@ export function AppShell({
                 onClick={() => onNavigate(id)}
                 className={clsx(
                   "flex flex-col items-center justify-center gap-0.5 h-full relative pressable",
-                  active ? "text-ink font-semibold" : "text-muted"
+                  active ? "text-ink font-semibold" : "text-muted",
                 )}
               >
                 <span className="relative">

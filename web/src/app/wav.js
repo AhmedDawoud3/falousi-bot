@@ -11,7 +11,7 @@ export function supportsMicRecording() {
     typeof navigator !== "undefined" &&
       navigator.mediaDevices?.getUserMedia &&
       typeof window !== "undefined" &&
-      (window.AudioContext || window.webkitAudioContext)
+      (window.AudioContext || window.webkitAudioContext),
   );
 }
 

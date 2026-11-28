@@ -1,13 +1,9 @@
 import { useMemo, useState } from "react";
 import { useLanguage } from "../i18n/index.jsx";
-import { egp } from "../ui/money.js";
-import {
-  computeReceiptTotalPt,
-  parseUnitPt,
-  receiptHasPricedOrFees,
-} from "./receiptDraft.js";
 import { IconPlus, IconTrash } from "../ui/Icons.jsx";
+import { egp } from "../ui/money.js";
 import { Button, Field, Input } from "../ui/ui.jsx";
+import { computeReceiptTotalPt, parseUnitPt, receiptHasPricedOrFees } from "./receiptDraft.js";
 
 export function ReceiptEditor({
   entry,
@@ -34,7 +30,12 @@ export function ReceiptEditor({
   );
 
   const hasExtras = Boolean(
-    draft.storeType || draft.payment || draft.vat || draft.service || draft.delivery || draft.discount,
+    draft.storeType ||
+      draft.payment ||
+      draft.vat ||
+      draft.service ||
+      draft.delivery ||
+      draft.discount,
   );
   const [extrasOpen, setExtrasOpen] = useState(hasExtras);
 
@@ -43,7 +44,8 @@ export function ReceiptEditor({
 
   const isSms = entry?.source === "sms";
   const bankTotalPt = isSms ? entry.amount_pt : null;
-  const mismatch = !isSms && hasPriced && draft.statedTotalPt != null && computedTotalPt !== draft.statedTotalPt;
+  const mismatch =
+    !isSms && hasPriced && draft.statedTotalPt != null && computedTotalPt !== draft.statedTotalPt;
   const bankMismatch = isSms && bankTotalPt != null && hasPriced && computedTotalPt !== bankTotalPt;
   const amountMismatch = hasPriced && computedTotalPt > 0 && computedTotalPt !== entryAmountPt;
 
@@ -102,7 +104,7 @@ export function ReceiptEditor({
         <div className="space-y-2.5">
           {lines.map((line, idx) => {
             const unitPt = parseUnitPt(line.unitInput);
-            const qty = Number(line.qty) > 0 ? Number(line.qty) : 0;
+            const qty = Math.max(0, Number(line.qty) || 0);
             const missingPrice = unitPt == null && Boolean(line.name?.trim());
             const computedLine = unitPt != null && qty > 0 ? Math.round(unitPt * qty) : null;
             return (
@@ -217,10 +219,18 @@ export function ReceiptEditor({
       {extrasOpen && (
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-2 border-t border-rule">
           <Field label={t.receiptUi.storeType}>
-            <Input compact value={draft.storeType} onChange={(e) => patchDraft({ storeType: e.target.value })} />
+            <Input
+              compact
+              value={draft.storeType}
+              onChange={(e) => patchDraft({ storeType: e.target.value })}
+            />
           </Field>
           <Field label={t.receiptUi.payment}>
-            <Input compact value={draft.payment} onChange={(e) => patchDraft({ payment: e.target.value })} />
+            <Input
+              compact
+              value={draft.payment}
+              onChange={(e) => patchDraft({ payment: e.target.value })}
+            />
           </Field>
           <Field label={t.receiptUi.vat}>
             <Input

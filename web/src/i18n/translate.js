@@ -2,34 +2,34 @@ import { api } from "../api/api.js";
 import { getDataMode } from "../api/dataMode.js";
 
 const SEED_AR_TO_EN = {
-  "فلوس": "Money",
-  "كاش": "Cash",
-  "بنك": "Bank",
+  فلوس: "Money",
+  كاش: "Cash",
+  بنك: "Bank",
   "بنك CIB": "CIB Bank",
   "إنستا باي / محفظة": "InstaPay / Wallet",
   "إنستا باي": "InstaPay",
   "فودافون كاش": "Vodafone Cash",
-  "ثاندر": "Thndr",
-  "محفظة": "Wallet",
+  ثاندر: "Thndr",
+  محفظة: "Wallet",
   "أكل وشرب": "Food & Dining",
-  "قهوة": "Coffee",
-  "عشاء": "Dinner",
+  قهوة: "Coffee",
+  عشاء: "Dinner",
   "قهوة الصبح": "Morning Coffee",
-  "مواصلات": "Transport",
-  "تسوق": "Shopping",
+  مواصلات: "Transport",
+  تسوق: "Shopping",
   "بيت وفواتير": "Home & Bills",
-  "صحة": "Health",
-  "ترفيه": "Entertainment",
-  "أحمد": "Ahmed",
+  صحة: "Health",
+  ترفيه: "Entertainment",
+  أحمد: "Ahmed",
   "أحمد طارق": "Ahmed Tarek",
-  "سارة": "Sara",
+  سارة: "Sara",
   "سارة محمود": "Sara Mahmoud",
-  "كريم": "Karim",
+  كريم: "Karim",
   "كريم حسن": "Karim Hassan",
 };
 
 const SEED_EN_TO_AR = Object.fromEntries(
-  Object.entries(SEED_AR_TO_EN).map(([ar, en]) => [en.toLowerCase(), ar])
+  Object.entries(SEED_AR_TO_EN).map(([ar, en]) => [en.toLowerCase(), ar]),
 );
 
 const ARABIC_CHAR_RE = /[\u0600-\u06FF]/;
@@ -48,9 +48,8 @@ function saveCache(lang, map) {
   if (typeof localStorage === "undefined") return;
   try {
     const keys = Object.keys(map);
-    const trimmed = keys.length > 500
-      ? Object.fromEntries(keys.slice(-500).map((k) => [k, map[k]]))
-      : map;
+    const trimmed =
+      keys.length > 500 ? Object.fromEntries(keys.slice(-500).map((k) => [k, map[k]])) : map;
     localStorage.setItem(`falousi.tr.${lang}`, JSON.stringify(trimmed));
   } catch {
     // ignore storage errors

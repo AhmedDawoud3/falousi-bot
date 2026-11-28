@@ -207,7 +207,9 @@ a[href],
 .num {
   font-family: "IBM Plex Mono", "IBM Plex Sans Arabic", "IBM Plex Sans", monospace;
   font-variant-numeric: tabular-nums lining-nums;
-  font-feature-settings: "tnum" 1, "lnum" 1;
+  font-feature-settings:
+    "tnum" 1,
+    "lnum" 1;
 }
 
 .tabular {
@@ -251,7 +253,11 @@ a[href],
 
 /* Subtle interactive tactile response */
 .pressable {
-  transition: transform 120ms var(--ease-out), background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), opacity 140ms ease;
+  transition:
+    transform 120ms var(--ease-out),
+    background-color 140ms var(--ease-out),
+    border-color 140ms var(--ease-out),
+    opacity 140ms ease;
 }
 
 @keyframes fadeIn {

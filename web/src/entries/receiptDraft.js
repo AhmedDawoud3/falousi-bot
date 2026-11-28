@@ -74,7 +74,7 @@ export function computeReceiptTotalPt(draft) {
   if (!draft) return 0;
   const linesSum = (draft.lines || []).reduce((sum, line) => {
     const unitPt = parseUnitPt(line.unitInput);
-    const qty = Number(line.qty) > 0 ? Number(line.qty) : 0;
+    const qty = Math.max(0, Number(line.qty) || 0);
     return unitPt == null || qty <= 0 ? sum : sum + Math.round(unitPt * qty);
   }, 0);
   const extras =

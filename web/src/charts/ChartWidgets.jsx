@@ -50,9 +50,15 @@ export function ChartLegend({ items }) {
       {items.map((item) => (
         <span key={item.label} className="inline-flex items-center gap-1.5">
           {item.dashed ? (
-            <span className="w-3.5 border-t-2 border-dashed inline-block" style={{ borderColor: item.color }} />
+            <span
+              className="w-3.5 border-t-2 border-dashed inline-block"
+              style={{ borderColor: item.color }}
+            />
           ) : (
-            <span className="w-2.5 h-2.5 rounded-sm inline-block shrink-0" style={{ background: item.color }} />
+            <span
+              className="w-2.5 h-2.5 rounded-sm inline-block shrink-0"
+              style={{ background: item.color }}
+            />
           )}
           <span>{item.label}</span>
         </span>
@@ -74,7 +80,10 @@ export function ChartTableDisclosure({ rows, columns }) {
           <thead>
             <tr className="border-b border-border text-faint">
               {columns.map((c) => (
-                <th key={c.key} className={`py-1.5 px-2 font-medium ${c.align === "right" ? "text-right" : ""}`}>
+                <th
+                  key={c.key}
+                  className={`py-1.5 px-2 font-medium ${c.align === "right" ? "text-right" : ""}`}
+                >
                   {c.label}
                 </th>
               ))}
@@ -84,8 +93,11 @@ export function ChartTableDisclosure({ rows, columns }) {
             {rows.map((row, rIdx) => (
               <tr key={rIdx} className="border-b border-rule last:border-b-0 text-ink">
                 {columns.map((c) => (
-                  <td key={c.key} className={`py-1.5 px-2 ${c.align === "right" ? "text-right" : ""}`}>
-                    {c.render ? c.render(row) : row[c.key] ?? "—"}
+                  <td
+                    key={c.key}
+                    className={`py-1.5 px-2 ${c.align === "right" ? "text-right" : ""}`}
+                  >
+                    {c.render ? c.render(row) : (row[c.key] ?? "—")}
                   </td>
                 ))}
               </tr>

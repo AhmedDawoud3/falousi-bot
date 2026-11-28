@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { api, onDataChanged } from "../api/api.js";
+import { useLanguage } from "../i18n/index.jsx";
+import { egp } from "../ui/money.js";
 import {
   Badge,
   Button,
@@ -12,9 +15,6 @@ import {
   Panel,
   SkeletonRows,
 } from "../ui/ui.jsx";
-import { api, onDataChanged } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { egp } from "../ui/money.js";
 
 export function PeopleScreen() {
   const { t, tr } = useLanguage();
@@ -131,7 +131,9 @@ export function PeopleScreen() {
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex items-center gap-2.5">
-                    <span className="text-[15px] font-semibold text-ink">{tr(person.name || person.key)}</span>
+                    <span className="text-[15px] font-semibold text-ink">
+                      {tr(person.name || person.key)}
+                    </span>
                     <Badge tone={tone}>{statusText}</Badge>
                     <HelpPopover
                       title={tr(person.name || person.key)}

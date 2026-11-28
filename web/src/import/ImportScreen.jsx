@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { api, notifyDataChanged, uploadImport } from "../api/api.js";
+import { useLanguage } from "../i18n/index.jsx";
+import { egp, randomHex12 } from "../ui/money.js";
 import {
   Badge,
   Button,
@@ -12,9 +15,6 @@ import {
   Textarea,
   UnderlineTabs,
 } from "../ui/ui.jsx";
-import { api, notifyDataChanged, uploadImport } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { egp, randomHex12 } from "../ui/money.js";
 
 const BATCH_SIZE = 100;
 
@@ -124,7 +124,10 @@ export function ImportScreen() {
           unread: (meta.unread || 0) + (res.unread || 0),
           total: res.total || combinedRows.length,
         };
-        setSmsProgress({ done: Math.min(res.next || res.total || 0, res.total || 0), total: res.total || 0 });
+        setSmsProgress({
+          done: Math.min(res.next || res.total || 0, res.total || 0),
+          total: res.total || 0,
+        });
         if (!res.next || res.next >= (res.total || 0)) break;
         start = res.next;
       }
@@ -224,27 +227,29 @@ export function ImportScreen() {
                   {fileRes.guessed ? ui.mappingGuessed : ui.mappingPick}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {["date", "amount", "debit", "credit", "note", "account", "type"].map((fieldKey) => (
-                    <Field key={fieldKey} label={ui.fields[fieldKey]}>
-                      <Select
-                        compact
-                        value={mapping[fieldKey] ?? ""}
-                        onChange={(e) =>
-                          setMapping((m) => ({
-                            ...m,
-                            [fieldKey]: e.target.value === "" ? null : Number(e.target.value),
-                          }))
-                        }
-                      >
-                        <option value="">{ui.none}</option>
-                        {fileRes.columns.map((col, idx) => (
-                          <option key={idx} value={idx}>
-                            {col || ui.columnN(idx + 1)}
-                          </option>
-                        ))}
-                      </Select>
-                    </Field>
-                  ))}
+                  {["date", "amount", "debit", "credit", "note", "account", "type"].map(
+                    (fieldKey) => (
+                      <Field key={fieldKey} label={ui.fields[fieldKey]}>
+                        <Select
+                          compact
+                          value={mapping[fieldKey] ?? ""}
+                          onChange={(e) =>
+                            setMapping((m) => ({
+                              ...m,
+                              [fieldKey]: e.target.value === "" ? null : Number(e.target.value),
+                            }))
+                          }
+                        >
+                          <option value="">{ui.none}</option>
+                          {fileRes.columns.map((col, idx) => (
+                            <option key={idx} value={idx}>
+                              {col || ui.columnN(idx + 1)}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                    ),
+                  )}
 
                   <Field label={ui.fields.date_order}>
                     <Select
@@ -287,7 +292,12 @@ export function ImportScreen() {
                   </span>
                 )}
               </div>
-              <Button size="sm" variant="primary" disabled={busy || !smsText.trim()} onClick={readSmsMessages}>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={busy || !smsText.trim()}
+                onClick={readSmsMessages}
+              >
                 {busy ? ui.reading : ui.readMessages}
               </Button>
             </div>
@@ -302,7 +312,12 @@ export function ImportScreen() {
             title={ui.previewTitle}
             subtitle={ui.selectedOf(selectedCount, rows.length)}
             action={
-              <Button size="sm" variant="primary" disabled={busy || selectedCount === 0} onClick={commitSelected}>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={busy || selectedCount === 0}
+                onClick={commitSelected}
+              >
                 {ui.importN(selectedCount)}
               </Button>
             }
@@ -326,7 +341,9 @@ export function ImportScreen() {
                     />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="font-medium text-ink truncate">{tr(r.note || ui.noNote)}</span>
+                        <span className="font-medium text-ink truncate">
+                          {tr(r.note || ui.noNote)}
+                        </span>
                         <Badge tone={r.kind === "income" ? "positive" : "neutral"}>
                           {ui.kinds[r.kind] || r.kind}
                         </Badge>
@@ -347,7 +364,9 @@ export function ImportScreen() {
 
           {skipped.length > 0 && (
             <details className="mt-4 pt-3 border-t border-rule text-xs text-muted">
-              <summary className="cursor-pointer select-none">{ui.skippedN(skipped.length)}</summary>
+              <summary className="cursor-pointer select-none">
+                {ui.skippedN(skipped.length)}
+              </summary>
               <div className="mt-2 space-y-1">
                 {skipped.slice(0, 50).map((s, idx) => (
                   <div key={idx} className="flex justify-between gap-2">
@@ -367,7 +386,10 @@ export function ImportScreen() {
         {history.length > 0 ? (
           <div className="divide-y divide-rule text-sm">
             {history.map((item) => (
-              <div key={item.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3">
+              <div
+                key={item.id}
+                className="py-2.5 flex flex-wrap items-center justify-between gap-3"
+              >
                 <div>
                   <div className="flex items-center gap-2">
                     <Badge tone="neutral">{ui.sources[item.source] || item.source}</Badge>

@@ -17,7 +17,10 @@ export function egpFixed(pt = 0) {
   const num = Number(pt) || 0;
   const negative = num < 0;
   const pounds = Math.abs(num) / 100;
-  const formatted = pounds.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const formatted = pounds.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
   return negative ? `-${formatted}` : formatted;
 }
 

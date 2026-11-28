@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { api, onDataChanged, openTrace } from "../api/api.js";
+import { useLanguage } from "../i18n/index.jsx";
 import { IconTrash } from "../ui/Icons.jsx";
 import {
   Badge,
@@ -13,8 +15,6 @@ import {
   ProposalDetails,
   SkeletonRows,
 } from "../ui/ui.jsx";
-import { api, onDataChanged, openTrace } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
 
 export function InboxScreen() {
   const { t, tr } = useLanguage();
@@ -149,7 +149,10 @@ export function InboxScreen() {
         {proposals.length > 0 ? (
           <div className="space-y-3">
             {proposals.map((prop) => (
-              <div key={prop.id} className="border border-border rounded-panel p-4 space-y-3 bg-ground/40">
+              <div
+                key={prop.id}
+                className="border border-border rounded-panel p-4 space-y-3 bg-ground/40"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <Badge tone="brand">{t.chatUi.types[prop.type] || prop.type}</Badge>
                   <div className="flex items-center gap-2">

@@ -1,7 +1,15 @@
 const STORAGE_KEY = "falousi.charts.prefs";
 
 export const ALL_KPIS = ["netWorth", "periodSpend", "fixed", "goals", "savingsRate", "dailyAvg"];
-export const ALL_WIDGETS = ["pace", "net_worth", "cashflow", "categories", "accounts", "weekday", "top_notes"];
+export const ALL_WIDGETS = [
+  "pace",
+  "net_worth",
+  "cashflow",
+  "categories",
+  "accounts",
+  "weekday",
+  "top_notes",
+];
 
 export function defaultChartPrefs() {
   return {
@@ -51,7 +59,14 @@ export const ANALYTICS_PRESETS = {
   overview: {
     filters: { range: "month", window: 12, kinds: ["free"], basis: "mine", comparePrev: false },
     kpis: ["netWorth", "periodSpend", "fixed", "goals", "savingsRate"],
-    chartModes: { paceMode: "cumulative", showPaceLine: true, netWorthMode: "area", cashflowMode: "stacked", showIncomeNet: true, catView: "bars" },
+    chartModes: {
+      paceMode: "cumulative",
+      showPaceLine: true,
+      netWorthMode: "area",
+      cashflowMode: "stacked",
+      showIncomeNet: true,
+      catView: "bars",
+    },
     widgets: [
       { id: "pace", visible: true, span: "half" },
       { id: "net_worth", visible: true, span: "half" },
@@ -77,9 +92,23 @@ export const ANALYTICS_PRESETS = {
     ],
   },
   deep: {
-    filters: { range: "90d", window: 12, kinds: ["free", "fixed", "goal"], basis: "mine", comparePrev: true },
+    filters: {
+      range: "90d",
+      window: 12,
+      kinds: ["free", "fixed", "goal"],
+      basis: "mine",
+      comparePrev: true,
+    },
     kpis: ["netWorth", "periodSpend", "fixed", "goals", "savingsRate", "dailyAvg"],
-    chartModes: { paceMode: "daily", showPaceLine: true, netWorthMode: "line", cashflowMode: "grouped", showIncomeNet: true, catView: "donut", notesLimit: 10 },
+    chartModes: {
+      paceMode: "daily",
+      showPaceLine: true,
+      netWorthMode: "line",
+      cashflowMode: "grouped",
+      showIncomeNet: true,
+      catView: "donut",
+      notesLimit: 10,
+    },
     widgets: [
       { id: "pace", visible: true, span: "full" },
       { id: "categories", visible: true, span: "half" },
@@ -91,9 +120,20 @@ export const ANALYTICS_PRESETS = {
     ],
   },
   wealth: {
-    filters: { range: "12m", window: 24, kinds: ["free", "fixed", "goal"], basis: "mine", comparePrev: false },
+    filters: {
+      range: "12m",
+      window: 24,
+      kinds: ["free", "fixed", "goal"],
+      basis: "mine",
+      comparePrev: false,
+    },
     kpis: ["netWorth", "savingsRate", "goals", "periodSpend"],
-    chartModes: { netWorthMode: "area", cashflowMode: "stacked", showIncomeNet: true, accMode: "balance" },
+    chartModes: {
+      netWorthMode: "area",
+      cashflowMode: "stacked",
+      showIncomeNet: true,
+      accMode: "balance",
+    },
     widgets: [
       { id: "net_worth", visible: true, span: "full" },
       { id: "cashflow", visible: true, span: "full" },

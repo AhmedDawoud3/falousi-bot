@@ -59,5 +59,5 @@ createRoot(document.getElementById("root")).render(
       <App />
       <AppToaster />
     </LanguageProvider>
-  </StrictMode>
+  </StrictMode>,
 );

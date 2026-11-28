@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import clsx from "clsx";
+import { api, onDataChanged } from "../api/api.js";
+import { useLanguage } from "../i18n/index.jsx";
+import { IconDownload, IconSliders } from "../ui/Icons.jsx";
+import { egp } from "../ui/money.js";
+import { Button, DividedStrip, ErrorBlock, PageHeader, Panel, SkeletonRows } from "../ui/ui.jsx";
 import {
   AccountsWidget,
   AnalyticsCustomizeSheet,
@@ -10,25 +14,8 @@ import {
   TopNotesWidget,
   WeekdayWidget,
 } from "./AnalyticsWidgets.jsx";
-import { EditEntrySheet } from "../entries/EntrySheet.jsx";
-import { IconDownload, IconRotateCcw, IconSliders } from "../ui/Icons.jsx";
-import {
-  Badge,
-  Button,
-  CategoryPath,
-  DividedStrip,
-  EmptyState,
-  ErrorBlock,
-  HelpPopover,
-  Input,
-  MoneyValue,
-  PageHeader,
-  Panel,
-  Select,
-  Sheet,
-  SkeletonRows,
-} from "../ui/ui.jsx";
-import { api, onDataChanged } from "../api/api.js";
+import { ChartsDrillSheet } from "./ChartsDrillSheet.jsx";
+import { ChartsToolbar, DeltaBadge } from "./ChartsToolbar.jsx";
 import {
   applyPreset,
   defaultChartPrefs,
@@ -36,28 +23,9 @@ import {
   mergeChartPrefs,
   saveLocalChartPrefs,
 } from "./chartsPrefs.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { egp, entryWhen } from "../ui/money.js";
-
-const RANGE_OPTIONS = ["month", "last_month", "30d", "90d", "ytd", "12m", "all", "custom"];
-const WINDOW_OPTIONS = [3, 6, 12, 24];
-const KIND_OPTIONS = ["free", "fixed", "goal"];
-
-function DeltaBadge({ pct, invertGood = false }) {
-  if (pct == null || Number.isNaN(pct)) return null;
-  const zero = Math.abs(pct) < 0.05;
-  const good = zero ? null : invertGood ? pct < 0 : pct > 0;
-  const tone = good === null ? "neutral" : good ? "positive" : "negative";
-  const sign = pct > 0 ? "+" : "";
-  return (
-    <Badge tone={tone} className="num px-1.5 py-0 text-[10px] leading-4">
-      <bdi dir="ltr">{`${sign}${pct}%`}</bdi>
-    </Badge>
-  );
-}
 
 export function ChartsScreen() {
-  const { t, tr } = useLanguage();
+  const { t } = useLanguage();
   const [prefs, setPrefs] = useState(() => loadLocalChartPrefs() || defaultChartPrefs());
   const [dash, setDash] = useState(null);
   const [catPath, setCatPath] = useState([]);
@@ -95,7 +63,7 @@ export function ChartsScreen() {
         return next;
       });
     },
-    [syncToServer]
+    [syncToServer],
   );
 
   const updateFilters = useCallback(
@@ -108,7 +76,7 @@ export function ChartsScreen() {
         filters: { ...prev.filters, ...patch },
       }));
     },
-    [updatePrefs]
+    [updatePrefs],
   );
 
   const updateModes = useCallback(
@@ -118,7 +86,7 @@ export function ChartsScreen() {
         chartModes: { ...prev.chartModes, ...patch },
       }));
     },
-    [updatePrefs]
+    [updatePrefs],
   );
 
   const queryString = useMemo(() => {
@@ -177,7 +145,13 @@ export function ChartsScreen() {
     } finally {
       setLoading(false);
     }
-  }, [queryString, prefs.filters.account, prefs.filters.category, prefs.filters.range, t.loadFailed]);
+  }, [
+    queryString,
+    prefs.filters.account,
+    prefs.filters.category,
+    prefs.filters.range,
+    t.loadFailed,
+  ]);
 
   const openDrillDown = useCallback(
     async ({ type, key, label }) => {
@@ -200,7 +174,14 @@ export function ChartsScreen() {
         setDrill({ type, key, label, loading: false, entries: [], error: t.loadFailed });
       }
     },
-    [dash?.period?.from, dash?.period?.to, dash?.month, prefs.filters.account, prefs.filters.category, t.loadFailed]
+    [
+      dash?.period?.from,
+      dash?.period?.to,
+      dash?.month,
+      prefs.filters.account,
+      prefs.filters.category,
+      t.loadFailed,
+    ],
   );
 
   useEffect(() => {
@@ -257,7 +238,12 @@ export function ChartsScreen() {
             {isSingleFreeMonth ? (
               <span>{`${t.target}: ${egp(dash.budget_pt || 0)}`}</span>
             ) : (
-              <span>{t.chartsUi.entriesCountSub(summary.entry_count || 0, summary.days || dash.period?.days || 30)}</span>
+              <span>
+                {t.chartsUi.entriesCountSub(
+                  summary.entry_count || 0,
+                  summary.days || dash.period?.days || 30,
+                )}
+              </span>
             )}
             {showDelta && <DeltaBadge pct={prev.spend_delta_pct} invertGood />}
           </span>
@@ -301,9 +287,7 @@ export function ChartsScreen() {
       },
     };
 
-    return (prefs.kpis || [])
-      .map((id) => builders[id])
-      .filter(Boolean);
+    return (prefs.kpis || []).map((id) => builders[id]).filter(Boolean);
   }, [dash, prefs.kpis, prefs.filters, t]);
 
   function toggleKind(kind) {
@@ -346,7 +330,10 @@ export function ChartsScreen() {
   const accountsList = data.filter_options?.accounts || [];
   const categoriesList = data.filter_options?.categories || [];
   const exportMonth = data.period?.range === "month" ? data.month : "all";
-  const periodSubtitle = data.period?.from && data.period?.to ? `${data.period.from} → ${data.period.to}` : t.navDesc.charts;
+  const periodSubtitle =
+    data.period?.from && data.period?.to
+      ? `${data.period.from} → ${data.period.to}`
+      : t.navDesc.charts;
 
   const widgetContent = {
     pace: (
@@ -407,208 +394,18 @@ export function ChartsScreen() {
       />
 
       {/* Global Filter Toolbar */}
-      <Panel padding="p-3.5 sm:p-4" className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <Select
-            compact
-            aria-label={t.chartsUi.filtersTitle}
-            value={prefs.filters.range}
-            onChange={(e) => {
-              const range = e.target.value;
-              const patch = { range };
-              if (range === "custom" && (!prefs.filters.from || !prefs.filters.to)) {
-                patch.from = data.period?.from || `${data.month || "2026-11"}-01`;
-                patch.to = data.period?.to || `${data.month || "2026-11"}-28`;
-              }
-              updateFilters(patch);
-            }}
-            className="w-36 sm:w-40"
-          >
-            {RANGE_OPTIONS.map((r) => (
-              <option key={r} value={r}>
-                {t.chartsUi.ranges[r]}
-              </option>
-            ))}
-          </Select>
-
-          {prefs.filters.range === "month" && (
-            <Select
-              compact
-              aria-label={t.chartsUi.ranges.month}
-              value={prefs.filters.month || data.month || ""}
-              onChange={(e) => updateFilters({ month: e.target.value })}
-              className="w-32 num"
-            >
-              {(data.months || [data.month]).filter(Boolean).map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </Select>
-          )}
-
-          {prefs.filters.range === "custom" && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Input
-                compact
-                type="date"
-                aria-label={t.chartsUi.fromDate}
-                value={prefs.filters.from}
-                onChange={(e) => updateFilters({ from: e.target.value })}
-                className="w-36 num text-base sm:text-xs"
-              />
-              <span className="text-faint text-xs">→</span>
-              <Input
-                compact
-                type="date"
-                aria-label={t.chartsUi.toDate}
-                value={prefs.filters.to}
-                onChange={(e) => updateFilters({ to: e.target.value })}
-                className="w-36 num text-base sm:text-xs"
-              />
-            </div>
-          )}
-
-          <Select
-            compact
-            aria-label={t.chartsUi.windowLabel}
-            value={prefs.filters.window}
-            onChange={(e) => updateFilters({ window: Number(e.target.value) })}
-            className="w-24 sm:w-28"
-          >
-            {WINDOW_OPTIONS.map((w) => (
-              <option key={w} value={w}>
-                {t.chartsUi.windowOpt(w)}
-              </option>
-            ))}
-          </Select>
-
-          <Button
-            size="sm"
-            variant={filtersOpen ? "primary" : "secondary"}
-            onClick={() => setFiltersOpen((o) => !o)}
-            className="sm:hidden ms-auto"
-          >
-            <span>{t.chartsUi.toggleFilters}</span>
-            {activeFilterCount > 0 && <Badge tone="brand">{activeFilterCount}</Badge>}
-          </Button>
-
-          {activeFilterCount > 0 && (
-            <Button size="sm" variant="ghost" onClick={resetAllFilters} className="hidden sm:inline-flex ms-auto">
-              <IconRotateCcw className="w-3.5 h-3.5" />
-              <span>{t.chartsUi.resetFilters}</span>
-            </Button>
-          )}
-        </div>
-
-        <div
-          className={clsx(
-            "flex-wrap items-center gap-2.5 pt-2.5 border-t border-rule",
-            filtersOpen ? "flex" : "hidden sm:flex"
-          )}
-        >
-          <div className="inline-flex items-center gap-1">
-            {KIND_OPTIONS.map((k) => {
-              const active = prefs.filters.kinds.includes(k);
-              return (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => toggleKind(k)}
-                  className={clsx(
-                    "h-8 px-2.5 rounded-control border text-xs font-medium whitespace-nowrap transition-colors pressable cursor-pointer",
-                    active
-                      ? "bg-brand-soft text-brand-ink border-brand/35"
-                      : "bg-surface text-muted border-control hover:text-ink"
-                  )}
-                >
-                  {t.chartsUi.kindShort[k]}
-                </button>
-              );
-            })}
-          </div>
-
-          <Select
-            compact
-            aria-label={t.chartsUi.accountLabel}
-            value={prefs.filters.account}
-            onChange={(e) => updateFilters({ account: e.target.value })}
-            className="w-36 sm:w-40"
-          >
-            <option value="">{t.allAccounts}</option>
-            {accountsList.map((a) => (
-              <option key={a.id} value={a.id}>
-                {tr(a.name)}
-              </option>
-            ))}
-          </Select>
-
-          <Select
-            compact
-            aria-label={t.chartsUi.categoryLabel}
-            value={prefs.filters.category}
-            onChange={(e) => updateFilters({ category: e.target.value })}
-            className="w-36 sm:w-44"
-          >
-            <option value="">{t.allCategories}</option>
-            {categoriesList.map((c) => (
-              <option key={c} value={c}>
-                {tr(c)}
-              </option>
-            ))}
-          </Select>
-
-          <div className="inline-flex items-center gap-1.5">
-            <div className="inline-flex items-center gap-1 bg-raised border border-border rounded-control p-0.5">
-              {["mine", "gross"].map((b) => (
-                <button
-                  key={b}
-                  type="button"
-                  onClick={() => updateFilters({ basis: b })}
-                  className={clsx(
-                    "h-7 px-2.5 rounded-[4px] text-xs font-medium whitespace-nowrap transition-colors pressable cursor-pointer",
-                    prefs.filters.basis === b
-                      ? "bg-surface text-ink border border-border"
-                      : "text-muted hover:text-ink border border-transparent"
-                  )}
-                >
-                  {t.chartsUi.basis[b]}
-                </button>
-              ))}
-            </div>
-            {data?.basis_formula && (
-              <HelpPopover
-                align="end"
-                title={t.chartsUi.basisLabel}
-                body={t.chartsUi.basisFormulaExplain({
-                  mine: `${egp(data.basis_formula.mine_spend_pt || 0)} ${t.egp}`,
-                  gross: `${egp(data.basis_formula.gross_spend_pt || 0)} ${t.egp}`,
-                })}
-              />
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => updateFilters({ comparePrev: !prefs.filters.comparePrev })}
-            className={clsx(
-              "h-8 px-2.5 rounded-control border text-xs font-medium whitespace-nowrap transition-colors pressable cursor-pointer",
-              prefs.filters.comparePrev
-                ? "bg-brand-soft text-brand-ink border-brand/35"
-                : "bg-surface text-muted border-control hover:text-ink"
-            )}
-          >
-            {t.chartsUi.comparePrev}
-          </button>
-
-          {activeFilterCount > 0 && (
-            <Button size="xs" variant="ghost" onClick={resetAllFilters} className="sm:hidden">
-              <IconRotateCcw className="w-3.5 h-3.5" />
-              <span>{t.chartsUi.resetFilters}</span>
-            </Button>
-          )}
-        </div>
-      </Panel>
+      <ChartsToolbar
+        prefs={prefs}
+        data={data}
+        accountsList={accountsList}
+        categoriesList={categoriesList}
+        activeFilterCount={activeFilterCount}
+        filtersOpen={filtersOpen}
+        setFiltersOpen={setFiltersOpen}
+        updateFilters={updateFilters}
+        toggleKind={toggleKind}
+        resetAllFilters={resetAllFilters}
+      />
 
       {kpiItems.length > 0 && <DividedStrip items={kpiItems} />}
 
@@ -616,7 +413,10 @@ export function ChartsScreen() {
         {prefs.widgets
           .filter((w) => w.visible && widgetContent[w.id])
           .map((w) => (
-            <div key={w.id} className={w.span === "full" ? "lg:col-span-2 min-w-0" : "lg:col-span-1 min-w-0"}>
+            <div
+              key={w.id}
+              className={w.span === "full" ? "lg:col-span-2 min-w-0" : "lg:col-span-1 min-w-0"}
+            >
               {widgetContent[w.id]}
             </div>
           ))}
@@ -631,71 +431,15 @@ export function ChartsScreen() {
         onReset={() => updatePrefs(defaultChartPrefs())}
       />
 
-      <Sheet
-        open={Boolean(drill)}
-        onClose={() => setDrill(null)}
-        title={drill?.label || ""}
-        subtitle={drill && !drill.loading ? t.chartsUi.drillCount(drill.entries.length) : ""}
-        size="md"
-      >
-        {drill?.loading ? (
-          <SkeletonRows rows={4} />
-        ) : drill?.error ? (
-          <ErrorBlock
-            message={drill.error}
-            retry={() => openDrillDown({ type: drill.type, key: drill.key, label: drill.label })}
-          />
-        ) : (drill?.entries || []).length > 0 ? (
-          <div className="divide-y divide-rule -mx-1">
-            {drill.entries.map((entry) => {
-              const myPt = entry.my_share_pt ?? entry.amount_pt;
-              const accountName =
-                accountsList.find((a) => a.id === entry.account)?.name || entry.account || "";
-              return (
-                <button
-                  key={entry.id}
-                  type="button"
-                  onClick={() => setEditingEntry(entry)}
-                  className="w-full px-2 py-3 text-start flex items-start justify-between gap-3 rounded-control hover:bg-raised/60 pressable cursor-pointer"
-                >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="text-sm font-medium text-ink truncate">
-                      {entry.note ? tr(entry.note) : entry.merchant ? tr(entry.merchant) : t.kinds[entry.kind] || entry.kind}
-                    </div>
-                    <div className="text-xs text-faint flex flex-wrap items-center gap-x-2">
-                      <span>{entryWhen(entry)}</span>
-                      {entry.category && (
-                        <>
-                          <span>·</span>
-                          <CategoryPath value={entry.category} translate={tr} />
-                        </>
-                      )}
-                      {accountName && (
-                        <>
-                          <span>·</span>
-                          <span>{tr(accountName)}</span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                  <MoneyValue pt={myPt} className="text-sm font-semibold text-ink shrink-0" />
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <EmptyState message={t.chartsUi.drillEmpty} />
-        )}
-      </Sheet>
-
-      <EditEntrySheet
-        entry={editingEntry}
-        accounts={accountsList}
-        categories={categoriesList}
-        merchants={(data?.top_merchants || []).map((m) => m.name).filter(Boolean)}
-        people={data?.filter_options?.people || []}
-        goals={data?.goals || []}
-        onClose={() => setEditingEntry(null)}
+      <ChartsDrillSheet
+        drill={drill}
+        onCloseDrill={() => setDrill(null)}
+        onRetryDrill={() => openDrillDown({ type: drill.type, key: drill.key, label: drill.label })}
+        accountsList={accountsList}
+        categoriesList={categoriesList}
+        data={data}
+        editingEntry={editingEntry}
+        setEditingEntry={setEditingEntry}
       />
     </div>
   );

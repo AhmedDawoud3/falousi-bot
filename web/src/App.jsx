@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { AppShell } from "./app/AppShell.jsx";
 import { api } from "./api/api.js";
+import { AppShell } from "./app/AppShell.jsx";
 import { EntriesScreen } from "./entries/EntriesScreen.jsx";
 import { HomeScreen } from "./home/HomeScreen.jsx";
 
@@ -10,22 +10,36 @@ const CommandPalette = lazy(() =>
 const EntryFormSheet = lazy(() =>
   import("./entries/EntrySheet.jsx").then((m) => ({ default: m.EntryFormSheet })),
 );
-const ChartsScreen = lazy(() => import("./charts/ChartsScreen.jsx").then((m) => ({ default: m.ChartsScreen })));
+const ChartsScreen = lazy(() =>
+  import("./charts/ChartsScreen.jsx").then((m) => ({ default: m.ChartsScreen })),
+);
 const CategoriesScreen = lazy(() =>
   import("./categories/CategoriesScreen.jsx").then((m) => ({ default: m.CategoriesScreen })),
 );
-const ChatScreen = lazy(() => import("./chat/ChatScreen.jsx").then((m) => ({ default: m.ChatScreen })));
-const ImportScreen = lazy(() => import("./import/ImportScreen.jsx").then((m) => ({ default: m.ImportScreen })));
-const InboxScreen = lazy(() => import("./inbox/InboxScreen.jsx").then((m) => ({ default: m.InboxScreen })));
+const ChatScreen = lazy(() =>
+  import("./chat/ChatScreen.jsx").then((m) => ({ default: m.ChatScreen })),
+);
+const ImportScreen = lazy(() =>
+  import("./import/ImportScreen.jsx").then((m) => ({ default: m.ImportScreen })),
+);
+const InboxScreen = lazy(() =>
+  import("./inbox/InboxScreen.jsx").then((m) => ({ default: m.InboxScreen })),
+);
 const InvestmentsScreen = lazy(() =>
   import("./investments/InvestmentsScreen.jsx").then((m) => ({ default: m.InvestmentsScreen })),
 );
-const PeopleScreen = lazy(() => import("./people/PeopleScreen.jsx").then((m) => ({ default: m.PeopleScreen })));
-const PlannerScreen = lazy(() => import("./planner/PlannerScreen.jsx").then((m) => ({ default: m.PlannerScreen })));
+const PeopleScreen = lazy(() =>
+  import("./people/PeopleScreen.jsx").then((m) => ({ default: m.PeopleScreen })),
+);
+const PlannerScreen = lazy(() =>
+  import("./planner/PlannerScreen.jsx").then((m) => ({ default: m.PlannerScreen })),
+);
 const SettingsScreen = lazy(() =>
   import("./settings/SettingsScreen.jsx").then((m) => ({ default: m.SettingsScreen })),
 );
-const TracesScreen = lazy(() => import("./traces/TracesScreen.jsx").then((m) => ({ default: m.TracesScreen })));
+const TracesScreen = lazy(() =>
+  import("./traces/TracesScreen.jsx").then((m) => ({ default: m.TracesScreen })),
+);
 
 const VALID_TABS = [
   "home",
@@ -99,6 +113,7 @@ export function App() {
     });
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: initial shell bootstrap runs once; each mounted screen refreshes on data changes
   useEffect(() => {
     let cancelled = false;
     async function loadInitial() {
@@ -121,8 +136,6 @@ export function App() {
     return () => {
       cancelled = true;
     };
-    // Initial shell bootstrap runs once; each mounted screen refreshes itself on data changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handleHomeLoaded]);
 
   useEffect(() => {
@@ -149,12 +162,7 @@ export function App() {
           />
         );
       case "entries":
-        return (
-          <EntriesScreen
-            onNavigate={navigate}
-            onOpenNewEntry={() => setNewEntryOpen(true)}
-          />
-        );
+        return <EntriesScreen onNavigate={navigate} onOpenNewEntry={() => setNewEntryOpen(true)} />;
       case "categories":
         return <CategoriesScreen />;
       case "charts":

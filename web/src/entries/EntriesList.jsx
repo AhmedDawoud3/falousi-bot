@@ -1,0 +1,278 @@
+import { Suspense } from "react";
+import { useLanguage } from "../i18n/index.jsx";
+import { IconCheck, IconTrash } from "../ui/Icons.jsx";
+import { egp, entryTime, kindTone } from "../ui/money.js";
+import { Badge, CategoryPath, MoneyValue, Panel } from "../ui/ui.jsx";
+
+export function EntriesList({
+  groupedDays,
+  dayTotals,
+  hasFilters,
+  selectMode,
+  selectedSet,
+  expandedIds,
+  catEditId,
+  confirmDeleteId,
+  accountMap,
+  allCategoryChoices,
+  enrichedIds,
+  toggleSelected,
+  setExpandedIds,
+  setCatEditId,
+  setConfirmDeleteId,
+  setEditFocus,
+  setEditingEntry,
+  quickDelete,
+  saveInlineCategory,
+  suggestInlineCategory,
+  InlineReceiptPreview,
+  InlineCategoryPopover,
+}) {
+  const { t, tr } = useLanguage();
+  return (
+    <div className="space-y-4">
+      {groupedDays.map((group) => {
+        const apiDay = dayTotals[group.date];
+        return (
+          <Panel key={group.date} padding="p-0">
+            <div className="sticky top-0 z-10 bg-surface/95 backdrop-blur border-b border-rule px-4 py-2.5 flex items-center justify-between gap-2 rounded-t-panel">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-ink num" dir="ltr">
+                  {group.date || "—"}
+                </span>
+                <span className="text-[11px] text-faint num">({group.items.length})</span>
+              </div>
+              {!hasFilters && apiDay && (
+                <div className="text-xs text-muted flex items-center gap-1.5">
+                  <span>{t.dayFreeTotal}:</span>
+                  <MoneyValue pt={apiDay.free_pt || 0} className="font-semibold text-ink" />
+                </div>
+              )}
+            </div>
+
+            <div className="divide-y divide-rule">
+              {group.items.map((entry) => {
+                const isInflow =
+                  entry.kind === "income" ||
+                  entry.kind === "from_person" ||
+                  entry.kind === "refund";
+                const myPt = entry.my_share_pt ?? entry.amount_pt;
+                const timeStr = entryTime(entry);
+                const receiptCount = entry.receipt?.lines?.length || 0;
+                const merchant = entry.merchant ? tr(entry.merchant) : "";
+                const note = entry.note ? tr(entry.note) : "";
+                const primaryLabel = note || merchant || t.kinds[entry.kind] || entry.kind;
+                const accountLabel = tr(accountMap[entry.account] || entry.account || "");
+                const toLabel = entry.to_account
+                  ? ` → ${tr(accountMap[entry.to_account] || entry.to_account)}`
+                  : "";
+                const canCategorize = ["free", "fixed", "goal", "refund"].includes(entry.kind);
+                const isChecked = selectedSet.has(entry.id);
+                const isExpanded = Boolean(expandedIds[entry.id]);
+                const isEditingCat = catEditId === entry.id;
+                const isConfirmDel = confirmDeleteId === entry.id;
+
+                return (
+                  <div key={entry.id} className="px-4 py-3 hover:bg-raised/40 transition-colors">
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => {
+                        if (selectMode) {
+                          toggleSelected(entry.id);
+                        } else {
+                          setConfirmDeleteId("");
+                          setEditFocus("");
+                          setEditingEntry(entry);
+                        }
+                      }}
+                      onKeyDown={(ev) => {
+                        if (ev.key === "Enter" || ev.key === " ") {
+                          ev.preventDefault();
+                          if (selectMode) {
+                            toggleSelected(entry.id);
+                          } else {
+                            setConfirmDeleteId("");
+                            setEditFocus("");
+                            setEditingEntry(entry);
+                          }
+                        }
+                      }}
+                      className="w-full text-start flex items-start justify-between gap-3 cursor-pointer"
+                    >
+                      {selectMode && (
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleSelected(entry.id)}
+                          onClick={(ev) => ev.stopPropagation()}
+                          className="mt-1 w-4 h-4 accent-brand shrink-0"
+                        />
+                      )}
+
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {timeStr && (
+                            <span className="text-xs text-faint num shrink-0" dir="ltr">
+                              {timeStr}
+                            </span>
+                          )}
+                          <span className="text-sm font-medium text-ink truncate">
+                            {primaryLabel}
+                          </span>
+                          {merchant && note && merchant.toLowerCase() !== note.toLowerCase() && (
+                            <Badge tone="neutral">{merchant}</Badge>
+                          )}
+                          {entry.kind !== "free" && (
+                            <Badge tone={kindTone(entry.kind)}>
+                              {t.kinds[entry.kind] || entry.kind}
+                            </Badge>
+                          )}
+                          {entry.source === "sms" && <Badge tone="brand">{t.bankSmsBadge}</Badge>}
+                          {entry.sms_matched && <Badge tone="positive">{t.matchedBadge}</Badge>}
+                          {(entry.reimbursed_by || entry.reimbursed_of) && (
+                            <Badge tone="positive">{t.reimbursedBadge}</Badge>
+                          )}
+                          {entry.shares?.length > 0 && <Badge tone="neutral">{t.splitBadge}</Badge>}
+                          {receiptCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                setExpandedIds((prev) => ({
+                                  ...prev,
+                                  [entry.id]: !prev[entry.id],
+                                }));
+                              }}
+                              className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border border-border bg-ground hover:border-brand text-muted hover:text-brand"
+                            >
+                              {t.itemsCount(receiptCount)}
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="text-xs text-faint flex flex-wrap items-center gap-x-2 gap-y-1">
+                          {entry.category ? (
+                            <button
+                              type="button"
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                if (!canCategorize) return;
+                                setCatEditId((cur) => (cur === entry.id ? "" : entry.id));
+                              }}
+                              className="hover:text-brand text-start"
+                            >
+                              <CategoryPath
+                                value={entry.category}
+                                translate={tr}
+                                className={enrichedIds[entry.id] ? "fade-in" : ""}
+                              />
+                            </button>
+                          ) : (
+                            canCategorize && (
+                              <button
+                                type="button"
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  setCatEditId((cur) => (cur === entry.id ? "" : entry.id));
+                                }}
+                                className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border border-dashed border-brand/50 text-brand hover:bg-brand/10"
+                              >
+                                {t.uncategorized}
+                              </button>
+                            )
+                          )}
+                          {entry.category_needs_review && (
+                            <Badge tone="warning">
+                              {t.entriesUi.quick.needsReview}
+                              {entry.category_confidence
+                                ? ` ${Math.round(entry.category_confidence * 100)}%`
+                                : ""}
+                            </Badge>
+                          )}
+                          {accountLabel && (
+                            <span>
+                              {entry.category || canCategorize ? "· " : ""}
+                              {accountLabel}
+                              {toLabel}
+                            </span>
+                          )}
+                          {entry.shares?.length > 0 && (
+                            <span>
+                              · {entry.shares.map((s) => tr(s.name || s.person)).join(" · ")}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-start gap-2 shrink-0">
+                        <div className="text-end">
+                          <div
+                            className={`num text-sm font-semibold ${
+                              isInflow ? "text-positive" : "text-ink"
+                            }`}
+                            dir="ltr"
+                          >
+                            {isInflow ? `+${egp(myPt)}` : egp(myPt)}
+                          </div>
+                          {myPt !== entry.amount_pt && (
+                            <div className="text-[11px] text-faint num" dir="ltr">
+                              / {egp(entry.amount_pt)}
+                            </div>
+                          )}
+                        </div>
+
+                        {!selectMode && (
+                          <button
+                            type="button"
+                            aria-label={isConfirmDel ? t.confirmDelete : t.delete}
+                            title={isConfirmDel ? t.entriesUi.confirmQuickDelete : t.delete}
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              quickDelete(entry);
+                            }}
+                            className={`h-7 px-1.5 inline-flex items-center justify-center rounded-control transition-colors ${
+                              isConfirmDel
+                                ? "bg-negative text-white text-[11px] font-medium"
+                                : "text-faint hover:text-negative hover:bg-raised"
+                            }`}
+                          >
+                            {isConfirmDel ? (
+                              <IconCheck className="w-3.5 h-3.5" />
+                            ) : (
+                              <IconTrash className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {isExpanded && entry.receipt && (
+                      <Suspense fallback={null}>
+                        <InlineReceiptPreview receipt={entry.receipt} tr={tr} t={t} />
+                      </Suspense>
+                    )}
+
+                    {isEditingCat && (
+                      <Suspense fallback={null}>
+                        <InlineCategoryPopover
+                          entry={entry}
+                          categories={allCategoryChoices}
+                          tr={tr}
+                          t={t}
+                          onPick={(cat) => saveInlineCategory(entry, cat)}
+                          onSuggest={() => suggestInlineCategory(entry)}
+                          onClose={() => setCatEditId("")}
+                        />
+                      </Suspense>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </Panel>
+        );
+      })}
+    </div>
+  );
+}

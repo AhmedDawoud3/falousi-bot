@@ -41,8 +41,7 @@ export const en = {
   leftFormulaHelpTitle: "How it's calculated",
   monthlyFormulaExplain: ({ budget, spent, remaining }) =>
     `Left to spend = budget ${budget} − spent ${spent} = ${remaining}`,
-  paceFormulaExplain: ({ budget, days }) =>
-    `Even-spend line = ${budget} ÷ ${days} days`,
+  paceFormulaExplain: ({ budget, days }) => `Even-spend line = ${budget} ÷ ${days} days`,
   paceStartFrom: "From",
   paceReset: "Reset",
   homeAccountsFormulaExplain: ({ breakdown, total }) =>
@@ -50,7 +49,8 @@ export const en = {
   homeInsightFormulaExplain: ({ spent, budget, remaining, days }) =>
     `Based on your numbers this period: spent ${spent} out of ${budget}, with ${remaining} left across ${days} days.`,
   usedOf: (used, budget) => `${used} spent of ${budget}`,
-  safePerDay: (amount, days) => `Safe to spend ${amount}/day for the rest of the month (${days}d left).`,
+  safePerDay: (amount, days) =>
+    `Safe to spend ${amount}/day for the rest of the month (${days}d left).`,
   safePerDayShort: "Safe / day",
   daysLeft: "Days left",
   projectedEnd: "Projected end",
@@ -111,7 +111,17 @@ export const en = {
     mappingTitle: "Columns",
     mappingGuessed: "Columns guessed automatically. Adjust if needed and Apply.",
     mappingPick: "Select date and amount columns and press Apply.",
-    fields: { date: "Date", amount: "Amount (signed)", debit: "Debit", credit: "Credit", type: "Type", note: "Note", account: "Account", date_order: "Date order", spending_sign: "Spending is" },
+    fields: {
+      date: "Date",
+      amount: "Amount (signed)",
+      debit: "Debit",
+      credit: "Credit",
+      type: "Type",
+      note: "Note",
+      account: "Account",
+      date_order: "Date order",
+      spending_sign: "Spending is",
+    },
     orders: { dmy: "DD/MM/YYYY", mdy: "MM/DD/YYYY", ymd: "YYYY-MM-DD" },
     signs: { negative: "negative", positive: "positive" },
     categoryLevel: (n) => `Category ${n}`,
@@ -131,7 +141,13 @@ export const en = {
     nothingFound: "No rows ready to import.",
     skippedN: (n) => `${n} skipped`,
     line: (n) => `Row ${n}`,
-    reasons: { date: "unclear or future date", amount: "unclear amount", too_big: "amount too large", transfer: "internal transfer", not_money: "non-monetary line" },
+    reasons: {
+      date: "unclear or future date",
+      amount: "unclear amount",
+      too_big: "amount too large",
+      transfer: "internal transfer",
+      not_money: "non-monetary line",
+    },
     cut: (n) => `${n} rows/messages past the limit were skipped.`,
     repeats: (n) => `${n} duplicate SMS removed.`,
     overCap: (n) => `Monthly AI cap reached; ${n} skipped.`,
@@ -145,11 +161,20 @@ export const en = {
     liveOf: (live, count) => `${live} of ${count} active`,
     wasUndone: (count) => `Undone (${count})`,
     undo: "Undo import",
-    errors: { too_big: "File exceeds 5 MB.", xls: "Legacy .xls files aren't supported. Save as .xlsx or CSV.", file: "Cannot read file.", columns: "Need a header row and 2+ columns.", mapping: "Invalid column mapping.", demo: "Import unavailable in preview mode.", failed: "Something went wrong." },
+    errors: {
+      too_big: "File exceeds 5 MB.",
+      xls: "Legacy .xls files aren't supported. Save as .xlsx or CSV.",
+      file: "Cannot read file.",
+      columns: "Need a header row and 2+ columns.",
+      mapping: "Invalid column mapping.",
+      demo: "Import unavailable in preview mode.",
+      failed: "Something went wrong.",
+    },
   },
   chatUi: {
     introTitle: "Hi, I'm the assistant",
-    intro: "Talk naturally. I log, edit, and reverse entries on request, and suggest setup changes as confirmation cards before applying.",
+    intro:
+      "Talk naturally. I log, edit, and reverse entries on request, and suggest setup changes as confirmation cards before applying.",
     threads: "Threads",
     quickThread: "Quick",
     newThread: "New thread",
@@ -157,7 +182,12 @@ export const en = {
     renameThread: "Thread name",
     deleteThread: "Delete thread",
     confirmDeleteThread: "Delete this thread? Stored memory notes remain.",
-    starters: ["Help me set the app up from scratch", "I want to add my accounts and balances", "How should I split my income?", "There's a goal I want to save for"],
+    starters: [
+      "Help me set the app up from scratch",
+      "I want to add my accounts and balances",
+      "How should I split my income?",
+      "There's a goal I want to save for",
+    ],
     placeholder: "Write a message...",
     send: "Send",
     thinking: "Thinking...",
@@ -187,7 +217,16 @@ export const en = {
       sms_confirm: "Confirm bank SMS",
     },
     accountTypes: { cash: "Cash", bank: "Bank", wallet: "Wallet", investment: "Investment" },
-    fields: { balance: "Opening balance", price: "Price", priority: "Priority", free: "Free", income: "Income", fixed: "Fixed", invest: "Invest", safety: "Safety" },
+    fields: {
+      balance: "Opening balance",
+      price: "Price",
+      priority: "Priority",
+      free: "Free",
+      income: "Income",
+      fixed: "Fixed",
+      invest: "Invest",
+      safety: "Safety",
+    },
   },
   tracesUi: {
     none: "No traces recorded yet.",
@@ -242,7 +281,13 @@ export const en = {
     removed: "Deleted",
     runUndone: "Agent run undone",
     byTrace: "Modifying trace",
-    flags: { bad: "Flagged", corrected: "Corrected", failed: "Failed", unknown: "Unrecognized", eval: "Eval case" },
+    flags: {
+      bad: "Flagged",
+      corrected: "Corrected",
+      failed: "Failed",
+      unknown: "Unrecognized",
+      eval: "Eval case",
+    },
     saveCase: "Save eval case",
     withAudio: "Voice audio attaches automatically.",
     caseText: "Utterance",
@@ -384,7 +429,8 @@ export const en = {
       rules: "Deterministic Rules",
       review: "Review Queue",
     },
-    commandPlaceholder: "Instruct AI (e.g. 'Pin Coffee as root', 'Merge Snacks into Food', 'Move Beans under Coffee')...",
+    commandPlaceholder:
+      "Instruct AI (e.g. 'Pin Coffee as root', 'Merge Snacks into Food', 'Move Beans under Coffee')...",
     previewCommand: "Preview diff",
     applyCommand: "Apply command",
     commandPreviewTitle: "Restructure plan preview",
@@ -453,7 +499,12 @@ export const en = {
       addRule: "Add rule",
       ruleName: "Rule name",
       matchType: "Match type",
-      matchTypes: { merchant: "Merchant", keyword: "Keyword", merchant_amount: "Merchant + Amount", regex: "Regex" },
+      matchTypes: {
+        merchant: "Merchant",
+        keyword: "Keyword",
+        merchant_amount: "Merchant + Amount",
+        regex: "Regex",
+      },
       pattern: "Pattern / Keyword",
       scope: "Scope",
       scopes: { exact: "Exact (lock category)", subtree: "Subtree (guide AI)" },
@@ -513,12 +564,14 @@ export const en = {
   goalName: "Goal name",
   incomeUi: {
     modeTitle: "Budget mode",
-    modeDesc: "Monthly sets a fixed monthly free target. By income splits each deposit into buckets.",
+    modeDesc:
+      "Monthly sets a fixed monthly free target. By income splits each deposit into buckets.",
     monthly: "Monthly",
     income: "By income",
     poolSince: (date) => `Since ${date}`,
     freeLeft: "Left to spend",
-    emptyPoolDesc: "No money set aside to spend yet. Add your income and split it, or set a starting balance.",
+    emptyPoolDesc:
+      "No money set aside to spend yet. Add your income and split it, or set a starting balance.",
     startingBalance: "Starting balance",
     saveStartingBalance: "Set starting balance",
     addIncome: "Add income",
@@ -533,9 +586,11 @@ export const en = {
     until: "Lasts until",
     noPace: "No free spend in the last 30 days to compute pace.",
     lastsLine: (days, pace) => `At ${pace}/day, the free pool lasts ~${days} days.`,
-    unsplitBanner: (amount, n) => `${n} income entry awaiting split (${amount}). Open Planner to allocate.`,
+    unsplitBanner: (amount, n) =>
+      `${n} income entry awaiting split (${amount}). Open Planner to allocate.`,
     unsplitTitle: "Unsplit income",
-    unsplitDesc: "Split each income deposit across free spend, fixed costs, investing, safety, and goals.",
+    unsplitDesc:
+      "Split each income deposit across free spend, fixed costs, investing, safety, and goals.",
     noUnsplit: "All income deposits split.",
     split: "Split",
     splitTitle: "Split income",
@@ -569,9 +624,26 @@ export const en = {
     investmentsDown: "If investments drop 20%",
     salariesLeft: "Paychecks left",
     needed: "Needed",
-    availableFormulaExplain: ({ cash, people, investments, salariesLeft, monthlySaving, salariesTotal, available }) =>
+    availableFormulaExplain: ({
+      cash,
+      people,
+      investments,
+      salariesLeft,
+      monthlySaving,
+      salariesTotal,
+      available,
+    }) =>
       `Available money = cash & banks (${cash}) + with people (${people}) + investments (${investments}) + (${salariesLeft} paychecks × ${monthlySaving} saved/mo = ${salariesTotal}) = ${available}`,
-    afterPathFormulaExplain: ({ available, upfront, monthlyCost, months, needed, afterPath, afterGoals, runway }) =>
+    afterPathFormulaExplain: ({
+      available,
+      upfront,
+      monthlyCost,
+      months,
+      needed,
+      afterPath,
+      afterGoals,
+      runway,
+    }) =>
       `Needed = one-time (${upfront}) + (${months} mo × ${monthlyCost}/mo) = ${needed}. Left after this plan = ${available} − ${needed} = ${afterPath} (after goals: ${afterGoals}). Spendable ÷ monthly spending ≈ ${runway} mo.`,
     downFormulaExplain: ({ fullInv, reducedInv, availableDown, afterPathDown }) =>
       `If investments drop 20% (${fullInv} → ${reducedInv}), available drops to ${availableDown} and left after this plan is ${afterPathDown}.`,
@@ -604,7 +676,8 @@ export const en = {
     notifyAll: "All",
     notifyConfirm: "Confirmations only",
     notifyOff: "Off",
-    cashFootnote: (cash, bank, day) => `Est. cash: ~${cash} EGP · Bank SMS: ${bank} EGP${day ? ` (${day})` : ""}`,
+    cashFootnote: (cash, bank, day) =>
+      `Est. cash: ~${cash} EGP · Bank SMS: ${bank} EGP${day ? ` (${day})` : ""}`,
     linkReimburse: "Link as reimbursement",
     reimburseLinked: "Linked as reimbursement (net 0)",
     smsAmount: "Bank SMS",
@@ -615,7 +688,8 @@ export const en = {
   monthlyNeed: "Monthly pace",
   noGoals: "No active goals yet.",
   monthlySplit: "Monthly income split",
-  monthlySplitDesc: "Allocate expected income across free spending, fixed bills, investments, and safety.",
+  monthlySplitDesc:
+    "Allocate expected income across free spending, fixed bills, investments, and safety.",
   expectedIncome: "Expected income",
   freeBudget: "Free spend",
   fixedBills: "Fixed bills",
@@ -626,7 +700,8 @@ export const en = {
   balancedSplit: "Fully allocated",
   savePlan: "Save plan",
   paths: "What-if plans",
-  pathsDesc: "Test how long your money lasts in a plan — at today's values and if investments drop 20%.",
+  pathsDesc:
+    "Test how long your money lasts in a plan — at today's values and if investments drop 20%.",
   addPath: "New plan",
   pathName: "Plan name",
   noPaths: "No plans added yet.",
@@ -744,7 +819,8 @@ export const en = {
     chooseFile: "Choose backup file",
     restoring: "Restoring backup...",
     done: (count) => `Restored ${count} records.`,
-    diffTitle: "App settings that differ from this backup (copy into scripts/configure_app.py if needed):",
+    diffTitle:
+      "App settings that differ from this backup (copy into scripts/configure_app.py if needed):",
     diffBackup: "Backup",
     diffCurrent: "Current",
     failed: "Could not restore backup. Verify the file and ensure storage is empty.",
@@ -755,7 +831,8 @@ export const en = {
     button: "Clear everything & start fresh",
     modalTitle: "Erase everything permanently?",
     modalSubtitle: "This action cannot be undone once confirmed.",
-    warning: "Permanently deletes: all entries, accounts, opening balances, categories & caps, people/debts, goals & plans, investments & trades, chat threads, AI lessons & notes, and all request traces, audio recordings, screenshots, and eval cases. Your login password and UI preferences remain intact.",
+    warning:
+      "Permanently deletes: all entries, accounts, opening balances, categories & caps, people/debts, goals & plans, investments & trades, chat threads, AI lessons & notes, and all request traces, audio recordings, screenshots, and eval cases. Your login password and UI preferences remain intact.",
     backupHint: "Want a complete backup before erasing?",
     downloadBackup: "Download backup (.json.gz)",
     backupDownloading: "Preparing backup...",
@@ -769,7 +846,8 @@ export const en = {
   chartsUi: {
     customize: "Customize view",
     customizeTitle: "Customize analytics view",
-    customizeDesc: "Pick a preset, toggle KPIs & charts, reorder panels, and resize widths — synced across your devices.",
+    customizeDesc:
+      "Pick a preset, toggle KPIs & charts, reorder panels, and resize widths — synced across your devices.",
     resetFilters: "Reset filters",
     filtersTitle: "Analytics filters",
     toggleFilters: "Filters & controls",

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useLanguage } from "../i18n/index.jsx";
-import { egp } from "../ui/money.js";
 import { IconCheck, IconClose, IconTrash } from "../ui/Icons.jsx";
+import { egp } from "../ui/money.js";
 import { Button, Input, Panel } from "../ui/ui.jsx";
 
 export function BulkActionBar({
@@ -64,7 +64,12 @@ export function BulkActionBar({
             </Button>
           </div>
 
-          <Button size="sm" variant="secondary" disabled={busy} onClick={() => onBulkAiCategorize?.()}>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onClick={() => onBulkAiCategorize?.()}
+          >
             {t.entriesUi.aiCategorize}
           </Button>
 
@@ -90,7 +95,15 @@ export function BulkActionBar({
   );
 }
 
-export function InlineCategoryPopover({ entry, categories = [], tr, t, onPick, onSuggest, onClose }) {
+export function InlineCategoryPopover({
+  entry,
+  categories = [],
+  tr,
+  t,
+  onPick,
+  onSuggest,
+  onClose,
+}) {
   const [val, setVal] = useState(entry?.category || "");
   const [busy, setBusy] = useState(false);
 
@@ -200,11 +213,7 @@ export function InlineReceiptPreview({ receipt, tr, t }) {
         const lineName = tr(ln.name || ln.original || "");
         const qty = Number(ln.qty) > 0 ? Number(ln.qty) : 1;
         const linePt =
-          ln.pt != null
-            ? ln.pt
-            : ln.unit_pt != null
-              ? Math.round(ln.unit_pt * qty)
-              : null;
+          ln.pt != null ? ln.pt : ln.unit_pt != null ? Math.round(ln.unit_pt * qty) : null;
         return (
           <div key={ln.id || idx} className="flex items-center justify-between gap-2 text-muted">
             <div className="flex items-center gap-1.5 min-w-0">
@@ -225,7 +234,10 @@ export function InlineReceiptPreview({ receipt, tr, t }) {
         );
       })}
       {extras.map(([label, pt]) => (
-        <div key={label} className="flex items-center justify-between gap-2 text-[11px] text-faint pt-0.5 border-t border-rule/60">
+        <div
+          key={label}
+          className="flex items-center justify-between gap-2 text-[11px] text-faint pt-0.5 border-t border-rule/60"
+        >
           <span>{label}</span>
           <span className="num" dir="ltr">
             {pt < 0 ? `-${egp(Math.abs(pt))}` : egp(pt)} {t.egp}

@@ -1,0 +1,308 @@
+import clsx from "clsx";
+import { useEffect, useState } from "react";
+import { useLanguage } from "../i18n/index.jsx";
+import { IconClose } from "./Icons.jsx";
+import { egpNumber } from "./money.js";
+import { Badge, MoneyValue } from "./Primitives.jsx";
+
+export function HelpPopover({ open: controlledOpen, onToggle, title, body, align = "start" }) {
+  const [innerOpen, setInnerOpen] = useState(false);
+  if (!body) return null;
+  const isControlled = controlledOpen !== undefined && typeof onToggle === "function";
+  const open = isControlled ? controlledOpen : innerOpen;
+  const toggle = isControlled ? onToggle : () => setInnerOpen((v) => !v);
+  const posClass = align === "end" ? "end-0" : "start-0";
+  return (
+    <span className="relative inline-flex items-center shrink-0">
+      <button
+        type="button"
+        onClick={toggle}
+        aria-label={title}
+        aria-expanded={open}
+        className="w-4 h-4 rounded-full border border-border bg-raised text-[10px] font-semibold text-muted hover:text-ink inline-flex items-center justify-center pressable cursor-pointer"
+      >
+        i
+      </button>
+      {open && (
+        <div
+          role="dialog"
+          className={clsx(
+            "absolute top-6 z-30 w-64 sm:w-72 rounded-control border border-border bg-surface p-2.5 text-xs text-ink font-normal leading-relaxed whitespace-normal text-start",
+            posClass,
+          )}
+          style={{ boxShadow: "var(--shadow-float)" }}
+        >
+          {body}
+        </div>
+      )}
+    </span>
+  );
+}
+
+export function Sheet({
+  open,
+  onClose,
+  title,
+  subtitle,
+  footer,
+  children,
+  size = "md",
+  variant = "modal",
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => {
+      if (e.key === "Escape") onClose?.();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const isDrawer = variant === "drawer";
+  const widthClass = isDrawer
+    ? size === "lg"
+      ? "sm:max-w-2xl"
+      : size === "sm"
+        ? "sm:max-w-md"
+        : "sm:max-w-xl"
+    : size === "lg"
+      ? "sm:max-w-2xl"
+      : size === "sm"
+        ? "sm:max-w-md"
+        : "sm:max-w-lg";
+
+  return (
+    <div
+      className={clsx(
+        "fixed inset-0 z-50 flex bg-black/55",
+        isDrawer
+          ? "items-end sm:items-stretch sm:justify-end p-0"
+          : "items-end sm:items-center justify-center p-0 sm:p-4",
+      )}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose?.();
+      }}
+      role="dialog"
+      aria-modal="true"
+    >
+      <div
+        className={clsx(
+          "w-full bg-surface border border-border flex flex-col",
+          isDrawer
+            ? "rounded-t-[14px] sm:rounded-none sm:border-s sm:border-t-0 sm:border-b-0 sm:border-e-0 max-h-[92dvh] sm:max-h-full sm:h-full"
+            : "rounded-t-[14px] sm:rounded-panel max-h-[90dvh]",
+          widthClass,
+        )}
+        style={{ boxShadow: "var(--shadow-float)" }}
+      >
+        <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-border shrink-0">
+          <div className="min-w-0">
+            <h3 className="text-base font-semibold text-ink">{title}</h3>
+            {subtitle && <p className="text-xs text-muted mt-0.5">{subtitle}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="w-8 h-8 inline-flex items-center justify-center rounded-control text-muted hover:text-ink hover:bg-raised pressable shrink-0"
+          >
+            <IconClose />
+          </button>
+        </div>
+        <div className="p-5 overflow-y-auto scroll-contain flex-1">{children}</div>
+        {footer && (
+          <div
+            className={clsx(
+              "px-5 py-3.5 border-t border-border bg-ground/60 pb-safe shrink-0",
+              !isDrawer && "rounded-b-panel",
+            )}
+          >
+            {footer}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Renders structured backend proposals (falousi/proposals.py) as transparent, scannable fields
+ * before the owner clicks Approve or Reject.
+ */
+export function ProposalDetails({ proposal }) {
+  const { t, tr } = useLanguage();
+  if (!proposal) return null;
+  const { type, payload = {} } = proposal;
+  const ui = t.chatUi;
+
+  if (type === "account") {
+    return (
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs bg-raised/70 border border-rule rounded-control p-2.5">
+        <div>
+          <span className="text-faint block">{t.accountName}</span>
+          <span className="text-ink font-medium">{tr(payload.name)}</span>
+        </div>
+        <div>
+          <span className="text-faint block">{t.accountType}</span>
+          <span className="text-ink">{ui.accountTypes[payload.type] || payload.type}</span>
+        </div>
+        <div>
+          <span className="text-faint block">{ui.fields.balance}</span>
+          <MoneyValue pt={payload.opening_balance_pt || 0} className="text-ink font-medium" />
+        </div>
+      </div>
+    );
+  }
+
+  if (type === "goal") {
+    return (
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs bg-raised/70 border border-rule rounded-control p-2.5">
+        <div>
+          <span className="text-faint block">{t.goalName}</span>
+          <span className="text-ink font-medium">{tr(payload.name)}</span>
+        </div>
+        <div>
+          <span className="text-faint block">{ui.fields.price}</span>
+          <MoneyValue pt={payload.price_pt || 0} className="text-ink font-medium" />
+        </div>
+        {payload.priority != null && (
+          <div>
+            <span className="text-faint block">{ui.fields.priority}</span>
+            <span className="num text-ink">{formatNumber(payload.priority)}</span>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (type === "mode") {
+    return (
+      <div className="text-xs bg-raised/70 border border-rule rounded-control p-2.5 flex items-center justify-between">
+        <span className="text-faint">{t.incomeUi.modeTitle}</span>
+        <Badge tone="brand">{t.incomeUi[payload.mode] || payload.mode}</Badge>
+      </div>
+    );
+  }
+
+  if (type === "profile") {
+    return (
+      <p className="text-xs text-ink bg-raised/70 border border-rule rounded-control p-2.5 whitespace-pre-wrap">
+        {payload.profile}
+      </p>
+    );
+  }
+
+  if (type === "budget" || type === "split" || type === "allocation") {
+    const keys = ["income", "free", "fixed", "invest", "safety"].filter((k) => payload[k] != null);
+    return (
+      <div className="space-y-2 text-xs bg-raised/70 border border-rule rounded-control p-2.5">
+        {payload.date && (
+          <div className="text-faint num" dir="ltr">
+            {payload.date}
+          </div>
+        )}
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          {keys.map((k) => (
+            <div key={k}>
+              <span className="text-faint block">{ui.fields[k] || k}</span>
+              <MoneyValue pt={payload[k]} className="text-ink font-medium" />
+            </div>
+          ))}
+        </div>
+        {Array.isArray(payload.goals) && payload.goals.length > 0 && (
+          <div className="border-t border-rule pt-2 space-y-1">
+            {payload.goals.map((g) => (
+              <div key={g.id} className="flex items-center justify-between gap-2">
+                <span className="text-muted">{tr(g.name)}</span>
+                <MoneyValue pt={g.pt} className="text-ink font-medium" />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (type === "email_review") {
+    return (
+      <div className="space-y-1.5 text-xs bg-raised/70 border border-rule rounded-control p-2.5">
+        {payload.balance_pt != null && (
+          <div className="flex items-center justify-between">
+            <span className="text-faint">{t.portfolioValue}</span>
+            <MoneyValue pt={payload.balance_pt} className="text-ink font-medium" />
+          </div>
+        )}
+        {Array.isArray(payload.trades) &&
+          payload.trades.map((trItem, i) => (
+            <div key={i} className="flex items-center justify-between gap-2 num">
+              <span className="text-ink font-medium">
+                {trItem.side?.toUpperCase()} {trItem.quantity} {trItem.ticker}
+              </span>
+              <span className="text-muted">
+                {egpNumber(trItem.price_pt || 0 || (trItem.price || 0) * 100)}
+              </span>
+            </div>
+          ))}
+      </div>
+    );
+  }
+
+  if (type === "sms_match") {
+    return (
+      <div className="grid grid-cols-2 gap-2 text-xs bg-raised/70 border border-rule rounded-control p-2.5">
+        <div>
+          <span className="text-faint block">{t.smsUi.loggedAmount}</span>
+          <span className="text-ink font-medium">{tr(payload.target_note || "—")}</span>
+          <MoneyValue pt={payload.target_amt_pt || 0} className="block text-muted" />
+        </div>
+        <div>
+          <span className="text-faint block">{t.smsUi.smsAmount}</span>
+          <span className="text-ink font-medium">
+            {tr(payload.sms?.merchant || payload.sms?.note || "—")}
+          </span>
+          <MoneyValue
+            pt={payload.sms_amt_pt || payload.sms?.amount_pt || 0}
+            className="block text-brand font-medium"
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (type === "sms_reimburse") {
+    return (
+      <div className="grid grid-cols-2 gap-2 text-xs bg-raised/70 border border-rule rounded-control p-2.5">
+        <div>
+          <span className="text-faint block">{tr(payload.expense_note || t.kinds.free)}</span>
+          <MoneyValue pt={payload.amount_pt || 0} className="text-ink font-medium" />
+        </div>
+        <div>
+          <span className="text-faint block">
+            {tr(payload.person || payload.transfer_note || t.kinds.income)}
+          </span>
+          <MoneyValue
+            pt={payload.transfer_pt || payload.amount_pt || 0}
+            className="text-positive font-medium"
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (type === "sms_confirm") {
+    return (
+      <div className="text-xs bg-raised/70 border border-rule rounded-control p-2.5 flex items-center justify-between gap-2">
+        <span className="text-ink font-medium">
+          {tr(payload.entry?.items?.[0]?.merchant || "—")}
+        </span>
+        <span className="num font-semibold text-brand" dir="ltr">
+          {payload.amount} {payload.currency}
+        </span>
+      </div>
+    );
+  }
+
+  return null;
+}

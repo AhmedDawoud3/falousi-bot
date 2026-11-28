@@ -33,7 +33,7 @@ jobs:
       - run: ruff format --check .
       - run: ruff check .
       - run: ty check falousi function_app.py
-      - run: npm ci && npm run build
+      - run: npm ci && npm run lint && npm run build
         working-directory: web
       - run: python -m pytest # starts Azurite through npx
 
@@ -52,7 +52,7 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: npm ci && npm run build
+      - run: npm ci && npm run lint && npm run build
         working-directory: web
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:

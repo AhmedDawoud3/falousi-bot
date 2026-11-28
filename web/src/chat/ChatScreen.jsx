@@ -1,18 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { api, onDataChanged } from "../api/api.js";
+import { useLanguage } from "../i18n/index.jsx";
 import { IconPlus, IconSend, IconTrash } from "../ui/Icons.jsx";
 import {
   Badge,
   Button,
-  EmptyState,
   ErrorBlock,
   PageHeader,
   Panel,
   ProposalDetails,
   SkeletonRows,
 } from "../ui/ui.jsx";
-import { api, onDataChanged } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
 
 export function ChatScreen() {
   const { t, tr } = useLanguage();
@@ -45,7 +44,7 @@ export function ChatScreen() {
         setLoading(false);
       }
     },
-    [threadId, t.loadFailed]
+    [threadId, t.loadFailed],
   );
 
   useEffect(() => {
@@ -53,6 +52,7 @@ export function ChatScreen() {
     return onDataChanged(() => loadThreadsAndMessages(threadId));
   }, [loadThreadsAndMessages, threadId]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll into view when message count changes
   useEffect(() => {
     listEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [chatData?.messages?.length]);
@@ -186,7 +186,12 @@ export function ChatScreen() {
                 >
                   {t.chatUi.rename}
                 </Button>
-                <Button size="sm" variant="ghost" onClick={deleteCurrentThread} aria-label={t.chatUi.deleteThread}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={deleteCurrentThread}
+                  aria-label={t.chatUi.deleteThread}
+                >
                   <IconTrash className="w-4 h-4 text-negative" />
                 </Button>
               </>
@@ -280,7 +285,10 @@ export function ChatScreen() {
               {messages.map((m) => {
                 const isUser = m.role === "user";
                 return (
-                  <div key={m.id} className={`flex flex-col ${isUser ? "items-end" : "items-start"} gap-1.5`}>
+                  <div
+                    key={m.id}
+                    className={`flex flex-col ${isUser ? "items-end" : "items-start"} gap-1.5`}
+                  >
                     <div
                       className={`max-w-[85%] sm:max-w-[75%] rounded-panel px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${
                         isUser
@@ -300,7 +308,11 @@ export function ChatScreen() {
                           {m.undone ? (
                             <span className="text-faint">{t.undone}</span>
                           ) : (
-                            <Button size="xs" variant="secondary" onClick={() => handleUndo(m.run_id)}>
+                            <Button
+                              size="xs"
+                              variant="secondary"
+                              onClick={() => handleUndo(m.run_id)}
+                            >
                               {t.undo}
                             </Button>
                           )}
@@ -326,10 +338,18 @@ export function ChatScreen() {
                           <ProposalDetails proposal={prop} />
                           {prop.status === "open" && (
                             <div className="flex items-center justify-end gap-2 pt-1">
-                              <Button size="xs" variant="ghost" onClick={() => handleProposal(prop.id, "reject")}>
+                              <Button
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => handleProposal(prop.id, "reject")}
+                              >
                                 {t.chatUi.no}
                               </Button>
-                              <Button size="xs" variant="primary" onClick={() => handleProposal(prop.id, "approve")}>
+                              <Button
+                                size="xs"
+                                variant="primary"
+                                onClick={() => handleProposal(prop.id, "approve")}
+                              >
                                 {t.chatUi.apply}
                               </Button>
                             </div>

@@ -1,4 +1,13 @@
-import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import {
+  CartesianGrid,
+  Line,
+  LineChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { AXIS_PROPS, ChartTooltipBox, GRID_PROPS } from "../charts/ChartWidgets.jsx";
 import { compactEgp } from "../ui/money.js";
 
@@ -21,11 +30,7 @@ export function HomeBurnChart({ burnSeries, todayKey, todayIdx, futureDays, isEm
         <LineChart data={burnSeries} margin={{ top: 18, right: 92, left: 4, bottom: 0 }}>
           <CartesianGrid {...GRID_PROPS} />
           <XAxis dataKey="day" {...AXIS_PROPS} minTickGap={16} />
-          <YAxis
-            {...AXIS_PROPS}
-            tickFormatter={(v) => compactEgp(v * 100)}
-            width={58}
-          />
+          <YAxis {...AXIS_PROPS} tickFormatter={(v) => compactEgp(v * 100)} width={58} />
           <Tooltip
             content={
               <ChartTooltipBox

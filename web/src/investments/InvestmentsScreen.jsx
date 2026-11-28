@@ -1,249 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
+import { api, onDataChanged, sendImage } from "../api/api.js";
 import { AXIS_PROPS, ChartLegend, ChartTooltipBox, GRID_PROPS } from "../charts/ChartWidgets.jsx";
-import { IconCamera, IconPlus, IconTrash } from "../ui/Icons.jsx";
+import { useLanguage } from "../i18n/index.jsx";
+import { IconCamera, IconPlus } from "../ui/Icons.jsx";
+import { compactEgp, egp, egpNumber, formatNumber, signedEgp } from "../ui/money.js";
 import {
   Badge,
   Button,
   DividedStrip,
   EmptyState,
   ErrorBlock,
-  Field,
   HelpPopover,
-  Input,
   MoneyValue,
   PageHeader,
   Panel,
   PanelHeader,
-  Select,
-  Sheet,
   SkeletonRows,
   UnderlineTabs,
 } from "../ui/ui.jsx";
-import { api, onDataChanged, sendImage } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { compactEgp, egp, egpNumber, formatNumber, isoTodayCairo, signedEgp } from "../ui/money.js";
 
-function TradeSheet({ open, accounts = [], onClose, onSaved }) {
-  const { t } = useLanguage();
-  const [account, setAccount] = useState("");
-  const [ticker, setTicker] = useState("");
-  const [assetClass, setAssetClass] = useState("stock");
-  const [side, setSide] = useState("buy");
-  const [quantity, setQuantity] = useState("");
-  const [price, setPrice] = useState("");
-  const [fees, setFees] = useState("0");
-  const [date, setDate] = useState(isoTodayCairo);
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    setAccount(accounts[0]?.id || "");
-    setTicker("");
-    setAssetClass("stock");
-    setSide("buy");
-    setQuantity("");
-    setPrice("");
-    setFees("0");
-    setDate(isoTodayCairo());
-  }, [open, accounts]);
-
-  const resolvedAccount = accounts.length === 1 ? accounts[0].id : account;
-
-  async function save(e) {
-    e.preventDefault();
-    if (!ticker.trim() || !(Number(quantity) > 0) || !(Number(price) > 0)) return;
-    if (accounts.length > 1 && !resolvedAccount) return;
-    setBusy(true);
-    try {
-      const payload = {
-        ticker: ticker.trim().toUpperCase(),
-        asset_class: assetClass,
-        side,
-        quantity: Number(quantity),
-        price: Number(price),
-        fees: Number(fees) || 0,
-        date,
-      };
-      if (resolvedAccount) payload.account = resolvedAccount;
-      await api("trades", {
-        method: "POST",
-        body: payload,
-      });
-      onSaved?.();
-      onClose?.();
-    } catch {
-      toast.error(t.chatUi.failed);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Sheet
-      open={open}
-      onClose={onClose}
-      title={t.addTrade}
-      footer={
-        <div className="flex items-center justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>
-            {t.cancel}
-          </Button>
-          <Button
-            variant="primary"
-            disabled={busy || !ticker.trim() || !(Number(quantity) > 0) || (accounts.length > 1 && !resolvedAccount)}
-            onClick={save}
-          >
-            {busy ? t.saving : t.save}
-          </Button>
-        </div>
-      }
-    >
-      <form onSubmit={save} className="space-y-4">
-        {accounts.length > 1 && (
-          <Field label={t.investmentAccount}>
-            <Select value={resolvedAccount} onChange={(e) => setAccount(e.target.value)}>
-              {accounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        )}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <Field label={t.ticker}>
-            <Input value={ticker} onChange={(e) => setTicker(e.target.value)} placeholder="COMI" autoFocus dir="ltr" />
-          </Field>
-          <Field label={t.assetClass}>
-            <Select value={assetClass} onChange={(e) => setAssetClass(e.target.value)}>
-              <option value="stock">{t.assetClasses.stock}</option>
-              <option value="fund">{t.assetClasses.fund}</option>
-              <option value="gold">{t.assetClasses.gold}</option>
-            </Select>
-          </Field>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-          <Field label={t.side}>
-            <Select value={side} onChange={(e) => setSide(e.target.value)}>
-              <option value="buy">{t.sides.buy}</option>
-              <option value="sell">{t.sides.sell}</option>
-            </Select>
-          </Field>
-          <Field label={t.quantity}>
-            <Input type="number" step="any" inputMode="decimal" value={quantity} onChange={(e) => setQuantity(e.target.value)} className="num" />
-          </Field>
-          <Field label={t.pricePerUnit}>
-            <Input type="number" step="0.01" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} className="num" />
-          </Field>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <Field label={t.fees}>
-            <Input type="number" step="0.01" inputMode="decimal" value={fees} onChange={(e) => setFees(e.target.value)} className="num" />
-          </Field>
-          <Field label={t.date}>
-            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="num" dir="ltr" />
-          </Field>
-        </div>
-      </form>
-    </Sheet>
-  );
-}
-
-function ValuationSheet({ open, holdings = [], accounts = [], onClose, onSaved }) {
-  const { t } = useLanguage();
-  const [account, setAccount] = useState("");
-  const [ticker, setTicker] = useState("");
-  const [value, setValue] = useState("");
-  const [asOf, setAsOf] = useState(isoTodayCairo);
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    setAccount(accounts[0]?.id || "");
-    setTicker("");
-    setValue("");
-    setAsOf(isoTodayCairo());
-  }, [open, accounts]);
-
-  const resolvedAccount = accounts.length === 1 ? accounts[0].id : account;
-
-  async function save(e) {
-    e.preventDefault();
-    if (value === "" || Number(value) < 0) return;
-    if (accounts.length > 1 && !resolvedAccount) return;
-    setBusy(true);
-    try {
-      const payload = {
-        ticker: ticker.trim().toUpperCase(),
-        value: Number(value),
-        as_of: asOf,
-      };
-      if (resolvedAccount) payload.account = resolvedAccount;
-      await api("valuations", {
-        method: "POST",
-        body: payload,
-      });
-      onSaved?.();
-      onClose?.();
-    } catch {
-      toast.error(t.chatUi.failed);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Sheet
-      open={open}
-      onClose={onClose}
-      title={t.recordValue}
-      footer={
-        <div className="flex items-center justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>
-            {t.cancel}
-          </Button>
-          <Button variant="primary" disabled={busy || value === "" || (accounts.length > 1 && !resolvedAccount)} onClick={save}>
-            {busy ? t.saving : t.save}
-          </Button>
-        </div>
-      }
-    >
-      <form onSubmit={save} className="space-y-4">
-        {accounts.length > 1 && (
-          <Field label={t.investmentAccount}>
-            <Select value={resolvedAccount} onChange={(e) => setAccount(e.target.value)}>
-              {accounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        )}
-        <Field label={t.ticker} hint={t.portfolioValue}>
-          <Input list="falousi-holding-tickers" value={ticker} onChange={(e) => setTicker(e.target.value)} placeholder="COMI" dir="ltr" />
-          <datalist id="falousi-holding-tickers">
-            {holdings.map((h) => (
-              <option key={h.ticker} value={h.ticker} />
-            ))}
-          </datalist>
-        </Field>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <Field label={`${t.currentValue} (${t.egp})`}>
-            <Input type="number" step="0.01" inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} className="num" autoFocus />
-          </Field>
-          <Field label={t.date}>
-            <Input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} className="num" dir="ltr" />
-          </Field>
-        </div>
-      </form>
-    </Sheet>
-  );
-}
+import { TradeSheet, ValuationSheet } from "./InvestmentSheets.jsx";
+import { TradesLedgerPanel } from "./TradesLedgerPanel.jsx";
 
 export function InvestmentsScreen() {
   const { t } = useLanguage();
@@ -302,12 +81,13 @@ export function InvestmentsScreen() {
   const trades = useMemo(() => data?.trades || [], [data]);
   const investmentAccounts = useMemo(
     () => (data?.accounts?.length ? data.accounts : homeAccounts),
-    [data, homeAccounts]
+    [data, homeAccounts],
   );
 
   const filteredHoldings = useMemo(
-    () => (assetFilter === "all" ? holdings : holdings.filter((h) => h.asset_class === assetFilter)),
-    [holdings, assetFilter]
+    () =>
+      assetFilter === "all" ? holdings : holdings.filter((h) => h.asset_class === assetFilter),
+    [holdings, assetFilter],
   );
 
   const formula = data?.formula || {};
@@ -331,7 +111,7 @@ export function InvestmentsScreen() {
         cost: egpNumber(h.cost_pt),
         value: egpNumber(h.value_pt ?? h.cost_pt),
       })),
-    [filteredHoldings]
+    [filteredHoldings],
   );
 
   if (loading && !data) {
@@ -402,7 +182,11 @@ export function InvestmentsScreen() {
             unit: t.egp,
             help: <HelpPopover title={t.totalUnrealized} body={investHelpText} />,
             toneClass:
-              totals.unrealized > 0 ? "text-positive" : totals.unrealized < 0 ? "text-negative" : "text-ink",
+              totals.unrealized > 0
+                ? "text-positive"
+                : totals.unrealized < 0
+                  ? "text-negative"
+                  : "text-ink",
           },
           {
             key: "realized",
@@ -411,7 +195,11 @@ export function InvestmentsScreen() {
             unit: t.egp,
             help: <HelpPopover align="end" title={t.totalRealized} body={investHelpText} />,
             toneClass:
-              totals.realized > 0 ? "text-positive" : totals.realized < 0 ? "text-negative" : "text-ink",
+              totals.realized > 0
+                ? "text-positive"
+                : totals.realized < 0
+                  ? "text-negative"
+                  : "text-ink",
           },
           {
             key: "count",
@@ -447,8 +235,20 @@ export function InvestmentsScreen() {
                     />
                   }
                 />
-                <Bar dataKey="cost" name={t.costBasis} fill="var(--chart-2)" maxBarSize={24} radius={[3, 3, 0, 0]} />
-                <Bar dataKey="value" name={t.currentValue} fill="var(--chart-1)" maxBarSize={24} radius={[3, 3, 0, 0]} />
+                <Bar
+                  dataKey="cost"
+                  name={t.costBasis}
+                  fill="var(--chart-2)"
+                  maxBarSize={24}
+                  radius={[3, 3, 0, 0]}
+                />
+                <Bar
+                  dataKey="value"
+                  name={t.currentValue}
+                  fill="var(--chart-1)"
+                  maxBarSize={24}
+                  radius={[3, 3, 0, 0]}
+                />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -498,9 +298,13 @@ export function InvestmentsScreen() {
                       <tr key={h.ticker}>
                         <td className="py-3 px-5 font-mono font-semibold text-ink">{h.ticker}</td>
                         <td className="py-3 px-3">
-                          <Badge tone="neutral">{t.assetClasses[h.asset_class] || h.asset_class}</Badge>
+                          <Badge tone="neutral">
+                            {t.assetClasses[h.asset_class] || h.asset_class}
+                          </Badge>
                         </td>
-                        <td className="py-3 px-3 text-end num text-muted">{formatNumber(h.quantity, 4)}</td>
+                        <td className="py-3 px-3 text-end num text-muted">
+                          {formatNumber(h.quantity, 4)}
+                        </td>
                         <td className="py-3 px-3 text-end num text-muted">{egp(h.cost_pt)}</td>
                         <td className="py-3 px-3 text-end num font-semibold text-ink">
                           {h.value_pt != null ? (
@@ -516,7 +320,11 @@ export function InvestmentsScreen() {
                         </td>
                         <td
                           className={`py-3 px-3 text-end num font-medium ${
-                            unreal > 0 ? "text-positive" : unreal < 0 ? "text-negative" : "text-faint"
+                            unreal > 0
+                              ? "text-positive"
+                              : unreal < 0
+                                ? "text-negative"
+                                : "text-faint"
                           }`}
                           dir="ltr"
                         >
@@ -580,43 +388,21 @@ export function InvestmentsScreen() {
         )}
       </Panel>
 
-      {/* Trade Ledger */}
-      <Panel>
-        <PanelHeader title={t.trades} />
-        {trades.length > 0 ? (
-          <div className="divide-y divide-rule text-sm">
-            {trades.map((trItem) => (
-              <div key={trItem.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Badge tone={trItem.side === "buy" ? "brand" : "warning"}>
-                    {t.sides[trItem.side] || trItem.side}
-                  </Badge>
-                  <span className="font-mono font-semibold text-ink">{trItem.ticker}</span>
-                  <span className="text-xs text-faint num" dir="ltr">
-                    {formatNumber(trItem.quantity, 4)} @ {egp(trItem.price_pt)}
-                  </span>
-                  <span className="text-xs text-faint num" dir="ltr">
-                    {trItem.trade_date}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => deleteTrade(trItem.id)}
-                  aria-label={t.delete}
-                  className="p-1.5 text-faint hover:text-negative pressable"
-                >
-                  <IconTrash className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <EmptyState message={t.noTrades} />
-        )}
-      </Panel>
+      <TradesLedgerPanel trades={trades} onDeleteTrade={deleteTrade} />
 
-      <TradeSheet open={tradeOpen} accounts={investmentAccounts} onClose={() => setTradeOpen(false)} onSaved={load} />
-      <ValuationSheet open={valOpen} holdings={holdings} accounts={investmentAccounts} onClose={() => setValOpen(false)} onSaved={load} />
+      <TradeSheet
+        open={tradeOpen}
+        accounts={investmentAccounts}
+        onClose={() => setTradeOpen(false)}
+        onSaved={load}
+      />
+      <ValuationSheet
+        open={valOpen}
+        holdings={holdings}
+        accounts={investmentAccounts}
+        onClose={() => setValOpen(false)}
+        onSaved={load}
+      />
     </div>
   );
 }

@@ -10,8 +10,6 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { formatNumber } from "../ui/money.js";
 import {
   AXIS_PROPS,
   ChartLegend,
@@ -19,6 +17,8 @@ import {
   ChartTooltipBox,
   GRID_PROPS,
 } from "../charts/ChartWidgets.jsx";
+import { useLanguage } from "../i18n/index.jsx";
+import { formatNumber } from "../ui/money.js";
 import {
   DividedStrip,
   EmptyState,
@@ -43,18 +43,21 @@ export function TraceDashboards() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const load = useCallback(async (d) => {
-    setLoading(true);
-    setError("");
-    try {
-      const res = await api(`traces/stats?days=${d}`);
-      setStats(res);
-    } catch (err) {
-      setError(err.message || t.loadFailed);
-    } finally {
-      setLoading(false);
-    }
-  }, [t.loadFailed]);
+  const load = useCallback(
+    async (d) => {
+      setLoading(true);
+      setError("");
+      try {
+        const res = await api(`traces/stats?days=${d}`);
+        setStats(res);
+      } catch (err) {
+        setError(err.message || t.loadFailed);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [t.loadFailed],
+  );
 
   useEffect(() => {
     load(days);
@@ -75,7 +78,7 @@ export function TraceDashboards() {
         (Number(r.email) || 0) +
         (Number(r.job) || 0) +
         (Number(r.outsider) || 0),
-      0
+      0,
     );
     const totalTraces = totalFromQuality || totalFromVolume;
     const totalErrors = quality.reduce((s, r) => s + (Number(r.errors) || 0), 0);
@@ -166,10 +169,7 @@ export function TraceDashboards() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {/* Step latency */}
           <Panel>
-            <PanelHeader
-              title={t.tracesUi.dash.speed}
-              subtitle={t.tracesUi.dash.speedDesc}
-            />
+            <PanelHeader title={t.tracesUi.dash.speed} subtitle={t.tracesUi.dash.speedDesc} />
             {speedRows.length === 0 ? (
               <EmptyState message={t.noData} />
             ) : (
@@ -181,11 +181,7 @@ export function TraceDashboards() {
                       <XAxis dataKey="step" {...AXIS_PROPS} />
                       <YAxis {...AXIS_PROPS} width={48} tickFormatter={(v) => `${v}`} />
                       <Tooltip
-                        content={
-                          <ChartTooltipBox
-                            formatter={(val) => `${formatNumber(val)} ms`}
-                          />
-                        }
+                        content={<ChartTooltipBox formatter={(val) => `${formatNumber(val)} ms`} />}
                       />
                       <ReferenceLine
                         y={5000}
@@ -193,8 +189,18 @@ export function TraceDashboards() {
                         strokeDasharray="4 4"
                         strokeWidth={1.5}
                       />
-                      <Bar dataKey="p50" name="p50 (ms)" fill="var(--chart-1)" radius={[3, 3, 0, 0]} />
-                      <Bar dataKey="p95" name="p95 (ms)" fill="var(--chart-4)" radius={[3, 3, 0, 0]} />
+                      <Bar
+                        dataKey="p50"
+                        name="p50 (ms)"
+                        fill="var(--chart-1)"
+                        radius={[3, 3, 0, 0]}
+                      />
+                      <Bar
+                        dataKey="p95"
+                        name="p95 (ms)"
+                        fill="var(--chart-4)"
+                        radius={[3, 3, 0, 0]}
+                      />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -212,9 +218,24 @@ export function TraceDashboards() {
                   rows={speedRows}
                   columns={[
                     { key: "step", label: "Step" },
-                    { key: "count", label: "Count", align: "right", render: (r) => formatNumber(r.count) },
-                    { key: "p50", label: "p50 (ms)", align: "right", render: (r) => formatNumber(r.p50) },
-                    { key: "p95", label: "p95 (ms)", align: "right", render: (r) => formatNumber(r.p95) },
+                    {
+                      key: "count",
+                      label: "Count",
+                      align: "right",
+                      render: (r) => formatNumber(r.count),
+                    },
+                    {
+                      key: "p50",
+                      label: "p50 (ms)",
+                      align: "right",
+                      render: (r) => formatNumber(r.p50),
+                    },
+                    {
+                      key: "p95",
+                      label: "p95 (ms)",
+                      align: "right",
+                      render: (r) => formatNumber(r.p95),
+                    },
                   ]}
                 />
               </>
@@ -223,10 +244,7 @@ export function TraceDashboards() {
 
           {/* Daily USD cost */}
           <Panel>
-            <PanelHeader
-              title={t.tracesUi.dash.cost}
-              subtitle={t.tracesUi.dash.costDesc}
-            />
+            <PanelHeader title={t.tracesUi.dash.cost} subtitle={t.tracesUi.dash.costDesc} />
             {costRows.length === 0 ? (
               <EmptyState message={t.noData} />
             ) : (
@@ -239,16 +257,25 @@ export function TraceDashboards() {
                       <YAxis {...AXIS_PROPS} width={48} tickFormatter={(v) => `$${v}`} />
                       <Tooltip
                         content={
-                          <ChartTooltipBox
-                            formatter={(val) => `$${Number(val || 0).toFixed(4)}`}
-                          />
+                          <ChartTooltipBox formatter={(val) => `$${Number(val || 0).toFixed(4)}`} />
                         }
                       />
                       <Bar dataKey="parse" stackId="c" name="parse" fill="var(--chart-1)" />
                       <Bar dataKey="agent" stackId="c" name="agent" fill="var(--chart-2)" />
-                      <Bar dataKey="speech_to_text" stackId="c" name="speech_to_text" fill="var(--chart-3)" />
+                      <Bar
+                        dataKey="speech_to_text"
+                        stackId="c"
+                        name="speech_to_text"
+                        fill="var(--chart-3)"
+                      />
                       <Bar dataKey="translate" stackId="c" name="translate" fill="var(--chart-4)" />
-                      <Bar dataKey="other" stackId="c" name="other" fill="var(--chart-5)" radius={[3, 3, 0, 0]} />
+                      <Bar
+                        dataKey="other"
+                        stackId="c"
+                        name="other"
+                        fill="var(--chart-5)"
+                        radius={[3, 3, 0, 0]}
+                      />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -267,10 +294,30 @@ export function TraceDashboards() {
                   rows={costRows}
                   columns={[
                     { key: "day", label: "Day" },
-                    { key: "total", label: "Total", align: "right", render: (r) => `$${Number(r.total || 0).toFixed(4)}` },
-                    { key: "parse", label: "parse", align: "right", render: (r) => `$${Number(r.parse || 0).toFixed(4)}` },
-                    { key: "agent", label: "agent", align: "right", render: (r) => `$${Number(r.agent || 0).toFixed(4)}` },
-                    { key: "speech_to_text", label: "STT", align: "right", render: (r) => `$${Number(r.speech_to_text || 0).toFixed(4)}` },
+                    {
+                      key: "total",
+                      label: "Total",
+                      align: "right",
+                      render: (r) => `$${Number(r.total || 0).toFixed(4)}`,
+                    },
+                    {
+                      key: "parse",
+                      label: "parse",
+                      align: "right",
+                      render: (r) => `$${Number(r.parse || 0).toFixed(4)}`,
+                    },
+                    {
+                      key: "agent",
+                      label: "agent",
+                      align: "right",
+                      render: (r) => `$${Number(r.agent || 0).toFixed(4)}`,
+                    },
+                    {
+                      key: "speech_to_text",
+                      label: "STT",
+                      align: "right",
+                      render: (r) => `$${Number(r.speech_to_text || 0).toFixed(4)}`,
+                    },
                   ]}
                 />
               </>
@@ -279,10 +326,7 @@ export function TraceDashboards() {
 
           {/* Daily request volume */}
           <Panel>
-            <PanelHeader
-              title={t.tracesUi.dash.volume}
-              subtitle={t.tracesUi.dash.volumeDesc}
-            />
+            <PanelHeader title={t.tracesUi.dash.volume} subtitle={t.tracesUi.dash.volumeDesc} />
             {volumeRows.length === 0 ? (
               <EmptyState message={t.noData} />
             ) : (
@@ -300,7 +344,13 @@ export function TraceDashboards() {
                       <Bar dataKey="web" stackId="v" name="web" fill="var(--chart-2)" />
                       <Bar dataKey="email" stackId="v" name="email" fill="var(--chart-3)" />
                       <Bar dataKey="job" stackId="v" name="job" fill="var(--chart-4)" />
-                      <Bar dataKey="outsider" stackId="v" name="outsider" fill="var(--negative)" radius={[3, 3, 0, 0]} />
+                      <Bar
+                        dataKey="outsider"
+                        stackId="v"
+                        name="outsider"
+                        fill="var(--negative)"
+                        radius={[3, 3, 0, 0]}
+                      />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -332,10 +382,7 @@ export function TraceDashboards() {
 
           {/* Daily quality signals */}
           <Panel>
-            <PanelHeader
-              title={t.tracesUi.dash.quality}
-              subtitle={t.tracesUi.dash.qualityDesc}
-            />
+            <PanelHeader title={t.tracesUi.dash.quality} subtitle={t.tracesUi.dash.qualityDesc} />
             {qualityRows.length === 0 ? (
               <EmptyState message={t.noData} />
             ) : (
@@ -349,10 +396,31 @@ export function TraceDashboards() {
                       <Tooltip
                         content={<ChartTooltipBox formatter={(val) => formatNumber(val)} />}
                       />
-                      <Bar dataKey="errors" stackId="q" name={t.tracesUi.dash.errors} fill="var(--negative)" />
-                      <Bar dataKey="unknown" stackId="q" name={t.tracesUi.flags.unknown} fill="var(--warning)" />
-                      <Bar dataKey="corrected" stackId="q" name={t.tracesUi.flags.corrected} fill="var(--chart-2)" />
-                      <Bar dataKey="bad" stackId="q" name={t.tracesUi.flags.bad} fill="var(--chart-4)" radius={[3, 3, 0, 0]} />
+                      <Bar
+                        dataKey="errors"
+                        stackId="q"
+                        name={t.tracesUi.dash.errors}
+                        fill="var(--negative)"
+                      />
+                      <Bar
+                        dataKey="unknown"
+                        stackId="q"
+                        name={t.tracesUi.flags.unknown}
+                        fill="var(--warning)"
+                      />
+                      <Bar
+                        dataKey="corrected"
+                        stackId="q"
+                        name={t.tracesUi.flags.corrected}
+                        fill="var(--chart-2)"
+                      />
+                      <Bar
+                        dataKey="bad"
+                        stackId="q"
+                        name={t.tracesUi.flags.bad}
+                        fill="var(--chart-4)"
+                        radius={[3, 3, 0, 0]}
+                      />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>

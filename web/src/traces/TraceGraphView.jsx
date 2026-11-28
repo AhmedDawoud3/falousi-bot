@@ -17,7 +17,8 @@ const NODE_POSITIONS = {
 
 function findNodeSpanId(flatSpans, nodeId) {
   const match = (flatSpans || []).find(
-    ({ span }) => span.kind === "graph_node" && (span.name === `node:${nodeId}` || span.name === nodeId),
+    ({ span }) =>
+      span.kind === "graph_node" && (span.name === `node:${nodeId}` || span.name === nodeId),
   );
   return match?.path || null;
 }
@@ -40,7 +41,8 @@ export function TraceGraphView({ graphSpan, flatSpans = [], selectedPath = "", o
 
   const activeNodeId = useMemo(() => {
     const found = flatSpans.find((s) => s.path === selectedPath);
-    if (found?.span?.kind === "graph_node") return String(found.span.name || "").replace(/^node:/, "");
+    if (found?.span?.kind === "graph_node")
+      return String(found.span.name || "").replace(/^node:/, "");
     return "";
   }, [flatSpans, selectedPath]);
 
@@ -137,7 +139,10 @@ export function TraceGraphView({ graphSpan, flatSpans = [], selectedPath = "", o
         <span className="text-[11px] text-faint">{t.tracesUi.graphClickHint}</span>
       </div>
 
-      <div className="h-[460px] w-full rounded-control border border-border bg-ground overflow-hidden" dir="ltr">
+      <div
+        className="h-[460px] w-full rounded-control border border-border bg-ground overflow-hidden"
+        dir="ltr"
+      >
         <ReactFlow
           nodes={nodes}
           edges={edges}

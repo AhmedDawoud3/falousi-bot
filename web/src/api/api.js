@@ -1,5 +1,5 @@
-import { getDataMode } from "./dataMode.js";
 import { shortId } from "../ui/money.js";
+import { getDataMode } from "./dataMode.js";
 
 export function notifyDataChanged() {
   if (typeof window !== "undefined") {
@@ -107,11 +107,13 @@ export async function api(path, options = {}) {
 }
 
 export async function sendAudio(blob, seconds, messageId = shortId()) {
-  const lang = typeof localStorage !== "undefined" ? localStorage.getItem("falousi.lang") || "ar" : "ar";
+  const lang =
+    typeof localStorage !== "undefined" ? localStorage.getItem("falousi.lang") || "ar" : "ar";
   const mode = getDataMode();
   if (mode) {
     const out = {
-      reply: lang === "en" ? "Voice note processed in preview mode." : "تم تسجيل الصوت في وضع المعاينة.",
+      reply:
+        lang === "en" ? "Voice note processed in preview mode." : "تم تسجيل الصوت في وضع المعاينة.",
       heard: lang === "en" ? "50 coffee" : "50 قهوة",
     };
     notifyDataChanged();
@@ -163,7 +165,7 @@ async function decodeImage(file) {
 }
 
 async function prepareImageUpload(file) {
-  const fallbackType = file.type && file.type.startsWith("image/") ? file.type : "image/jpeg";
+  const fallbackType = file.type?.startsWith("image/") ? file.type : "image/jpeg";
   if (typeof document === "undefined") return { body: file, type: fallbackType };
   let source;
   try {
@@ -207,11 +209,13 @@ async function prepareImageUpload(file) {
 }
 
 export async function sendImage(file, messageId = shortId()) {
-  const lang = typeof localStorage !== "undefined" ? localStorage.getItem("falousi.lang") || "ar" : "ar";
+  const lang =
+    typeof localStorage !== "undefined" ? localStorage.getItem("falousi.lang") || "ar" : "ar";
   const mode = getDataMode();
   if (mode) {
     const out = {
-      reply: lang === "en" ? "Screenshot parsed in preview mode." : "تم قراءة الصورة في وضع المعاينة.",
+      reply:
+        lang === "en" ? "Screenshot parsed in preview mode." : "تم قراءة الصورة في وضع المعاينة.",
     };
     notifyDataChanged();
     return out;

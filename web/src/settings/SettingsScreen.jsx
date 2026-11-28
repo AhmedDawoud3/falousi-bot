@@ -1,6 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { IconAlertTriangle, IconDownload, IconPlus, IconSend, IconTrash } from "../ui/Icons.jsx";
 
 const MerchantRulesPanel = lazy(() =>
   import("./MerchantRulesPanel.jsx").then((m) => ({ default: m.MerchantRulesPanel })),
@@ -8,43 +7,29 @@ const MerchantRulesPanel = lazy(() =>
 const CategoryRulesPanel = lazy(() =>
   import("../categories/CategoryRulesPanel.jsx").then((m) => ({ default: m.CategoryRulesPanel })),
 );
-import {
-  Badge,
-  Button,
-  EmptyState,
-  ErrorBlock,
-  Field,
-  Input,
-  MoneyValue,
-  PageHeader,
-  Panel,
-  Segmented,
-  Select,
-  Sheet,
-  SkeletonRows,
-  Textarea,
-} from "../ui/ui.jsx";
+
 import { api, onDataChanged } from "../api/api.js";
 import { getDataMode, mockApiResponse } from "../api/fixtures.js";
 import { useLanguage } from "../i18n/index.jsx";
 import { fromEgpInput } from "../ui/money.js";
+import {
+  Badge,
+  Button,
+  ErrorBlock,
+  Field,
+  Input,
+  PageHeader,
+  Panel,
+  Segmented,
+  SkeletonRows,
+} from "../ui/ui.jsx";
 
-function SettingsRow({ title, description, panelClassName = "", children }) {
-  return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 py-6 border-b border-rule last:border-b-0 items-start">
-      <div className="lg:col-span-5 space-y-1">
-        <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
-        {description && <p className="text-[13px] text-muted leading-relaxed">{description}</p>}
-      </div>
-      <div className="lg:col-span-7 min-w-0">
-        <Panel className={panelClassName}>{children}</Panel>
-      </div>
-    </div>
-  );
-}
+import { SettingsAccountsLimits } from "./SettingsAccountsLimits.jsx";
+import { SettingsRow } from "./SettingsRow.jsx";
+import { SettingsSystemRows } from "./SettingsSystemRows.jsx";
 
 export function SettingsScreen({ onNavigate }) {
-  const { lang, setLang, theme, setTheme, t, tr } = useLanguage();
+  const { lang, setLang, theme, setTheme, t } = useLanguage();
   const [settings, setSettings] = useState(null);
   const [learned, setLearned] = useState({ lessons: [], notes: [] });
   const [loading, setLoading] = useState(true);
@@ -67,7 +52,10 @@ export function SettingsScreen({ onNavigate }) {
   const load = useCallback(async () => {
     try {
       setError("");
-      const [s, l] = await Promise.all([api("settings"), api("learned").catch(() => ({ lessons: [], notes: [] }))]);
+      const [s, l] = await Promise.all([
+        api("settings"),
+        api("learned").catch(() => ({ lessons: [], notes: [] })),
+      ]);
       setSettings(s);
       setLearned(l || { lessons: [], notes: [] });
       setBudget(fromEgpInput(s?.budget_pt));
@@ -340,7 +328,10 @@ export function SettingsScreen({ onNavigate }) {
                 </div>
               )}
               <div className="flex flex-wrap items-end gap-3">
-                <Field label={`${t.incomeUi.startingBalance} (${t.egp})`} className="flex-1 min-w-[180px]">
+                <Field
+                  label={`${t.incomeUi.startingBalance} (${t.egp})`}
+                  className="flex-1 min-w-[180px]"
+                >
                   <Input
                     type="number"
                     step="0.01"
@@ -392,400 +383,43 @@ export function SettingsScreen({ onNavigate }) {
         </div>
       </SettingsRow>
 
-      <SettingsRow title={t.accounts} description={t.accountsDesc}>
-        <div className="space-y-4">
-          {accounts.length > 0 && (
-            <div className="divide-y divide-rule">
-              {accounts.map((acc) => {
-                const isEditing = editingAcc?.id === acc.id;
-                const editTrimmedName = isEditing ? editingAcc.name.trim() : "";
-                const editRawBal = isEditing ? String(editingAcc.openingBalance ?? "").trim() : "";
-                const editParsedBal = editRawBal === "" ? 0 : Number(editRawBal);
-                const editInvalid =
-                  !editTrimmedName || !Number.isFinite(editParsedBal) || editParsedBal < 0;
-                return (
-                  <div key={acc.id} className="py-2.5 space-y-2.5 text-sm">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className={`font-medium ${acc.archived ? "text-faint line-through" : "text-ink"}`}>
-                            {tr(acc.name)}
-                          </span>
-                          <Badge tone="neutral">{t.chatUi.accountTypes[acc.type] || acc.type}</Badge>
-                          {acc.is_default && <Badge tone="brand">{t.defaultAccount}</Badge>}
-                        </div>
-                        {!isEditing && acc.type !== "investment" && (acc.opening_balance_pt || 0) > 0 && (
-                          <div className="text-[11px] text-faint mt-0.5 flex items-center gap-1">
-                            <span>{t.openingBalance}:</span>
-                            <MoneyValue pt={acc.opening_balance_pt} className="text-muted font-normal" />
-                          </div>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {acc.type === "investment" && acc.has_valuation === false ? (
-                          <span className="text-xs text-faint">—</span>
-                        ) : (
-                          <MoneyValue pt={acc.value_pt ?? acc.balance_pt ?? acc.opening_balance_pt ?? 0} className="font-semibold text-ink" />
-                        )}
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          onClick={() => (isEditing ? setEditingAcc(null) : startEditAccount(acc))}
-                        >
-                          {isEditing ? t.cancel : t.edit}
-                        </Button>
-                        {!acc.is_default && !acc.archived && (
-                          <Button size="xs" variant="ghost" onClick={() => updateAccount(acc.id, { is_default: true })}>
-                            {t.setDefault}
-                          </Button>
-                        )}
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          onClick={() => updateAccount(acc.id, { archived: !acc.archived })}
-                        >
-                          {acc.archived ? t.expand : t.archive}
-                        </Button>
-                      </div>
-                    </div>
+      <SettingsAccountsLimits
+        accounts={accounts}
+        editingAcc={editingAcc}
+        setEditingAcc={setEditingAcc}
+        saveEditAccount={saveEditAccount}
+        savingAccId={savingAccId}
+        startEditAccount={startEditAccount}
+        updateAccount={updateAccount}
+        addAccount={addAccount}
+        newAccount={newAccount}
+        setNewAccount={setNewAccount}
+        categories={categories}
+        catLimits={catLimits}
+        setCatLimits={setCatLimits}
+        saveCategoryLimit={saveCategoryLimit}
+      />
 
-                    {isEditing && (
-                      <form
-                        onSubmit={saveEditAccount}
-                        className="rounded-control bg-ground border border-border p-3 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
-                      >
-                        <div className="sm:col-span-5">
-                          <Field label={t.accountName}>
-                            <Input
-                              compact
-                              required
-                              maxLength={40}
-                              value={editingAcc.name}
-                              onChange={(e) => setEditingAcc((cur) => cur && { ...cur, name: e.target.value })}
-                            />
-                          </Field>
-                        </div>
-                        <div className="sm:col-span-4">
-                          <Field label={`${t.openingBalance} (${t.egp})`}>
-                            <Input
-                              compact
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              inputMode="decimal"
-                              value={editingAcc.openingBalance}
-                              onChange={(e) =>
-                                setEditingAcc((cur) => cur && { ...cur, openingBalance: e.target.value })
-                              }
-                              className="num"
-                            />
-                          </Field>
-                        </div>
-                        <div className="sm:col-span-3 flex items-center justify-end gap-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            disabled={savingAccId === acc.id}
-                            onClick={() => setEditingAcc(null)}
-                          >
-                            {t.cancel}
-                          </Button>
-                          <Button
-                            type="submit"
-                            size="sm"
-                            variant="primary"
-                            disabled={savingAccId === acc.id || editInvalid}
-                          >
-                            {savingAccId === acc.id ? t.saving : t.save}
-                          </Button>
-                        </div>
-                      </form>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          <form onSubmit={addAccount} className="pt-3 border-t border-rule grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-            <div className="sm:col-span-5">
-              <Field label={t.accountName}>
-                <Input
-                  compact
-                  value={newAccount.name}
-                  onChange={(e) => setNewAccount((a) => ({ ...a, name: e.target.value }))}
-                />
-              </Field>
-            </div>
-            <div className="sm:col-span-3">
-              <Field label={t.accountType}>
-                <Select
-                  compact
-                  value={newAccount.type}
-                  onChange={(e) => setNewAccount((a) => ({ ...a, type: e.target.value }))}
-                >
-                  <option value="bank">{t.chatUi.accountTypes.bank}</option>
-                  <option value="wallet">{t.chatUi.accountTypes.wallet}</option>
-                  <option value="cash">{t.chatUi.accountTypes.cash}</option>
-                  <option value="investment">{t.chatUi.accountTypes.investment}</option>
-                </Select>
-              </Field>
-            </div>
-            <div className="sm:col-span-2">
-              <Field label={t.openingBalance}>
-                <Input
-                  compact
-                  type="number"
-                  step="0.01"
-                  inputMode="decimal"
-                  value={newAccount.balance}
-                  onChange={(e) => setNewAccount((a) => ({ ...a, balance: e.target.value }))}
-                  className="num"
-                />
-              </Field>
-            </div>
-            <div className="sm:col-span-2">
-              <Button type="submit" size="sm" variant="secondary" className="w-full">
-                <IconPlus className="w-4 h-4" />
-                <span>{t.addAccount}</span>
-              </Button>
-            </div>
-          </form>
-        </div>
-      </SettingsRow>
-
-      <SettingsRow title={t.categoryLimits} description={t.categoryLimitsDesc}>
-        {categories.length > 0 ? (
-          <div className="divide-y divide-rule">
-            {categories.map((cat) => (
-              <div
-                key={cat.key}
-                className="py-2 flex flex-wrap items-center justify-between gap-3"
-                style={{ paddingInlineStart: `${Math.max(0, (cat.depth || 1) - 1) * 16}px` }}
-              >
-                <span className={`text-sm ${(cat.depth || 1) > 1 ? "text-muted" : "font-medium text-ink"}`}>
-                  {tr(cat.name)}
-                </span>
-                <div className="flex items-center gap-2">
-                  <Input
-                    compact
-                    type="number"
-                    step="0.01"
-                    inputMode="decimal"
-                    value={catLimits[cat.key] ?? ""}
-                    onChange={(e) => setCatLimits((m) => ({ ...m, [cat.key]: e.target.value }))}
-                    placeholder={t.noLimit}
-                    className="w-28 num"
-                  />
-                  <Button size="xs" variant="secondary" onClick={() => saveCategoryLimit(cat.key)}>
-                    {t.save}
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <EmptyState message={t.noEntries} />
-        )}
-      </SettingsRow>
-
-      <SettingsRow title={t.profile} description={t.profileDesc}>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            saveGeneral({ profile });
-          }}
-          className="space-y-3"
-        >
-          <Textarea
-            rows={4}
-            value={profile}
-            onChange={(e) => setProfile(e.target.value)}
-            placeholder={t.plannerUi.profileText}
-          />
-          <div className="flex justify-end">
-            <Button type="submit" variant="primary" size="sm">
-              {t.save}
-            </Button>
-          </div>
-        </form>
-      </SettingsRow>
-
-      <SettingsRow title={t.learned} description={t.learnedDesc}>
-        <div className="space-y-4">
-          <div>
-            <div className="text-xs font-medium text-muted mb-2">{t.learnedLessons}</div>
-            {lessons.length > 0 ? (
-              <div className="divide-y divide-rule text-xs">
-                {lessons.map((les) => (
-                  <div key={les.key} className="py-2 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <span className="font-medium text-ink">{tr(les.note || les.was)}</span>
-                      <span className="text-faint mx-1.5">→</span>
-                      <span className="text-brand">{tr(les.category || les.kind)}</span>
-                      <span className="text-faint ms-2 num">
-                        ({les.count} {t.learnedTimes})
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => forgetLesson(les.key)}
-                      className="text-faint hover:text-negative shrink-0"
-                    >
-                      {t.forget}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-faint">{t.learnedEmpty}</p>
-            )}
-          </div>
-
-          <div className="pt-3 border-t border-rule">
-            <div className="text-xs font-medium text-muted mb-2">{t.learnedNotes}</div>
-            {notes.length > 0 ? (
-              <div className="divide-y divide-rule text-xs">
-                {notes.map((n) => (
-                  <div key={n.id} className="py-2 flex items-center justify-between gap-3">
-                    <span className="text-ink">{tr(n.text)}</span>
-                    <button
-                      type="button"
-                      onClick={() => forgetNote(n.id)}
-                      className="text-faint hover:text-negative shrink-0"
-                    >
-                      {t.forget}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-faint">{t.noNotes}</p>
-            )}
-          </div>
-        </div>
-      </SettingsRow>
-
-      <SettingsRow title={t.categoriesUi.rulesUi.title} description={t.categoriesUi.rulesUi.desc}>
-        <Suspense fallback={<p className="text-xs text-faint">…</p>}>
-          <CategoryRulesPanel showGuardrails />
-        </Suspense>
-      </SettingsRow>
-
-      <SettingsRow title={t.merchantRulesUi.title} description={t.merchantRulesUi.desc}>
-        <Suspense fallback={<p className="text-xs text-faint">…</p>}>
-          <MerchantRulesPanel />
-        </Suspense>
-      </SettingsRow>
-
-      <SettingsRow title={t.backupUi.title} description={t.backupUi.desc}>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Button variant="secondary" onClick={sendBackupNow} disabled={sendingBackup}>
-            <IconSend className="w-4 h-4" />
-            <span>{sendingBackup ? t.backupUi.sending : t.backupUi.sendNow}</span>
-          </Button>
-          <a
-            href="/api/backup"
-            download
-            onClick={handleBackupClick}
-            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-control border border-control bg-surface text-xs font-medium text-ink hover:bg-raised pressable"
-          >
-            <IconDownload className="w-4 h-4" />
-            <span>{t.backupUi.download}</span>
-          </a>
-        </div>
-      </SettingsRow>
-
-      <SettingsRow
-        title={t.nukeUi.title}
-        description={t.nukeUi.desc}
-        panelClassName="border-negative/35"
-      >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-2.5 min-w-0">
-            <IconAlertTriangle className="w-4 h-4 text-negative shrink-0 mt-0.5" />
-            <p className="text-xs text-muted leading-relaxed">{t.nukeUi.warning}</p>
-          </div>
-          <Button
-            variant="danger"
-            onClick={() => {
-              setNukeConfirm("");
-              setNukeOpen(true);
-            }}
-            className="w-full sm:w-auto shrink-0"
-          >
-            <IconTrash className="w-4 h-4" />
-            <span>{t.nukeUi.button}</span>
-          </Button>
-        </div>
-      </SettingsRow>
-
-      <Sheet
-        open={nukeOpen}
-        onClose={() => !nuking && setNukeOpen(false)}
-        title={t.nukeUi.modalTitle}
-        subtitle={t.nukeUi.modalSubtitle}
-        footer={
-          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
-            <Button variant="secondary" onClick={() => setNukeOpen(false)} disabled={nuking} className="w-full sm:w-auto">
-              {t.cancel}
-            </Button>
-            <Button
-              type="submit"
-              form="nuke-reset-form"
-              variant="danger"
-              disabled={nuking || nukeConfirm.trim().toUpperCase() !== "RESET"}
-              className="w-full sm:w-auto"
-            >
-              <IconTrash className="w-4 h-4" />
-              <span>{nuking ? t.nukeUi.wiping : t.nukeUi.execute}</span>
-            </Button>
-          </div>
-        }
-      >
-        <form id="nuke-reset-form" onSubmit={executeNuke} className="space-y-4">
-          <div className="rounded-control border border-negative/30 bg-negative-soft/60 p-3.5 flex items-start gap-2.5">
-            <IconAlertTriangle className="w-4 h-4 text-negative-ink shrink-0 mt-0.5" />
-            <p className="text-xs text-negative-ink leading-relaxed">{t.nukeUi.warning}</p>
-          </div>
-
-          <div className="rounded-control border border-border bg-raised/50 p-3.5 flex flex-wrap items-center justify-between gap-3">
-            <span className="text-xs text-muted">{t.nukeUi.backupHint}</span>
-            <a
-              href="/api/backup"
-              download
-              onClick={handleBackupClick}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-control border border-control bg-surface text-xs font-medium text-ink hover:bg-raised pressable"
-            >
-              <IconDownload className="w-3.5 h-3.5" />
-              <span>{t.nukeUi.downloadBackup}</span>
-            </a>
-          </div>
-
-          <Field
-            label={
-              <span>
-                {t.nukeUi.confirmLabel}{" "}
-                <code dir="ltr" className="font-mono text-xs px-1.5 py-0.5 rounded bg-raised border border-border text-ink">
-                  RESET
-                </code>
-              </span>
-            }
-          >
-            <Input
-              dir="ltr"
-              autoComplete="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-              value={nukeConfirm}
-              onChange={(e) => setNukeConfirm(e.target.value)}
-              placeholder={t.nukeUi.confirmPlaceholder}
-              className="font-mono tracking-wider uppercase text-base sm:text-sm"
-            />
-          </Field>
-        </form>
-      </Sheet>
+      <SettingsSystemRows
+        profile={profile}
+        setProfile={setProfile}
+        saveGeneral={saveGeneral}
+        lessons={lessons}
+        notes={notes}
+        forgetLesson={forgetLesson}
+        forgetNote={forgetNote}
+        CategoryRulesPanel={CategoryRulesPanel}
+        MerchantRulesPanel={MerchantRulesPanel}
+        sendBackupNow={sendBackupNow}
+        sendingBackup={sendingBackup}
+        handleBackupClick={handleBackupClick}
+        setNukeConfirm={setNukeConfirm}
+        nukeOpen={nukeOpen}
+        setNukeOpen={setNukeOpen}
+        nukeConfirm={nukeConfirm}
+        nuking={nuking}
+        executeNuke={executeNuke}
+      />
     </div>
   );
 }
