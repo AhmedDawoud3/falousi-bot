@@ -41,8 +41,17 @@ def test_private_files_were_never_committed():
 
 
 def test_no_token_or_key_shapes_anywhere_in_git_history():
-    # Lockfiles hold long public integrity hashes, which look like keys.
-    history = git("log", "--all", "-p", "--format=", "--", ".", ":(exclude)web/package-lock.json")
+    # Lockfiles hold long public package URLs and integrity hashes, which look like keys.
+    history = git(
+        "log",
+        "--all",
+        "-p",
+        "--format=",
+        "--",
+        ".",
+        ":(exclude)web/package-lock.json",
+        ":(exclude)uv.lock",
+    )
     assert not TOKEN_SHAPE.search(history)
     assert not [key for key in LONG_KEY_SHAPE.findall(history) if key != AZURITE_PUBLIC_KEY]
 
