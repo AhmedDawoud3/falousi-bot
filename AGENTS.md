@@ -48,18 +48,19 @@ Run through `just` (PowerShell on Windows):
 
 - `just check`: lint, type check, and tests (`ruff`, `biome`, `ty`, `pytest`). Must pass before
   every commit.
-- `just lint`: `.venv/Scripts/ruff.exe format --check .`, `ruff check .`, and `npm --prefix web run lint`.
-- `just format`: apply `ruff format .`, `ruff check --fix .`, and Biome fixes.
-- `just typecheck`: `.venv/Scripts/ty.exe check falousi function_app.py`.
-- `just test`: `.venv/Scripts/python.exe -m pytest`.
+- `just install`: `uv sync` and `npm --prefix web ci`.
+- `just lint`: `uv run ruff format --check .`, `uv run ruff check .`, and `npm --prefix web run lint`.
+- `just format`: apply `uv run ruff format .`, `uv run ruff check --fix .`, and Biome fixes.
+- `just typecheck`: `uv run ty check falousi function_app.py`.
+- `just test`: `uv run pytest`.
 - `just build-web`: `npm --prefix web run build`.
-- `just quality`: `.venv/Scripts/python.exe scripts/crap.py --min 10 --dup 0.8`.
-- `just eval-categories`: `.venv/Scripts/python.exe scripts/eval_categorizer.py --offline`.
+- `just quality`: `uv run python scripts/crap.py --min 10 --dup 0.8`.
+- `just eval-categories`: `uv run python scripts/eval_categorizer.py --offline`.
 
 Live/ops scripts (run manually when deploying or evaluating real endpoints):
 
-- Live tests (costs cents): `.venv/Scripts/python.exe -m pytest -m live`
-- Gate G2 transcript: `PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe -m pytest tests/agent/test_session.py::test_gate_g2_conversation -s`
+- Live tests (costs cents): `uv run pytest -m live`
+- Gate G2 transcript: `PYTHONIOENCODING=utf-8 uv run pytest tests/agent/test_session.py::test_gate_g2_conversation -s`
 - Parser / STT evals (live): `scripts/eval_parser.py`, `scripts/eval_stt.py`, `scripts/eval_readers.py`, `scripts/collect_audio.py`, `scripts/mask_samples.py`, `scripts/pull_evals.py`
 - Ops: `scripts/restore.py`, `scripts/configure_app.py`, `scripts/smoke_test.py`
 - Deploy: push to `main` on GitHub (`AhmedDawoud3/falousi-bot`, private) after full checks.

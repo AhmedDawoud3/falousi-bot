@@ -11,35 +11,36 @@ A private money app for one person, in Egyptian pounds. Send a voice note like Â
 | Path | What it is |
 |---|---|
 | `function_app.py` | Azure Functions entry points. Only wiring. |
-| `falousi/core.py`, `policy.py`, `money.py`, `dates.py` | The rules: what happens to a message. |
-| `falousi/parser.py`, `readers.py` | Closed model calls: no tools, schema output only. |
-| `falousi/planner.py`, `investments.py` | Goals, paths, dashboards, profit and loss. Pure math. |
-| `falousi/agent.py` | The coach: code-defined tools, audit and undo. |
-| `falousi/telegram.py`, `webapi.py` | The two ports. |
-| `web/` | The React app. |
-| `scripts/` | Evals, deploy helpers and Gate G1b tools. |
+| `falousi/core/`, `policy.py`, `money.py`, `dates.py` | Core workflows and pure domain math/rules. |
+| `falousi/capture/`, `falousi/llm/` | Closed speech/text/receipt/SMS readers + Jinja2 prompt/refusal runtime. |
+| `falousi/categories/` | Dynamic taxonomy, deterministic rules, LangGraph categorizer, analytics. |
+| `falousi/planner/`, `investments.py` | Goals, paths, dashboards, profit and loss. Pure math. |
+| `falousi/agent/` | Coach LangGraph agent: code-defined tools, audit, and undo. |
+| `falousi/telegram.py`, `falousi/api/` | Telegram and Web API ports. |
+| `web/src/` | React + Vite + Tailwind app organized by feature folder. |
+| `scripts/` | Evals, deploy helpers, CRAP quality checks, and Gate G1b tools. |
 
 ## Run it locally
 You need Python 3.12, `uv`, Node and Azure Functions Core Tools.
 
 ```bash
-uv venv --python 3.12 .venv && uv pip install -p .venv -r requirements-dev.txt
+uv sync
 cp local.settings.json.example local.settings.json   # then fill it in; it stays out of git
 cd web && npm ci && npm run build && cd ..
 npx azurite --inMemoryPersistence --skipApiVersionCheck &   # tables, plus blobs for traces
 func start
 ```
 
-Generate random secrets with `python -c "import secrets; print(secrets.token_hex(32))"`.
+Generate random secrets with `uv run python -c "import secrets; print(secrets.token_hex(32))"`.
 
 ## Test
 ```bash
-.venv/Scripts/python.exe -m pytest           # starts Azurite through npx
-.venv/Scripts/python.exe -m pytest -m live   # real Foundry and Telegram, costs cents
-.venv/Scripts/python.exe -m ruff check .
+uv run pytest             # starts Azurite through npx
+uv run pytest -m live     # real Foundry and Telegram, costs cents
+uv run ruff check .
 ```
 
-Print the sample conversation with `PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe -m pytest tests/test_session.py::test_gate_g2_conversation -s`.
+Print the sample conversation with `PYTHONIOENCODING=utf-8 uv run pytest tests/agent/test_session.py::test_gate_g2_conversation -s`.
 
 ## Deploy
 Every push to `main` on GitHub runs the tests and, if they pass, deploys (`.github/workflows/deploy.yml`). It signs in to Azure with a short-lived GitHub token, so no password or key is stored in GitHub. The deploy identity lives in `rg-falousi` and can only change the Function App.
@@ -49,7 +50,7 @@ To deploy by hand instead:
 ```bash
 cd web && npm ci && npm run build && cd ..
 func azure functionapp publish func-falousi-<suffix> --python
-.venv/Scripts/python.exe scripts/smoke_test.py https://<app>.azurewebsites.net
+uv run python scripts/smoke_test.py https://<app>.azurewebsites.net
 ```
 
 After changing a secret or setting, run `scripts/configure_app.py <subscription id>`. It reads `local.settings.json` and prints names only.
@@ -58,7 +59,7 @@ After changing a secret or setting, run `scripts/configure_app.py <subscription 
 Run this yourself in a terminal, so the password never enters a chat or a log. Use it to set the password the first time and to change it:
 
 ```bash
-.venv\\Scripts\\python.exe scripts\\set_web_password.py
+uv run python scripts/set_web_password.py
 ```
 
 Only a salted hash is stored, in Key Vault. Changing it logs out every device.

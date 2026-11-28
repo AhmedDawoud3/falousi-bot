@@ -4,33 +4,33 @@ set windows-shell := ["pwsh", "-NoLogo", "-Command"]
 check: lint typecheck test
 
 install:
-    uv pip install -p .venv -r requirements-dev.txt
+    uv sync
     npm --prefix web ci
 
 lint:
-    .venv/Scripts/ruff.exe format --check .
-    .venv/Scripts/ruff.exe check .
+    uv run ruff format --check .
+    uv run ruff check .
     npm --prefix web run lint
 
 format:
-    .venv/Scripts/ruff.exe format .
-    .venv/Scripts/ruff.exe check --fix .
+    uv run ruff format .
+    uv run ruff check --fix .
     npm --prefix web run format
 
 typecheck:
-    .venv/Scripts/ty.exe check falousi function_app.py
+    uv run ty check falousi function_app.py
 
 test:
-    .venv/Scripts/python.exe -m pytest
+    uv run pytest
 
 build-web:
     npm --prefix web run build
 
 quality:
-    .venv/Scripts/python.exe scripts/crap.py --min 10 --dup 0.8
+    uv run python scripts/crap.py --min 10 --dup 0.8
 
 eval-categories:
-    .venv/Scripts/python.exe scripts/eval_categorizer.py --offline
+    uv run python scripts/eval_categorizer.py --offline
 
 func:
     func start

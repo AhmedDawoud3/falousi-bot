@@ -11,7 +11,7 @@ git archive "${ref:-HEAD}" | MSYS_NO_PATHCONV=1 docker run --rm -i -v falousi-mu
   set -e
   apt-get -qq update >/dev/null && apt-get -qq install -y nodejs npm >/dev/null
   mkdir /work && cd /work && tar -x
-  pip -q install --root-user-action=ignore -r requirements-dev.txt mutmut==3.8.1 2>/dev/null
+  pip -q install --root-user-action=ignore uv 2>/dev/null && uv pip install --system --group dev mutmut==3.8.1 >/dev/null 2>&1
   if [ $# -gt 0 ]; then python - "$@" <<PY
 import pathlib, re, sys
 keep = {f"falousi/{name}.py" for name in sys.argv[1:]}

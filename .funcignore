@@ -20,7 +20,7 @@ CLAUDE.md
 README.md
 SPEC.md
 pyproject.toml
-requirements-dev.txt
+uv.lock
 falousi/__pycache__
 web/src
 web/public

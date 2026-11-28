@@ -20,22 +20,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the leak test scans the whole history
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: astral-sh/setup-uv@v6
         with:
+          enable-cache: true
           python-version: "3.12"
-          cache: pip
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: pip install -r requirements-dev.txt
-      - run: ruff format --check .
-      - run: ruff check .
-      - run: ty check falousi function_app.py
+      - run: uv sync --frozen
+      - run: uv run ruff format --check .
+      - run: uv run ruff check .
+      - run: uv run ty check falousi function_app.py
       - run: npm ci && npm run lint && npm run build
         working-directory: web
-      - run: python -m pytest # starts Azurite through npx
+      - run: uv run pytest # starts Azurite through npx
 
   deploy:
     needs: test
@@ -47,6 +47,11 @@ jobs:
       id-token: write # signs in to Azure with a short-lived token, so no password is stored anywhere
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Export locked runtime dependencies for Azure Oryx remote build
+        run: uv export --frozen --no-dev --no-emit-project --no-hashes -o requirements.txt
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
