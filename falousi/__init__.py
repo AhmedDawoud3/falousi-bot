@@ -1,0 +1,29 @@
+"""Lazy package facade (PEP 562) keeping cold start free of heavy imports."""
+
+from __future__ import annotations
+
+from importlib import import_module
+from typing import Any
+
+_SUBMODULES = {
+    "llm": "falousi.llm",
+    "store": "falousi.store",
+    "trace": "falousi.trace",
+    "telegram": "falousi.telegram",
+    "webapi": "falousi.webapi",
+    "core": "falousi.core",
+    "agent": "falousi.agent",
+    "parser": "falousi.parser",
+    "readers": "falousi.readers",
+    "translate": "falousi.llm.translate",
+    "usage": "falousi.llm.usage",
+    "export": "falousi.export",
+    "transcribe": "falousi.transcribe",
+}
+
+
+def __getattr__(name: str) -> Any:
+    target = _SUBMODULES.get(name)
+    if target is not None:
+        return import_module(target)
+    raise AttributeError(f"module 'falousi' has no attribute {name!r}")

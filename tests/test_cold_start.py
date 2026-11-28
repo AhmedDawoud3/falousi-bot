@@ -19,7 +19,7 @@ def test_importing_function_app_skips_heavy_modules():
     loaded = _probe(
         "import sys, function_app; "
         "heavy = ('openai', 'httpx', 'azure.data.tables', 'falousi.webapi', 'falousi.core', "
-        "'falousi.agent', 'falousi.parser', 'falousi.readers', 'falousi.translate', 'falousi.export'); "
+        "'falousi.agent', 'falousi.parser', 'falousi.readers', 'falousi.llm.translate', 'falousi.export'); "
         "print('\\n'.join(m for m in heavy if m in sys.modules))"
     )
     assert loaded == []
@@ -57,7 +57,7 @@ def test_build_deps_defers_openai_and_model_modules():
         "falousi.trace.connect = lambda: SimpleNamespace(create=lambda: None); "
         "import function_app; "
         "function_app.build(SimpleNamespace(event_hooks={'request': [], 'response': []}, timeout=None)); "
-        "deferred = ('openai', 'falousi.parser', 'falousi.readers', 'falousi.translate', "
+        "deferred = ('openai', 'falousi.parser', 'falousi.readers', 'falousi.llm.translate', "
         "'falousi.transcribe', 'falousi.export'); "
         "print('\\n'.join(m for m in deferred if m in sys.modules))"
     )
