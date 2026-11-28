@@ -284,7 +284,12 @@ def entry_view(row, names=None):
         "my_share_pt": policy.my_share(row),
         "kind": row["kind"],
         "category": row.get("category", ""),
+        "category_id": row.get("category_id", ""),
         "category_source": row.get("category_source", ""),
+        "category_confidence": float(row.get("category_confidence") or 0.0),
+        "category_reason": row.get("category_reason", ""),
+        "category_rule_id": row.get("category_rule_id", ""),
+        "category_needs_review": bool(row.get("category_needs_review", False)),
         "note": row.get("note", ""),
         "account": row.get("account", ""),
         "to_account": row.get("to_account", ""),
@@ -447,11 +452,20 @@ class WebApi:
             (r"reset", {"POST": self.reset_all}),
             (r"accounts", {"POST": self.add_account}),
             (r"accounts/([\w-]+)", {"PATCH": self.edit_account}),
-            (r"categories", {"GET": self.categories_tree}),
+            (r"categories", {"GET": self.categories_tree, "POST": self.create_category}),
+            (r"categories/analytics", {"GET": self.categories_analytics}),
             (r"categories/move", {"POST": self.move_category}),
             (r"categories/delete", {"POST": self.delete_category}),
             (r"categories/tidy", {"POST": self.tidy_categories}),
+            (r"categories/command/preview", {"POST": self.preview_category_command}),
+            (r"categories/command/apply", {"POST": self.apply_category_command}),
+            (r"categories/rebuild", {"POST": self.rebuild_categories}),
+            (r"categories/review", {"GET": self.categories_review}),
+            (r"categories/review/([\w-]+)/resolve", {"POST": self.resolve_category_review}),
             (r"categories/(.+)", {"PATCH": self.edit_category}),
+            (r"catrules", {"GET": self.list_catrules, "POST": self.create_catrule}),
+            (r"catrules/test", {"POST": self.test_catrule}),
+            (r"catrules/([\w-]+)", {"PATCH": self.patch_catrule, "DELETE": self.delete_catrule}),
             (r"learned", {"GET": self.learned}),
             (r"lessons/(.+)", {"DELETE": self.delete_lesson}),
             (r"merchants", {"GET": self.merchants_list}),
@@ -897,6 +911,24 @@ class WebApi:
                 if policy.in_category(row.get("category", ""), ck)
                 or any(policy.in_category(ln.get("category", ""), ck) for ln in ((_parse_receipt(row.get("receipt")) or {}).get("lines") or []))
             ]
+        category_id = (query.get("category_id") or "").strip()
+        if category_id:
+            from falousi import taxonomy
+
+            nodes = taxonomy.load_nodes(self.store)
+            if category_id == "__uncategorized__":
+                rows = [r for r in rows if not (r.get("category_id") or r.get("category") or "").strip()]
+            else:
+                node = taxonomy.resolve_node(nodes, category_id)
+                nid = node["id"] if node else category_id
+                npath = node["canonical"] if node else ""
+                rows = [
+                    r for r in rows
+                    if (r.get("category_id") and taxonomy.is_descendant(nodes, r["category_id"], nid))
+                    or (npath and policy.in_category(r.get("category", ""), policy.category_key(npath)))
+                ]
+        if query.get("needs_review") in ("1", "true"):
+            rows = [r for r in rows if r.get("category_needs_review")]
         item = (query.get("item") or "").strip()
         if item:
             item_norm = policy.normalize(item)
@@ -1142,16 +1174,34 @@ class WebApi:
                 raise Invalid("kind")
             fields["kind"] = data["kind"]
         eff_kind = fields.get("kind", row["kind"])
-        if "category" in data:
+        if "category" in data or "category_id" in data:
             if eff_kind in CATEGORY_KINDS:
-                fields["category"] = self.core.category(_text(data["category"], "category", policy.CATEGORY_MAX))
-                fields["category_source"] = "owner" if fields["category"] else ""
+                from falousi import taxonomy
+
+                cat_val = ""
+                cat_id = ""
+                if data.get("category_id"):
+                    node = taxonomy.load_nodes(self.store).get(str(data["category_id"]).strip())
+                    if node:
+                        cat_id, cat_val = node["id"], node["canonical"]
+                if not cat_val and "category" in data:
+                    cat_val = self.core.category(_text(data["category"], "category", policy.CATEGORY_MAX))
+                    cat_id = self.core._category_id_of(cat_val) if cat_val else ""
+                fields["category"] = cat_val
+                fields["category_id"] = cat_id
+                fields["category_source"] = "owner" if cat_val else ""
+                fields["category_confidence"] = 1.0 if cat_val else 0.0
+                fields["category_needs_review"] = False
             else:
                 fields["category"] = ""
+                fields["category_id"] = ""
                 fields["category_source"] = ""
+                fields["category_needs_review"] = False
         elif eff_kind not in CATEGORY_KINDS and (row.get("category") or row.get("category_source")):
             fields["category"] = ""
+            fields["category_id"] = ""
             fields["category_source"] = ""
+            fields["category_needs_review"] = False
         if eff_kind != "refund" and row.get("refund_of"):
             fields["refund_of"] = ""
         if eff_kind == "goal":
@@ -1826,21 +1876,42 @@ class WebApi:
                 "pool_opening_pt": config.get("pool_opening_pt", 0),
                 "profile": config.get("profile", ""),
                 "sms_notify": self.core.sms_notify_mode(),
+                "cat_confidence_threshold": float(config.get("cat_confidence_threshold") or 0.70),
+                "cat_max_auto_split": int(config.get("cat_max_auto_split") or 15),
+                "cat_rule_suggest_min": int(config.get("cat_rule_suggest_min") or 3),
                 "accounts": self._account_views(),
-                # Sorted by path, so every parent comes right before its children.
-                "categories": [
-                    {
-                        "key": row["RowKey"],
-                        "canonical": row["canonical"],
-                        "name": row.get("name") or row["canonical"],
-                        "parent": row.get("parent", ""),
-                        "depth": len(policy.stored_parts(row["canonical"])) - 1,
-                        "limit_pt": row.get("limit_pt"),
-                    }
-                    for row in sorted(self.store.rows("categories"), key=lambda row: policy.stored_parts(row["canonical"]))
-                ],
+                "categories": self.core.category_stats(),
             }
         )
+
+    def _save_categorizer_guardrails(self, data):
+        patch = {}
+        if "cat_confidence_threshold" in data:
+            try:
+                val = float(data["cat_confidence_threshold"])
+            except (TypeError, ValueError) as err:
+                raise Invalid("cat_confidence_threshold") from err
+            if not 0.1 <= val <= 0.99:
+                raise Invalid("cat_confidence_threshold")
+            patch["cat_confidence_threshold"] = round(val, 2)
+        if "cat_max_auto_split" in data:
+            try:
+                val = int(data["cat_max_auto_split"])
+            except (TypeError, ValueError) as err:
+                raise Invalid("cat_max_auto_split") from err
+            if not 1 <= val <= 100:
+                raise Invalid("cat_max_auto_split")
+            patch["cat_max_auto_split"] = val
+        if "cat_rule_suggest_min" in data:
+            try:
+                val = int(data["cat_rule_suggest_min"])
+            except (TypeError, ValueError) as err:
+                raise Invalid("cat_rule_suggest_min") from err
+            if not 2 <= val <= 20:
+                raise Invalid("cat_rule_suggest_min")
+            patch["cat_rule_suggest_min"] = val
+        if patch:
+            self.store.merge("state", "config", patch)
 
     def save_settings(self, *, body, now, **_):
         data = self._body(body)
@@ -1870,6 +1941,7 @@ class WebApi:
                 except ValueError as err:
                     raise Invalid("pace_start") from err
             self.store.merge("state", "config", {"pace_start": ps})
+        self._save_categorizer_guardrails(data)
         return _json({"ok": True})
 
     def set_pool_start(self, *, body, now, **_):
@@ -1963,16 +2035,71 @@ class WebApi:
         self.store.merge("accounts", account_id, fields)
         return _json({"ok": True})
 
-    def edit_category(self, key, *, body, **_):
+    def create_category(self, *, body, now, **_):
+        from falousi import taxonomy
+
         data = self._body(body)
-        if not self.store.get("categories", key):
-            return _empty(404)
+        parent_id = _text(data.get("parent_id", ""), "parent_id", 80)
+        name_en = _text(data.get("name_en", ""), "name_en", policy.CATEGORY_PART)
+        name_ar = _text(data.get("name_ar", ""), "name_ar", policy.CATEGORY_PART)
+        if not (name_en or name_ar):
+            raise Invalid("name")
         limit = data.get("limit")
-        self.store.merge("categories", key, {"limit_pt": _pt(limit, "limit", 0) if limit else 0})
-        return _json({"ok": True})
+        limit_pt = _pt(limit, "limit", 0) if limit else 0
+        audit, run_id = self._category_run(now)
+        try:
+            node = taxonomy.create_node(
+                self.store, audit, run_id, parent_id, name_en or name_ar, name_ar or name_en, now,
+                pinned=bool(data.get("pinned", False)),
+                description=_text(data.get("description", ""), "description", 240),
+                limit_pt=limit_pt,
+            )
+        except ValueError as err:
+            raise Invalid(str(err)) from err
+        return _json({"ok": True, "category": node, "undo": {"run_id": run_id, "changes": 1}})
+
+    def edit_category(self, key, *, body, now=None, **_):
+        from falousi import taxonomy
+
+        data = self._body(body)
+        raw_key = unquote(key)
+        nodes = taxonomy.load_nodes(self.store)
+        node = taxonomy.resolve_node(nodes, raw_key)
+        target_key = node["id"] if node else raw_key
+        if not self.store.get("categories", target_key):
+            return _empty(404)
+        if not any(k in data for k in ("name_en", "name_ar", "parent_id", "pinned", "description")):
+            limit = data.get("limit")
+            self.store.merge("categories", target_key, {"limit_pt": _pt(limit, "limit", 0) if limit else 0})
+            return _json({"ok": True, "category": taxonomy.load_nodes(self.store).get(target_key)})
+        eff_now = now or datetime.now(dates.TZ)
+        audit, run_id = self._category_run(eff_now)
+        try:
+            if "parent_id" in data:
+                taxonomy.move_node(self.store, audit, run_id, target_key, _text(data.get("parent_id") or "", "parent_id", 80), pinned=data.get("pinned"), now=eff_now)
+            limit = data.get("limit")
+            updated = taxonomy.rename_node(
+                self.store, audit, run_id, target_key,
+                name_en=_text(data["name_en"], "name_en", policy.CATEGORY_PART) if "name_en" in data else None,
+                name_ar=_text(data["name_ar"], "name_ar", policy.CATEGORY_PART) if "name_ar" in data else None,
+                description=_text(data["description"], "description", 240) if "description" in data else None,
+                pinned=bool(data["pinned"]) if "pinned" in data and "parent_id" not in data else None,
+                limit_pt=(_pt(limit, "limit", 0) if limit else 0) if "limit" in data else None,
+                now=eff_now,
+            )
+        except ValueError as err:
+            raise Invalid(str(err)) from err
+        return _json({"ok": True, "category": updated, "undo": {"run_id": run_id, "changes": 1}})
 
     def categories_tree(self, **_):
-        return _json({"categories": self.core.category_stats()})
+        txs = self.store.rows("transactions", "deleted eq false")
+        needs_review_count = sum(1 for r in txs if r.get("kind") in CATEGORY_KINDS and r.get("category_needs_review"))
+        open_props = [p for p in self.store.rows("proposals", "status eq 'open'") if p.get("type") in ("cat_split", "cat_rule_suggest")]
+        return _json({
+            "categories": self.core.category_stats(),
+            "needs_review_count": needs_review_count,
+            "open_proposals_count": len(open_props),
+        })
 
     def _category_source(self, label):
         key = self.core.category_key_of(_text(label, "category", policy.CATEGORY_MAX, required=True))
@@ -1987,10 +2114,15 @@ class WebApi:
 
     def move_category(self, *, body, now, **_):
         """Rename, move or merge: the category and everything under it go to the new path."""
+        from falousi import taxonomy
+
         data = self._body(body)
         source = self._category_source(data.get("from"))
         target = policy.category_path(_text(data.get("to"), "to", policy.CATEGORY_MAX, required=True))
-        if not policy.category_key(target) or policy.category_key(target) == source or policy.in_category(target, source):
+        nodes = taxonomy.load_nodes(self.store)
+        src_node = nodes.get(source)
+        src_key = policy.category_key(src_node["canonical"]) if src_node else source
+        if not policy.category_key(target) or policy.category_key(target) == src_key or policy.in_category(target, src_key):
             raise Invalid("to")
         audit, run_id = self._category_run(now)
         moved, into = self.core.merge_category(audit, run_id, source, target, now)
@@ -2005,6 +2137,179 @@ class WebApi:
 
     def tidy_categories(self, *, now, **_):
         return _json({"proposals": self.core.tidy_proposals(now)})
+
+    def preview_category_command(self, *, body, now, **_):
+        from falousi import categorizer
+
+        data = self._body(body)
+        instruction = _text(data.get("instruction"), "instruction", 400, True)
+        try:
+            return _json(categorizer.preview_category_command(self.core, instruction, now=now))
+        except ValidationError as err:
+            raise Invalid("command") from err
+
+    def apply_category_command(self, *, body, now, **_):
+        from falousi import categorizer
+
+        data = self._body(body)
+        ops = data.get("operations")
+        if not isinstance(ops, list) or not ops:
+            raise Invalid("operations")
+        try:
+            return _json(categorizer.apply_category_command(self.core, ops, now=now))
+        except (ValidationError, ValueError) as err:
+            raise Invalid("operations") from err
+
+    def rebuild_categories(self, *, body, now, **_):
+        from falousi import categorizer
+
+        data = self._body(body)
+        raw_month = data.get("month") or "all"
+        month = "all" if raw_month == "all" else _month(raw_month)
+        dry_run = bool(data.get("dry_run", True))
+        include_owner = bool(data.get("include_owner", False))
+        rows = self.store.rows("transactions", "deleted eq false") if month == "all" else self.core.month_rows(month)
+        targets = [r for r in rows if r.get("kind") in CATEGORY_KINDS]
+        return _json(categorizer.categorize_batch(self.core, targets, now=now, dry_run=dry_run, include_owner=include_owner, force_ai=True))
+
+    def categories_review(self, **_):
+        from falousi import taxonomy
+
+        nodes = taxonomy.load_nodes(self.store)
+        txs = [
+            r for r in self.store.rows("transactions", "deleted eq false")
+            if r.get("kind") in CATEGORY_KINDS and r.get("category_needs_review")
+        ]
+        entries = [entry_view(r, self._names()) for r in sorted(txs, key=_entry_sort_key, reverse=True)]
+        open_props = [
+            {"id": p["RowKey"], "type": p["type"], "payload": json.loads(p["payload"]), "reason": p["reason"], "created_utc": p.get("created_utc", "")}
+            for p in self.store.rows("proposals", "status eq 'open'")
+            if p.get("type") in ("cat_split", "cat_rule_suggest")
+        ]
+        return _json({"entries": entries, "proposals": open_props, "categories": list(nodes.values())})
+
+    def resolve_category_review(self, row_key, *, body, now, **_):
+        from falousi import catrules, taxonomy
+        from falousi.audit import Audit
+
+        row = self.store.get("transactions", row_key)
+        if not row or row.get("deleted"):
+            return _empty(404)
+        data = self._body(body)
+        nodes = taxonomy.load_nodes(self.store)
+        cat_id = _text(data.get("category_id", ""), "category_id", 80)
+        cat_label = _text(data.get("category", ""), "category", policy.CATEGORY_MAX)
+        node = nodes.get(cat_id) if cat_id else None
+        if not node and cat_label:
+            node = taxonomy.ensure_path(self.store, cat_label, now)
+        if not node:
+            raise Invalid("category")
+        run_id = store_mod.time_key(dates.epoch_ms(now), uuid4().hex[:8])
+        patch = {
+            "category_id": node["id"],
+            "category": node["canonical"],
+            "category_source": "owner",
+            "category_confidence": 1.0,
+            "category_needs_review": False,
+        }
+        Audit(self.store).write(run_id, "transactions", row_key, "resolve_review", patch, now)
+        self.core.learn(row, {"category": node["canonical"]}, now)
+        rule_created = None
+        if data.get("save_rule"):
+            pattern = _text(data.get("pattern") or row.get("merchant") or row.get("note") or "", "pattern", 120, True)
+            match_type = data.get("match_type") or ("merchant" if row.get("merchant") else "keyword")
+            validated = catrules.CategoryRuleInput.model_validate({
+                "name": f"{pattern} → {node['name_en']}",
+                "match_type": match_type,
+                "pattern": pattern,
+                "scope": data.get("scope") or "exact",
+                "target_category_id": node["id"],
+                "priority": int(data.get("priority") or 50),
+            })
+            rid = f"cr_{uuid4().hex[:8]}"
+            self.store.merge("catrules", rid, validated.model_dump() | {"created_utc": now.isoformat(), "hits": 1})
+            rule_created = self._catrule_view(self.store.get("catrules", rid), taxonomy.load_nodes(self.store))
+        updated = self.store.get("transactions", row_key)
+        return _json({"ok": True, "entry": entry_view(updated, self._names()), "rule": rule_created, "undo": {"run_id": run_id, "changes": 1}})
+
+    @staticmethod
+    def _catrule_view(row, nodes=None):
+        nid = row.get("target_category_id") or ""
+        node = (nodes or {}).get(nid) or {}
+        return {
+            "id": row["RowKey"],
+            "name": row.get("name") or row.get("pattern") or "",
+            "match_type": row.get("match_type") or "keyword",
+            "pattern": row.get("pattern") or "",
+            "scope": row.get("scope") or "exact",
+            "target_category_id": nid,
+            "target_path": node.get("canonical") or nid,
+            "target_path_en": node.get("canonical_en") or node.get("canonical") or nid,
+            "priority": int(row.get("priority") or 100),
+            "min_amount_pt": row.get("min_amount_pt"),
+            "max_amount_pt": row.get("max_amount_pt"),
+            "kind_filter": row.get("kind_filter") or "",
+            "enabled": bool(row.get("enabled", True)),
+            "hits": int(row.get("hits") or 0),
+        }
+
+    def list_catrules(self, **_):
+        from falousi import taxonomy
+
+        nodes = taxonomy.load_nodes(self.store)
+        rows = sorted(self.store.rows("catrules"), key=lambda r: (int(r.get("priority") or 100), r.get("name", "")))
+        return _json({"rules": [self._catrule_view(r, nodes) for r in rows]})
+
+    def create_catrule(self, *, body, now, **_):
+        from falousi import catrules, taxonomy
+
+        data = self._body(body)
+        try:
+            validated = catrules.CategoryRuleInput.model_validate(data)
+        except ValidationError as err:
+            raise Invalid("rule") from err
+        nodes = taxonomy.load_nodes(self.store)
+        if validated.target_category_id not in nodes:
+            raise Invalid("target_category_id")
+        rid = f"cr_{uuid4().hex[:8]}"
+        self.store.merge("catrules", rid, validated.model_dump() | {"created_utc": now.isoformat(), "hits": 0})
+        return _json({"ok": True, "rule": self._catrule_view(self.store.get("catrules", rid), nodes)})
+
+    def patch_catrule(self, rule_id, *, body, **_):
+        from falousi import catrules, taxonomy
+
+        row = self.store.get("catrules", rule_id)
+        if not row:
+            return _empty(404)
+        merged = {k: row[k] for k in ("name", "match_type", "pattern", "scope", "target_category_id", "priority", "min_amount_pt", "max_amount_pt", "kind_filter", "enabled") if k in row} | self._body(body)
+        try:
+            validated = catrules.CategoryRuleInput.model_validate(merged)
+        except ValidationError as err:
+            raise Invalid("rule") from err
+        nodes = taxonomy.load_nodes(self.store)
+        if validated.target_category_id not in nodes:
+            raise Invalid("target_category_id")
+        self.store.merge("catrules", rule_id, validated.model_dump())
+        return _json({"ok": True, "rule": self._catrule_view(self.store.get("catrules", rule_id), nodes)})
+
+    def delete_catrule(self, rule_id, **_):
+        if not self.store.get("catrules", rule_id):
+            return _empty(404)
+        self.store.delete("catrules", rule_id)
+        return _json({"ok": True})
+
+    def test_catrule(self, *, body, **_):
+        from falousi import catrules
+
+        data = self._body(body)
+        try:
+            validated = catrules.CategoryRuleInput.model_validate(data)
+        except ValidationError as err:
+            raise Invalid("rule") from err
+        txs = self.store.rows("transactions", "deleted eq false")
+        merchants = self.store.rows("merchants") if "merchants" in store_mod.PARTITIONS else ()
+        matches = catrules.test_rule_against_rows(validated.model_dump(), txs, merchants=merchants)
+        return _json({"count": len(matches), "sample": [entry_view(r, self._names()) for r in matches[:15]]})
 
     # What the AI learned: the owner's corrections (lessons) and the agent's notes, so the memory can be checked.
 
@@ -2148,6 +2453,19 @@ class WebApi:
         self.store.put("state", "dashboard-prefs", {"data": encoded})
         return _json({"ok": True, "prefs": prefs})
 
+    def categories_analytics(self, *, query, now, **_):
+        resp = self.dashboard(query=query, now=now)
+        data = json.loads(resp.body)
+        return _json(
+            data["category_analytics"]
+            | {
+                "period": data["period"],
+                "month": data["month"],
+                "months": data["months"],
+                "filter_options": data["filter_options"],
+            }
+        )
+
     def dashboard(self, *, query, now, **_):
         today = now.astimezone(dates.TZ).date()
         write_version = getattr(self.store, "_write_version", 0)
@@ -2288,6 +2606,27 @@ class WebApi:
             basis=basis,
         )
         series = planner.period_series(period_spend, prev_spend, bounds, series_budget_pt, basis=basis)
+        from falousi import cat_analytics, taxonomy
+
+        nodes_v2 = taxonomy.compute_paths(categories_rows)
+        merchants_rows = self.store.rows("merchants") if "merchants" in store_mod.PARTITIONS else ()
+        rules_rows = self.store.rows("catrules") if "catrules" in store_mod.PARTITIONS else ()
+        open_props = self.store.rows("proposals", "status eq 'open'")
+        cat_analytics_payload = cat_analytics.build_category_analytics(
+            period_rows=period_spend,
+            prev_rows=prev_spend,
+            all_rows=rows,
+            nodes=nodes_v2,
+            bounds=bounds,
+            trend_months=trend_months,
+            kinds=kinds,
+            account=account,
+            basis=basis,
+            baseline=query.get("baseline") or "prev",
+            merchants=merchants_rows,
+            rules=rules_rows,
+            open_proposals=open_props,
+        )
 
         response = _json(
             {
@@ -2313,6 +2652,7 @@ class WebApi:
                     sort=sort,
                 ),
                 "categories": planner.by_category(period_spend, categories_rows, basis=basis, limit=limit if limit != planner.TOP_NOTES else None, sort=sort),
+                "category_analytics": cat_analytics_payload,
                 "net_worth": planner.net_worth_history(accounts, rows, valuations, trend_months, trades),
                 "money": planner.money_now(accounts, rows, valuations, trades),
                 "period": {
