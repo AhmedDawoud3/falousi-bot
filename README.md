@@ -10,13 +10,13 @@ A private money app for one person, in Egyptian pounds. Send a voice note like Â
 ## Layout
 | Path | What it is |
 |---|---|
-| `function_app.py` | Azure Functions entry points. Only wiring. |
-| `falousi/core/`, `policy.py`, `money.py`, `dates.py` | Core workflows and pure domain math/rules. |
-| `falousi/capture/`, `falousi/llm/` | Closed speech/text/receipt/SMS readers + Jinja2 prompt/refusal runtime. |
-| `falousi/categories/` | Dynamic taxonomy, deterministic rules, LangGraph categorizer, analytics. |
-| `falousi/planner/`, `investments.py` | Goals, paths, dashboards, profit and loss. Pure math. |
+| `function_app.py` | Azure Functions HTTP/timer/queue entry points and lazy wiring delegate. |
+| `falousi/domain/`, `falousi/storage/` | Pure domain math/rules (`money`, `dates`, `policy`, `receipts`, `sms_rules`, `prices`, `investments`, `messages`) and Table/Blob storage, audit & export. |
+| `falousi/core/`, `falousi/runtime/` | Core workflows (split mixins) plus HTTP retry, lazy model/reader steps, and dependency wiring. |
+| `falousi/capture/`, `falousi/llm/` | Closed speech/text/receipt/SMS readers + Jinja2 prompt/refusal/structured runtime. |
+| `falousi/categories/`, `falousi/planner/` | Dynamic taxonomy, deterministic rules, LangGraph categorizer, goals, paths, and analytics. |
 | `falousi/agent/` | Coach LangGraph agent: code-defined tools, audit, and undo. |
-| `falousi/telegram.py`, `falousi/api/` | Telegram and Web API ports. |
+| `falousi/telegram/`, `falousi/api/`, `falousi/trace/` | Telegram Bot client/handlers, Web API route mixins/views, and trace sink/stats. |
 | `web/src/` | React + Vite + Tailwind app organized by feature folder. |
 | `scripts/` | Evals, deploy helpers, CRAP quality checks, and Gate G1b tools. |
 

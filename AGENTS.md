@@ -25,7 +25,7 @@ Read `SPEC.md` before doing anything. Read [docs/DESIGN.md](docs/DESIGN.md) and
 - Python 3.12, Azure Functions Python v2 programming model on Flex Consumption (`function_app.py`
   at repo root): HTTP (Telegram webhook, web API, inbound email, static web files, health), timer,
   and queue triggers in one Function App.
-- Azure Table Storage & Blob Storage (`falousi/trace.py`) for data. Azurite via `npx` for local
+- Azure Table Storage & Blob Storage (`falousi/trace/`) for data. Azurite via `npx` for local
   development and tests.
 - OpenAI SDK (`openai`) pointed at the Microsoft Foundry OpenAI-compatible endpoint, `langgraph`
   for multi-step workflows, `pydantic` for schema validation, `Jinja2` + `PyYAML` for templates,
@@ -34,12 +34,11 @@ Read `SPEC.md` before doing anything. Read [docs/DESIGN.md](docs/DESIGN.md) and
   `api/`, `home/`, `entries/`, `categories/`, `charts/`, `planner/`, `investments/`, `traces/`,
   `settings/`, `chat/`, `inbox/`, `import/`, `people/`). Build output in `web/dist/` is served by
   the Function App (`index-*.js` main chunk must stay under 350 KB).
-- Backend in `falousi/`: small domain/storage/port modules at root (`money.py`, `dates.py`,
-  `policy.py`, `receipts.py`, `sms_rules.py`, `prices.py`, `investments.py`, `store.py`,
-  `audit.py`, `export.py`, `trace.py`, `telegram.py`, `net.py`, `messages.py`) and feature
-  subpackages (`falousi/llm/`, `falousi/capture/`, `falousi/categories/`, `falousi/agent/`,
-  `falousi/planner/`, `falousi/core/`, `falousi/api/`). Keep `falousi/__init__.py` free of heavy
-  imports so cold start stays under 350 ms.
+- Backend in `falousi/`: organized into focused subpackages (`falousi/domain/`,
+  `falousi/storage/`, `falousi/trace/`, `falousi/telegram/`, `falousi/runtime/`, `falousi/llm/`,
+  `falousi/capture/`, `falousi/categories/`, `falousi/agent/`, `falousi/planner/`, `falousi/core/`,
+  `falousi/api/`), with every module kept under ~350 lines. Keep `falousi/__init__.py` free of
+  heavy imports (lazy `__getattr__` aliases) so cold start stays under 350 ms.
 - Pure logic imports nothing from Telegram, HTTP/Web API, or Azure Functions.
 
 ## Commands
@@ -67,7 +66,7 @@ Live/ops scripts (run manually when deploying or evaluating real endpoints):
 
 ## Code rules
 
-- Money is ALWAYS stored and computed as integer piasters (`*_pt`) using `falousi/money.py`.
+- Money is ALWAYS stored and computed as integer piasters (`*_pt`) using `falousi/domain/money.py`.
   Models NEVER compute totals, balances, gaps, or profits.
 - Pydantic models belong at validation boundaries only: LLM structured output schemas
   (`capture/schemas.py`, `categories/schemas.py`, `agent/schemas.py`, `llm/`) and API request
