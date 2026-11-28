@@ -8,8 +8,8 @@ import httpx
 import pytest
 from test_session import MODEL, parsed, world  # noqa: F401
 
-from falousi import policy
-from falousi.dates import TZ
+from falousi.domain import policy
+from falousi.domain.dates import TZ
 
 YESTERDAY = (datetime.now(UTC).astimezone(TZ) - timedelta(days=1)).date()
 DEBIT = f"Your CIB card ending 1234 was charged EGP 250.00 at CARREFOUR MAADI on {YESTERDAY:%d/%m}. Available balance EGP 9,876.50"

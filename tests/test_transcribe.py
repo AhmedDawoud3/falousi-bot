@@ -38,7 +38,7 @@ def test_nothing_heard_is_an_empty_string():
 
 
 def test_http_errors_raise_after_one_retry(monkeypatch):
-    monkeypatch.setattr("falousi.net.RETRY_SECONDS", 0)
+    monkeypatch.setattr("falousi.runtime.net.RETRY_SECONDS", 0)
     requests = []
     with pytest.raises(httpx.HTTPStatusError):
         transcribe(client_returning(requests, {}, status=500), BASE_URL, "key", b"ogg")

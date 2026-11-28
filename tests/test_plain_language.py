@@ -7,7 +7,7 @@ from pathlib import Path
 from test_web import Client
 
 from falousi import planner
-from falousi.store import TRANSACTION_DEFAULTS
+from falousi.storage.store import TRANSACTION_DEFAULTS
 
 I18N_DIR = Path(__file__).resolve().parent.parent / "web" / "src" / "i18n"
 

@@ -7,8 +7,9 @@ from datetime import timedelta
 from helpers import NOW, Bot, add, item, result
 from test_web import BASE, SECRET, STORED_HASH
 
-from falousi import auth, parser, policy, telegram, trace, webapi
+from falousi import auth, parser, telegram, trace, webapi
 from falousi.capture.readers import SmsResult
+from falousi.domain import policy
 
 
 class _FakeSink:

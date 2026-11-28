@@ -10,7 +10,7 @@ import openai
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from falousi.net import quiet_http_logs
+from falousi.runtime.net import quiet_http_logs
 
 SECRET_NAMES = (
     "TELEGRAM_BOT_TOKEN",

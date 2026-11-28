@@ -15,9 +15,11 @@ from azure.data.tables import EdmType, EntityProperty
 from helpers import NOW, add
 
 import function_app
-from falousi import auth, export, messages, webapi
+from falousi import auth, webapi
 from falousi.core import Core, Settings
-from falousi.store import PARTITIONS, TRANSACTION_DEFAULTS, time_key
+from falousi.domain import messages
+from falousi.storage import export
+from falousi.storage.store import PARTITIONS, TRANSACTION_DEFAULTS, time_key
 
 CHAT_ID = 987654
 SECRET = "web-session-secret"

@@ -10,10 +10,10 @@ from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
-from falousi import dates, policy
 from falousi.agent import followups, proposals
-from falousi.money import fmt, to_pt
-from falousi.store import transaction_row
+from falousi.domain import dates, policy
+from falousi.domain.money import fmt, to_pt
+from falousi.storage.store import transaction_row
 
 ASK_FIRST = "Ask the owner first: say exactly what you will change, and change it after they agree."
 MAX_UNASKED_CHANGES = 3

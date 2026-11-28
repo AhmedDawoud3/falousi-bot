@@ -6,9 +6,9 @@ import json
 from collections import defaultdict
 from typing import Any
 
-from falousi import investments as investments_mod
+from falousi.domain import investments as investments_mod
+from falousi.domain.policy import account_balances, person_balances
 from falousi.planner.budget import add_months
-from falousi.policy import account_balances, person_balances
 
 
 def allocations(plan: dict[str, Any]) -> dict[str, int]:

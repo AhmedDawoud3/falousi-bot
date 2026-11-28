@@ -11,8 +11,8 @@ from decimal import ROUND_HALF_UP, Decimal
 from statistics import median
 from typing import TYPE_CHECKING, Any
 
-from falousi import dates, messages, policy
-from falousi.money import fmt, to_pt
+from falousi.domain import dates, messages, policy
+from falousi.domain.money import fmt, to_pt
 
 MAX_SPENDING_PT = 10_000_000
 MAX_BUDGET_PT = 1_000_000_000

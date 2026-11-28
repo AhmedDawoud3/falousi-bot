@@ -6,9 +6,10 @@ from collections import Counter, defaultdict
 from collections.abc import Sequence
 from typing import Any
 
-from falousi import policy, trace
+from falousi import trace
 from falousi.categories import taxonomy
 from falousi.categories.state import CANDIDATE_LEAVES_LIMIT, SIBLINGS_PER_LEAF, CategorizeState
+from falousi.domain import policy
 
 record_node_span = trace.record_graph_node_span
 

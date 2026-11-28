@@ -21,10 +21,11 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from azure.core.exceptions import ResourceNotFoundError
 
-from falousi import categorizer, policy
+from falousi import categorizer
 from falousi.capture.parser import UNKNOWN
 from falousi.core import Core, Settings
-from falousi.store import Store, transaction_row
+from falousi.domain import policy
+from falousi.storage.store import Store, transaction_row
 
 
 class _MemTable:

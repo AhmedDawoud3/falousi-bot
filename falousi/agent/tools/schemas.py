@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from falousi import policy
+from falousi.domain import policy
 
 
 class MonthSummary(BaseModel):

@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from falousi import policy
+from falousi.domain import policy
 from falousi.llm.prompts import render_prompt
 from falousi.llm.structured import parse_structured
 

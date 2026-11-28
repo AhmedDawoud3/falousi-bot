@@ -4,8 +4,9 @@ import json
 
 from test_web import Client
 
-from falousi import dates, planner, policy
-from falousi.store import TRANSACTION_DEFAULTS, time_key
+from falousi import planner
+from falousi.domain import dates, policy
+from falousi.storage.store import TRANSACTION_DEFAULTS, time_key
 
 
 def _tx(

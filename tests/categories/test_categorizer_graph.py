@@ -6,9 +6,9 @@ from datetime import UTC, datetime
 from test_trace import saved
 
 from falousi import categorizer, taxonomy, trace
-from falousi.audit import Audit
 from falousi.core import Core, Settings
-from falousi.store import transaction_row
+from falousi.storage.audit import Audit
+from falousi.storage.store import transaction_row
 
 NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 

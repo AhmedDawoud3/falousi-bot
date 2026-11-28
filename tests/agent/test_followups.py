@@ -7,8 +7,9 @@ import pytest
 from helpers import NOW, Bot
 from test_agent import Model, chat_api, tool_results
 
-from falousi import dates, followups
+from falousi import followups
 from falousi.agent import Agent
+from falousi.domain import dates
 
 TASK = "Check whether the 500 refund from the shop was logged"
 SATURDAY_9 = datetime(2026, 10, 17, 6, 0, tzinfo=UTC)  # 09:00 in Cairo

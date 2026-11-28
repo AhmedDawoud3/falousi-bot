@@ -9,9 +9,8 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from falousi.money import delta_pct as _delta_pct
-from falousi.planner.budget import _month_index, add_months
-from falousi.policy import (
+from falousi.domain.money import delta_pct as _delta_pct
+from falousi.domain.policy import (
     CATEGORY_SEP,
     account_balances,
     category_key,
@@ -25,6 +24,7 @@ from falousi.policy import (
     stored_parts,
     table_key,
 )
+from falousi.planner.budget import _month_index, add_months
 
 TOP_NOTES = 8
 ANALYTICS_RANGES = ("month", "last_month", "30d", "90d", "ytd", "12m", "all", "custom")

@@ -5,8 +5,8 @@ from datetime import timedelta
 
 from helpers import NOW, Bot, result
 
-from falousi import policy, prices
 from falousi.capture.parser import Item, SpokenLine
+from falousi.domain import policy, prices
 
 
 def test_infer_and_record_units_for_kg_pcs_and_each(store):

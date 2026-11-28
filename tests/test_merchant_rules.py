@@ -5,7 +5,7 @@ import json
 from helpers import Bot, add
 from test_web import Client
 
-from falousi import policy
+from falousi.domain import policy
 
 
 def test_gateway_prefix_stripping_in_merchant_key():

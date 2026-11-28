@@ -8,10 +8,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from falousi import dates, policy
 from falousi.agent import threads
 from falousi.agent.schemas import ChatSummary, Guess, ThreadTitle
 from falousi.agent.state import MEMORY_CHARS, MEMORY_LESSONS, SUMMARY_CHARS, WHERE
+from falousi.domain import dates, policy
 from falousi.llm.prompts import render_prompt
 from falousi.llm.structured import parse_structured
 

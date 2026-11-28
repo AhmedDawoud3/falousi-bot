@@ -6,8 +6,9 @@ from pathlib import Path
 import httpx
 from helpers import NOW, Bot, item, result
 
-from falousi import messages, policy, telegram
+from falousi import telegram
 from falousi.capture.parser import SpokenLine
+from falousi.domain import messages, policy
 from falousi.telegram import Telegram
 
 

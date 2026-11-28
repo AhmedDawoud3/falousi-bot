@@ -12,9 +12,10 @@ from test_session import world  # noqa: F401
 from test_sms import SmsWorld
 from test_web import Client
 
-from falousi import parser, policy, readers
-from falousi.dates import TZ
-from falousi.store import TRANSACTION_DEFAULTS
+from falousi import parser, readers
+from falousi.domain import policy
+from falousi.domain.dates import TZ
+from falousi.storage.store import TRANSACTION_DEFAULTS
 
 ROOT = Path(__file__).resolve().parent.parent
 

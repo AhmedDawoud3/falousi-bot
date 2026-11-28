@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from falousi.domain.policy import free_delta
 from falousi.planner.analytics import (
     ANALYTICS_RANGES,
     TOP_NOTES,
@@ -61,7 +62,6 @@ from falousi.planner.paths import (
     path_figures,
     what_if,
 )
-from falousi.policy import free_delta
 
 __all__ = [
     "ANALYTICS_RANGES",

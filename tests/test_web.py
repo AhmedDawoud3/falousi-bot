@@ -9,7 +9,8 @@ from urllib.parse import urlencode
 import pytest
 from helpers import NOW, Bot, add, item, result
 
-from falousi import auth, export, webapi
+from falousi import auth, webapi
+from falousi.storage import export
 
 SECRET = "test-session-secret"
 BASE = "https://app.example"
@@ -756,7 +757,7 @@ def test_translate_batch_with_cache_and_mock_client(store):
 
 
 def test_english_confirmation_words_policy():
-    from falousi import policy
+    from falousi.domain import policy
 
     assert policy.confirmation_word("yes") == "yes"
     assert policy.confirmation_word("y") == "yes"

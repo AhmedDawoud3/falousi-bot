@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from falousi.money import fmt
+from falousi.domain.money import fmt
 
 HELP = (
     "ابعت فويس أو اكتب المصروف، مثلاً: «قهوة بخمسين».\n"
@@ -225,11 +225,11 @@ def merchant_label(name: str, detail: str = "", note: str = "", spoken: str = ""
     """Display label for a matched merchant with optional type/category badge and distinct note."""
     base = f"{name} ({detail})" if detail else name
     if note:
-        from falousi import policy
+        from falousi.domain import merchants
 
-        note_key = policy.merchant_key(note)
-        name_key = policy.merchant_key(name)
-        spoken_key = policy.merchant_key(spoken) if spoken else ""
+        note_key = merchants.merchant_key(note)
+        name_key = merchants.merchant_key(name)
+        spoken_key = merchants.merchant_key(spoken) if spoken else ""
         if note_key and note_key not in (name_key, spoken_key):
             return f"{base} – {note}"
     return base

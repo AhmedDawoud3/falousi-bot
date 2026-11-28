@@ -6,7 +6,7 @@ from helpers import NOW
 from test_web import Client
 
 from falousi import planner
-from falousi.store import transaction_row
+from falousi.storage.store import transaction_row
 
 
 def test_atomic_patch_entry_with_receipt_goal_time_and_undo(store):

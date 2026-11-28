@@ -1,6 +1,6 @@
 import pytest
 
-from falousi.policy import (
+from falousi.domain.policy import (
     account_balances,
     amounts_match_digits,
     budget_alert,

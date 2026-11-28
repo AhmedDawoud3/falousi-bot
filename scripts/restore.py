@@ -7,8 +7,8 @@ from pathlib import Path
 
 from common import load_settings, run
 
-from falousi import export
-from falousi.store import connect
+from falousi.storage import export
+from falousi.storage.store import connect
 
 
 def main():

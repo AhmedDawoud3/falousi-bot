@@ -10,9 +10,10 @@ from decimal import ROUND_HALF_UP, Decimal
 from statistics import median
 from typing import Any
 
-from falousi import planner, policy
+from falousi import planner
 from falousi.categories import taxonomy
-from falousi.money import delta_pct as _delta_pct
+from falousi.domain import policy
+from falousi.domain.money import delta_pct as _delta_pct
 
 UNCATEGORIZED_ID = "__uncategorized__"
 OTHER_ID = "__other__"

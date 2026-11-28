@@ -9,9 +9,9 @@ from eval_parser import SAFETY_IDS, TARGET
 from helpers import NOW, Bot
 from test_receipts import dinner
 
-from falousi import policy
 from falousi.agent import Agent
 from falousi.capture.parser import parse_text
+from falousi.domain import policy
 from falousi.telegram import Telegram
 
 pytestmark = pytest.mark.live

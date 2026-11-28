@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from falousi import policy
+from falousi.domain import policy
 
 MATCH_TYPES = ("merchant", "keyword", "merchant_amount", "regex")
 RULE_SCOPES = ("exact", "subtree")

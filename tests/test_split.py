@@ -3,7 +3,7 @@ amounts, or equally) and what each owes after what they paid at the counter."""
 
 import pytest
 
-from falousi import policy
+from falousi.domain import policy
 
 ME = policy.ME
 # Items 300 + 500 + 200 = 1,000, VAT 140, service 140: total 1,280.

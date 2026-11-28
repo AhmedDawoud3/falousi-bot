@@ -12,10 +12,10 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 from xml.etree import ElementTree
 
-from falousi import policy
 from falousi.capture.schemas import ColumnMapping
 from falousi.core import MAX_SPENDING_PT
-from falousi.money import to_pt
+from falousi.domain import policy
+from falousi.domain.money import to_pt
 
 MAX_FILE_BYTES = 5_000_000
 MAX_ROWS = 2000

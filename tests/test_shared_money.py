@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import pytest
 from helpers import add, item, result
 
-from falousi import policy
+from falousi.domain import policy
 
 MOM = "ماما"
 AHMED = "أحمد"

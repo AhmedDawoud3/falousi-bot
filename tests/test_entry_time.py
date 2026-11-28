@@ -6,11 +6,12 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from pydantic import ValidationError
 
-from falousi import auth, dates, parser, planner, webapi
+from falousi import auth, parser, planner, webapi
 from falousi.capture.parser import ParseResult
 from falousi.capture.readers import ScreenshotResult
 from falousi.core import Core, Settings
-from falousi.store import transaction_row
+from falousi.domain import dates
+from falousi.storage.store import transaction_row
 
 NOW = datetime(2026, 10, 15, 12, 0, tzinfo=UTC)
 

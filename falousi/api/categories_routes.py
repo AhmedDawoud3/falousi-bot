@@ -10,8 +10,6 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from falousi import dates, policy
-from falousi import store as store_mod
 from falousi.api.helpers import (
     CATEGORY_KINDS,
     Invalid,
@@ -24,6 +22,8 @@ from falousi.api.helpers import (
     _text,
     entry_view,
 )
+from falousi.domain import dates, policy
+from falousi.storage import store as store_mod
 
 
 class CategoriesRoutesMixin(_ApiHost):
@@ -147,7 +147,7 @@ class CategoriesRoutesMixin(_ApiHost):
         return key
 
     def _category_run(self, now: datetime) -> tuple[Any, str]:
-        from falousi.audit import Audit
+        from falousi.storage.audit import Audit
 
         return Audit(self.store), store_mod.time_key(dates.epoch_ms(now), uuid4().hex[:8])
 
@@ -273,7 +273,7 @@ class CategoriesRoutesMixin(_ApiHost):
         self, row_key: str, *, body: bytes, now: datetime, **_: Any
     ) -> Response:
         from falousi import catrules, taxonomy
-        from falousi.audit import Audit
+        from falousi.storage.audit import Audit
 
         row = self.store.get("transactions", row_key)
         if not row or row.get("deleted"):

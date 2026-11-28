@@ -7,9 +7,11 @@ from helpers import NOW, Bot, add
 from test_receipts import receipt
 from test_web import Client
 
-from falousi import export, policy, telegram
+from falousi import telegram
 from falousi.capture.readers import ReceiptLine
-from falousi.store import PARTITIONS
+from falousi.domain import policy
+from falousi.storage import export
+from falousi.storage.store import PARTITIONS
 
 
 def test_merchant_key_normalizes_arabic_and_english_variants():

@@ -6,8 +6,9 @@ from helpers import NOW, add
 from test_agent import Model, tool_results
 from test_web import Client
 
-from falousi import planner, policy, taxonomy
+from falousi import planner, taxonomy
 from falousi.agent import Agent
+from falousi.domain import policy
 
 BEANS = "أكل › قهوة › بن"
 CUP = "أكل › قهوة › كوباية"

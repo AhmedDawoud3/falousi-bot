@@ -9,9 +9,11 @@ from helpers import NOW, Bot, result
 from pydantic import ValidationError
 from test_web import Client
 
-from falousi import export, parser, policy, prices
+from falousi import parser
 from falousi.capture.parser import Item, ParseResult, SpokenLine
-from falousi.store import PARTITIONS, TRANSACTION_DEFAULTS, time_key
+from falousi.domain import policy, prices
+from falousi.storage import export
+from falousi.storage.store import PARTITIONS, TRANSACTION_DEFAULTS, time_key
 
 
 def test_parser_accepts_spoken_lines_and_merchant_and_openai_strict_schema():

@@ -8,10 +8,11 @@ import pytest
 from helpers import NOW, Bot, add, item, result
 from test_web import BASE, SECRET
 
-from falousi import messages, planner, usage, webapi
+from falousi import planner, usage, webapi
 from falousi.agent import CHAT_TOOLS, READ_TOOLS, WRITE_TOOLS, Agent, guess_unlogged
 from falousi.api.auth import session_cookie
-from falousi.money import fmt
+from falousi.domain import messages
+from falousi.domain.money import fmt
 from falousi.telegram import handle_update, undo_button
 
 

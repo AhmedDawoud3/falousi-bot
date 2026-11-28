@@ -9,7 +9,8 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from falousi import planner, policy
+from falousi import planner
+from falousi.domain import policy
 
 NODE_ID_RE = re.compile(r"^cat_[0-9a-f]{8}$")
 

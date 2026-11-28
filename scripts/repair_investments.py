@@ -5,7 +5,7 @@ import os
 from common import load_settings, run
 from configure_app import STORAGE
 
-from falousi.store import connect
+from falousi.storage.store import connect
 
 
 def repair_investments(store):

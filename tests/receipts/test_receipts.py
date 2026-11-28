@@ -8,9 +8,10 @@ from helpers import NOW, Bot
 from test_agent import Model
 from test_thndr import shot
 
-from falousi import policy, readers, telegram, tools, webapi
+from falousi import readers, telegram, tools, webapi
 from falousi.agent import Agent
 from falousi.capture.readers import ReceiptLine, ScreenshotResult, SmsResult
+from falousi.domain import policy
 
 LINES = [
     ReceiptLine(name="برجر", amount=300),

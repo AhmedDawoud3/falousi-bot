@@ -2,8 +2,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from falousi import dates
-from falousi.money import csv_amount, fmt, to_pt
+from falousi.domain import dates
+from falousi.domain.money import csv_amount, fmt, to_pt
 
 
 @pytest.mark.parametrize(

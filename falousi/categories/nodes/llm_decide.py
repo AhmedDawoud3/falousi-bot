@@ -9,11 +9,12 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from falousi import policy, usage
+from falousi import usage
 from falousi.categories import taxonomy
 from falousi.categories.nodes.prepare import record_node_span
 from falousi.categories.schemas import CategorizeDecision
 from falousi.categories.state import CategorizeState
+from falousi.domain import policy
 from falousi.llm.prompts import render_prompt
 from falousi.llm.structured import parse_structured
 

@@ -6,10 +6,11 @@ import json
 from datetime import datetime
 from typing import Any
 
-from falousi import policy, proposals, usage
+from falousi import proposals, usage
 from falousi.categories import rules, taxonomy
 from falousi.categories.nodes.prepare import record_node_span
 from falousi.categories.state import CategorizeState
+from falousi.domain import policy
 
 
 def _apply_decision_to_tree(

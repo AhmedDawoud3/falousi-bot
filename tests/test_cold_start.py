@@ -20,7 +20,7 @@ def test_importing_function_app_skips_heavy_modules():
         "import sys, function_app; "
         "heavy = ('openai', 'httpx', 'azure.data.tables', 'falousi.api', 'falousi.webapi', 'falousi.core', "
         "'falousi.agent', 'falousi.capture.parser', 'falousi.capture.readers', "
-        "'falousi.llm.translate', 'falousi.export'); "
+        "'falousi.llm.translate', 'falousi.storage.export'); "
         "print('\\n'.join(m for m in heavy if m in sys.modules))"
     )
     assert loaded == []
@@ -51,15 +51,15 @@ def test_build_deps_defers_openai_and_model_modules():
         "'TELEGRAM_BOT_TOKEN': '123:abc', "
         "'TELEGRAM_WEBHOOK_SECRET': 'sec'"
         "}); "
-        "import falousi.store, falousi.trace; "
+        "import falousi.storage.store, falousi.trace; "
         "dummy = SimpleNamespace(get=lambda *a, **k: None, rows=lambda *a, **k: [], create_tables=lambda: None, "
         "bust_cache=lambda *a, **k: None); "
-        "falousi.store.connect = lambda: dummy; "
+        "falousi.storage.store.connect = lambda: dummy; "
         "falousi.trace.connect = lambda: SimpleNamespace(create=lambda: None); "
         "import function_app; "
         "function_app.build(SimpleNamespace(event_hooks={'request': [], 'response': []}, timeout=None)); "
         "deferred = ('openai', 'falousi.capture.parser', 'falousi.capture.readers', "
-        "'falousi.llm.translate', 'falousi.capture.transcribe', 'falousi.export'); "
+        "'falousi.llm.translate', 'falousi.capture.transcribe', 'falousi.storage.export'); "
         "print('\\n'.join(m for m in deferred if m in sys.modules))"
     )
     assert out == []

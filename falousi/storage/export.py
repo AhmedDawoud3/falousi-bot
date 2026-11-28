@@ -17,10 +17,10 @@ from typing import Any
 
 from azure.data.tables import EdmType, EntityProperty
 
-from falousi.dates import local_time
-from falousi.money import csv_amount
-from falousi.policy import my_share, shares_of
-from falousi.store import BATCH, PARTITIONS
+from falousi.domain.dates import local_time
+from falousi.domain.money import csv_amount
+from falousi.domain.policy import my_share, shares_of
+from falousi.storage.store import BATCH, PARTITIONS
 
 MAX_BACKUP_BYTES = 45 * 1024 * 1024
 SYSTEM_FIELDS = frozenset({"Timestamp", "etag"})

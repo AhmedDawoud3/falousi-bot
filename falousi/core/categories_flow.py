@@ -8,7 +8,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
-from falousi import catrules, messages, policy, prices, taxonomy, usage
+from falousi import catrules, taxonomy, usage
 from falousi.core.shared import (
     CATEGORIZABLE_KINDS,
     HABIT_ROWS,
@@ -20,7 +20,8 @@ from falousi.core.shared import (
     _suggest_now,
     cfg,
 )
-from falousi.store import PARTITIONS
+from falousi.domain import messages, policy, prices
+from falousi.storage.store import PARTITIONS
 
 
 class CategoriesFlowMixin(_CoreBase):

@@ -3,8 +3,8 @@ one short alert, sent a few seconds after the logging reply, with Delete and Kee
 
 from datetime import datetime, timedelta
 
-from falousi import policy
-from falousi.money import to_pt
+from falousi.domain import policy
+from falousi.domain.money import to_pt
 
 AT = "2026-10-15T12:00:00+00:00"
 

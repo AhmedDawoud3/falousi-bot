@@ -9,7 +9,7 @@ from azure.data.tables import TableServiceClient
 from helpers import Bot
 
 from falousi import trace
-from falousi.store import Store
+from falousi.storage.store import Store
 
 AZURITE_VERSION = "3.37.0"
 # Azurite's published development key, the same for everyone. Not a secret.

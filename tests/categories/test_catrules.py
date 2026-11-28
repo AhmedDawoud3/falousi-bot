@@ -3,13 +3,13 @@
 from datetime import UTC, datetime
 
 from falousi import catrules, taxonomy
-from falousi.store import transaction_row
+from falousi.storage.store import transaction_row
 
 NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 
 
 def _seed_tree(store):
-    from falousi.audit import Audit
+    from falousi.storage.audit import Audit
 
     audit = Audit(store)
     coffee = taxonomy.create_node(store, audit, "r0", "", "Coffee", "قهوة", NOW)

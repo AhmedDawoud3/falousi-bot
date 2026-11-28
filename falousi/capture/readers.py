@@ -10,7 +10,6 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from falousi import policy
 from falousi.capture.schemas import (
     SCREENSHOT_UNKNOWN,
     SMS_UNKNOWN,
@@ -24,6 +23,7 @@ from falousi.capture.schemas import (
     _to_ascii_digits,
     clean_receipt_time,
 )
+from falousi.domain import policy
 from falousi.llm.prompts import load_prompt, render_prompt
 from falousi.llm.structured import parse_structured
 

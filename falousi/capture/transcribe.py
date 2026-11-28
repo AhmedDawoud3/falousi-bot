@@ -6,7 +6,7 @@ import json
 from typing import Any
 from urllib.parse import urlsplit
 
-from falousi.net import with_retry
+from falousi.runtime.net import with_retry
 
 API_URL = "https://{resource}.cognitiveservices.azure.com/speechtotext/transcriptions:transcribe"
 API_VERSION = "2025-10-15"

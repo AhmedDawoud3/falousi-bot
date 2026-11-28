@@ -7,8 +7,8 @@ from datetime import UTC, datetime
 from common import ROOT, load_settings, run
 from configure_app import STORAGE
 
-from falousi import export
-from falousi.store import connect
+from falousi.storage import export
+from falousi.storage.store import connect
 
 
 def main():

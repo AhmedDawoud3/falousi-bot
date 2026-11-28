@@ -10,7 +10,6 @@ from typing import Any
 
 from azure.core.exceptions import ResourceNotFoundError
 
-from falousi import store as store_mod
 from falousi.api import auth
 from falousi.api.agent_routes import AgentRoutesMixin
 from falousi.api.categories_routes import CategoriesRoutesMixin
@@ -67,6 +66,7 @@ from falousi.api.import_routes import ImportRoutesMixin
 from falousi.api.investments_routes import InvestmentsRoutesMixin
 from falousi.api.planner_routes import PlannerRoutesMixin
 from falousi.api.settings_routes import SettingsRoutesMixin
+from falousi.storage import store as store_mod
 
 DIST = _DEFAULT_DIST
 

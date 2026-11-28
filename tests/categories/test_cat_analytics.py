@@ -3,8 +3,8 @@
 from datetime import UTC, datetime
 
 from falousi import cat_analytics, taxonomy
-from falousi.audit import Audit
-from falousi.store import transaction_row
+from falousi.storage.audit import Audit
+from falousi.storage.store import transaction_row
 
 NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 

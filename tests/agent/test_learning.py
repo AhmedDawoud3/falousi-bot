@@ -14,9 +14,10 @@ from test_web import Client
 
 from falousi import agent as agent_module
 from falousi import core as core_module
-from falousi import messages, policy, readers, threads
+from falousi import readers, threads
 from falousi.agent import Agent
 from falousi.capture.parser import UNKNOWN, parse_text
+from falousi.domain import messages, policy
 
 BEANS = "أكل › قهوة › بن"
 

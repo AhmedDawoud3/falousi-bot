@@ -10,7 +10,7 @@ import pytest
 import function_app
 from falousi import auth, parser
 from falousi.core import Core, Settings
-from falousi.store import Store
+from falousi.storage.store import Store
 
 
 def _setup_app(monkeypatch, service, *, parse_fn=None):

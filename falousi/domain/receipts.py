@@ -6,8 +6,8 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from falousi.money import to_pt
-from falousi.sms_rules import normalize
+from falousi.domain.merchants import normalize
+from falousi.domain.money import to_pt
 
 RECEIPT_DAYS_BACK = 60
 ME = ""  # the owner, in a split's parts and payments

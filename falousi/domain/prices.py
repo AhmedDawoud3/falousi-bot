@@ -9,7 +9,7 @@ from difflib import SequenceMatcher
 from statistics import median
 from typing import Any
 
-from falousi import policy
+from falousi.domain import merchants, receipts
 
 MAX_HISTORY = 30
 LEARNABLE_SOURCES = frozenset({"printed", "owner"})
@@ -30,13 +30,13 @@ def infer_unit(qty: Any = None, explicit: str = "") -> str:
 
 def price_row_key(item_key: str, merchant_key: str = "", unit: str = "") -> str:
     """Table-safe key `<item_key>|<merchant_key>[|<unit>]` (`_` when merchant unknown)."""
-    ik = policy.table_key(policy.normalize(str(item_key or "")))
+    ik = merchants.table_key(merchants.normalize(str(item_key or "")))
     if not ik:
         return ""
-    mk = policy.table_key(str(merchant_key or "")) or "_"
-    u = policy.table_key(str(unit or "").strip().lower())
+    mk = merchants.table_key(str(merchant_key or "")) or "_"
+    u = merchants.table_key(str(unit or "").strip().lower())
     raw = f"{ik}|{mk}|{u}" if u in VALID_UNITS else f"{ik}|{mk}"
-    return policy.table_key(raw)[:100]
+    return merchants.table_key(raw)[:100]
 
 
 def _median_int(values: Iterable[int | None]) -> int:
@@ -101,8 +101,8 @@ def lookup(
     unit: str = "",
 ) -> tuple[int | None, str]:
     """Look up a unit price filtered by compatible unit across tiers."""
-    ik = policy.table_key(policy.normalize(str(item_key or display_name or "")))
-    mk = policy.table_key(str(merchant_key or ""))
+    ik = merchants.table_key(merchants.normalize(str(item_key or display_name or "")))
+    mk = merchants.table_key(str(merchant_key or ""))
     req_unit = str(unit or "").strip().lower()
     if req_unit not in VALID_UNITS:
         req_unit = ""
@@ -172,9 +172,9 @@ def record(store: Any, receipt: dict[str, Any], day: str, row_key: str = "") -> 
     """Idempotently learn printed/owner unit prices from a receipt into the prices table."""
     if not isinstance(receipt, dict):
         return 0
-    v2 = policy.receipt_v2(receipt)
+    v2 = receipts.receipt_v2(receipt)
     merchant_name = (v2.get("merchant") or "").strip()[:80]
-    mk = policy.merchant_key(merchant_name) if merchant_name else ""
+    mk = merchants.merchant_key(merchant_name) if merchant_name else ""
     key_mk = mk or "_"
     learned = 0
     for line in v2.get("lines") or ():
@@ -183,7 +183,7 @@ def record(store: Any, receipt: dict[str, Any], day: str, row_key: str = "") -> 
         if src not in LEARNABLE_SOURCES or unit_pt is None or int(unit_pt) <= 0:
             continue
         display = (line.get("original") or line.get("name") or "").strip()[:80]
-        ik = policy.table_key(policy.normalize(line.get("item_key") or display))
+        ik = merchants.table_key(merchants.normalize(line.get("item_key") or display))
         if not ik:
             continue
         line_unit = infer_unit(line.get("qty"), line.get("unit") or "")

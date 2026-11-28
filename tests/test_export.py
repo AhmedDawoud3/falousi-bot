@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from helpers import add, result
 
-from falousi import export
+from falousi.storage import export
 
 COLUMNS = "id,date,time_cairo,amount_egp,note,raw_text,source,kind,category,account,estimated,my_share_egp,people"
 

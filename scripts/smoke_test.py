@@ -14,7 +14,7 @@ from common import ROOT, load_settings, run
 from configure_app import STORAGE
 
 from falousi.api.auth import session_cookie
-from falousi.store import connect
+from falousi.storage.store import connect
 from falousi.telegram import Telegram
 
 DONE_MESSAGE = "ده كان اختبار بعد الرفع، ومسحت اللي اتسجل فيه."

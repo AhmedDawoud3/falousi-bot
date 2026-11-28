@@ -7,7 +7,6 @@ from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
-from falousi import policy
 from falousi.capture.schemas import (
     ITEMLESS_INTENTS,
     UNKNOWN,
@@ -28,9 +27,10 @@ from falousi.capture.schemas import (
     Trade,
     UnitPriceEstimate,
 )
+from falousi.domain import policy
+from falousi.domain.money import to_pt
 from falousi.llm.prompts import load_prompt, render_prompt
 from falousi.llm.structured import parse_structured
-from falousi.money import to_pt
 
 PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 BUDGET_SPLIT_PROMPT = load_prompt(PROMPTS_DIR, "budget_split")

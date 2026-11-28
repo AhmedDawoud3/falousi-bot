@@ -5,8 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from falousi import dates, investments, planner
+from falousi import planner
 from falousi.api.helpers import Invalid, Response, _ApiHost, _date, _empty, _json, _pt, _text
+from falousi.domain import dates, investments
 
 
 class InvestmentsRoutesMixin(_ApiHost):

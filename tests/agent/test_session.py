@@ -354,19 +354,8 @@ def test_core_imports_no_port():
     targets = [
         *sorted((folder / "core").rglob("*.py")),
         *sorted((folder / "planner").rglob("*.py")),
-        *(
-            folder / f"{name}.py"
-            for name in (
-                "policy",
-                "receipts",
-                "sms_rules",
-                "store",
-                "money",
-                "dates",
-                "export",
-                "messages",
-            )
-        ),
+        *sorted((folder / "domain").rglob("*.py")),
+        *sorted((folder / "storage").rglob("*.py")),
     ]
     for path in targets:
         assert not port_import.search(path.read_text(encoding="utf-8")), path.name

@@ -12,8 +12,9 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field, field_validator
 
-from falousi import dates, policy, trace
-from falousi.money import to_pt
+from falousi import trace
+from falousi.domain import dates, policy
+from falousi.domain.money import to_pt
 
 _DEFAULT_DIST = Path(__file__).resolve().parent.parent.parent / "web" / "dist"
 GZIP_EXTS = frozenset(
