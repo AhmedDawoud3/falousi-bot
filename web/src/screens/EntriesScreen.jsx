@@ -45,6 +45,9 @@ function matchesQuickFilter(entry, quick) {
   if (quick === "uncategorized") {
     return ["free", "fixed", "goal", "refund"].includes(entry.kind) && !entry.category;
   }
+  if (quick === "needs_review") {
+    return Boolean(entry.category_needs_review);
+  }
   if (quick === "expenses") return ["free", "fixed", "goal"].includes(entry.kind);
   if (quick === "income") return entry.kind === "income";
   if (quick === "receipt") return (entry.receipt?.lines?.length || 0) > 0;
@@ -84,6 +87,10 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
 
   const uncategorizedCount = useMemo(
     () => entries.filter((e) => ["free", "fixed", "goal", "refund"].includes(e.kind) && !e.category).length,
+    [entries],
+  );
+  const needsReviewCount = useMemo(
+    () => entries.filter((e) => Boolean(e.category_needs_review)).length,
     [entries],
   );
 
@@ -378,6 +385,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
   const quickChips = [
     ["all", t.entriesUi.quick.all],
     ["uncategorized", t.entriesUi.quick.uncategorized],
+    ["needs_review", `${t.entriesUi.quick.needsReview}${needsReviewCount ? ` (${needsReviewCount})` : ""}`],
     ["expenses", t.entriesUi.quick.expenses],
     ["income", t.entriesUi.quick.income],
     ["receipt", t.entriesUi.quick.withReceipt],
@@ -758,6 +766,12 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
                                     {t.uncategorized}
                                   </button>
                                 )
+                              )}
+                              {entry.category_needs_review && (
+                                <Badge tone="warning">
+                                  {t.entriesUi.quick.needsReview}
+                                  {entry.category_confidence ? ` ${Math.round(entry.category_confidence * 100)}%` : ""}
+                                </Badge>
                               )}
                               {accountLabel && (
                                 <span>

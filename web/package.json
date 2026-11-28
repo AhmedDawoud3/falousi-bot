@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@number-flow/react": "^0.6.2",
+    "@xyflow/react": "^13.0.3",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "motion": "^14.9.1",

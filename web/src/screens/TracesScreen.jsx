@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { toast } from "sonner";
 import { api } from "../lib/api.js";
@@ -21,6 +21,10 @@ import {
   UnderlineTabs,
 } from "../components/ui.jsx";
 import { TraceDashboards } from "./TraceDashboards.jsx";
+
+const TraceGraphView = lazy(() =>
+  import("../components/TraceGraphView.jsx").then((m) => ({ default: m.TraceGraphView })),
+);
 
 const TRACE_SOURCES = ["telegram", "web", "email", "job"];
 const TRACE_STATUSES = ["ok", "error", "outsider"];
@@ -353,6 +357,7 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
   const [selectedSpanPath, setSelectedSpanPath] = useState("0");
+  const [spanViewMode, setSpanViewMode] = useState("graph");
   const [readable, setReadable] = useState(true);
 
   const [flagOpen, setFlagOpen] = useState(false);
@@ -474,6 +479,11 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
   const flatSpans = useMemo(
     () => (detail?.root ? flattenSpans(detail.root) : []),
     [detail]
+  );
+
+  const graphSpan = useMemo(
+    () => flatSpans.find((s) => s.span?.kind === "graph" && s.span?.fields?.graph)?.span || null,
+    [flatSpans],
   );
 
   const activeSpanEntry = useMemo(
@@ -772,47 +782,70 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
 
               {detail.root && (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-                  {/* Span Tree */}
+                  {/* Span Tree or LangGraph Graph View */}
                   <Panel className="lg:col-span-5" padding="p-3">
                     <PanelHeader
                       title={`${flatSpans.length} ${t.tracesUi.steps}`}
+                      action={
+                        graphSpan && (
+                          <Segmented
+                            value={spanViewMode}
+                            onChange={setSpanViewMode}
+                            items={[
+                              { value: "graph", label: t.tracesUi.graphView },
+                              { value: "timeline", label: t.tracesUi.timelineView },
+                            ]}
+                          />
+                        )
+                      }
                       className="px-2 mb-2"
                     />
-                    <div className="space-y-1">
-                      {flatSpans.map(({ span, depth, path }) => {
-                        const active = path === activeSpanEntry?.path;
-                        return (
-                          <button
-                            key={path}
-                            type="button"
-                            onClick={() => setSelectedSpanPath(path)}
-                            className={clsx(
-                              "w-full text-start px-2.5 py-2 rounded-control border transition-colors pressable flex items-center justify-between gap-2",
-                              active
-                                ? "bg-raised border-border text-ink"
-                                : "bg-transparent border-transparent hover:bg-raised/60 text-muted"
-                            )}
-                            style={{ paddingInlineStart: `${10 + depth * 14}px` }}
-                          >
-                            <div className="min-w-0 flex items-center gap-2">
-                              <span
-                                className={clsx(
-                                  "w-1.5 h-1.5 rounded-full shrink-0",
-                                  span.error ? "bg-negative" : span.kind === "write" ? "bg-positive" : "bg-brand"
-                                )}
-                              />
-                              <span className="text-xs font-medium text-ink truncate" dir="ltr">
-                                {span.name}
+                    {graphSpan && spanViewMode === "graph" ? (
+                      <Suspense fallback={<SkeletonRows rows={4} />}>
+                        <TraceGraphView
+                          graphSpan={graphSpan}
+                          flatSpans={flatSpans}
+                          selectedPath={activeSpanEntry?.path || ""}
+                          onSelectSpanPath={setSelectedSpanPath}
+                        />
+                      </Suspense>
+                    ) : (
+                      <div className="space-y-1">
+                        {flatSpans.map(({ span, depth, path }) => {
+                          const active = path === activeSpanEntry?.path;
+                          return (
+                            <button
+                              key={path}
+                              type="button"
+                              onClick={() => setSelectedSpanPath(path)}
+                              className={clsx(
+                                "w-full text-start px-2.5 py-2 rounded-control border transition-colors pressable flex items-center justify-between gap-2",
+                                active
+                                  ? "bg-raised border-border text-ink"
+                                  : "bg-transparent border-transparent hover:bg-raised/60 text-muted"
+                              )}
+                              style={{ paddingInlineStart: `${10 + depth * 14}px` }}
+                            >
+                              <div className="min-w-0 flex items-center gap-2">
+                                <span
+                                  className={clsx(
+                                    "w-1.5 h-1.5 rounded-full shrink-0",
+                                    span.error ? "bg-negative" : span.kind === "write" ? "bg-positive" : "bg-brand"
+                                  )}
+                                />
+                                <span className="text-xs font-medium text-ink truncate" dir="ltr">
+                                  {span.name}
+                                </span>
+                              </div>
+                              <span className="text-[11px] text-faint num shrink-0" dir="ltr">
+                                {span.ms ?? 0}ms
+                                {span.fields?.usd ? ` · $${Number(span.fields.usd).toFixed(4)}` : ""}
                               </span>
-                            </div>
-                            <span className="text-[11px] text-faint num shrink-0" dir="ltr">
-                              {span.ms ?? 0}ms
-                              {span.fields?.usd ? ` · $${Number(span.fields.usd).toFixed(4)}` : ""}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
 
                     {(detail.trace.writes || []).length > 0 && (
                       <div className="mt-4 pt-3 border-t border-rule px-2">

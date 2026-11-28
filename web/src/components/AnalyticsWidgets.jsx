@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import clsx from "clsx";
 import {
   Area,
@@ -17,6 +17,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { CategoryTreemap, CategoryTrendsChart, VarianceBridgeChart, rollupOtherItems } from "./CategoryVisualizations.jsx";
 import { AXIS_PROPS, ChartLegend, ChartTableDisclosure, ChartTooltipBox, GRID_PROPS } from "./ChartWidgets.jsx";
 import { IconArrowDown, IconArrowUp, IconCheck, IconRotateCcw } from "./Icons.jsx";
 import { Badge, Button, EmptyState, HelpPopover, MoneyValue, Panel, PanelHeader, ProgressBar, Sheet } from "./ui.jsx";
@@ -476,8 +477,16 @@ function findCategoryNode(nodes, path) {
   return null;
 }
 
-export function CategoriesWidget({ data, modes, filters, catPath, setCatPath, onFilterChange, onModeChange }) {
-  const { t, tr } = useLanguage();
+export function CategoriesWidget({ data, modes, filters, catPath, setCatPath, onFilterChange, onModeChange, onDrillDown }) {
+  const { lang, t, tr } = useLanguage();
+  const [treemapZoom, setTreemapZoom] = useState("");
+  const catAnalytics = data?.category_analytics;
+
+  const anomalyMap = useMemo(() => {
+    const out = {};
+    for (const p of catAnalytics?.profiles || []) out[p.id] = p.anomaly;
+    return out;
+  }, [catAnalytics]);
 
   const activeCategories = useMemo(() => {
     const roots = data?.categories || [];
@@ -494,19 +503,24 @@ export function CategoriesWidget({ data, modes, filters, catPath, setCatPath, on
     return copy;
   }, [data, catPath, modes.catSort]);
 
+  const { visible: rolledCategories } = useMemo(
+    () => rollupOtherItems(activeCategories, modes.catLimit || 8, t.categoriesUi?.otherLabel || "Other"),
+    [activeCategories, modes.catLimit, t.categoriesUi],
+  );
+
   const totalSum = useMemo(() => activeCategories.reduce((acc, c) => acc + (c.total_pt || 0), 0), [activeCategories]);
-  const topCatMax = useMemo(() => Math.max(1, ...activeCategories.map((c) => c.total_pt || 0)), [activeCategories]);
+  const topCatMax = useMemo(() => Math.max(1, ...rolledCategories.map((c) => c.total_pt || 0)), [rolledCategories]);
 
   const pieData = useMemo(
     () =>
-      activeCategories.slice(0, 6).map((c, idx) => ({
-        name: tr(c.name || t.uncategorized),
+      rollupOtherItems(activeCategories, 6, t.categoriesUi?.otherLabel || "Other").visible.map((c, idx) => ({
+        name: c.isOther ? c.name_en : tr(c.name || t.uncategorized),
         value: egpNumber(c.total_pt || 0),
         pt: c.total_pt || 0,
         pct: totalSum > 0 ? Math.round(((c.total_pt || 0) / totalSum) * 100) : 0,
-        color: PIE_COLORS[idx % PIE_COLORS.length],
+        color: c.isOther ? "#64748b" : PIE_COLORS[idx % PIE_COLORS.length],
       })),
-    [activeCategories, totalSum, tr, t.uncategorized]
+    [activeCategories, totalSum, tr, t.uncategorized, t.categoriesUi],
   );
 
   const view = modes.catView || "bars";
@@ -540,24 +554,52 @@ export function CategoriesWidget({ data, modes, filters, catPath, setCatPath, on
               value={view}
               onChange={(v) => onModeChange({ catView: v })}
               items={[
+                { value: "treemap", label: t.chartsUi.modes.treemap },
                 { value: "bars", label: t.chartsUi.modes.bars },
-                { value: "donut", label: t.chartsUi.modes.donut },
+                { value: "variance", label: t.chartsUi.modes.variance },
+                { value: "trend", label: t.chartsUi.modes.trend },
                 { value: "table", label: t.chartsUi.modes.table },
               ]}
             />
-            <ModePills
-              value={modes.catSort || "amount"}
-              onChange={(v) => onModeChange({ catSort: v })}
-              items={[
-                { value: "amount", label: t.chartsUi.modes.sortAmount },
-                { value: "count", label: t.chartsUi.modes.sortCount },
-              ]}
-            />
+            {(view === "bars" || view === "table") && (
+              <ModePills
+                value={modes.catSort || "amount"}
+                onChange={(v) => onModeChange({ catSort: v })}
+                items={[
+                  { value: "amount", label: t.chartsUi.modes.sortAmount },
+                  { value: "count", label: t.chartsUi.modes.sortCount },
+                ]}
+              />
+            )}
           </div>
         }
       />
 
-      {activeCategories.length > 0 ? (
+      {view === "treemap" ? (
+        <CategoryTreemap
+          compact
+          hierarchy={catAnalytics?.hierarchy || []}
+          anomalyMap={anomalyMap}
+          zoomId={treemapZoom}
+          onZoomChange={setTreemapZoom}
+          onSelectCategory={(node) =>
+            onDrillDown?.({
+              type: "category_id",
+              key: node.id,
+              label: lang === "en" ? node.canonical_en || node.name_en : node.canonical || node.name_ar,
+            })
+          }
+        />
+      ) : view === "variance" ? (
+        <VarianceBridgeChart
+          compact
+          bridge={catAnalytics?.variance_bridge}
+          baseline="prev"
+          onSelectCategory={(node) => onDrillDown?.({ type: "category_id", key: node.id, label: node.name })}
+        />
+      ) : view === "trend" ? (
+        <CategoryTrendsChart compact trends={catAnalytics?.trends} />
+      ) : activeCategories.length > 0 ? (
         view === "donut" ? (
           <div className="flex flex-col sm:flex-row items-center gap-5 flex-1">
             <div className="w-[190px] h-[190px] shrink-0" dir="ltr">
@@ -638,18 +680,26 @@ export function CategoriesWidget({ data, modes, filters, catPath, setCatPath, on
           </div>
         ) : (
           <div className="space-y-3.5 flex-1">
-            {activeCategories.map((cat) => {
+            {rolledCategories.map((cat) => {
               const limit = cat.limit_pt || 0;
               const used = cat.total_pt || 0;
               const over = limit > 0 && used > limit;
-              const hasChildren = Array.isArray(cat.children) && cat.children.length > 0;
+              const hasChildren = !cat.isOther && Array.isArray(cat.children) && cat.children.length > 0;
               const share = totalSum > 0 ? Math.round((used / totalSum) * 100) : 0;
+              const isAnom = !cat.isOther && anomalyMap[cat.id] === "high";
               return (
-                <div key={cat.key} className="space-y-1.5">
+                <div key={cat.key || cat.id} className="space-y-1.5">
                   <div className="flex items-center justify-between gap-3 text-sm">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-medium text-ink truncate">{tr(cat.name || t.uncategorized)}</span>
+                      <button
+                        type="button"
+                        onClick={() => !cat.isOther && onDrillDown?.({ type: "category", key: cat.category || cat.key, label: tr(cat.name || t.uncategorized) })}
+                        className="font-medium text-ink truncate hover:text-brand text-start"
+                      >
+                        {cat.isOther ? cat.name_en : tr(cat.name || t.uncategorized)}
+                      </button>
                       <span className="text-[11px] text-faint num shrink-0">{share}%</span>
+                      {isAnom && <Badge tone="negative">{t.categoriesUi?.analytics?.anomalyBadge || "!"}</Badge>}
                       {hasChildren && (
                         <button
                           type="button"

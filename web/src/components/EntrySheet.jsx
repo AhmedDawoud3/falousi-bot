@@ -793,6 +793,18 @@ export function EditEntrySheet({
                   <option key={c} value={c} />
                 ))}
               </datalist>
+              {(entry.category_source || entry.category_reason || entry.category_needs_review) && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-faint">
+                  {entry.category_source && <Badge tone="neutral">{entry.category_source}</Badge>}
+                  {entry.category_confidence > 0 && (
+                    <Badge tone={entry.category_needs_review ? "warning" : "brand"}>
+                      {Math.round(entry.category_confidence * 100)}%
+                    </Badge>
+                  )}
+                  {entry.category_needs_review && <Badge tone="warning">{t.entriesUi.quick.needsReview}</Badge>}
+                  {entry.category_reason && <span className="truncate">{entry.category_reason}</span>}
+                </div>
+              )}
             </Field>
           )}
 

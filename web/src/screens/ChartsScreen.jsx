@@ -368,6 +368,7 @@ export function ChartsScreen() {
         setCatPath={setCatPath}
         onFilterChange={updateFilters}
         onModeChange={updateModes}
+        onDrillDown={openDrillDown}
       />
     ),
     accounts: <AccountsWidget data={data} modes={prefs.chartModes} onModeChange={updateModes} />,
