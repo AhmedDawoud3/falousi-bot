@@ -10,7 +10,7 @@ from test_web import BASE, SECRET
 
 from falousi import messages, planner, usage, webapi
 from falousi.agent import CHAT_TOOLS, READ_TOOLS, WRITE_TOOLS, Agent, guess_unlogged
-from falousi.auth import session_cookie
+from falousi.api.auth import session_cookie
 from falousi.money import fmt
 from falousi.telegram import handle_update, undo_button
 

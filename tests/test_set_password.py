@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 import set_web_password as script
 
-from falousi.auth import password_matches
+from falousi.api.auth import password_matches
 
 PASSWORD = "a-long-test-password"
 

@@ -61,6 +61,7 @@ from falousi.planner.paths import (
     path_figures,
     what_if,
 )
+from falousi.policy import free_delta
 
 __all__ = [
     "ANALYTICS_RANGES",
@@ -87,6 +88,7 @@ __all__ = [
     "entries_summary",
     "filter_rows",
     "flat_categories",
+    "free_delta",
     "goal_view",
     "guidance",
     "invested_value",

@@ -26,10 +26,10 @@ from falousi.agent.state import (
     WHERE,
 )
 from falousi.agent.tools import CHAT_TOOLS, INCOME_TOOLS, READ_TOOLS, Guard, Toolbox
+from falousi.api import Invalid, _empty, _json, _text
 from falousi.audit import Audit
 from falousi.money import fmt
 from falousi.store import time_key
-from falousi.webapi import Invalid, _empty, _json, _text
 
 
 def _body_json(body: bytes | None) -> dict[str, Any]:
@@ -251,7 +251,9 @@ class Agent:
             for name, label in messages.SPLIT_BUCKETS.items()
             if payload.get(name)
         ]
-        lines += [f"• «{goal['name']}»: {fmt(goal['pt'])} ج" for goal in payload["goals"] if goal["pt"]]
+        lines += [
+            f"• «{goal['name']}»: {fmt(goal['pt'])} ج" for goal in payload["goals"] if goal["pt"]
+        ]
         if payload["unassigned"]:
             lines.append(f"• {messages.SPLIT_UNASSIGNED}: {fmt(payload['unassigned'])} ج")
         return messages.SPLIT_PROPOSED.format(
@@ -387,7 +389,9 @@ class Agent:
                 dates.epoch_ms(now) - policy.DUPLICATE_MINUTES * 60_000 * 2
             )
             same_note = [
-                item for item in self.store.newest_transactions(NEARBY_ROWS) if item["kind"] == "free"
+                item
+                for item in self.store.newest_transactions(NEARBY_ROWS)
+                if item["kind"] == "free"
             ]
             flags = policy.entry_flags(row, nearby, same_note)
             if not flags or not self._take_alert(now):
@@ -440,7 +444,9 @@ class Agent:
             count = self.undo_run(ident)
             return messages.UNDO_DONE.format(count=count) if count else messages.UNDO_NOTHING
         if action == "del":
-            return messages.ENTRY_DELETED if self.core.delete_entry(ident) else messages.UNDO_NOTHING
+            return (
+                messages.ENTRY_DELETED if self.core.delete_entry(ident) else messages.UNDO_NOTHING
+            )
         return ""
 
     def tick(self, now: datetime) -> list[str]:
@@ -560,42 +566,44 @@ class Agent:
             undone[row["run_id"]] += 1 if row.get("undone") else 0
         runs = self.store.rows("agentruns")[:RECENT_RUNS]
         insight = self.store.get("state", "insight") or {}
-        return _json({
-            "proposals": [
-                {
-                    "id": row["RowKey"],
-                    "type": row["type"],
-                    "payload": json.loads(row["payload"]),
-                    "reason": row["reason"],
-                }
-                for row in self.store.rows("proposals", "status eq 'open'")
-            ],
-            "runs": [
-                {
-                    "id": row["RowKey"],
-                    "trigger": row["trigger"],
-                    "status": row["status"],
-                    "summary": row.get("summary", ""),
-                    "created_utc": row.get("created_utc", ""),
-                    "trace": row.get("trace", ""),
-                    "changes": changes[row["RowKey"]],
-                    "undone": bool(changes[row["RowKey"]])
-                    and undone[row["RowKey"]] == changes[row["RowKey"]],
-                }
-                for row in runs
-            ],
-            "insight": insight.get("text", ""),
-            "notes": [
-                {"id": row["RowKey"], "text": row["text"]}
-                for row in self.store.rows("agentnotes")
-            ],
-            "followups": [followups.view(row) for row in followups.waiting(self.store)],
-            "usage": {
-                "usd": round(usage.month_usd(self.store, now), 2),
-                "cap": usage.cap_usd(),
-                "over": usage.over_cap(self.store, now),
-            },
-        })
+        return _json(
+            {
+                "proposals": [
+                    {
+                        "id": row["RowKey"],
+                        "type": row["type"],
+                        "payload": json.loads(row["payload"]),
+                        "reason": row["reason"],
+                    }
+                    for row in self.store.rows("proposals", "status eq 'open'")
+                ],
+                "runs": [
+                    {
+                        "id": row["RowKey"],
+                        "trigger": row["trigger"],
+                        "status": row["status"],
+                        "summary": row.get("summary", ""),
+                        "created_utc": row.get("created_utc", ""),
+                        "trace": row.get("trace", ""),
+                        "changes": changes[row["RowKey"]],
+                        "undone": bool(changes[row["RowKey"]])
+                        and undone[row["RowKey"]] == changes[row["RowKey"]],
+                    }
+                    for row in runs
+                ],
+                "insight": insight.get("text", ""),
+                "notes": [
+                    {"id": row["RowKey"], "text": row["text"]}
+                    for row in self.store.rows("agentnotes")
+                ],
+                "followups": [followups.view(row) for row in followups.waiting(self.store)],
+                "usage": {
+                    "usd": round(usage.month_usd(self.store, now), 2),
+                    "cap": usage.cap_usd(),
+                    "over": usage.over_cap(self.store, now),
+                },
+            }
+        )
 
     def web_approve(self, key: str, *, now: datetime, **_: Any) -> Any:
         row = self.store.get("proposals", key)

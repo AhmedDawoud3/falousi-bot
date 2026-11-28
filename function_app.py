@@ -16,7 +16,7 @@ import azure.functions as func
 from falousi.net import quiet_http_logs
 
 if TYPE_CHECKING:
-    from falousi import trace, webapi
+    from falousi import api, trace
     from falousi.agent import Agent
     from falousi.core import Core
     from falousi.telegram import Telegram
@@ -33,7 +33,7 @@ class Deps:
     listen: object
     chat_id: int
     webhook_secret: str
-    web: webapi.WebApi
+    web: api.WebApi
     agent: Agent | None
     read_photo: object
     traces: trace.Sink
@@ -41,7 +41,7 @@ class Deps:
 
 
 def build(http):
-    from falousi import trace, usage, webapi
+    from falousi import api, trace, usage
     from falousi.agent import Agent
     from falousi.core import Core, Settings
     from falousi.llm.factory import (
@@ -92,7 +92,15 @@ def build(http):
             "fit_category",
             deployment,
             {"label": label, "merchant": merchant},
-            lambda: fit(foundry(), deployment, label, tree=tree, note=note, merchant=merchant, on_usage=counted(deployment)),
+            lambda: fit(
+                foundry(),
+                deployment,
+                label,
+                tree=tree,
+                note=note,
+                merchant=merchant,
+                on_usage=counted(deployment),
+            ),
             is_unknown=lambda out: not out,
         )
 
@@ -172,8 +180,14 @@ def build(http):
         return model_step(
             "categorize_decide",
             deployment,
-            {"note": entry.get("note", ""), "merchant": entry.get("merchant", ""), "allowed_root_id": payload.get("allowed_root_id", "")},
-            lambda: llm_decide_category(foundry(), deployment, payload, on_usage=counted(deployment)),
+            {
+                "note": entry.get("note", ""),
+                "merchant": entry.get("merchant", ""),
+                "allowed_root_id": payload.get("allowed_root_id", ""),
+            },
+            lambda: llm_decide_category(
+                foundry(), deployment, payload, on_usage=counted(deployment)
+            ),
             is_unknown=lambda out: not out or out.get("action") == "uncertain",
         )
 
@@ -185,7 +199,9 @@ def build(http):
             "plan_category_command",
             deployment,
             {"instruction": payload.get("instruction", "")},
-            lambda: llm_plan_category_command(foundry(), deployment, payload, on_usage=counted(deployment)),
+            lambda: llm_plan_category_command(
+                foundry(), deployment, payload, on_usage=counted(deployment)
+            ),
             is_unknown=lambda out: not out,
         )
 
@@ -209,7 +225,9 @@ def build(http):
         )
 
     # Both readers stay off until Gate G1b measures them on real samples.
-    active_accounts = lambda: [f"{row['name']}: {row['type']}" for row in core.read_accounts() if not row.get("archived")]
+    active_accounts = lambda: [
+        f"{row['name']}: {row['type']}" for row in core.read_accounts() if not row.get("archived")
+    ]
     read_photo = None
     if vision:
 
@@ -221,7 +239,14 @@ def build(http):
                 vision,
                 trace.Media(image, media_type),
                 lambda: readers.read_screenshot(
-                    foundry(), vision, image, media_type, counted(vision), core.category_tree(), core.examples(""), active_accounts()
+                    foundry(),
+                    vision,
+                    image,
+                    media_type,
+                    counted(vision),
+                    core.category_tree(),
+                    core.examples(""),
+                    active_accounts(),
                 ),
                 is_unknown=lambda out: out.doc_type == "unknown",
             )
@@ -236,7 +261,9 @@ def build(http):
             "read_sms",
             deployment,
             {"text": text, "accounts": accounts, "examples": examples},
-            lambda: readers.read_sms(foundry(), deployment, text, accounts, counted(deployment), categories, examples),
+            lambda: readers.read_sms(
+                foundry(), deployment, text, accounts, counted(deployment), categories, examples
+            ),
             is_unknown=lambda out: out.kind == "unknown",
         )
 
@@ -269,7 +296,12 @@ def build(http):
     telegram = Telegram(os.environ["TELEGRAM_BOT_TOKEN"], http)
 
     def send(text, reply_markup=None):
-        telegram.call("sendMessage", chat_id=chat_id, text=text, **({"reply_markup": reply_markup} if reply_markup else {}))
+        telegram.call(
+            "sendMessage",
+            chat_id=chat_id,
+            text=text,
+            **({"reply_markup": reply_markup} if reply_markup else {}),
+        )
 
     def send_document(filename, data):
         telegram.send_document(chat_id, filename, data)
@@ -288,12 +320,24 @@ def build(http):
         from falousi.capture import parser as parser_mod
 
         trace.searchable(spoken)
-        return _capped_match_step("match_merchant_alias", parser_mod.match_merchant_alias, {"spoken": spoken, "candidates": len(known)}, spoken, known)
+        return _capped_match_step(
+            "match_merchant_alias",
+            parser_mod.match_merchant_alias,
+            {"spoken": spoken, "candidates": len(known)},
+            spoken,
+            known,
+        )
 
     def match_sms_candidate(incoming, candidates):
         from falousi.capture import parser as parser_mod
 
-        return _capped_match_step("match_sms_candidate", parser_mod.match_sms_candidate, {"incoming": incoming, "candidates": len(candidates)}, incoming, candidates)
+        return _capped_match_step(
+            "match_sms_candidate",
+            parser_mod.match_sms_candidate,
+            {"incoming": incoming, "candidates": len(candidates)},
+            incoming,
+            candidates,
+        )
 
     core = Core(
         store,
@@ -326,14 +370,19 @@ def build(http):
             max_messages=int(os.environ.get("AGENT_MAX_MESSAGES_PER_DAY", "3")),
             reasoning_effort=os.environ.get("AGENT_REASONING_EFFORT", "medium"),
         )
+
     def translate(texts, target):
         from falousi import translate as tr_mod
 
-        with trace.step("translate", "model", input={"texts": texts, "target": target}, deployment=translator) as step:
+        with trace.step(
+            "translate", "model", input={"texts": texts, "target": target}, deployment=translator
+        ) as step:
             if usage.over_cap(store, datetime.now(UTC)):
                 step.output = tr_mod.translate_texts(None, "", texts, target, store=store)
             else:
-                step.output = tr_mod.translate_texts(foundry(), translator, texts, target, store=store, on_usage=counted(translator))
+                step.output = tr_mod.translate_texts(
+                    foundry(), translator, texts, target, store=store, on_usage=counted(translator)
+                )
             return step.output
 
     def suggest_budget(ctx, *, lang="ar"):
@@ -354,7 +403,7 @@ def build(http):
             ),
         )
 
-    web_api = webapi.WebApi(
+    web_api = api.WebApi(
         core,
         os.environ.get("WEB_SESSION_SECRET", ""),
         os.environ.get("WEB_BASE_URL", ""),
@@ -432,7 +481,9 @@ def telegram_webhook(req: func.HttpRequest, work: func.Out[str]) -> func.HttpRes
 
         d = deps()
         with trace.request(d.traces, "telegram", "message") as traced:
-            if not secret_matches(req.headers.get("X-Telegram-Bot-Api-Secret-Token", ""), d.webhook_secret):
+            if not secret_matches(
+                req.headers.get("X-Telegram-Bot-Api-Secret-Token", ""), d.webhook_secret
+            ):
                 trace.outsider("bad_secret")
                 return func.HttpResponse(status_code=200)
 
@@ -486,14 +537,18 @@ def answer_question(message: func.QueueMessage) -> None:
             enrich_rows.append(key)
     for row_key in enrich_rows:
         try:
-            with trace.request(d.traces, "job", "enrich", input=row_key, parent=work.get("trace", "")) as traced:
+            with trace.request(
+                d.traces, "job", "enrich", input=row_key, parent=work.get("trace", "")
+            ) as traced:
                 traced.root.output = d.core.enrich_entry(row_key, datetime.now(UTC))
         except Exception as error:  # noqa: BLE001
             log.error("queued enrich failed: %s", type(error).__name__)
     question = work.get("question")
     if question:
         try:
-            with trace.request(d.traces, "job", "question", input=question, parent=work.get("trace", "")) as traced:
+            with trace.request(
+                d.traces, "job", "question", input=question, parent=work.get("trace", "")
+            ) as traced:
                 trace.searchable(question)
                 turn = d.agent.chat_turn(question, datetime.now(UTC), source="telegram")
                 traced.root.output = turn["text"]
@@ -503,13 +558,17 @@ def answer_question(message: func.QueueMessage) -> None:
             log.error("queued question failed: %s", type(error).__name__)
     if work.get("entries"):
         try:
-            with trace.request(d.traces, "job", "entry check", input=work["entries"], parent=work.get("trace", "")) as traced:
+            with trace.request(
+                d.traces, "job", "entry check", input=work["entries"], parent=work.get("trace", "")
+            ) as traced:
                 traced.root.output = d.agent.check_entries(work["entries"], datetime.now(UTC))
         except Exception as error:  # noqa: BLE001
             log.error("queued entry check failed: %s", type(error).__name__)
     for income in work.get("income", []):
         try:
-            with trace.request(d.traces, "job", "income", input=income, parent=work.get("trace", "")) as traced:
+            with trace.request(
+                d.traces, "job", "income", input=income, parent=work.get("trace", "")
+            ) as traced:
                 traced.root.output = d.agent.split_income(income, datetime.now(UTC))
         except Exception as error:  # noqa: BLE001
             log.error("queued income failed: %s", type(error).__name__)
@@ -553,7 +612,11 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
         # The login form carries the password and restore carries backup rows, so their bodies are never kept.
         clean_path = path.strip("/")
         trace_source = "sms" if clean_path == "api/inbound/sms" else "web"
-        kept = {"bytes": len(body)} if clean_path in ("login", "api/restore", "api/inbound/sms") else trace.body(headers.get("content-type"), body)
+        kept = (
+            {"bytes": len(body)}
+            if clean_path in ("login", "api/restore", "api/inbound/sms")
+            else trace.body(headers.get("content-type"), body)
+        )
         sent = {"query": dict(req.params), "headers": trace.headers(headers), "body": kept}
         pending_work = {}
         trace_timing = {}
@@ -568,12 +631,21 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
             return True
 
         with (
-            trace.request(d.traces, trace_source, f"{req.method} /{path}", input=sent, offload=enqueue_trace, timing=trace_timing) as traced,
+            trace.request(
+                d.traces,
+                trace_source,
+                f"{req.method} /{path}",
+                input=sent,
+                offload=enqueue_trace,
+                timing=trace_timing,
+            ) as traced,
             d.core.collecting_income() as income,
             d.core.collecting_spending() as spending,
             d.core.collecting_enrich() as enrich,
         ):
-            answer = d.web.handle(req.method, path, dict(req.params), headers, body, datetime.now(UTC))
+            answer = d.web.handle(
+                req.method, path, dict(req.params), headers, body, datetime.now(UTC)
+            )
             shown = trace.body(answer.content_type, answer.body)
             traced.root.output = {"status": answer.status, "body": shown}
             if isinstance(shown, dict):
@@ -591,9 +663,14 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
     resp_headers = dict(answer.headers)
     if "ms" in trace_timing and "Server-Timing" in resp_headers:
         desc = 'trace;desc="queued"' if trace_timing.get("queued") else "trace"
-        resp_headers["Server-Timing"] = f'{resp_headers["Server-Timing"]}, {desc};dur={trace_timing["ms"]:.2f}'
+        resp_headers["Server-Timing"] = (
+            f"{resp_headers['Server-Timing']}, {desc};dur={trace_timing['ms']:.2f}"
+        )
     return func.HttpResponse(
-        answer.body, status_code=answer.status, headers=resp_headers, mimetype=answer.content_type or None
+        answer.body,
+        status_code=answer.status,
+        headers=resp_headers,
+        mimetype=answer.content_type or None,
     )
 
 
@@ -605,6 +682,10 @@ def weekly_backup(timer: func.TimerRequest) -> None:
         d = deps()
         with trace.request(d.traces, "job", "backup") as traced:
             result = d.core.send_backup(datetime.now(UTC))
-            traced.root.output = {"file": result.get("file", ""), "bytes": result.get("bytes", 0), "ok": result.get("ok", False)}
+            traced.root.output = {
+                "file": result.get("file", ""),
+                "bytes": result.get("bytes", 0),
+                "ok": result.get("ok", False),
+            }
     except Exception as error:  # noqa: BLE001
         log.error("backup failed: %s", type(error).__name__)

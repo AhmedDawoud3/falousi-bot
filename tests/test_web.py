@@ -632,7 +632,7 @@ def test_message_with_lang_english(web):
 
 
 def test_entries_show_when_they_were_logged_in_cairo_time():
-    from falousi.webapi import logged_cairo
+    from falousi.api import logged_cairo
 
     assert logged_cairo("2026-11-04T19:40:00+00:00") == "2026-11-04 21:40"  # Cairo is UTC+2 in winter
     assert logged_cairo("2026-07-01T22:30:00+00:00") == "2026-07-02 01:30"  # UTC+3 in summer, past midnight

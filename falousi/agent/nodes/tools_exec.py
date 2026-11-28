@@ -19,7 +19,7 @@ def _dispatch_tool(
     now: Any,
     guard: Any,
 ) -> Any:
-    from falousi.webapi import Invalid
+    from falousi.api import Invalid
 
     model = by_name.get(call.name)
     if model is None:
@@ -58,11 +58,13 @@ def execute_tools(state: AgentGraphState) -> dict[str, Any]:
     for call in calls:
         steps += 1
         result = _traced_call(agent, by_name, call, run_id, now, guard)
-        history.append({
-            "type": "function_call_output",
-            "call_id": call.call_id,
-            "output": json.dumps(result, ensure_ascii=False),
-        })
+        history.append(
+            {
+                "type": "function_call_output",
+                "call_id": call.call_id,
+                "output": json.dumps(result, ensure_ascii=False),
+            }
+        )
     exec_log = [*state.get("execution", []), "execute_tools"]
     with trace.step("execute_tools", "graph_node", input={"count": len(calls)}) as sp:
         sp.output = {"steps": steps}

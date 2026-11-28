@@ -18,7 +18,7 @@ def _probe(code: str) -> list[str]:
 def test_importing_function_app_skips_heavy_modules():
     loaded = _probe(
         "import sys, function_app; "
-        "heavy = ('openai', 'httpx', 'azure.data.tables', 'falousi.webapi', 'falousi.core', "
+        "heavy = ('openai', 'httpx', 'azure.data.tables', 'falousi.api', 'falousi.webapi', 'falousi.core', "
         "'falousi.agent', 'falousi.capture.parser', 'falousi.capture.readers', "
         "'falousi.llm.translate', 'falousi.export'); "
         "print('\\n'.join(m for m in heavy if m in sys.modules))"
@@ -31,7 +31,7 @@ def test_health_endpoint_stays_lightweight():
         "import sys, azure.functions as func, function_app; "
         "res = function_app.health.build().get_user_function()(func.HttpRequest('GET', '/api/health', body=b'')); "
         "assert res.get_body() == b'ok'; "
-        "heavy = ('openai', 'httpx', 'azure.data.tables', 'falousi.webapi', 'falousi.core', 'falousi.agent'); "
+        "heavy = ('openai', 'httpx', 'azure.data.tables', 'falousi.api', 'falousi.webapi', 'falousi.core', 'falousi.agent'); "
         "print('\\n'.join(m for m in heavy if m in sys.modules))"
     )
     assert out == []

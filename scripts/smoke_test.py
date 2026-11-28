@@ -13,7 +13,7 @@ import httpx
 from common import ROOT, load_settings, run
 from configure_app import STORAGE
 
-from falousi.auth import session_cookie
+from falousi.api.auth import session_cookie
 from falousi.store import connect
 from falousi.telegram import Telegram
 

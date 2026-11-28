@@ -17,7 +17,7 @@ from azure.identity import AzureCliCredential
 from common import ROOT, load_settings, run
 from configure_app import put_secret, vault_token, write_app_settings
 
-from falousi.auth import hash_password
+from falousi.api.auth import hash_password
 
 MIN_LENGTH = 10
 
