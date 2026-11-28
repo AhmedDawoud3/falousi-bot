@@ -3,7 +3,7 @@ import { catLabel, catPathLabel, useLanguage } from "../i18n/index.jsx";
 import { egp } from "../ui/money.js";
 import { EmptyState } from "../ui/ui.jsx";
 
-const CAT_PALETTE = [
+export const CAT_PALETTE = [
   "#0d6b62",
   "#48c9b8",
   "#2f855a",

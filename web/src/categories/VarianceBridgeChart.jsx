@@ -11,7 +11,7 @@ import {
 import { AXIS_PROPS, ChartTooltipBox, GRID_PROPS } from "../charts/ChartWidgets.jsx";
 import { catLabel, useLanguage } from "../i18n/index.jsx";
 import { egp } from "../ui/money.js";
-import { EmptyState } from "../ui/ui.jsx";
+import { Badge, EmptyState, Select } from "../ui/ui.jsx";
 
 export function VarianceBridgeChart({
   bridge,

@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { api } from "../api/api.js";
 import { announceSavedEntry } from "../app/saveFeedback.js";
 import { useLanguage } from "../i18n/index.jsx";
-import { isoTimeCairo, isoTodayCairo } from "../ui/money.js";
+import { isoTimeCairo, isoTodayCairo, shortId } from "../ui/money.js";
 import { Button, Field, Input, Select, Sheet } from "../ui/ui.jsx";
 import { KINDS } from "./EntrySheet.jsx";
 import { ShareListEditor } from "./SharesFields.jsx";

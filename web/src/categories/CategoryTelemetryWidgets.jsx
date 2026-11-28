@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { AXIS_PROPS, ChartLegend, ChartTooltipBox, GRID_PROPS } from "../charts/ChartWidgets.jsx";
 import { catLabel, useLanguage } from "../i18n/index.jsx";
 import { egp, formatNumber } from "../ui/money.js";
 import { EmptyState, Panel, PanelHeader } from "../ui/ui.jsx";

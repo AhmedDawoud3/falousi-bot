@@ -422,6 +422,7 @@ export function EditEntrySheet({
           receiptHasPriced={receiptHasPriced}
           receiptTotalPt={receiptTotalPt}
           receiptDraft={receiptDraft}
+          amount={amount}
           onReceiptChange={handleReceiptChange}
           onAmountChange={setAmount}
           ReceiptEditor={ReceiptEditor}

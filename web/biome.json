@@ -18,6 +18,9 @@
       "complexity": {
         "noImportantStyles": "off"
       },
+      "correctness": {
+        "noUndeclaredVariables": "error"
+      },
       "suspicious": {
         "noArrayIndexKey": "off",
         "noUnknownAtRules": "off"

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import {
   CategoryTreemap,
@@ -8,7 +8,7 @@ import {
 } from "../categories/CategoryVisualizations.jsx";
 import { useLanguage } from "../i18n/index.jsx";
 import { egp, egpNumber } from "../ui/money.js";
-import { Badge, EmptyState, Panel, PanelHeader, ProgressBar } from "../ui/ui.jsx";
+import { Badge, EmptyState, MoneyValue, Panel, PanelHeader, ProgressBar } from "../ui/ui.jsx";
 import { ChartTooltipBox } from "./ChartWidgets.jsx";
 import { findCategoryNode, ModePills, PIE_COLORS } from "./WidgetControls.jsx";
 

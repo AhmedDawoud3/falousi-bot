@@ -1,6 +1,6 @@
 import { IconPlus, IconTrash } from "../ui/Icons.jsx";
 import { egp } from "../ui/money.js";
-import { Input } from "../ui/ui.jsx";
+import { Button, Input } from "../ui/ui.jsx";
 
 export function ShareListEditor({
   splitOn,

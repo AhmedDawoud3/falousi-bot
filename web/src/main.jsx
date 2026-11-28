@@ -47,11 +47,20 @@ function AppToaster() {
   );
 }
 
-if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
+window.addEventListener("vite:preloadError", (event) => {
+  if (!sessionStorage.getItem("falousi.chunkReload")) {
+    event.preventDefault();
+    sessionStorage.setItem("falousi.chunkReload", "1");
+    window.location.reload();
+  }
+});
+
+window.addEventListener("load", () => {
+  sessionStorage.removeItem("falousi.chunkReload");
+  if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
-  });
-}
+  }
+});
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>

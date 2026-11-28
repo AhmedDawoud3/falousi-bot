@@ -1,8 +1,42 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { Component, lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { api } from "./api/api.js";
 import { AppShell } from "./app/AppShell.jsx";
 import { EntriesScreen } from "./entries/EntriesScreen.jsx";
 import { HomeScreen } from "./home/HomeScreen.jsx";
+import { useLanguage } from "./i18n/index.jsx";
+import { ErrorBlock } from "./ui/ui.jsx";
+
+class ScreenErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidUpdate(prevProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <ErrorBlock
+          message={this.props.fallbackMessage}
+          onRetry={() => {
+            this.setState({ hasError: false });
+            this.props.onRetry?.();
+          }}
+        />
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const CommandPalette = lazy(() =>
   import("./app/CommandPalette.jsx").then((m) => ({ default: m.CommandPalette })),
@@ -62,6 +96,7 @@ function tabFromHash() {
 }
 
 export function App() {
+  const { t } = useLanguage();
   const [tab, setTab] = useState(tabFromHash);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [newEntryOpen, setNewEntryOpen] = useState(false);
@@ -208,9 +243,11 @@ export function App() {
         onOpenCommand={() => setCmdOpen(true)}
         onOpenNewEntry={() => setNewEntryOpen(true)}
       >
-        <Suspense fallback={<div className="py-12 text-center text-sm text-muted">…</div>}>
-          {renderScreen()}
-        </Suspense>
+        <ScreenErrorBoundary resetKey={tab} fallbackMessage={t.loadFailed}>
+          <Suspense fallback={<div className="py-12 text-center text-sm text-muted">…</div>}>
+            {renderScreen()}
+          </Suspense>
+        </ScreenErrorBoundary>
       </AppShell>
 
       {cmdOpen && (

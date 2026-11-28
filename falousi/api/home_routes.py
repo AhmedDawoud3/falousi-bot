@@ -7,6 +7,7 @@ import hmac
 import json
 import mimetypes
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -33,6 +34,26 @@ from falousi.api.helpers import (
     entry_view,
 )
 from falousi.money import fmt, to_pt
+
+_ASSET_EXTS = frozenset(
+    {
+        ".js",
+        ".mjs",
+        ".css",
+        ".map",
+        ".json",
+        ".webmanifest",
+        ".woff2",
+        ".woff",
+        ".ttf",
+        ".svg",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+        ".ico",
+    }
+)
 
 
 class HomeRoutesMixin(_ApiHost):
@@ -513,7 +534,13 @@ class HomeRoutesMixin(_ApiHost):
         dist = dist_dir()
         relative = path.lstrip("/") or "index.html"
         target = (dist / relative).resolve()
-        if not target.is_relative_to(dist.resolve()) or not target.is_file():
+        if not target.is_relative_to(dist.resolve()):
+            target = dist / "index.html"
+            if not target.is_file():
+                return _empty(404)
+        elif not target.is_file():
+            if relative.startswith("assets/") or Path(relative).suffix.lower() in _ASSET_EXTS:
+                return _empty(404)
             target = dist / "index.html"
             if not target.is_file():
                 return _empty(404)

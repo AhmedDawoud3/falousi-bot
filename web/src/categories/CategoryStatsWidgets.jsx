@@ -16,9 +16,10 @@ import {
   ZAxis,
 } from "recharts";
 import { AXIS_PROPS, ChartLegend, ChartTooltipBox, GRID_PROPS } from "../charts/ChartWidgets.jsx";
-import { catLabel, useLanguage } from "../i18n/index.jsx";
+import { catLabel, catPathLabel, useLanguage } from "../i18n/index.jsx";
 import { egp, formatNumber } from "../ui/money.js";
 import { Badge, EmptyState, Segmented } from "../ui/ui.jsx";
+import { CAT_PALETTE } from "./CategoryTreemap.jsx";
 
 export function CategoryTrendsChart({ trends, compact = false }) {
   const { lang, t } = useLanguage();

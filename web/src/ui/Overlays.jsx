@@ -2,7 +2,7 @@ import clsx from "clsx";
 import { useEffect, useState } from "react";
 import { useLanguage } from "../i18n/index.jsx";
 import { IconClose } from "./Icons.jsx";
-import { egpNumber } from "./money.js";
+import { egpNumber, formatNumber } from "./money.js";
 import { Badge, MoneyValue } from "./Primitives.jsx";
 
 export function HelpPopover({ open: controlledOpen, onToggle, title, body, align = "start" }) {

@@ -4,6 +4,7 @@ import {
   CartesianGrid,
   ComposedChart,
   Line,
+  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -11,7 +12,7 @@ import {
 } from "recharts";
 import { useLanguage } from "../i18n/index.jsx";
 import { compactEgp, egp, egpNumber } from "../ui/money.js";
-import { EmptyState, Panel, PanelHeader } from "../ui/ui.jsx";
+import { EmptyState, HelpPopover, Panel, PanelHeader } from "../ui/ui.jsx";
 import {
   AXIS_PROPS,
   ChartLegend,

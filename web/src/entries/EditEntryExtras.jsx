@@ -15,6 +15,7 @@ export function EditEntryExtras({
   receiptHasPriced,
   receiptTotalPt,
   receiptDraft,
+  amount,
   onReceiptChange,
   onAmountChange,
   ReceiptEditor,

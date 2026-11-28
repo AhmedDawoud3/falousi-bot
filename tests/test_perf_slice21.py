@@ -124,6 +124,13 @@ def test_static_assets_gzip_and_cache_control(store, tmp_path, monkeypatch):
     assert root_gz.headers["Cache-Control"] == "no-cache"
     assert gzip.decompress(root_gz.body) == html_bytes
 
+    missing_asset = client.call("GET", "/assets/missing-chunk.js", cookie=False)
+    assert missing_asset.status == 404
+
+    spa_route = client.call("GET", "/some-spa-route", cookie=False)
+    assert spa_route.status == 200
+    assert spa_route.body == html_bytes
+
 
 def test_dashboard_cache_hit_miss_and_write_invalidation(store):
     bot = Bot(store)

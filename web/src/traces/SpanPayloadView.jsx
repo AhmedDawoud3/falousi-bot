@@ -1,3 +1,4 @@
+import { Badge } from "../ui/ui.jsx";
 import { isMediaRef, messagesOf, parsedJson, ROLE_TONE, SETTING_KEYS } from "./traceFormatters.js";
 
 function ReadableMessage({ message }) {
