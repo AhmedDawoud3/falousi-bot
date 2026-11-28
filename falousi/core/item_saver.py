@@ -1,0 +1,344 @@
+"""Transaction item row construction, reverse SMS merging, and post-save hooks."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Any
+from uuid import uuid4
+
+from falousi.core.shared import (
+    CATEGORIZABLE_KINDS,
+    SPENDING_KINDS,
+    _CoreBase,
+    _involves_people,
+    _new_enrich,
+    _new_income,
+    _new_spending,
+    _saved_rows,
+)
+from falousi.domain import dates, policy
+from falousi.storage.store import time_key
+
+
+class ItemSaverMixin(_CoreBase):
+    """Build transaction rows, apply rules/refunds, merge SMS, and fire collection hooks."""
+
+    def _apply_refund_match(self, item: dict[str, Any], kind: str, day: str) -> dict[str, Any]:
+        refund_of = item.get("refund_of", "")
+        if kind != "refund" or refund_of:
+            return item
+        matched = self._match_refund_purchase(item, day)
+        if not matched:
+            return item
+        updated = item | {"refund_of": matched["RowKey"]}
+        if updated.get("category_source") != "owner" and matched.get("category"):
+            updated |= {"category": matched["category"], "category_source": "rule"}
+        if not updated.get("merchant") and matched.get("merchant"):
+            updated |= {
+                "merchant": matched["merchant"],
+                "merchant_key": (
+                    matched.get("merchant_key") or policy.merchant_key(matched["merchant"])
+                ),
+            }
+        return updated
+
+    def _apply_exact_rule(self, item: dict[str, Any], kind: str) -> dict[str, Any]:
+        if (
+            kind not in CATEGORIZABLE_KINDS
+            or item.get("category")
+            or item.get("category_source") == "owner"
+        ):
+            return item
+        rm = self._eval_exact_rule(item | {"kind": kind})
+        if not rm:
+            return item
+        return item | {
+            "category": rm.target_path,
+            "category_id": rm.target_category_id,
+            "category_source": "rule",
+            "category_confidence": 1.0,
+            "category_rule_id": rm.rule_id,
+        }
+
+    def _build_row_doc(
+        self,
+        base: dict[str, Any],
+        entry: dict[str, Any],
+        item: dict[str, Any],
+        kind: str,
+        amount_pt: int,
+        my_share_pt: int,
+        shares: list[dict[str, Any]],
+        note: str | None,
+        single_receipt: str,
+        now: datetime,
+        offset: int,
+    ) -> dict[str, Any]:
+        item = self._apply_refund_match(item, kind, entry["date"])
+        item = self._apply_exact_rule(item, kind)
+        short_id = uuid4().hex[:8]
+        rec_str = item.get("receipt") or single_receipt or ""
+        cat = self.category(item["category"])
+        cat_id = item.get("category_id") or (self._category_id_of(cat) if cat else "")
+        cat_src = (
+            item.get("category_source")
+            if cat and item.get("category_source") in ("owner", "rule")
+            else ""
+        )
+        doc = base | {
+            "RowKey": time_key(dates.epoch_ms(now) + offset, short_id),
+            "id": short_id,
+            "amount_pt": amount_pt,
+            "my_share_pt": my_share_pt,
+            "shares": json.dumps(shares, ensure_ascii=False) if shares else "",
+            "kind": kind,
+            "category": cat,
+            "category_id": cat_id,
+            "category_source": cat_src,
+            "category_confidence": float(
+                item.get("category_confidence") or (1.0 if cat_src in ("owner", "rule") else 0.0)
+            ),
+            "category_rule_id": item.get("category_rule_id") or "",
+            "merchant": item.get("merchant", ""),
+            "merchant_key": item.get("merchant_key", ""),
+            "estimated": bool(base["estimated"] or item.get("estimated")),
+            "note": item["note"] if note is None else note,
+            "to_account": entry["to_account"],
+            "goal_id": item["goal_id"],
+            "refund_of": item.get("refund_of", ""),
+            "goal": item["goal"],
+        }
+        if rec_str:
+            doc["receipt"] = rec_str
+        return doc
+
+    def _record_row_merchant_and_prices(
+        self,
+        row: dict[str, Any],
+        src_item: dict[str, Any],
+        *,
+        allow_store_type: bool = False,
+    ) -> None:
+        receipt_dict = None
+        if row.get("receipt"):
+            try:
+                parsed = json.loads(row["receipt"])
+                receipt_dict = parsed if isinstance(parsed, dict) else None
+            except ValueError:
+                receipt_dict = None
+        merchant_payload: dict[str, Any] | None = None
+        if receipt_dict is not None:
+            if receipt_dict.get("merchant"):
+                merchant_payload = receipt_dict
+        elif row.get("merchant"):
+            merchant_payload = {"merchant": row["merchant"]}
+            if allow_store_type:
+                merchant_payload["store_type"] = src_item.get("merchant_detail", "")
+        if merchant_payload is not None:
+            self.record_merchant(
+                merchant_payload,
+                row["date"],
+                category=row.get("category", ""),
+                spoken=src_item.get("merchant_spoken", ""),
+                row_key=row["RowKey"],
+                amount_pt=row["amount_pt"],
+                kind=row["kind"],
+                note=row.get("note", ""),
+                category_source=row.get("category_source", ""),
+            )
+        if receipt_dict is not None:
+            self.learn_prices(receipt_dict, row["date"], row_key=row["RowKey"])
+
+    def _collect_save_hooks(
+        self,
+        entry: dict[str, Any],
+        rows: list[dict[str, Any]],
+        stored_rows: list[dict[str, Any]],
+        now: datetime,
+    ) -> None:
+        reimb_prop = None
+        if len(stored_rows) == 1 and stored_rows[0]["kind"] in (
+            "free",
+            "fixed",
+            "income",
+            "from_person",
+        ):
+            reimb_prop = self._check_reimbursement(stored_rows[0], now)
+            if reimb_prop:
+                entry["_reimburse_proposal"] = reimb_prop
+        collected = _new_income.get()
+        if collected is not None and self.mode() == "income":
+            skip_ids = {reimb_prop["transfer_id"]} if reimb_prop else set()
+            collected += [
+                row["RowKey"]
+                for row in rows
+                if row["kind"] == "income"
+                and row["amount_pt"] > 0
+                and row["RowKey"] not in skip_ids
+            ]
+        rec_rows = [row for row in rows if row.get("receipt")]
+        if rec_rows:
+            self._remember_receipt(rec_rows[-1]["RowKey"], now)
+        spending = _new_spending.get()
+        if spending is not None:
+            spending += [
+                row["RowKey"] for row in rows if row["kind"] == "free" and row["amount_pt"] > 0
+            ]
+        enrich = _new_enrich.get()
+        if enrich is not None:
+            enrich += [
+                row["RowKey"]
+                for row in stored_rows
+                if (
+                    row.get("category_source") not in ("owner", "rule")
+                    and row["kind"] in CATEGORIZABLE_KINDS
+                    and not row.get("category")
+                )
+                or bool(row.get("receipt"))
+            ]
+
+    def _expand_item_rows(
+        self,
+        base: dict[str, Any],
+        entry: dict[str, Any],
+        balances: dict[str, int],
+        now: datetime,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any] | None]]:
+        items = entry["items"]
+        single_receipt = entry.get("receipt", "") if len(items) == 1 else ""
+        rows: list[dict[str, Any]] = []
+        row_items: list[dict[str, Any] | None] = []
+
+        def emit(
+            item: dict[str, Any],
+            kind: str,
+            amount_pt: int,
+            my_share_pt: int,
+            shares: list[dict[str, Any]],
+            note: str | None = None,
+            src: dict[str, Any] | None = None,
+        ) -> None:
+            doc = self._build_row_doc(
+                base,
+                entry,
+                item,
+                kind,
+                amount_pt,
+                my_share_pt,
+                shares,
+                note,
+                single_receipt,
+                now,
+                len(rows),
+            )
+            rows.append(doc)
+            row_items.append(src)
+            for share in shares:
+                balances[share["person"]] = balances.get(share["person"], 0) + share["pt"]
+
+        for item in items:
+            amount = item["amount_pt"]
+            if item["kind"] in ("to_person", "from_person"):
+                sign = 1 if item["kind"] == "to_person" else -1
+                emit(
+                    item,
+                    item["kind"],
+                    amount,
+                    0,
+                    [{"person": self._person(item["person"]), "pt": sign * amount}],
+                    src=item,
+                )
+            elif item.get("paid_by"):
+                emit(
+                    item,
+                    item["kind"],
+                    0,
+                    amount,
+                    [{"person": self._person(item["paid_by"]), "pt": -amount}],
+                    src=item,
+                )
+            else:
+                shares: list[dict[str, Any]] = []
+                for other in item.get("others") or []:
+                    key = self._person(other["person"])
+                    if other["paid"]:
+                        missing = max(0, other["pt"] - max(0, -balances.get(key, 0)))
+                        if missing:
+                            emit(
+                                item,
+                                "from_person",
+                                missing,
+                                0,
+                                [{"person": key, "pt": -missing}],
+                                other["person"],
+                            )
+                    shares.append({"person": key, "pt": other["pt"]})
+                emit(
+                    item,
+                    item["kind"],
+                    amount,
+                    amount - sum(share["pt"] for share in shares),
+                    shares,
+                    src=item,
+                )
+        return rows, row_items
+
+    def _save_items(
+        self, entry: dict[str, Any], now: datetime
+    ) -> tuple[list[dict[str, Any]], dict[str, int] | None]:
+        items = entry["items"]
+        people = _involves_people(items)
+        balances = (
+            policy.person_balances(self.store.rows("transactions", "deleted eq false"))
+            if people
+            else {}
+        )
+        base: dict[str, Any] = {
+            "created_utc": now.isoformat(),
+            "date": entry["date"],
+            "time": entry.get("time") or dates.local_time(now.isoformat()),
+            "raw_text": entry["raw_text"],
+            "source": entry["source"],
+            "channel": entry["channel"],
+            "account": entry["account"],
+            "message_id": entry["message_id"],
+            "estimated": entry["action"] == "balance",
+            "group_id": uuid4().hex[:8] if people else "",
+            "guess": entry.get("guess", ""),
+            "agent_run_id": "",
+            "sms_matched": bool(entry.get("sms_matched")),
+            "sms_ref": entry.get("sms_ref", ""),
+            "sms_text": entry.get("sms_text", ""),
+            "reimbursed_by": "",
+            "reimbursed_of": "",
+            "deleted": False,
+        }
+        rows, row_items = self._expand_item_rows(base, entry, balances, now)
+        stored_rows = [{k: v for k, v in row.items() if k != "goal"} for row in rows]
+        if (
+            entry.get("source") != "sms"
+            and entry.get("action") != "balance"
+            and len(stored_rows) == 1
+            and stored_rows[0]["kind"] in SPENDING_KINDS
+            and not stored_rows[0].get("shares")
+        ):
+            single_rec = stored_rows[0].get("receipt") or ""
+            merged_sms = self._try_reverse_sms_match(
+                stored_rows[0], entry, receipt_json=single_rec, now=now
+            )
+            if merged_sms:
+                self._record_row_merchant_and_prices(merged_sms, row_items[0] or {})
+                saved_out = _saved_rows.get()
+                if saved_out is not None:
+                    saved_out.append(merged_sms)
+                return [merged_sms], None
+        self.store.add_transactions(stored_rows)
+        for row, src_item in zip(stored_rows, row_items, strict=True):
+            if src_item is not None and row["kind"] in SPENDING_KINDS:
+                self._record_row_merchant_and_prices(row, src_item, allow_store_type=True)
+        saved_out = _saved_rows.get()
+        if saved_out is not None:
+            saved_out.extend(stored_rows)
+        self._collect_save_hooks(entry, rows, stored_rows, now)
+        return rows, balances if people else None

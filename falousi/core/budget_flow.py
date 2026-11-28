@@ -1,36 +1,27 @@
-"""Slash commands, budget/pool state, alerts, accounts, backups, and restore."""
+"""Slash commands, monthly/pool budget resolution, and spending threshold alerts."""
 
 from __future__ import annotations
 
 import json
-import logging
-import secrets
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 from falousi import planner, taxonomy
 from falousi.core.shared import (
     EXPORT_MONTH,
-    FIRST_ACCOUNTS,
-    INCOME_LOOKBACK_DAYS,
     LAST_COUNT,
     MAX_BUDGET_PT,
-    MODES,
-    PACE_DAYS,
     Month,
     Reply,
     _CoreBase,
 )
 from falousi.domain import dates, messages, policy
 from falousi.domain.money import fmt
-from falousi.storage.store import PARTITIONS
-
-log = logging.getLogger(__name__)
 
 
 class BudgetFlowMixin(_CoreBase):
-    """Handle Telegram slash commands, monthly/income-mode pools, accounts, and backups."""
+    """Handle Telegram slash commands, monthly budgets, carried plans, and budget alerts."""
 
     def command(self, text: str, now: datetime) -> Reply:
         lead, pending = self._live_pending(now)
@@ -158,187 +149,6 @@ class BudgetFlowMixin(_CoreBase):
     def free(self, now: datetime, live_rows: list[dict[str, Any]] | None = None) -> Month:
         return self._free(now, create=False, live_rows=live_rows)
 
-    def mode(self) -> str:
-        return self._config(create=False).get("budget_mode", "monthly")
-
-    def set_mode(self, mode: str, now: datetime) -> None:
-        """Switching to income starts a fresh pool today."""
-        if mode not in MODES:
-            raise ValueError("mode")
-        if mode == self.mode():
-            return
-        self._config()
-        fields: dict[str, Any] = {"budget_mode": mode}
-        if mode == "income":
-            fields |= {
-                "pool_start": dates.local_date(now),
-                "pool_opening_pt": 0,
-                "pool_base_pt": 0,
-                "pool_alert80": False,
-                "pool_alert100": False,
-            }
-        self.store.merge("state", "config", fields)
-
-    def set_pool_opening(self, amount_pt: int, now: datetime) -> Month:
-        """Store a one-off starting balance on the income pool."""
-        if not isinstance(amount_pt, int) or amount_pt < 0:
-            raise ValueError("amount")
-        self._config()
-        self.store.merge("state", "config", {"pool_opening_pt": amount_pt})
-        pool = self._free(now)
-        if pool.start:
-            self.store.merge(
-                "state",
-                "config",
-                {
-                    "pool_base_pt": pool.remaining_pt,
-                    "pool_alert80": False,
-                    "pool_alert100": False,
-                },
-            )
-        return pool
-
-    def splits(self, live_rows: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-        """Applied splits that still count: live income with matching amount."""
-        rows = self.store.rows("allocations")
-        if not rows:
-            return []
-        if live_rows is None:
-            oldest = max(row["RowKey"] for row in rows)
-            live = self.store.rows(
-                "transactions", f"RowKey le '{oldest}' and kind eq 'income' and deleted eq false"
-            )
-        else:
-            live = [row for row in live_rows if row["kind"] == "income"]
-        amounts = {row["RowKey"]: row["amount_pt"] for row in live}
-        return [row for row in rows if amounts.get(row["RowKey"]) == row["income_pt"]]
-
-    def split_of(self, income_key: str) -> dict[str, Any] | None:
-        """The split of one income while it still counts, else None."""
-        row = self.store.get("allocations", income_key)
-        income = self.store.get("transactions", income_key) if row else None
-        valid = bool(
-            row
-            and income
-            and not income.get("deleted")
-            and income["kind"] == "income"
-            and income["amount_pt"] == row["income_pt"]
-        )
-        return row if valid else None
-
-    def unsplit_income(
-        self, now: datetime, live_rows: list[dict[str, Any]] | None = None
-    ) -> list[dict[str, Any]]:
-        """Income dated shortly before pool start or later that has no applied split."""
-        config = self._config(create=False)
-        if config.get("budget_mode") != "income":
-            return []
-        since = (
-            date.fromisoformat(config["pool_start"]) - timedelta(days=INCOME_LOOKBACK_DAYS)
-        ).isoformat()
-        split = {row["RowKey"] for row in self.splits(live_rows=live_rows)}
-        rows = (
-            live_rows
-            if live_rows is not None
-            else self.store.transactions_since(dates.day_start_ms(since))
-        )
-        start = config["pool_start"]
-        return [
-            row
-            for row in rows
-            if row["kind"] == "income"
-            and row["amount_pt"] > 0
-            and row["date"] >= since
-            and row["RowKey"] not in split
-            and not (row.get("import_id") and row["date"] < start)
-        ]
-
-    def split_prefill(self, income_pt: int, now: datetime) -> dict[str, Any]:
-        """Last applied split's proportions, or this month's plan proportions."""
-        goal_ids = {row["RowKey"] for row in self.store.rows("goals", "status eq 'active'")}
-        last = max(self.splits(), key=lambda row: row["created_utc"], default=None)
-        if last:
-            split = {name: last[f"{name}_pt"] for name in planner.SPLIT_BUCKETS} | {
-                "goals": json.loads(last["goals"])
-            }
-            return planner.scaled_split(split, last["income_pt"], income_pt, goal_ids)
-        plan = self.store.get("plans", dates.current_month(now)) or {}
-        split = {name: plan.get(f"{name}_pt", 0) for name in planner.SPLIT_BUCKETS} | {
-            "goals": planner.allocations(plan)
-        }
-        return planner.scaled_split(split, plan.get("income_pt", 0), income_pt, goal_ids)
-
-    def save_allocation(
-        self, income_key: str, split: dict[str, Any], source: str, now: datetime
-    ) -> dict[str, Any]:
-        """Apply a split of one income and reset alert threshold base."""
-        income = self.store.get("transactions", income_key)
-        if (
-            not income
-            or income.get("deleted")
-            or income["kind"] != "income"
-            or income["amount_pt"] <= 0
-        ):
-            raise ValueError("income")
-        if self.split_of(income_key):
-            raise ValueError("already split")
-        void = self.store.get("allocations", income_key)
-        goal_ids = {row["RowKey"] for row in self.store.rows("goals", "status eq 'active'")}
-        left = planner.check_split(split, income["amount_pt"], goal_ids)
-        row: dict[str, Any] = {
-            "income_id": income_key,
-            "income_pt": income["amount_pt"],
-            "income_date": income["date"],
-            "date": dates.local_date(now),
-            "goals": json.dumps(split.get("goals") or {}),
-            "unassigned_pt": left,
-            "source": source,
-            "created_utc": now.isoformat(),
-        } | {f"{name}_pt": split.get(name, 0) for name in planner.SPLIT_BUCKETS}
-        if void:
-            kept = (
-                "income_pt",
-                "created_utc",
-                "source",
-                "goals",
-                *(f"{name}_pt" for name in planner.SPLIT_BUCKETS),
-            )
-            row["voided"] = json.dumps({name: void.get(name) for name in kept})
-        self.store.put("allocations", income_key, row)
-        pool = self._free(now)
-        if pool.start:
-            self.store.merge(
-                "state",
-                "config",
-                {
-                    "pool_base_pt": pool.remaining_pt,
-                    "pool_alert80": False,
-                    "pool_alert100": False,
-                },
-            )
-        return row | {"RowKey": income_key}
-
-    def runway(
-        self, pool: Month, now: datetime, live_rows: list[dict[str, Any]] | None = None
-    ) -> dict[str, Any]:
-        """Days the pool lasts at the average daily free spend of the last PACE_DAYS."""
-        today = date.fromisoformat(dates.local_date(now))
-        since = (today - timedelta(days=PACE_DAYS - 1)).isoformat()
-        rows = (
-            live_rows
-            if live_rows is not None
-            else self.store.transactions_since(dates.day_start_ms(since))
-        )
-        spent = sum(
-            policy.free_delta(row)
-            for row in rows
-            if row["kind"] in ("free", "refund") and row["date"] >= since
-        )
-        view = planner.runway(pool.remaining_pt, spent, PACE_DAYS)
-        days = view["runway_days"]
-        until = (today + timedelta(days=days)).isoformat() if days is not None else None
-        return view | {"until": until}
-
     def month_rows(self, key: str) -> list[dict[str, Any]]:
         return self._month_rows(key)
 
@@ -457,7 +267,6 @@ class BudgetFlowMixin(_CoreBase):
         elif fired == 80:
             sent80 = True
             lines.append(messages.ALERT_80.format(days_left=dates.days_left(now)))
-
         limit_alerts, limit_lines = self._limit_alerts(month, config, categories)
         lines += limit_lines
         if lines:
@@ -472,35 +281,6 @@ class BudgetFlowMixin(_CoreBase):
                 },
             )
         return "\n".join(lines)
-
-    def _pool_alerts(
-        self, pool: Month, config: dict[str, Any], categories: list[str], now: datetime
-    ) -> str:
-        base = config.get("pool_base_pt", 0)
-        sent80 = bool(config.get("pool_alert80", False))
-        sent100 = bool(config.get("pool_alert100", False))
-        fired = policy.budget_alert(base - pool.remaining_pt, base, sent80, sent100)
-        lines: list[str] = []
-        if fired == 100:
-            over = -pool.remaining_pt
-            lines.append(
-                messages.POOL_NEGATIVE.format(abs_remaining=fmt(over))
-                if over
-                else messages.POOL_100
-            )
-        elif fired == 80:
-            lines.append(messages.POOL_80.format(remaining=fmt(pool.remaining_pt)))
-        limit_alerts, limit_lines = self._limit_alerts(self._month(now), config, categories)
-        fields: dict[str, Any] = (
-            {"pool_alert80": sent80 or fired == 80, "pool_alert100": sent100 or fired == 100}
-            if fired
-            else {}
-        )
-        if limit_lines:
-            fields["limit_alerts"] = json.dumps(limit_alerts, ensure_ascii=False)
-        if fields:
-            self.store.merge("state", "config", fields)
-        return "\n".join(lines + limit_lines)
 
     def _limit_alerts(
         self, month: Month, config: dict[str, Any], categories: list[str]
@@ -540,205 +320,3 @@ class BudgetFlowMixin(_CoreBase):
                     )
                 )
         return limit_alerts, lines
-
-    @staticmethod
-    def _missing_starter_accounts(
-        existing: list[dict[str, Any]],
-    ) -> list[tuple[str, dict[str, Any]]]:
-        have = {row["RowKey"] for row in existing}
-        has_default = any(row.get("is_default") for row in existing)
-        return [
-            (
-                key,
-                {
-                    "name": name,
-                    "type": kind,
-                    "is_default": is_default and not has_default,
-                    "opening_balance_pt": 0,
-                    "archived": False,
-                },
-            )
-            for key, name, kind, is_default in FIRST_ACCOUNTS
-            if key not in have
-        ]
-
-    def _config(self, create: bool = True) -> dict[str, Any]:
-        config = self.store.get("state", "config")
-        if config:
-            return config
-        if not create:
-            return {"monthly_budget_pt": self.settings.budget_default_pt}
-        for key, fields in self._missing_starter_accounts(self.store.rows("accounts")):
-            self.store.merge("accounts", key, fields)
-        config = {"monthly_budget_pt": self.settings.budget_default_pt}
-        self.store.merge("state", "config", config)
-        return config
-
-    def read_accounts(self) -> list[dict[str, Any]]:
-        """Stored accounts, including unseeded starter defaults until config is created."""
-        rows = list(self.store.rows("accounts"))
-        if self.store.get("state", "config") is None:
-            for key, fields in self._missing_starter_accounts(rows):
-                rows.append({"RowKey": key} | fields)
-        return rows
-
-    def investment_accounts(self) -> list[dict[str, Any]]:
-        """Active accounts of type `investment`."""
-        return [
-            row
-            for row in self.read_accounts()
-            if row.get("type") == "investment" and not row.get("archived")
-        ]
-
-    def default_investment_account(self) -> str:
-        """Investment account used when background imports cannot prompt the owner."""
-        active = self.investment_accounts()
-        if len(active) == 1:
-            return active[0]["RowKey"]
-        keys = {row["RowKey"] for row in active}
-        if "thndr" in keys:
-            return "thndr"
-        all_inv = [row["RowKey"] for row in self.read_accounts() if row.get("type") == "investment"]
-        return active[0]["RowKey"] if active else (all_inv[0] if all_inv else "thndr")
-
-    def resolve_investment_account(self, account: str | None = None) -> str:
-        """Validate an explicit investment account or silently select the sole active one."""
-        accounts = self.read_accounts()
-        if account:
-            match = next((row for row in accounts if row["RowKey"] == account), None)
-            if not match or match.get("type") != "investment":
-                raise ValueError("invalid investment account")
-            return match["RowKey"]
-        active = [
-            row for row in accounts if row.get("type") == "investment" and not row.get("archived")
-        ]
-        if len(active) == 1:
-            return active[0]["RowKey"]
-        raise ValueError("investment account must be chosen")
-
-    def bust_caches(self) -> None:
-        """Clear per-instance caches after bulk changes or restore."""
-        self._learned = None
-        self.store.bust_cache()
-
-    def wipe(self) -> None:
-        """Clear all stored tables and reset in-memory caches to start fresh."""
-        self.store.wipe()
-        self._pending_restore = None
-        self.bust_caches()
-
-    @staticmethod
-    def _safe_notify(notify: Any, text: str) -> None:
-        try:
-            notify(text)
-        except Exception as err:
-            log.error("backup alert failed: %s", type(err).__name__)
-
-    def send_backup(
-        self, now: datetime, send_document: Any = None, send_text: Any = None
-    ) -> dict[str, Any]:
-        """Create and deliver the v2 backup document; never fail silently."""
-        deliver = send_document or self._send_document
-        notify = send_text or self._send_text
-        filename = f"falousi-backup-{dates.local_date(now)}.json.gz"
-        from falousi.storage import export
-
-        try:
-            data = export.dump(self.store, now=now)
-            if len(data) > export.MAX_BACKUP_BYTES:
-                log.warning("backup skipped: too large (%d bytes)", len(data))
-                if notify:
-                    self._safe_notify(notify, messages.BACKUP_TOO_LARGE)
-                return {
-                    "ok": False,
-                    "file": filename,
-                    "bytes": len(data),
-                    "reason": "too_large",
-                    "reply": messages.BACKUP_TOO_LARGE,
-                }
-            if not deliver:
-                raise RuntimeError("NoBackupTransport")
-            deliver(filename, data)
-            return {"ok": True, "file": filename, "bytes": len(data), "reply": ""}
-        except Exception as error:
-            error_name = type(error).__name__
-            log.error("backup failed: %s", error_name)
-            reply = messages.BACKUP_FAILED.format(error=error_name)
-            if notify:
-                self._safe_notify(notify, reply)
-            return {
-                "ok": False,
-                "file": filename,
-                "bytes": 0,
-                "error": error_name,
-                "reply": reply,
-            }
-
-    def is_empty_for_restore(self) -> bool:
-        """Whether storage holds no user data (ignoring Telegram idempotency/restore rows)."""
-        for table in PARTITIONS:
-            if table == "state":
-                has_data = self.store.has_rows(
-                    "state",
-                    lambda row: (
-                        row["RowKey"] != "pending-restore"
-                        and not str(row["RowKey"]).startswith("msg-")
-                    ),
-                )
-            else:
-                has_data = self.store.has_rows(table)
-            if has_data:
-                return False
-        return True
-
-    def prepare_telegram_restore(
-        self, file_id: str, raw: bytes, now: datetime
-    ) -> tuple[str | None, str]:
-        if not self.is_empty_for_restore():
-            return None, messages.RESTORE_NOT_EMPTY
-        from falousi.storage import export
-
-        try:
-            parsed = export.parse_backup(raw)
-        except export.BackupError:
-            return None, messages.RESTORE_INVALID
-        token = secrets.token_hex(8)
-        self.store.put(
-            "state", "pending-restore", {"id": token, "file_id": file_id, "at": now.isoformat()}
-        )
-        self._pending_restore = (token, raw)
-        return token, messages.RESTORE_ASK.format(summary=messages.backup_summary(parsed["counts"]))
-
-    def confirm_telegram_restore(self, token: str, fetch_file: Any) -> str:
-        row = self.store.get("state", "pending-restore")
-        if not row or row.get("id") != token:
-            return messages.RESTORE_EXPIRED
-        file_id = row["file_id"]
-        self.store.delete("state", "pending-restore")
-        if not self.is_empty_for_restore():
-            self._pending_restore = None
-            return messages.RESTORE_NOT_EMPTY
-        cached = self._pending_restore
-        self._pending_restore = None
-        raw = cached[1] if cached and cached[0] == token else fetch_file(file_id)
-        from falousi.storage import export
-
-        try:
-            restored = self.restore_backup(raw, force=True)
-        except export.BackupError:
-            return messages.RESTORE_INVALID
-        return messages.RESTORE_DONE.format(summary=messages.backup_summary(restored["counts"]))
-
-    def cancel_telegram_restore(self, token: str) -> str:
-        row = self.store.get("state", "pending-restore")
-        if row and row.get("id") == token:
-            self.store.delete("state", "pending-restore")
-        self._pending_restore = None
-        return messages.RESTORE_CANCELLED
-
-    def restore_backup(self, data: bytes, *, force: bool = False) -> dict[str, Any]:
-        from falousi.storage import export
-
-        result = export.restore(self.store, data, force=force)
-        self.bust_caches()
-        return result

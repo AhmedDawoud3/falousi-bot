@@ -4,11 +4,19 @@ from __future__ import annotations
 
 from typing import Any
 
+from falousi.core.accounts_backup_flow import AccountsBackupFlowMixin
 from falousi.core.budget_flow import BudgetFlowMixin
 from falousi.core.capture_flow import CaptureFlowMixin
 from falousi.core.categories_flow import CategoriesFlowMixin
+from falousi.core.enrichment_flow import EnrichmentFlowMixin
+from falousi.core.item_replies import ItemRepliesMixin
+from falousi.core.item_saver import ItemSaverMixin
 from falousi.core.ledger_flow import LedgerFlowMixin
 from falousi.core.media_flow import MediaFlowMixin
+from falousi.core.merchants_flow import MerchantsFlowMixin
+from falousi.core.pending_flow import PendingFlowMixin
+from falousi.core.pool_flow import PoolFlowMixin
+from falousi.core.reimburse_flow import ReimburseFlowMixin
 from falousi.core.shared import (
     CATEGORIZABLE_KINDS,
     EXPORT_MONTH,
@@ -43,14 +51,26 @@ from falousi.core.shared import (
     _suggest_now,
     _trade_fields,
 )
+from falousi.core.sms_ingest_flow import SmsIngestFlowMixin
+from falousi.core.spoken_receipt_flow import SpokenReceiptFlowMixin
 
 
 class Core(
     CaptureFlowMixin,
+    PendingFlowMixin,
+    SpokenReceiptFlowMixin,
     MediaFlowMixin,
+    SmsIngestFlowMixin,
+    ReimburseFlowMixin,
     LedgerFlowMixin,
+    ItemSaverMixin,
+    ItemRepliesMixin,
     BudgetFlowMixin,
+    PoolFlowMixin,
+    AccountsBackupFlowMixin,
     CategoriesFlowMixin,
+    MerchantsFlowMixin,
+    EnrichmentFlowMixin,
 ):
     """Application use-cases composed from pure domain policy and storage."""
 
