@@ -140,7 +140,7 @@ class Trace:
         """Time and cost of the steps the dashboards follow, summed per trace. Agent runs count as one step."""
         stats = {}
         for span in self.spans():
-            if span.kind in ("model", "agent", "tool"):
+            if span.kind in ("model", "agent", "tool", "graph"):
                 name = "tools" if span.kind == "tool" else span.name.split(" ")[0]
                 ms, usd = stats.get(name, (0, 0.0))
                 stats[name] = (ms + (span.ms or 0), usd + span.fields.get("usd", 0))

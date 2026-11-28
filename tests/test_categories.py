@@ -6,7 +6,7 @@ from helpers import NOW, add
 from test_agent import Model, tool_results
 from test_web import Client
 
-from falousi import planner, policy
+from falousi import planner, policy, taxonomy
 from falousi.agent import Agent
 
 BEANS = "أكل › قهوة › بن"
@@ -31,12 +31,13 @@ def test_flat_labels_keep_their_old_key():
 
 def test_a_deep_path_saves_every_parent_and_reuses_stored_spelling(bot, store):
     bot.say("بن", add(200, "بن", category=BEANS))
-    nodes = {row["RowKey"]: row for row in store.rows("categories")}
-    assert {key: (row["parent"], row["name"]) for key, row in nodes.items()} == {
-        "اكل": ("", "أكل"),
-        "اكل›قهوه": ("أكل", "قهوة"),
-        "اكل›قهوه›بن": ("أكل › قهوة", "بن"),
+    nodes = {row["canonical"]: row for row in store.rows("categories")}
+    assert {k: (row["parent"], row["name"]) for k, row in nodes.items()} == {
+        "أكل": ("", "أكل"),
+        "أكل › قهوة": ("أكل", "قهوة"),
+        "أكل › قهوة › بن": ("أكل › قهوة", "بن"),
     }
+    assert all(taxonomy.is_node_id(row["RowKey"]) for row in nodes.values())
     assert bot.core.category("اكل > قهوه > كوباية") == CUP
     assert bot.saved()[0]["category"] == BEANS
 
@@ -44,7 +45,8 @@ def test_a_deep_path_saves_every_parent_and_reuses_stored_spelling(bot, store):
 def test_totals_roll_up_and_old_flat_entries_still_count(bot, store):
     for amount, path in ((200, BEANS), (30, CUP), (20, "أكل"), (10, "قهوة")):
         bot.say("x", add(amount, category=path))
-    store.merge("categories", "اكل›قهوه", {"limit_pt": 50000})
+    coffee_node = taxonomy.resolve_node(taxonomy.load_nodes(store), "أكل › قهوة")
+    store.merge("categories", coffee_node["id"], {"limit_pt": 50000})
     tree = planner.by_category(bot.saved(), store.rows("categories"))
     assert [(node["category"], node["total_pt"]) for node in tree] == [("أكل", 25000), ("قهوة", 1000)]
     coffee = tree[0]["children"][0]
@@ -55,7 +57,8 @@ def test_totals_roll_up_and_old_flat_entries_still_count(bot, store):
 
 def test_a_limit_on_a_parent_fires_from_a_grandchild(bot, store):
     bot.say("بن", add(50, category=BEANS))
-    store.merge("categories", "اكل", {"limit_pt": 10000})
+    food_node = taxonomy.resolve_node(taxonomy.load_nodes(store), "أكل")
+    store.merge("categories", food_node["id"], {"limit_pt": 10000})
     assert "عدّيت" not in bot.say("كوباية", add(40, category=CUP))
     assert "عدّيت حد «أكل»: صرفت 120 ج من 100 ج." in bot.say("بن", add(30, category=BEANS))
     assert "عدّيت" not in bot.say("بن", add(30, category=BEANS))
@@ -71,18 +74,19 @@ def test_the_parser_gets_the_tree_as_deepest_paths(bot):
 def test_merging_moves_a_whole_subtree_and_undo_puts_it_back(bot, store):
     bot.say("x", add(50, category="قهوة › بن"))
     bot.say("x", add(10, category="قهوة"))
-    store.merge("categories", "قهوه", {"limit_pt": 9000})
+    coffee_node = taxonomy.resolve_node(taxonomy.load_nodes(store), "قهوة")
+    store.merge("categories", coffee_node["id"], {"limit_pt": 9000})
     model = Model([("MergeCategories", {"from_label": "قهوة", "to_label": "أكل › قهوة", "reason": "ترتيب"})], "خلصت")
     agent = Agent(bot.core, model, "parse", lambda _: None)
     agent.run("daily", "job", NOW)
     assert tool_results(model)[0] == {"ok": True, "moved": 2, "into": "أكل › قهوة"}
     assert sorted(row["category"] for row in bot.saved()) == ["أكل › قهوة", BEANS]
-    nodes = {row["RowKey"]: row for row in store.rows("categories")}
-    assert set(nodes) == {"اكل", "اكل›قهوه", "اكل›قهوه›بن"}
-    assert nodes["اكل›قهوه"]["limit_pt"] == 9000
+    nodes = {row["canonical"]: row for row in store.rows("categories")}
+    assert set(nodes) == {"أكل", "أكل › قهوة", "أكل › قهوة › بن"}
+    assert nodes["أكل › قهوة"]["limit_pt"] == 9000
     agent.undo_run(store.rows("agentruns")[0]["RowKey"])
     assert sorted(row["category"] for row in bot.saved()) == ["قهوة", "قهوة › بن"]
-    assert {row["RowKey"] for row in store.rows("categories")} == {"قهوه", "قهوه›بن"}
+    assert {row["canonical"] for row in store.rows("categories")} == {"قهوة", "قهوة › بن"}
 
 
 def test_merging_into_its_own_subtree_is_refused(bot):
@@ -113,7 +117,7 @@ def test_web_tree_limits_edits_and_csv(store):
     entry = web.bot.saved()[0]["RowKey"]
     web.post(f"entries/{entry}", {"category": "مشروبات > شاي"}, method="PATCH")
     assert web.bot.saved()[0]["category"] == "مشروبات › شاي"
-    assert store.get("categories", "مشروبات")["name"] == "مشروبات"
+    assert taxonomy.resolve_node(taxonomy.load_nodes(store), "مشروبات")["name"] == "مشروبات"
     csv_text = web.call("GET", "/api/export", query={"month": "all"}).body.decode("utf-8-sig")
     assert "مشروبات › شاي" in csv_text
     assert json.loads(web.call("GET", "/api/home").body)["categories"][0] == "أكل"

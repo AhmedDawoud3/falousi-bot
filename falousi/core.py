@@ -11,12 +11,12 @@ from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from statistics import median
 from uuid import uuid4
 
-from falousi import dates, messages, planner, policy, prices, proposals, usage
+from falousi import catrules, dates, messages, planner, policy, prices, proposals, taxonomy, usage
 from falousi.audit import Audit
 from falousi.money import fmt, to_pt
 from falousi.store import PARTITIONS, time_key, transaction_row
@@ -264,6 +264,8 @@ class Core:
         estimate_price=None,
         match_merchant_alias=None,
         match_sms_candidate=None,
+        categorize_decision=None,
+        plan_category_command=None,
     ):
         self.store = store
         self.parse = parse
@@ -278,6 +280,8 @@ class Core:
         self._estimate_price = estimate_price
         self._match_merchant_alias = match_merchant_alias
         self._match_sms_candidate = match_sms_candidate
+        self._categorize_decision = categorize_decision
+        self._plan_category_command = plan_category_command
         self._pending_restore = None
         self._learned = None  # (monotonic time, lessons, habits), see examples()
         if seed:
@@ -406,12 +410,8 @@ class Core:
         )
         receipt = json.dumps(policy.receipt_fields(result, canonical_merchant), ensure_ascii=False)
         logged = [row for row in self._same_amount(total, day) if row.get("source") == "sms" and not row.get("receipt")]
-        resolved_cat = policy.resolve_merchant_defaults(matched_merchant, total)[0] if matched_merchant else ""
-        category = (
-            resolved_cat
-            or result.receipt_category
-            or (getattr(result, "receipt_store_type", None) or "")
-        )
+        resolved_cat = policy.resolve_explicit_merchant_rule(matched_merchant, total)[0] if matched_merchant else ""
+        category = resolved_cat or result.receipt_category or ""
         cat_src = "rule" if matched_merchant and resolved_cat else ""
         if logged:
             row = logged[0]
@@ -1742,6 +1742,19 @@ class Core:
                     }
             short_id = uuid4().hex[:8]
             rec_str = item.get("receipt") or (entry.get("receipt") if len(items) == 1 else "") or ""
+            if kind in CATEGORIZABLE_KINDS and not item.get("category") and item.get("category_source") != "owner":
+                rm = self._eval_exact_rule(item | {"kind": kind})
+                if rm:
+                    item = item | {
+                        "category": rm.target_path,
+                        "category_id": rm.target_category_id,
+                        "category_source": "rule",
+                        "category_confidence": 1.0,
+                        "category_rule_id": rm.rule_id,
+                    }
+            cat = self.category(item["category"])
+            cat_id = item.get("category_id") or (self._category_id_of(cat) if cat else "")
+            cat_src = item.get("category_source") if cat and item.get("category_source") in ("owner", "rule") else ""
             row_doc = (
                 base
                 | {
@@ -1751,8 +1764,11 @@ class Core:
                     "my_share_pt": my_share_pt,
                     "shares": json.dumps(shares, ensure_ascii=False) if shares else "",
                     "kind": kind,
-                    "category": (cat := self.category(item["category"])),
-                    "category_source": item.get("category_source") if cat and item.get("category_source") in ("owner", "rule") else "",
+                    "category": cat,
+                    "category_id": cat_id,
+                    "category_source": cat_src,
+                    "category_confidence": float(item.get("category_confidence") or (1.0 if cat_src in ("owner", "rule") else 0.0)),
+                    "category_rule_id": item.get("category_rule_id") or "",
                     "merchant": item.get("merchant", ""),
                     "merchant_key": item.get("merchant_key", ""),
                     "estimated": bool(base["estimated"] or item.get("estimated")),
@@ -1876,7 +1892,12 @@ class Core:
             spending += [row["RowKey"] for row in rows if row["kind"] == "free" and row["amount_pt"] > 0]
         enrich = _new_enrich.get()
         if enrich is not None:
-            enrich += [row["RowKey"] for row in stored_rows if row.get("category_source") != "owner"]
+            enrich += [
+                row["RowKey"]
+                for row in stored_rows
+                if (row.get("category_source") not in ("owner", "rule") and row["kind"] in CATEGORIZABLE_KINDS and not row.get("category"))
+                or bool(row.get("receipt"))
+            ]
         return rows, balances if people else None
 
     @staticmethod
@@ -1946,12 +1967,40 @@ class Core:
         cleaned = policy.category_path(chosen)
         return cleaned if policy.category_key(cleaned) else ""
 
+    def _eval_exact_rule(self, row):
+        nodes = taxonomy.load_nodes(self.store)
+        rules = self.store.rows("catrules") if "catrules" in PARTITIONS else ()
+        merchants = self.store.rows("merchants") if "merchants" in PARTITIONS else ()
+        lessons = self.store.rows("lessons")
+        match = catrules.evaluate_rules(row, rules, merchants=merchants, lessons=lessons, nodes_by_id=nodes)
+        return match if (match and match.scope == "exact") else None
+
+    def _category_id_of(self, label):
+        if not label:
+            return ""
+        node = taxonomy.resolve_node(taxonomy.load_nodes(self.store), label)
+        return node["id"] if node else ""
+
     def suggest_category(self, row, now=None, *, force_ai=False):
-        """Suggest a category path using explicit merchant rules and exact owner lessons, then blind proposal + tree fit."""
+        """Suggest a category path using deterministic rules + LangGraph categorizer (dry-run)."""
         row_kind = (row or {}).get("kind", "free")
         if not row or row_kind not in CATEGORIZABLE_KINDS:
             return ""
         effective_force = force_ai or _suggest_force_ai.get()
+        effective_now = (_suggest_now.get() if now is None else now) or datetime.now(UTC)
+        if self._fit_category is None:
+            from falousi import categorizer
+
+            if not effective_force:
+                rm = self._eval_exact_rule(row)
+                if rm:
+                    return rm.target_path
+            if not (self._categorize_decision or self._categorize):
+                return ""
+            if not ((row.get("note") or "").strip() or (row.get("merchant") or "").strip()):
+                return ""
+            res = categorizer.run_categorize_graph(self, row, now=effective_now, dry_run=True, force_ai=effective_force)
+            return res.get("category") or ""
         if not effective_force:
             merchant_key = row.get("merchant_key") or ""
             if merchant_key and "merchants" in PARTITIONS:
@@ -1967,8 +2016,7 @@ class Core:
         merchant_name = (row.get("merchant") or "").strip()
         if not self._categorize or not (note_raw or merchant_name):
             return ""
-        effective_now = _suggest_now.get() if now is None else now
-        if effective_now is not None and usage.over_cap(self.store, effective_now):
+        if usage.over_cap(self.store, effective_now):
             return ""
         query = f"{note_raw} {merchant_name}".strip()
         examples = [] if effective_force else self.examples(query, only_matching=True)
@@ -1987,7 +2035,7 @@ class Core:
 
     def categorize_month(self, month, now):
         """Auto-categorize uncategorized spending entries for a month (or 'all'), recording one undoable audit run."""
-        from falousi.audit import Audit
+        from falousi import categorizer
 
         rows = self.store.rows("transactions", "deleted eq false") if month == "all" else self.month_rows(month)
         targets = [
@@ -1995,17 +2043,8 @@ class Core:
             for row in rows
             if row.get("kind") in CATEGORIZABLE_KINDS and not (row.get("category") or "").strip() and row.get("category_source") != "owner"
         ]
-        run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
-        audit = Audit(self.store)
-        count = 0
-        for row in targets:
-            suggested = self._call_suggest_category(row, now)
-            if not suggested:
-                continue
-            canonical = self.category(suggested)
-            audit.write(run_id, "transactions", row["RowKey"], "edit", {"category": canonical, "category_source": "ai"}, now)
-            count += 1
-        return {"count": count, "undo": {"run_id": run_id, "changes": count} if count else None}
+        res = categorizer.categorize_batch(self, targets, now=now)
+        return {"count": res["count"], "undo": res["undo"]}
 
     def learn_prices(self, receipt, day, row_key=""):
         """Record real printed/owner line prices in the prices table."""
@@ -2210,18 +2249,32 @@ class Core:
         row = self.store.get("transactions", row_key)
         if not row or row.get("deleted"):
             return {"updated": False, "row": row_key}
-        patch = {}
-        if row.get("category_source") != "owner" and row.get("kind") in CATEGORIZABLE_KINDS and not row.get("category"):
-            suggested = self._call_suggest_category(row, now)
-            if suggested:
-                patch["category"] = self.category(suggested)
-                patch["category_source"] = "ai"
-        receipt_json = self._enrich_receipt_lines(row, now)
+        fields = []
+        if row.get("category_source") not in ("owner", "rule") and row.get("kind") in CATEGORIZABLE_KINDS and not row.get("category"):
+            if self._fit_category is None and (self._categorize_decision or self._categorize):
+                from falousi import categorizer
+
+                res = categorizer.run_categorize_graph(self, row, now=now)
+                if res.get("category_id"):
+                    fields.extend(["category", "category_id", "category_source"])
+                elif res.get("needs_review"):
+                    fields.append("category_needs_review")
+            else:
+                suggested = self._call_suggest_category(row, now)
+                if suggested:
+                    cat = self.category(suggested)
+                    self.store.merge("transactions", row_key, {"category": cat, "category_id": self._category_id_of(cat), "category_source": "ai"})
+                    fields.extend(["category", "category_source"])
+        if self._fit_category is None:
+            from falousi import categorizer
+
+            receipt_json = categorizer.categorize_receipt_lines_v2(self, self.store.get("transactions", row_key) or row, now=now)
+        else:
+            receipt_json = self._enrich_receipt_lines(row, now)
         if receipt_json:
-            patch["receipt"] = receipt_json
-        if patch:
-            self.store.merge("transactions", row_key, patch)
-        return {"updated": bool(patch), "row": row_key, "fields": sorted(patch)}
+            self.store.merge("transactions", row_key, {"receipt": receipt_json})
+            fields.append("receipt")
+        return {"updated": bool(fields), "row": row_key, "fields": sorted(set(fields))}
 
     def _person(self, name):
         """People are keyed by normalized name, so spelling variants of one name stay one person."""
@@ -2231,33 +2284,49 @@ class Core:
         return key
 
     def category(self, label, write=None):
-        """The cleaned path in its stored spelling. Every missing node on the way is saved, parents first."""
-        write = write or self.store.merge
+        """The cleaned path in its stored spelling. Every missing node on the way is saved as a v2 node, parents first."""
+        if not (label or "").strip():
+            return ""
         known = self.store.get("categories", policy.category_key(label))
         if known:
-            # An existing node keeps its spelling and key, even an old flat label with a "/" or over 30 characters.
             return known["canonical"]
-        path = []
-        for part in policy.category_parts(label):
-            key = policy.category_key(policy.CATEGORY_SEP.join([*path, part]))
-            row = self.store.get("categories", key)
-            if row:
-                path = policy.stored_parts(row["canonical"])
-                continue
-            path.append(part)
-            write("categories", key, {"canonical": policy.CATEGORY_SEP.join(path), "parent": policy.CATEGORY_SEP.join(path[:-1]), "name": part})
-        return policy.CATEGORY_SEP.join(path)
+        nodes = taxonomy.load_nodes(self.store)
+        existing = taxonomy.resolve_node(nodes, label)
+        if existing:
+            return existing["canonical"]
+        node = taxonomy.ensure_path(self.store, label, datetime.now(UTC), write=write)
+        return node["canonical"] if node else ""
 
     def category_key_of(self, label):
-        """The key of a category the owner or a model named: a stored node as written, else the label cleaned into a path."""
+        """The key/id of a category the owner or a model named."""
+        nodes = taxonomy.load_nodes(self.store)
+        hit = taxonomy.resolve_node(nodes, label)
+        if hit:
+            return hit["id"]
         key = policy.category_key(label)
         return key if self.store.get("categories", key) else policy.category_key(policy.category_path(label))
 
     def rows_in_category(self, source):
-        return [row for row in self.store.rows("transactions", "deleted eq false") if policy.in_category(row.get("category", ""), source)]
+        nodes = taxonomy.load_nodes(self.store)
+        src_node = taxonomy.resolve_node(nodes, source)
+        src_key = policy.category_key(src_node["canonical"]) if src_node else policy.category_key(source)
+        return [
+            row for row in self.store.rows("transactions", "deleted eq false")
+            if (src_node and row.get("category_id") and taxonomy.is_descendant(nodes, row["category_id"], src_node["id"]))
+            or policy.in_category(row.get("category", ""), src_key)
+        ]
 
     def merge_category(self, audit, run_id, source, to_label, now):
-        """Move the category `source` (a key) with everything under it, entries and nodes, to `to_label`. One undoable run."""
+        """Move the category `source` (id or key) with everything under it, entries and nodes, to `to_label`. One undoable run."""
+        nodes = taxonomy.load_nodes(self.store)
+        src_node = taxonomy.resolve_node(nodes, source)
+        if src_node and taxonomy.is_node_id(src_node["id"]):
+            moving = self.rows_in_category(src_node["id"])
+            tgt_node = taxonomy.ensure_path(self.store, to_label, now, audit=audit, run_id=run_id)
+            if not tgt_node:
+                raise ValueError("invalid target")
+            kept = taxonomy.merge_nodes(self.store, audit, run_id, src_node["id"], tgt_node["id"], now=now)
+            return len(moving), kept["canonical"]
         write = lambda table, row, fields: audit.write(run_id, table, row, "category", fields, now)
         moving = self.rows_in_category(source)
         to_path = self.category(to_label, write)
@@ -2270,7 +2339,7 @@ class Core:
                 rest = policy.stored_parts(node["canonical"])[source.count("›") + 1 :]
                 path = self.category(policy.CATEGORY_SEP.join([to_path, *rest]), write)
                 kept = self.store.get("categories", policy.category_key(path))
-                if node.get("limit_pt") and not kept.get("limit_pt"):
+                if kept and node.get("limit_pt") and not kept.get("limit_pt"):
                     audit.write(run_id, "categories", kept["RowKey"], "merge", {"limit_pt": node["limit_pt"]}, now)
                 self.store.delete("categories", node["RowKey"])
                 audit.record(run_id, "categories", node["RowKey"], "merge", dict(node), None, now)
@@ -2278,9 +2347,13 @@ class Core:
 
     def delete_category(self, audit, run_id, source, now):
         """Remove `source` and everything under it; its entries become uncategorized. One undoable run."""
+        nodes = taxonomy.load_nodes(self.store)
+        src_node = taxonomy.resolve_node(nodes, source)
+        if src_node and taxonomy.is_node_id(src_node["id"]):
+            return taxonomy.delete_node(self.store, audit, run_id, src_node["id"], now=now)
         moving = self.rows_in_category(source)
         for row in moving:
-            audit.write(run_id, "transactions", row["RowKey"], "delete_category", {"category": "", "category_source": ""}, now)
+            audit.write(run_id, "transactions", row["RowKey"], "delete_category", {"category": "", "category_id": "", "category_source": ""}, now)
         for node in self.store.rows("categories"):
             if policy.in_category(node["canonical"], source):
                 self.store.delete("categories", node["RowKey"])
@@ -2289,24 +2362,42 @@ class Core:
 
     def category_stats(self):
         """Every category node with its own and subtree entry counts and spending (my share), parents before children."""
-        direct = {}
+        nodes = taxonomy.load_nodes(self.store)
+        direct_id = {}
+        direct_label = {}
         for row in self.store.rows("transactions", "deleted eq false"):
-            if row.get("kind") in CATEGORIZABLE_KINDS and row.get("category"):
-                count, total = direct.get(row["category"], (0, 0))
-                direct[row["category"]] = (count + 1, total + policy.my_share(row))
+            if row.get("kind") in CATEGORIZABLE_KINDS and (row.get("category") or row.get("category_id")):
+                share = policy.my_share(row)
+                cid = row.get("category_id") or ""
+                if cid and cid in nodes:
+                    c, t = direct_id.get(cid, (0, 0))
+                    direct_id[cid] = (c + 1, t + share)
+                elif row.get("category"):
+                    c, t = direct_label.get(row["category"], (0, 0))
+                    direct_label[row["category"]] = (c + 1, t + share)
         stats = []
-        for node in sorted(self.store.rows("categories"), key=lambda row: policy.stored_parts(row["canonical"])):
-            key = node["RowKey"]
-            own = [pair for label, pair in direct.items() if policy.category_key(label) == key]
-            under = [pair for label, pair in direct.items() if policy.in_category(label, key)]
+        for node in sorted(nodes.values(), key=lambda n: policy.stored_parts(n["canonical"])):
+            nid = node["id"]
+            nkey = policy.category_key(node["canonical"])
+            own = [direct_id[nid]] if nid in direct_id else []
+            own += [pair for label, pair in direct_label.items() if policy.category_key(label) == nkey]
+            under = [pair for cid, pair in direct_id.items() if taxonomy.is_descendant(nodes, cid, nid)]
+            under += [pair for label, pair in direct_label.items() if policy.in_category(label, nkey)]
             stats.append(
                 {
-                    "key": key,
+                    "key": nid,
+                    "id": nid,
+                    "parent_id": node["parent_id"],
                     "canonical": node["canonical"],
-                    "name": node.get("name") or node["canonical"],
-                    "parent": node.get("parent", ""),
-                    "depth": len(policy.stored_parts(node["canonical"])) - 1,
-                    "limit_pt": node.get("limit_pt"),
+                    "canonical_en": node["canonical_en"],
+                    "name": node["name_ar"],
+                    "name_en": node["name_en"],
+                    "name_ar": node["name_ar"],
+                    "parent": node["parent"],
+                    "depth": node["depth"],
+                    "pinned": node["pinned"],
+                    "description": node["description"],
+                    "limit_pt": node["limit_pt"],
                     "count": sum(c for c, _ in own),
                     "total_pt": sum(t for _, t in own),
                     "count_all": sum(c for c, _ in under),
@@ -2319,17 +2410,19 @@ class Core:
         """Ask the model which categories to merge, move or rename. Only moves that make sense on the real tree come back; nothing is changed."""
         if not self._tidy_categories or usage.over_cap(self.store, now):
             return []
+        nodes = taxonomy.load_nodes(self.store)
         proposals, seen = [], set()
         for raw in self._tidy_categories(tree=self._category_usage()) or []:
-            source = self.store.get("categories", self.category_key_of(raw.get("from", "")))
+            source = taxonomy.resolve_node(nodes, raw.get("from", ""))
             target = policy.category_path(raw.get("to", ""))
             target_key = policy.category_key(target)
-            if not source or not target_key or source["RowKey"] in seen:
+            if not source or not target_key or source["id"] in seen:
                 continue
-            if target_key == source["RowKey"] or policy.in_category(target, source["RowKey"]):
+            src_key = policy.category_key(source["canonical"])
+            if target_key == src_key or policy.in_category(target, src_key):
                 continue
-            seen.add(source["RowKey"])
-            existing = self.store.get("categories", target_key)
+            seen.add(source["id"])
+            existing = taxonomy.resolve_node(nodes, target)
             proposals.append({"from": source["canonical"], "to": existing["canonical"] if existing else target, "reason": str(raw.get("reason", ""))[:200]})
         return proposals[:20]
 
@@ -2533,16 +2626,25 @@ class Core:
     def _limit_alerts(self, month, config, categories):
         lines = []
         limit_alerts = json.loads(config.get("limit_alerts", "{}"))
-        # A limit on any node counts everything under it, so each saved path checks itself and its parents.
-        nodes = {policy.category_key(policy.CATEGORY_SEP.join(parts[:depth])) for parts in map(policy.stored_parts, categories) for depth in range(1, len(parts) + 1)}
-        for key in sorted(nodes):
-            node = self.store.get("categories", key) or {}
-            limit = node.get("limit_pt")
-            if not limit or limit_alerts.get(key) == month.key:
+        all_nodes = taxonomy.load_nodes(self.store)
+        seen_ids = set()
+        for cat in categories:
+            node = taxonomy.resolve_node(all_nodes, cat)
+            if node:
+                seen_ids.update(node.get("ancestors", [node["id"]]))
+        for nid in sorted(seen_ids):
+            node = all_nodes.get(nid)
+            limit = node.get("limit_pt") if node else None
+            if not limit or limit_alerts.get(nid) == month.key:
                 continue
-            used = sum(policy.my_share(row) for row in month.free_rows if policy.in_category(row["category"], key))
+            used = sum(
+                policy.my_share(row)
+                for row in month.free_rows
+                if (row.get("category_id") and taxonomy.is_descendant(all_nodes, row["category_id"], nid))
+                or policy.in_category(row.get("category", ""), policy.category_key(node["canonical"]))
+            )
             if used > limit:
-                limit_alerts[key] = month.key
+                limit_alerts[nid] = month.key
                 lines.append(messages.CATEGORY_LIMIT.format(category=node["canonical"], used=fmt(used), limit=fmt(limit)))
         return limit_alerts, lines
 
@@ -2617,11 +2719,11 @@ class Core:
 
     def category_tree(self):
         """Every category path, deepest only, as the readers see the tree."""
-        return policy.category_leaves(sorted(row["canonical"] for row in self.store.rows("categories")))
+        return policy.category_leaves(sorted(row["canonical"] for row in self.store.rows("categories") if row.get("canonical")))
 
     def all_categories(self):
         """Every stored category path (parents and leaves), sorted."""
-        return sorted(row["canonical"] for row in self.store.rows("categories"))
+        return sorted(row["canonical"] for row in self.store.rows("categories") if row.get("canonical"))
 
     def _labels(self, text=""):
         return {

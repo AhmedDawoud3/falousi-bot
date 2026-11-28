@@ -45,11 +45,12 @@ PARTITIONS = {
     "lessons": "le",
     "merchants": "m",
     "prices": "px",
+    "catrules": "cr",
 }
 BATCH = 100  # the most one Table Storage transaction takes
 # ponytail: cached per instance like HABITS_SECONDS; busted on same-instance writes.
 TABLE_CACHE_SECONDS = 600
-CACHED_TABLES = frozenset({"accounts", "categories", "merchants", "prices", "valuations"})
+CACHED_TABLES = frozenset({"accounts", "categories", "merchants", "prices", "valuations", "catrules"})
 
 
 def time_key(epoch_ms, short_id):
@@ -59,7 +60,9 @@ def time_key(epoch_ms, short_id):
 
 # Every transaction row has every field, so no writer can leave one out.
 TRANSACTION_DEFAULTS = {
-    "time": "", "shares": "", "category": "", "category_source": "", "merchant": "", "merchant_key": "",
+    "time": "", "shares": "", "category": "", "category_source": "", "category_id": "",
+    "category_confidence": 0.0, "category_reason": "", "category_rule_id": "",
+    "category_needs_review": False, "category_ai_original_id": "", "merchant": "", "merchant_key": "",
     "note": "", "raw_text": "", "to_account": "", "goal_id": "", "refund_of": "", "estimated": False,
     "group_id": "", "guess": "", "agent_run_id": "", "deleted": False,
     "sms_matched": False, "sms_ref": "", "reimbursed_by": "", "reimbursed_of": "",
@@ -134,16 +137,26 @@ class Store:
         except ResourceNotFoundError:
             return None
 
+    def _with_table(self, table, fn):
+        try:
+            return fn()
+        except ResourceNotFoundError:
+            if table != "catrules":
+                raise
+            self.service.create_table_if_not_exists(table)
+            return fn()
+
     def merge(self, table, row, fields):
         trace.write(table, row, "merge", fields)
         self._noticed(table, row, fields)
-        self.tables[table].upsert_entity({"PartitionKey": PARTITIONS[table], "RowKey": row} | fields)
+        self._with_table(table, lambda: self.tables[table].upsert_entity({"PartitionKey": PARTITIONS[table], "RowKey": row} | fields))
         self.bust_cache(table)
 
     def put(self, table, row, fields):
         trace.write(table, row, "put", fields)
-        self.tables[table].upsert_entity(
-            {"PartitionKey": PARTITIONS[table], "RowKey": row} | fields, mode="replace"
+        self._with_table(
+            table,
+            lambda: self.tables[table].upsert_entity({"PartitionKey": PARTITIONS[table], "RowKey": row} | fields, mode="replace"),
         )
         self.bust_cache(table)
 
@@ -175,7 +188,11 @@ class Store:
     def delete(self, table, row):
         trace.write(table, row, "delete")
         self._noticed(table, row, None)
-        self.tables[table].delete_entity(PARTITIONS[table], row)
+        try:
+            self.tables[table].delete_entity(PARTITIONS[table], row)
+        except ResourceNotFoundError:
+            if table != "catrules":
+                raise
         self.bust_cache(table)
 
     def rows(self, table, where=None):
@@ -187,6 +204,10 @@ class Store:
         started = time.perf_counter_ns() if timing is not None else 0
         try:
             result = list(self.tables[table].query_entities(where) if where else self.tables[table].list_entities())
+        except ResourceNotFoundError:
+            if table != "catrules":
+                raise
+            result = []
         finally:
             if timing is not None:
                 timing[0] += 1
@@ -203,6 +224,10 @@ class Store:
             if predicate is None:
                 return next(iter(self.tables[table].list_entities(select=["RowKey"], results_per_page=1)), None) is not None
             return any(predicate(row) for row in self.tables[table].list_entities(select=["RowKey"]))
+        except ResourceNotFoundError:
+            if table != "catrules":
+                raise
+            return False
         finally:
             if timing is not None:
                 timing[0] += 1

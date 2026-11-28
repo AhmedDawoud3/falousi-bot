@@ -188,6 +188,35 @@ def _apply_sms_reimburse(core, payload, now):
     )
 
 
+def _apply_cat_split(core, payload, now):
+    from falousi import taxonomy
+    from falousi.audit import Audit
+
+    run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
+    audit = Audit(core.store)
+    taxonomy.split_leaf_node(
+        core.store,
+        audit,
+        run_id,
+        payload["parent_id"],
+        payload.get("children") or [],
+        payload.get("reassignments") or [],
+        now,
+    )
+
+
+def _apply_cat_rule_suggest(core, payload, now):
+    from falousi import catrules
+
+    validated = catrules.CategoryRuleInput.model_validate(payload)
+    rid = f"cr_{uuid4().hex[:8]}"
+    core.store.merge(
+        "catrules",
+        rid,
+        validated.model_dump() | {"created_utc": now.isoformat(), "hits": int(payload.get("hits") or 0)},
+    )
+
+
 CHECKS = {
     "allocation": _check_allocation, "mode": _check_mode, "account": _check_account, "goal": _check_goal,
     "profile": _check_profile, "budget": _check_split, "split": _check_split,
@@ -196,4 +225,5 @@ APPLY = {
     "allocation": _apply_allocation, "mode": _apply_mode, "account": _apply_account, "goal": _apply_goal,
     "profile": _apply_profile, "budget": _apply_split, "split": _apply_split, "email_review": _apply_email_review,
     "sms_confirm": _apply_sms_confirm, "sms_match": _apply_sms_match, "sms_reimburse": _apply_sms_reimburse,
+    "cat_split": _apply_cat_split, "cat_rule_suggest": _apply_cat_rule_suggest,
 }

@@ -6,3 +6,4 @@ azure-data-tables==12.7.0
 azure-identity==1.27.0
 tzdata==2026.6
 azure-storage-blob==12.31.0
+langgraph==1.2.24

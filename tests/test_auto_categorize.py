@@ -235,7 +235,7 @@ def test_bulk_categorize_respects_month_and_owner_and_undo_restores(store):
     run_id = bulk["undo"]["run_id"]
 
     assert store.get("transactions", uncat_rule["RowKey"])["category"] == "أكل بره"
-    assert store.get("transactions", uncat_rule["RowKey"])["category_source"] == "ai"
+    assert store.get("transactions", uncat_rule["RowKey"])["category_source"] == "rule"
     assert store.get("transactions", uncat_ai["RowKey"])["category"] == "قهوة"
     assert store.get("transactions", uncat_ai["RowKey"])["category_source"] == "ai"
     assert store.get("transactions", fixed_row["RowKey"])["category"] == "قهوة"

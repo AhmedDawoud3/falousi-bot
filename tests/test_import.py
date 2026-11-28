@@ -257,7 +257,7 @@ def test_too_many_rows_or_an_unknown_source_are_refused(web):
 def test_categories_go_into_the_tree(web):
     row = {"date": "2026-10-05", "amount_pt": 5000, "kind": "free", "note": "", "category": "أكل › قهوة", "account": "cash", "to_account": "", "raw_text": ""}
     assert save(web, [row]).status == 200
-    assert web.bot.store.get("categories", "اكل") and web.bot.saved()[0]["category"] == "أكل › قهوة"
+    assert any(r["canonical"] == "أكل" for r in web.bot.store.rows("categories")) and web.bot.saved()[0]["category"] == "أكل › قهوة"
 
 
 # SMS pile

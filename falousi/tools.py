@@ -169,6 +169,14 @@ class MergeCategories(BaseModel):
     reason: str
 
 
+class RestructureCategories(BaseModel):
+    """Restructure the category tree from an owner instruction (e.g. 'Make Coffee its own top-level category',
+    'Move Tea under Drinks'). Pins moved categories by default so future AI classifications respect the layout."""
+
+    instruction: str = Field(max_length=400)
+    reason: str = Field(max_length=200)
+
+
 class BillShare(BaseModel):
     person: str = Field(max_length=40, description="Another person's name, never the owner")
     lines: list[int] | None = Field(default=None, description="For items: indexes into the entry's receipt lines")
@@ -250,7 +258,7 @@ class CreateProposal(BaseModel):
 # What each kind of run may do is a set of access levels, never a hand-built list of tools.
 ACCESS = {
     "read": (MonthSummary, QueryTransactions, SpendingBy, Categories, GoalsAndPlan, IncomePaths, WhatIf, Holdings, People, Accounts, Profile, AgentNotes, Lessons, FollowUps),
-    "entries": (AddTransaction, EditTransaction, DeleteTransaction, MergeCategories, SplitBill),
+    "entries": (AddTransaction, EditTransaction, DeleteTransaction, MergeCategories, RestructureCategories, SplitBill),
     "notes": (WriteNote, DeleteNote),
     "message": (SendMessage,),
     "propose": (CreateProposal,),
@@ -456,9 +464,15 @@ class Toolbox:
     def _tool_Categories(self, _args, _run, now):
         tree = planner.by_category(self._free_rows(dates.current_month(now)), self.store.rows("categories"))
         totals = {node["key"]: node for node in planner.flat_categories(tree)}
-        rows = sorted(self.store.rows("categories"), key=lambda row: policy.stored_parts(row["canonical"]))
+        rows = sorted(self.store.rows("categories"), key=lambda row: policy.stored_parts(row.get("canonical") or ""))
         empty = {"total_pt": 0}
-        return {"categories": [self._category_view({**row, **totals.get(row["RowKey"], empty), "category": row["canonical"], "limit_pt": row.get("limit_pt")}) for row in rows]}
+        return {
+            "categories": [
+                self._category_view({**row, **(totals.get(row["RowKey"]) or totals.get(policy.category_key(row.get("canonical") or ""), empty)), "category": row.get("canonical") or "", "limit_pt": row.get("limit_pt")})
+                for row in rows
+                if row.get("canonical")
+            ]
+        }
 
     def _tool_GoalsAndPlan(self, _args, _run, now):
         month = dates.current_month(now)
@@ -732,6 +746,19 @@ class Toolbox:
         moved, to_path = self.core.merge_category(self.audit, run_id, source, args.to_label, now)
         self._guard(run_id).done(moved)
         return {"ok": True, "moved": moved, "into": to_path}
+
+    def _tool_RestructureCategories(self, args, run_id, now):
+        from falousi import categorizer
+
+        preview = categorizer.preview_category_command(self.core, args.instruction, now=now)
+        if not preview.get("operations"):
+            return {"error": "Could not resolve any category operation from that instruction."}
+        refused = self._guard(run_id).refuse(count=max(1, preview.get("affected_entries", 0)))
+        if refused:
+            return refused
+        res = categorizer.apply_category_command(self.core, preview["operations"], now=now)
+        self._guard(run_id).done(max(1, preview.get("affected_entries", 0)))
+        return {"ok": True, "summary": preview.get("summary", ""), **res}
 
     def _tool_SplitBill(self, args, run_id, now):
         row = self.store.get("transactions", args.id)

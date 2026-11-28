@@ -71,7 +71,7 @@ class Item(BaseModel):
     amount: float | None
     note: str
     kind: Literal["free", "fixed", "goal", "refund", "income", "transfer", "to_person", "from_person"]
-    category: str
+    category: str = ""
     goal: str | None
     person: str | None = None
     paid_by: str | None = None

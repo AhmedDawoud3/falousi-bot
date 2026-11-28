@@ -142,6 +142,27 @@ def build(http):
         )
         return model_step("estimate_price", deployment, {"item": item_name, "city": city}, call, lambda out: out is None)
 
+    def categorize_decision(payload):
+        from falousi.categorizer import llm_decide_category
+
+        entry = payload.get("entry") or {}
+        trace.searchable(entry.get("note", ""))
+        call = lambda: llm_decide_category(foundry(), deployment, payload, on_usage=counted(deployment))
+        return model_step(
+            "categorize_decide",
+            deployment,
+            {"note": entry.get("note", ""), "merchant": entry.get("merchant", ""), "allowed_root_id": payload.get("allowed_root_id", "")},
+            call,
+            lambda out: not out or out.get("action") == "uncertain",
+        )
+
+    def plan_category_command(payload):
+        from falousi.categorizer import llm_plan_category_command
+
+        trace.searchable(payload.get("instruction", ""))
+        call = lambda: llm_plan_category_command(foundry(), deployment, payload, on_usage=counted(deployment))
+        return model_step("plan_category_command", deployment, {"instruction": payload.get("instruction", "")}, call, lambda out: not out)
+
     def listen(audio, content_type="audio/ogg"):
         from falousi.transcribe import transcribe
 
@@ -237,6 +258,8 @@ def build(http):
         estimate_price=estimate_price,
         match_merchant_alias=match_merchant_alias,
         match_sms_candidate=match_sms_candidate,
+        categorize_decision=categorize_decision,
+        plan_category_command=plan_category_command,
     )
 
     agent = None

@@ -587,6 +587,9 @@ def top_merchants(rows, merchants=(), basis="mine", limit=TOP_NOTES, sort="amoun
 def by_category(free_rows, categories=(), basis="mine", limit=None, sort="amount"):
     """Top-level categories, largest first, each with its `children`. Line-level receipt categories split without double counting."""
     known = {row["RowKey"]: row for row in categories}
+    for row in categories:
+        if row.get("canonical"):
+            known.setdefault(category_key(row["canonical"]), row)
     nodes = {}
     roots = []
     seen_rows = defaultdict(set)
