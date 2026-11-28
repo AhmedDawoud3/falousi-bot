@@ -235,3 +235,54 @@ def test_nl_category_command_preview_and_apply(store):
     assert applied["undo"]["run_id"]
     assert store.get("categories", coffee["id"])["pinned"] is True
     assert store.get("transactions", tx["RowKey"])["category"] == "قهوة › بن"
+
+
+def test_command_ops_receipt_sync_and_llm_wrappers(store):
+    import json
+    from types import SimpleNamespace
+
+    audit = Audit(store)
+    food = taxonomy.create_node(store, audit, "r0", "", "Food", "أكل", NOW)
+    drinks = taxonomy.create_node(store, audit, "r0", "", "Drinks", "مشروبات", NOW)
+    coffee = taxonomy.create_node(store, audit, "r0", food["id"], "Coffee", "قهوة", NOW)
+    tea = taxonomy.create_node(store, audit, "r0", food["id"], "Tea", "شاي", NOW)
+    rec = json.dumps({"v": 2, "lines": [{"id": "l1", "name": "latte", "pt": 5000, "category_id": coffee["id"], "category": coffee["canonical"]}]})
+    tx = transaction_row(NOW, "rc1", date="2026-11-28", amount_pt=5000, my_share_pt=5000, kind="free", category=coffee["canonical"], category_id=coffee["id"], category_source="ai", note="latte", receipt=rec, account="cash")
+    store.add_transactions([tx])
+
+    core = _core(store)
+    ops = [
+        {"op": "reparent", "target_id": coffee["id"], "new_parent_id": drinks["id"]},
+        {"op": "rename", "target_id": coffee["id"], "name_en": "Espresso", "name_ar": "إسبريسو"},
+        {"op": "pin", "target_id": coffee["id"], "pin": True},
+        {"op": "merge", "target_id": tea["id"], "into_id": coffee["id"]},
+        {"op": "delete", "target_id": drinks["id"]},
+    ]
+    sim = categorizer._simulate_command_preview([categorizer.CategoryCommandOp.model_validate(o) for o in ops] + [categorizer.CategoryCommandOp(op="pin", target_id="missing")], taxonomy.load_nodes(store), store.rows("transactions"))
+    assert sim["warnings"] and sim["before_after"]
+    res = categorizer.apply_category_command(core, ops, now=NOW)
+    assert res["applied"] == 5
+
+    # Mocked LLM structured wrappers
+    usage_hits = []
+    parsed_dec = categorizer.CategorizeDecision(action="uncertain", confidence=0.3, reason="unclear")
+    parsed_cmd = categorizer.CategoryCommandPlan(summary="noop", operations=[])
+
+    class _FakeCompletions:
+        def __init__(self, obj):
+            self.obj = obj
+
+        def parse(self, **_kw):
+            return SimpleNamespace(usage={"total_tokens": 5}, choices=[SimpleNamespace(message=SimpleNamespace(parsed=self.obj))])
+
+    c1 = SimpleNamespace(chat=SimpleNamespace(completions=_FakeCompletions(parsed_dec)))
+    c2 = SimpleNamespace(chat=SimpleNamespace(completions=_FakeCompletions(parsed_cmd)))
+    assert categorizer.llm_decide_category(c1, "dep", {"entry": {}}, on_usage=usage_hits.append)["action"] == "uncertain"
+    assert categorizer.llm_plan_category_command(c2, "dep", {"instruction": "x"}, on_usage=usage_hits.append)["summary"] == "noop"
+    assert len(usage_hits) == 2
+
+    class _Boom:
+        def parse(self, **_kw):
+            raise RuntimeError("boom")
+
+    assert categorizer.llm_decide_category(SimpleNamespace(chat=SimpleNamespace(completions=_Boom())), "dep", {}) is None

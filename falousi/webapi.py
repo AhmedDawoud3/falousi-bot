@@ -1885,31 +1885,22 @@ class WebApi:
         )
 
     def _save_categorizer_guardrails(self, data):
+        specs = (
+            ("cat_confidence_threshold", float, 0.1, 0.99, lambda v: round(v, 2)),
+            ("cat_max_auto_split", int, 1, 100, int),
+            ("cat_rule_suggest_min", int, 2, 20, int),
+        )
         patch = {}
-        if "cat_confidence_threshold" in data:
+        for key, cast, lo, hi, norm in specs:
+            if key not in data:
+                continue
             try:
-                val = float(data["cat_confidence_threshold"])
+                val = cast(data[key])
             except (TypeError, ValueError) as err:
-                raise Invalid("cat_confidence_threshold") from err
-            if not 0.1 <= val <= 0.99:
-                raise Invalid("cat_confidence_threshold")
-            patch["cat_confidence_threshold"] = round(val, 2)
-        if "cat_max_auto_split" in data:
-            try:
-                val = int(data["cat_max_auto_split"])
-            except (TypeError, ValueError) as err:
-                raise Invalid("cat_max_auto_split") from err
-            if not 1 <= val <= 100:
-                raise Invalid("cat_max_auto_split")
-            patch["cat_max_auto_split"] = val
-        if "cat_rule_suggest_min" in data:
-            try:
-                val = int(data["cat_rule_suggest_min"])
-            except (TypeError, ValueError) as err:
-                raise Invalid("cat_rule_suggest_min") from err
-            if not 2 <= val <= 20:
-                raise Invalid("cat_rule_suggest_min")
-            patch["cat_rule_suggest_min"] = val
+                raise Invalid(key) from err
+            if not lo <= val <= hi:
+                raise Invalid(key)
+            patch[key] = norm(val)
         if patch:
             self.store.merge("state", "config", patch)
 
@@ -2138,27 +2129,23 @@ class WebApi:
     def tidy_categories(self, *, now, **_):
         return _json({"proposals": self.core.tidy_proposals(now)})
 
-    def preview_category_command(self, *, body, now, **_):
+    def _run_category_command(self, fn, body, key, now):
         from falousi import categorizer
 
         data = self._body(body)
-        instruction = _text(data.get("instruction"), "instruction", 400, True)
-        try:
-            return _json(categorizer.preview_category_command(self.core, instruction, now=now))
-        except ValidationError as err:
-            raise Invalid("command") from err
-
-    def apply_category_command(self, *, body, now, **_):
-        from falousi import categorizer
-
-        data = self._body(body)
-        ops = data.get("operations")
-        if not isinstance(ops, list) or not ops:
+        val = _text(data.get("instruction"), "instruction", 400, True) if key == "instruction" else data.get("operations")
+        if key == "operations" and (not isinstance(val, list) or not val):
             raise Invalid("operations")
         try:
-            return _json(categorizer.apply_category_command(self.core, ops, now=now))
+            return _json(fn(categorizer, self.core, val, now=now))
         except (ValidationError, ValueError) as err:
-            raise Invalid("operations") from err
+            raise Invalid("command" if key == "instruction" else "operations") from err
+
+    def preview_category_command(self, *, body, now, **_):
+        return self._run_category_command(lambda mod, core, val, *, now: mod.preview_category_command(core, val, now=now), body, "instruction", now)
+
+    def apply_category_command(self, *, body, now, **_):
+        return self._run_category_command(lambda mod, core, val, *, now: mod.apply_category_command(core, val, now=now), body, "operations", now)
 
     def rebuild_categories(self, *, body, now, **_):
         from falousi import categorizer
@@ -2254,11 +2241,9 @@ class WebApi:
         }
 
     def list_catrules(self, **_):
-        from falousi import taxonomy
+        from falousi import catrules, taxonomy
 
-        nodes = taxonomy.load_nodes(self.store)
-        rows = sorted(self.store.rows("catrules"), key=lambda r: (int(r.get("priority") or 100), r.get("name", "")))
-        return _json({"rules": [self._catrule_view(r, nodes) for r in rows]})
+        return _json({"rules": catrules.list_views(self.store, taxonomy.load_nodes(self.store))})
 
     def create_catrule(self, *, body, now, **_):
         from falousi import catrules, taxonomy

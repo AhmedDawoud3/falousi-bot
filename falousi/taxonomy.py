@@ -4,7 +4,7 @@ import json
 import re
 from uuid import uuid4
 
-from falousi import policy
+from falousi import planner, policy
 
 NODE_ID_RE = re.compile(r"^cat_[0-9a-f]{8}$")
 
@@ -25,13 +25,19 @@ def _norm_pair(name_en, name_ar):
     return policy.normalize(name_en or ""), policy.normalize(name_ar or "")
 
 
+def _node_fallback_names(row, canonical):
+    parts_ar = policy.stored_parts(canonical)
+    raw_ar = row.get("name_ar") or row.get("name") or (parts_ar[-1] if parts_ar else canonical)
+    fallback_ar = _part_text(raw_ar)
+    fallback_en = _part_text(row.get("name_en") or fallback_ar)
+    return fallback_ar, fallback_en
+
+
 def normalize_node(row):
     """Normalize a stored category row (v2 cat_* or legacy path-keyed) into a uniform node dict."""
     nid = str(row.get("RowKey") or row.get("id") or "")
     canonical = str(row.get("canonical") or "")
-    parts_ar = policy.stored_parts(canonical)
-    fallback_ar = _part_text(row.get("name_ar") or row.get("name") or (parts_ar[-1] if parts_ar else canonical))
-    fallback_en = _part_text(row.get("name_en") or fallback_ar)
+    fallback_ar, fallback_en = _node_fallback_names(row, canonical)
     return {
         "id": nid,
         "RowKey": nid,
@@ -126,27 +132,41 @@ def resolve_node(nodes_by_id, ref):
     return None
 
 
-def find_duplicate_sibling(nodes_by_id, parent_id, name_en, name_ar, exclude_id=""):
+def _name_match_skip(node, target_parent, pinned_only, exclude_id):
+    same_parent = node["parent_id"] == target_parent
+    if pinned_only:
+        return not node.get("pinned") or same_parent
+    return node["id"] == exclude_id or not same_parent
+
+
+def _node_shares_name(node, n_en, n_ar):
+    c_en, c_ar = _norm_pair(node["name_en"], node["name_ar"])
+    return bool((n_en and n_en == c_en) or (n_ar and n_ar == c_ar))
+
+
+def _find_name_match(nodes_by_id, parent_id, name_en, name_ar, *, pinned_only=False, exclude_id=""):
     n_en, n_ar = _norm_pair(name_en, name_ar)
+    target_parent = parent_id or ""
     for node in nodes_by_id.values():
-        if node["id"] == exclude_id or node["parent_id"] != (parent_id or ""):
-            continue
-        c_en, c_ar = _norm_pair(node["name_en"], node["name_ar"])
-        if (n_en and n_en == c_en) or (n_ar and n_ar == c_ar):
+        if not _name_match_skip(node, target_parent, pinned_only, exclude_id) and _node_shares_name(node, n_en, n_ar):
             return node
     return None
+
+
+def find_duplicate_sibling(nodes_by_id, parent_id, name_en, name_ar, exclude_id=""):
+    return _find_name_match(nodes_by_id, parent_id, name_en, name_ar, exclude_id=exclude_id)
 
 
 def find_pinned_conflict(nodes_by_id, parent_id, name_en, name_ar):
     """Return a pinned node elsewhere in the tree that shares the same EN or AR name."""
-    n_en, n_ar = _norm_pair(name_en, name_ar)
-    for node in nodes_by_id.values():
-        if not node.get("pinned") or node["parent_id"] == (parent_id or ""):
-            continue
-        c_en, c_ar = _norm_pair(node["name_en"], node["name_ar"])
-        if (n_en and n_en == c_en) or (n_ar and n_ar == c_ar):
-            return node
-    return None
+    return _find_name_match(nodes_by_id, parent_id, name_en, name_ar, pinned_only=True)
+
+
+def _write_tx(store, audit, run_id, rk, action, patch, now):
+    if audit is not None:
+        audit.write(run_id, "transactions", rk, action, patch, now)
+    else:
+        store.merge("transactions", rk, patch)
 
 
 def _write_node(store, audit, run_id, nid, fields, now, write=None):
@@ -162,54 +182,49 @@ def _refresh_all_nodes(store, audit, run_id, now):
     computed = load_nodes(store)
     for nid, node in computed.items():
         raw = store.get("categories", nid) or {}
-        updates = {}
-        for field in ("canonical", "canonical_en", "parent"):
-            if raw.get(field) != node[field]:
-                updates[field] = node[field]
+        updates = {f: node[f] for f in ("canonical", "canonical_en", "parent") if raw.get(f) != node[f]}
         if updates:
             _write_node(store, audit, run_id, nid, updates, now)
     return computed
 
 
 def _sync_receipt_lines(row, nodes_by_id):
-    raw_rec = row.get("receipt")
-    if not raw_rec:
-        return None
-    try:
-        rec = json.loads(raw_rec) if isinstance(raw_rec, str) else dict(raw_rec)
-    except (TypeError, ValueError):
-        return None
-    if not isinstance(rec, dict) or not rec.get("lines"):
+    rec = planner._parse_receipt_json(row)
+    if not rec or not rec.get("lines"):
         return None
     changed = False
     for line in rec["lines"]:
-        lid = line.get("category_id") or ""
-        if lid and lid in nodes_by_id and line.get("category") != nodes_by_id[lid]["canonical"]:
-            line["category"] = nodes_by_id[lid]["canonical"]
+        target = nodes_by_id.get(line.get("category_id") or "")
+        if target and line.get("category") != target["canonical"]:
+            line["category"] = target["canonical"]
             changed = True
     return json.dumps(rec, ensure_ascii=False) if changed else None
+
+
+def _row_sync_patch(row, nodes_by_id, old_key_to_id):
+    patch = {}
+    cid = row.get("category_id") or ""
+    if not cid and old_key_to_id and row.get("category"):
+        mapped = old_key_to_id.get(policy.category_key(row["category"]), "")
+        if mapped in nodes_by_id:
+            cid = mapped
+            patch["category_id"] = cid
+    node = nodes_by_id.get(cid)
+    if node and row.get("category") != node["canonical"]:
+        patch["category"] = node["canonical"]
+    rec_json = _sync_receipt_lines(row, nodes_by_id)
+    if rec_json:
+        patch["receipt"] = rec_json
+    return patch
 
 
 def sync_transaction_paths(store, audit, run_id, nodes_by_id, now, old_key_to_id=None):
     """Update denormalized `category` path strings on transactions whose `category_id` moved or renamed."""
     updated = 0
     for row in store.rows("transactions", "deleted eq false"):
-        patch = {}
-        cid = row.get("category_id") or ""
-        if not cid and old_key_to_id and row.get("category"):
-            cid = old_key_to_id.get(policy.category_key(row["category"]), "")
-            if cid and cid in nodes_by_id:
-                patch["category_id"] = cid
-        if cid and cid in nodes_by_id and row.get("category") != nodes_by_id[cid]["canonical"]:
-            patch["category"] = nodes_by_id[cid]["canonical"]
-        rec_json = _sync_receipt_lines(row, nodes_by_id)
-        if rec_json:
-            patch["receipt"] = rec_json
+        patch = _row_sync_patch(row, nodes_by_id, old_key_to_id)
         if patch:
-            if audit is not None:
-                audit.write(run_id, "transactions", row["RowKey"], "category_sync", patch, now)
-            else:
-                store.merge("transactions", row["RowKey"], patch)
+            _write_tx(store, audit, run_id, row["RowKey"], "category_sync", patch, now)
             updated += 1
     return updated
 
@@ -268,110 +283,116 @@ def ensure_path(store, label, now, *, audit=None, run_id="", write=None):
     return current
 
 
-def rename_node(store, audit, run_id, node_id, *, name_en=None, name_ar=None, description=None, pinned=None, limit_pt=None, now=None):
-    nodes = load_nodes(store)
-    node = nodes.get(node_id)
-    if not node:
-        raise ValueError("unknown node_id")
+def _rename_patch(name_en, name_ar, description, pinned, limit_pt):
     patch = {}
     if name_en is not None and _part_text(name_en):
         patch["name_en"] = _part_text(name_en)
     if name_ar is not None and _part_text(name_ar):
-        patch["name_ar"] = _part_text(name_ar)
-        patch["name"] = patch["name_ar"]
+        patch["name_ar"] = patch["name"] = _part_text(name_ar)
     if description is not None:
         patch["description"] = str(description)[:240]
     if pinned is not None:
         patch["pinned"] = bool(pinned)
     if limit_pt is not None:
         patch["limit_pt"] = max(0, int(limit_pt))
-    if patch:
-        old_key_to_id = {policy.category_key(n["canonical"]): nid for nid, n in nodes.items() if n["canonical"]}
-        _write_node(store, audit, run_id, node_id, patch, now)
-        refreshed = _refresh_all_nodes(store, audit, run_id, now)
-        sync_transaction_paths(store, audit, run_id, refreshed, now, old_key_to_id)
-        return refreshed[node_id]
-    return node
+    return patch
 
 
-def move_node(store, audit, run_id, node_id, new_parent_id, *, pinned=None, now=None):
-    nodes = load_nodes(store)
-    node = nodes.get(node_id)
-    new_parent_id = new_parent_id or ""
-    if not node:
-        raise ValueError("unknown node_id")
-    if new_parent_id and new_parent_id not in nodes:
-        raise ValueError("unknown parent_id")
-    if new_parent_id == node_id or is_descendant(nodes, new_parent_id, node_id):
-        raise ValueError("cannot move category into itself or descendant")
-    dup = find_duplicate_sibling(nodes, new_parent_id, node["name_en"], node["name_ar"], exclude_id=node_id)
-    if dup:
-        return merge_nodes(store, audit, run_id, node_id, dup["id"], now=now)
+def _apply_tree_change(store, audit, run_id, nodes, node_id, patch, now):
     old_key_to_id = {policy.category_key(n["canonical"]): nid for nid, n in nodes.items() if n["canonical"]}
-    patch = {"parent_id": new_parent_id}
-    if pinned is not None:
-        patch["pinned"] = bool(pinned)
     _write_node(store, audit, run_id, node_id, patch, now)
     refreshed = _refresh_all_nodes(store, audit, run_id, now)
     sync_transaction_paths(store, audit, run_id, refreshed, now, old_key_to_id)
     return refreshed[node_id]
 
 
+def rename_node(store, audit, run_id, node_id, *, name_en=None, name_ar=None, description=None, pinned=None, limit_pt=None, now=None):
+    nodes = load_nodes(store)
+    node = nodes.get(node_id)
+    if not node:
+        raise ValueError("unknown node_id")
+    patch = _rename_patch(name_en, name_ar, description, pinned, limit_pt)
+    return _apply_tree_change(store, audit, run_id, nodes, node_id, patch, now) if patch else node
+
+
+def _validate_move(nodes, node_id, new_parent_id):
+    if node_id not in nodes:
+        raise ValueError("unknown node_id")
+    if new_parent_id and new_parent_id not in nodes:
+        raise ValueError("unknown parent_id")
+    if new_parent_id == node_id or is_descendant(nodes, new_parent_id, node_id):
+        raise ValueError("cannot move category into itself or descendant")
+
+
+def move_node(store, audit, run_id, node_id, new_parent_id, *, pinned=None, now=None):
+    nodes = load_nodes(store)
+    new_parent_id = new_parent_id or ""
+    _validate_move(nodes, node_id, new_parent_id)
+    node = nodes[node_id]
+    dup = find_duplicate_sibling(nodes, new_parent_id, node["name_en"], node["name_ar"], exclude_id=node_id)
+    if dup:
+        return merge_nodes(store, audit, run_id, node_id, dup["id"], now=now)
+    patch = {"parent_id": new_parent_id} | ({"pinned": bool(pinned)} if pinned is not None else {})
+    return _apply_tree_change(store, audit, run_id, nodes, node_id, patch, now)
+
+
 def _delete_node_row(store, audit, run_id, row, now):
+    store.delete("categories", row["RowKey"])
     if audit is not None:
-        store.delete("categories", row["RowKey"])
         audit.record(run_id, "categories", row["RowKey"], "category_delete", dict(row), None, now)
-    else:
-        store.delete("categories", row["RowKey"])
+
+
+def _reassign_merged_txs(store, audit, run_id, src, tgt, now):
+    src_id, src_key = src["id"], policy.category_key(src["canonical"])
+    patch = {"category_id": tgt["id"], "category": tgt["canonical"]}
+    for row in store.rows("transactions", "deleted eq false"):
+        same_legacy = not row.get("category_id") and policy.category_key(row.get("category", "")) == src_key
+        if row.get("category_id") == src_id or same_legacy:
+            _write_tx(store, audit, run_id, row["RowKey"], "merge", patch, now)
+
+
+def _finish_tree_sync(store, audit, run_id, nodes, now):
+    old_key_to_id = {policy.category_key(n["canonical"]): nid for nid, n in nodes.items() if n["canonical"]}
+    refreshed = _refresh_all_nodes(store, audit, run_id, now)
+    sync_transaction_paths(store, audit, run_id, refreshed, now, old_key_to_id)
+    return refreshed
 
 
 def merge_nodes(store, audit, run_id, source_id, target_id, *, now=None):
     """Move all transactions and children from `source_id` into `target_id`, then delete `source_id`."""
     nodes = load_nodes(store)
-    if source_id not in nodes or target_id not in nodes:
-        raise ValueError("unknown category node")
-    if source_id == target_id or is_descendant(nodes, target_id, source_id):
-        raise ValueError("cannot merge category into itself or descendant")
-    src = nodes[source_id]
-    tgt = nodes[target_id]
+    if source_id not in nodes or target_id not in nodes or source_id == target_id or is_descendant(nodes, target_id, source_id):
+        raise ValueError("invalid merge source or target")
+    src, tgt = nodes[source_id], nodes[target_id]
     if src.get("limit_pt") and not tgt.get("limit_pt"):
         _write_node(store, audit, run_id, target_id, {"limit_pt": src["limit_pt"]}, now)
-    for child in list(nodes.values()):
-        if child["parent_id"] == source_id:
-            move_node(store, audit, run_id, child["id"], target_id, now=now)
-    for row in store.rows("transactions", "deleted eq false"):
-        if row.get("category_id") == source_id or (not row.get("category_id") and policy.category_key(row.get("category", "")) == policy.category_key(src["canonical"])):
-            patch = {"category_id": target_id, "category": tgt["canonical"]}
-            if audit is not None:
-                audit.write(run_id, "transactions", row["RowKey"], "merge", patch, now)
-            else:
-                store.merge("transactions", row["RowKey"], patch)
+    for child in [n for n in nodes.values() if n["parent_id"] == source_id]:
+        move_node(store, audit, run_id, child["id"], target_id, now=now)
+    _reassign_merged_txs(store, audit, run_id, src, tgt, now)
     raw = store.get("categories", source_id)
     if raw:
         _delete_node_row(store, audit, run_id, raw, now)
-    old_key_to_id = {policy.category_key(n["canonical"]): nid for nid, n in nodes.items() if n["canonical"]}
-    refreshed = _refresh_all_nodes(store, audit, run_id, now)
-    sync_transaction_paths(store, audit, run_id, refreshed, now, old_key_to_id)
-    return refreshed[target_id]
+    return _finish_tree_sync(store, audit, run_id, nodes, now)[target_id]
+
+
+def _clear_deleted_txs(store, audit, run_id, subtree_ids, subtree_paths, now):
+    blank = {"category": "", "category_id": "", "category_source": "", "category_confidence": 0.0, "category_reason": "", "category_rule_id": "", "category_needs_review": False}
+    moved = 0
+    for row in store.rows("transactions", "deleted eq false"):
+        if row.get("category_id") in subtree_ids or policy.category_key(row.get("category", "")) in subtree_paths:
+            _write_tx(store, audit, run_id, row["RowKey"], "delete_category", blank, now)
+            moved += 1
+    return moved
 
 
 def delete_node(store, audit, run_id, node_id, *, now=None):
     """Delete a category subtree and clear category fields on affected transactions."""
     nodes = load_nodes(store)
-    target = nodes.get(node_id)
-    if not target:
+    if node_id not in nodes:
         raise ValueError("unknown node_id")
     subtree_ids = {nid for nid in nodes if is_descendant(nodes, nid, node_id)}
     subtree_paths = {policy.category_key(nodes[nid]["canonical"]) for nid in subtree_ids}
-    moved = 0
-    for row in store.rows("transactions", "deleted eq false"):
-        if row.get("category_id") in subtree_ids or policy.category_key(row.get("category", "")) in subtree_paths:
-            patch = {"category": "", "category_id": "", "category_source": "", "category_confidence": 0.0, "category_reason": "", "category_rule_id": "", "category_needs_review": False}
-            if audit is not None:
-                audit.write(run_id, "transactions", row["RowKey"], "delete_category", patch, now)
-            else:
-                store.merge("transactions", row["RowKey"], patch)
-            moved += 1
+    moved = _clear_deleted_txs(store, audit, run_id, subtree_ids, subtree_paths, now)
     for nid in sorted(subtree_ids, key=lambda i: -nodes[i]["depth"]):
         raw = store.get("categories", nid)
         if raw:
@@ -379,66 +400,87 @@ def delete_node(store, audit, run_id, node_id, *, now=None):
     return moved
 
 
+def _split_reassign_patch(move, target, row):
+    return {
+        "category_id": target["id"],
+        "category": target["canonical"],
+        "category_source": move.get("source") or row.get("category_source") or "ai",
+        "category_reason": str(move.get("reason") or row.get("category_reason") or "")[:240],
+        "category_needs_review": False,
+    }
+
+
 def split_leaf_node(store, audit, run_id, parent_id, children, reassignments, now):
     """Create child categories under `parent_id` and assign/reassign target rows in one undoable audit run."""
-    created = {}
-    for spec in children:
-        key = str(spec.get("key") or spec.get("name_en") or spec.get("name_ar"))
-        created[key] = create_node(store, audit, run_id, parent_id, spec.get("name_en", ""), spec.get("name_ar", ""), now)
+    created = {
+        str(s.get("key") or s.get("name_en") or s.get("name_ar")): create_node(store, audit, run_id, parent_id, s.get("name_en", ""), s.get("name_ar", ""), now)
+        for s in children
+    }
     for move in reassignments:
         target = created.get(move["target_child"])
         row = store.get("transactions", move["row_key"])
-        if not target or not row or row.get("deleted"):
-            continue
-        patch = {
-            "category_id": target["id"],
-            "category": target["canonical"],
-            "category_source": move.get("source") or row.get("category_source") or "ai",
-            "category_reason": str(move.get("reason") or row.get("category_reason") or "")[:240],
-            "category_needs_review": False,
-        }
-        if audit is not None:
-            audit.write(run_id, "transactions", row["RowKey"], "split_category", patch, now)
-        else:
-            store.merge("transactions", row["RowKey"], patch)
+        if target and row and not row.get("deleted"):
+            _write_tx(store, audit, run_id, row["RowKey"], "split_category", _split_reassign_patch(move, target, row), now)
     return created
 
 
+def _insert_legacy_part(store, parent_id, part, raw, now):
+    nodes = {nid: n for nid, n in load_nodes(store).items() if is_node_id(nid)}
+    clean_en = _part_text(raw.get("name_en") or part)
+    clean_ar = _part_text(raw.get("name") or part)
+    return _insert_v2_node(
+        store, None, "", nodes, parent_id, clean_en, clean_ar, now,
+        pinned=bool(raw.get("pinned", False)),
+        description=raw.get("description", ""),
+        limit_pt=int(raw.get("limit_pt") or 0),
+    )
+
+
 def _ensure_legacy_chain(store, parts, raw_by_key, key_to_id, now):
-    parent_id = ""
-    built_parts = []
-    migrated = 0
+    parent_id, built_parts, migrated = "", [], 0
     for part in parts:
         built_parts.append(part)
-        path_str = policy.CATEGORY_SEP.join(built_parts)
-        ckey = policy.category_key(path_str)
+        ckey = policy.category_key(policy.CATEGORY_SEP.join(built_parts))
         if ckey in key_to_id:
             parent_id = key_to_id[ckey]
             continue
         raw = raw_by_key.get(ckey, {})
-        limit_pt = int(raw.get("limit_pt") or 0)
-        nodes = {nid: n for nid, n in load_nodes(store).items() if is_node_id(nid)}
-        clean_en = _part_text(raw.get("name_en") or part)
-        clean_ar = _part_text(raw.get("name") or part)
-        node = _insert_v2_node(
-            store,
-            None,
-            "",
-            nodes,
-            parent_id,
-            clean_en,
-            clean_ar,
-            now,
-            pinned=bool(raw.get("pinned", False)),
-            description=raw.get("description", ""),
-            limit_pt=limit_pt,
-        )
-        key_to_id[ckey] = node["id"]
-        parent_id = node["id"]
-        if ckey in raw_by_key and not is_node_id(raw_by_key[ckey]["RowKey"]):
-            store.delete("categories", raw_by_key[ckey]["RowKey"])
+        node = _insert_legacy_part(store, parent_id, part, raw, now)
+        key_to_id[ckey] = parent_id = node["id"]
+        if ckey in raw_by_key and not is_node_id(raw["RowKey"]):
+            store.delete("categories", raw["RowKey"])
         migrated += 1
     return parent_id, migrated
+
+
+def _migrate_legacy_rows(store, legacy, key_to_id, now):
+    raw_by_key = {policy.category_key(r.get("canonical") or r["RowKey"]): r for r in legacy}
+    migrated = 0
+    for row in sorted(legacy, key=lambda r: len(policy.stored_parts(r.get("canonical") or r["RowKey"]))):
+        parts = policy.stored_parts(row.get("canonical") or row["RowKey"])
+        if not parts:
+            store.delete("categories", row["RowKey"])
+            continue
+        migrated += _ensure_legacy_chain(store, parts, raw_by_key, key_to_id, now)[1]
+    return migrated
+
+
+def _link_tx_categories(store, all_nodes, key_to_id, now):
+    migrated, linked = 0, 0
+    for tx in store.rows("transactions", "deleted eq false"):
+        cat = (tx.get("category") or "").strip()
+        if not cat or tx.get("category_id") in all_nodes:
+            continue
+        ckey = policy.category_key(cat)
+        cid = key_to_id.get(ckey)
+        if not cid and policy.stored_parts(cat):
+            cid, added = _ensure_legacy_chain(store, policy.stored_parts(cat), {}, key_to_id, now)
+            migrated += added
+            all_nodes = load_nodes(store)
+        if cid and cid in all_nodes:
+            store.merge("transactions", tx["RowKey"], {"category_id": cid, "category": all_nodes[cid]["canonical"]})
+            linked += 1
+    return migrated, linked
 
 
 def migrate_categories_v2(store, now=None):
@@ -450,32 +492,9 @@ def migrate_categories_v2(store, now=None):
     legacy = [r for r in rows if not is_node_id(r["RowKey"])]
     v2_nodes = compute_paths([r for r in rows if is_node_id(r["RowKey"])])
     key_to_id = {policy.category_key(n["canonical"]): nid for nid, n in v2_nodes.items() if n["canonical"]}
-    raw_by_key = {policy.category_key(r.get("canonical") or r["RowKey"]): r for r in legacy}
-    migrated_nodes = 0
-    for row in sorted(legacy, key=lambda r: len(policy.stored_parts(r.get("canonical") or r["RowKey"]))):
-        parts = policy.stored_parts(row.get("canonical") or row["RowKey"])
-        if not parts:
-            store.delete("categories", row["RowKey"])
-            continue
-        _, added = _ensure_legacy_chain(store, parts, raw_by_key, key_to_id, now)
-        migrated_nodes += added
+    migrated = _migrate_legacy_rows(store, legacy, key_to_id, now)
     all_nodes = load_nodes(store)
     for nid, n in all_nodes.items():
         key_to_id.setdefault(policy.category_key(n["canonical"]), nid)
-    linked = 0
-    for tx in store.rows("transactions", "deleted eq false"):
-        cat = (tx.get("category") or "").strip()
-        if not cat or tx.get("category_id") in all_nodes:
-            continue
-        ckey = policy.category_key(cat)
-        cid = key_to_id.get(ckey)
-        if not cid:
-            parts = policy.stored_parts(cat)
-            if parts:
-                cid, added = _ensure_legacy_chain(store, parts, {}, key_to_id, now)
-                migrated_nodes += added
-                all_nodes = load_nodes(store)
-        if cid and cid in all_nodes:
-            store.merge("transactions", tx["RowKey"], {"category_id": cid, "category": all_nodes[cid]["canonical"]})
-            linked += 1
-    return {"migrated_nodes": migrated_nodes, "linked_transactions": linked}
+    extra_nodes, linked = _link_tx_categories(store, all_nodes, key_to_id, now)
+    return {"migrated_nodes": migrated + extra_nodes, "linked_transactions": linked}

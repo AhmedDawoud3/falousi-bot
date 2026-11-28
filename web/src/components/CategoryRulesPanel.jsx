@@ -219,7 +219,7 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
         {testResult && (
           <div className="mt-3 pt-3 border-t border-rule text-xs space-y-1.5">
             <div className="font-medium text-brand">{t.categoriesUi.rulesUi.testMatches(testResult.count || 0)}</div>
-            {(testResult.matches || []).slice(0, 5).map((m) => (
+            {(testResult.matches || testResult.sample || []).slice(0, 5).map((m) => (
               <div key={m.id} className="text-muted flex items-center justify-between gap-2">
                 <span className="truncate">{m.note || m.merchant || m.id}</span>
                 <span className="num shrink-0">{egp(m.amount_pt)}</span>

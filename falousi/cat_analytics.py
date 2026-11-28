@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 from collections import defaultdict
 from datetime import date
@@ -16,55 +15,58 @@ OTHER_ID = "__other__"
 WEEKDAYS_EGYPT = ((5, "sat"), (6, "sun"), (0, "mon"), (1, "tue"), (2, "wed"), (3, "thu"), (4, "fri"))
 
 
-def _parse_receipt(row):
-    raw = row.get("receipt")
-    if not raw:
+def _line_cat_pair(ln, nodes):
+    lcat = (ln.get("category_id") or ln.get("category") or "").strip()
+    lpt = planner._receipt_line_pt(ln)
+    if not lcat or lpt is None or lpt <= 0:
         return None
-    try:
-        rec = json.loads(raw) if isinstance(raw, str) else raw
-    except (TypeError, ValueError):
-        return None
-    return rec if isinstance(rec, dict) else None
+    node = taxonomy.resolve_node(nodes, lcat)
+    return (node["id"] if node else lcat, lpt)
 
 
-def _scale_pt(val, scale):
-    if scale is None:
-        return int(val)
-    return int((Decimal(int(val)) * scale).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+def _receipt_cat_lines(row, nodes):
+    rec = planner._parse_receipt_json(row)
+    lines = (rec.get("lines") or ()) if rec else ()
+    pairs = (_line_cat_pair(ln, nodes) for ln in lines)
+    return [p for p in pairs if p is not None]
+
+
+def _clamp_scaled_item(abs_target, val, csum, used, is_last):
+    if is_last:
+        return max(0, abs_target - used)
+    part = int((Decimal(abs_target) * Decimal(val) / Decimal(csum)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    return min(abs_target - used, part)
+
+
+def _allocate_line_slices(cat_lines, abs_target, gross, basis):
+    scale = Decimal(abs_target) / Decimal(gross) if basis == "mine" and gross > 0 and abs_target != gross else None
+    vals = [(cid, planner._scale_pt(lpt, scale)) for cid, lpt in cat_lines]
+    csum = sum(v for _, v in vals)
+    if csum <= abs_target or csum <= 0 or abs_target < 0:
+        return vals
+    used, adj = 0, []
+    last_idx = len(vals) - 1
+    for idx, (cid, val) in enumerate(vals):
+        sv = _clamp_scaled_item(abs_target, val, csum, used, idx == last_idx)
+        used += sv
+        adj.append((cid, sv))
+    return adj
 
 
 def _row_category_slices(row, nodes, basis="mine"):
     """Split a transaction (and any categorized v2 receipt lines) into [(cat_id, signed_pt)] without double counting."""
     target = planner._row_value(row, basis)
+    cat_lines = _receipt_cat_lines(row, nodes)
+    if not cat_lines:
+        return [(_row_cat_id(row, nodes), target)]
     sign = -1 if target < 0 else 1
     abs_target = abs(target)
-    gross = policy.display_amount(row)
-    rec = _parse_receipt(row)
-    lines = (rec.get("lines") or []) if rec else []
-    cat_lines = []
-    for ln in lines:
-        lcat = (ln.get("category_id") or ln.get("category") or "").strip()
-        lpt = planner._receipt_line_pt(ln)
-        if lcat and lpt is not None and lpt > 0:
-            node = taxonomy.resolve_node(nodes, lcat)
-            cat_lines.append((node["id"] if node else lcat, lpt))
-    if cat_lines:
-        scale = Decimal(abs_target) / Decimal(gross) if basis == "mine" and gross > 0 and abs_target != gross else None
-        vals = [(cid, _scale_pt(lpt, scale)) for cid, lpt in cat_lines]
-        csum = sum(v for _, v in vals)
-        if csum > abs_target >= 0 and csum > 0:
-            used, adj = 0, []
-            for idx, (cid, val) in enumerate(vals):
-                sv = min(abs_target - used, int((Decimal(abs_target) * Decimal(val) / Decimal(csum)).quantize(Decimal(1), rounding=ROUND_HALF_UP))) if idx < len(vals) - 1 else max(0, abs_target - used)
-                used += sv
-                adj.append((cid, sv))
-            vals = adj
-        attributed = sum(v for _, v in vals if v > 0)
-        out = [(cid, sign * v) for cid, v in vals if v > 0]
-        if abs_target - attributed > 0:
-            out.append((_row_cat_id(row, nodes), sign * (abs_target - attributed)))
-        return out
-    return [(_row_cat_id(row, nodes), target)]
+    vals = _allocate_line_slices(cat_lines, abs_target, policy.display_amount(row), basis)
+    out = [(cid, sign * v) for cid, v in vals if v > 0]
+    remainder = abs_target - sum(v for _, v in vals if v > 0)
+    if remainder > 0:
+        out.append((_row_cat_id(row, nodes), sign * remainder))
+    return out
 
 
 def _row_cat_id(row, nodes):
@@ -109,64 +111,53 @@ def _delta_pct(cur, prev):
     return round(((cur - prev) / prev) * 100, 1)
 
 
+def _build_hierarchy_maps(active_ids, nodes, cur_pt):
+    tree_nodes, children_map = {}, defaultdict(list)
+    for cid in active_ids:
+        for aid in _node_meta(cid, nodes).get("ancestors") or [cid]:
+            if aid in tree_nodes:
+                continue
+            am = _node_meta(aid, nodes)
+            tree_nodes[aid] = {
+                "id": aid, "parent_id": am.get("parent_id", ""), "name_en": am["name_en"],
+                "name_ar": am["name_ar"], "canonical": am["canonical"], "canonical_en": am["canonical_en"],
+                "pinned": bool(am.get("pinned")), "limit_pt": am.get("limit_pt"),
+                "own_pt": cur_pt.get(aid, 0), "total_pt": 0, "prev_pt": 0, "count": 0, "children": [],
+            }
+            children_map[am.get("parent_id", "")].append(aid)
+    return tree_nodes, children_map
+
+
+def _rollup_tree_node(nid, tree_nodes, children_map, cur_pt, prev_pt, cur_cnt):
+    node = tree_nodes[nid]
+    kids = [_rollup_tree_node(k, tree_nodes, children_map, cur_pt, prev_pt, cur_cnt) for k in children_map.get(nid, [])]
+    total = cur_pt.get(nid, 0) + sum(k["total_pt"] for k in kids)
+    prev_total = prev_pt.get(nid, 0) + sum(k["prev_pt"] for k in kids)
+    node["total_pt"], node["prev_pt"], node["count"] = total, prev_total, cur_cnt.get(nid, 0) + sum(k["count"] for k in kids)
+    node["delta_pt"], node["delta_pct"] = total - prev_total, _delta_pct(total, prev_total)
+    kids.sort(key=lambda c: (-c["total_pt"], c["id"]))
+    for k in kids:
+        k["parent_share_pct"] = round((k["total_pt"] / total) * 100, 1) if total > 0 else 0.0
+    node["children"] = kids
+    return node
+
+
+def _apply_tree_shares(node, grand_total, parent_total):
+    node["share_pct"] = round((node["total_pt"] / grand_total) * 100, 1) if grand_total > 0 else 0.0
+    node["parent_share_pct"] = round((node["total_pt"] / parent_total) * 100, 1) if parent_total > 0 else node["share_pct"]
+    for c in node["children"]:
+        _apply_tree_shares(c, grand_total, node["total_pt"])
+
+
 def category_hierarchy(period_rows, prev_rows, nodes, *, basis="mine"):
     """Build recursive category tree with totals, counts, share %, parent share %, and period delta %."""
     cur_pt, cur_cnt, _ = _aggregate_by_node(period_rows, nodes, basis)
     prev_pt, _, _ = _aggregate_by_node(prev_rows or (), nodes, basis)
-    active_ids = set(cur_pt) | set(prev_pt)
-    tree_nodes = {}
-    children_map = defaultdict(list)
-    for cid in active_ids:
-        meta = _node_meta(cid, nodes)
-        ancestors = meta.get("ancestors") or [cid]
-        for aid in ancestors:
-            if aid not in tree_nodes:
-                am = _node_meta(aid, nodes)
-                tree_nodes[aid] = {
-                    "id": aid,
-                    "parent_id": am.get("parent_id", ""),
-                    "name_en": am["name_en"],
-                    "name_ar": am["name_ar"],
-                    "canonical": am["canonical"],
-                    "canonical_en": am["canonical_en"],
-                    "pinned": bool(am.get("pinned")),
-                    "limit_pt": am.get("limit_pt"),
-                    "own_pt": cur_pt.get(aid, 0),
-                    "total_pt": 0,
-                    "prev_pt": 0,
-                    "count": 0,
-                    "children": [],
-                }
-                children_map[am.get("parent_id", "")].append(aid)
-
-    def rollup(nid, parent_total):
-        node = tree_nodes[nid]
-        kids = [rollup(k, 0) for k in children_map.get(nid, [])]
-        total = cur_pt.get(nid, 0) + sum(k["total_pt"] for k in kids)
-        prev_total = prev_pt.get(nid, 0) + sum(k["prev_pt"] for k in kids)
-        cnt = cur_cnt.get(nid, 0) + sum(k["count"] for k in kids)
-        node["total_pt"] = total
-        node["prev_pt"] = prev_total
-        node["count"] = cnt
-        node["delta_pt"] = total - prev_total
-        node["delta_pct"] = _delta_pct(total, prev_total)
-        kids.sort(key=lambda c: (-c["total_pt"], c["id"]))
-        for k in kids:
-            k["parent_share_pct"] = round((k["total_pt"] / total) * 100, 1) if total > 0 else 0.0
-        node["children"] = kids
-        return node
-
-    roots = [rollup(nid, 0) for nid in children_map.get("", [])]
+    tree_nodes, children_map = _build_hierarchy_maps(set(cur_pt) | set(prev_pt), nodes, cur_pt)
+    roots = [_rollup_tree_node(nid, tree_nodes, children_map, cur_pt, prev_pt, cur_cnt) for nid in children_map.get("", [])]
     grand_total = sum(r["total_pt"] for r in roots)
-
-    def apply_shares(node, parent_total):
-        node["share_pct"] = round((node["total_pt"] / grand_total) * 100, 1) if grand_total > 0 else 0.0
-        node["parent_share_pct"] = round((node["total_pt"] / parent_total) * 100, 1) if parent_total > 0 else node["share_pct"]
-        for c in node["children"]:
-            apply_shares(c, node["total_pt"])
-
     for r in roots:
-        apply_shares(r, grand_total)
+        _apply_tree_shares(r, grand_total, grand_total)
     roots.sort(key=lambda r: (-r["total_pt"], r["id"]))
     return [r for r in roots if r["total_pt"] != 0 or r["prev_pt"] != 0]
 
@@ -212,27 +203,21 @@ def variance_bridge(period_rows, baseline_rows, nodes, *, basis="mine", baseline
     }
 
 
-def category_trends(all_rows, nodes, months, *, kinds=("free",), account="", basis="mine", top_k=6):
-    """Monthly category totals and % shares across `months`, keeping Top-K plus 'Other'."""
+def _month_cat_totals(all_rows, nodes, month_set, kinds, account, basis):
     analytics_kinds = (*kinds, "refund") if "free" in kinds else kinds
-    month_set = set(months)
     by_month = defaultdict(lambda: defaultdict(int))
     totals = defaultdict(int)
     for row in all_rows:
         m = (row.get("date") or "")[:7]
-        if m not in month_set or row.get("kind") not in analytics_kinds:
-            continue
-        if account and row.get("account") != account:
+        if m not in month_set or row.get("kind") not in analytics_kinds or (account and row.get("account") != account):
             continue
         for cid, pt in _row_category_slices(row, nodes, basis):
             by_month[m][cid] += pt
             totals[cid] += pt
+    return by_month, totals
 
-    ranked = [cid for cid, _ in sorted(totals.items(), key=lambda p: (-p[1], p[0]))]
-    top_ids = ranked[:top_k]
-    has_other = len(ranked) > top_k
-    series_ids = [*top_ids, OTHER_ID] if has_other else top_ids
 
+def _trend_points(months, by_month, top_ids, has_other):
     points = []
     for m in months:
         m_vals = {cid: by_month[m].get(cid, 0) for cid in top_ids}
@@ -241,25 +226,33 @@ def category_trends(all_rows, nodes, months, *, kinds=("free",), account="", bas
         m_total = sum(m_vals.values())
         shares = {cid: round((pt / m_total) * 100, 1) if m_total > 0 else 0.0 for cid, pt in m_vals.items()}
         points.append({"month": m, "total_pt": m_total, "values": m_vals, "shares": shares})
+    return points
 
-    series = []
+
+def _trend_series(series_ids, points, nodes):
+    out = []
     for cid in series_ids:
-        if cid == OTHER_ID:
-            meta = {"name_en": "Other", "name_ar": "أخرى", "canonical": "أخرى", "canonical_en": "Other"}
-        else:
-            meta = _node_meta(cid, nodes)
+        meta = {"name_en": "Other", "name_ar": "أخرى", "canonical": "أخرى", "canonical_en": "Other"} if cid == OTHER_ID else _node_meta(cid, nodes)
         first_share = points[0]["shares"].get(cid, 0.0) if points else 0.0
         last_share = points[-1]["shares"].get(cid, 0.0) if points else 0.0
-        series.append({
-            "id": cid,
-            "name_en": meta["name_en"],
-            "name_ar": meta["name_ar"],
-            "canonical": meta["canonical"],
-            "canonical_en": meta["canonical_en"],
+        out.append({
+            "id": cid, "name_en": meta["name_en"], "name_ar": meta["name_ar"],
+            "canonical": meta["canonical"], "canonical_en": meta["canonical_en"],
             "total_pt": sum(p["values"].get(cid, 0) for p in points),
             "share_drift_pct": round(last_share - first_share, 1),
         })
-    return {"months": months, "series": series, "points": points}
+    return out
+
+
+def category_trends(all_rows, nodes, months, *, kinds=("free",), account="", basis="mine", top_k=6):
+    """Monthly category totals and % shares across `months`, keeping Top-K plus 'Other'."""
+    by_month, totals = _month_cat_totals(all_rows, nodes, set(months), kinds, account, basis)
+    ranked = [cid for cid, _ in sorted(totals.items(), key=lambda p: (-p[1], p[0]))]
+    top_ids = ranked[:top_k]
+    has_other = len(ranked) > top_k
+    series_ids = [*top_ids, OTHER_ID] if has_other else top_ids
+    points = _trend_points(months, by_month, top_ids, has_other)
+    return {"months": months, "series": _trend_series(series_ids, points, nodes), "points": points}
 
 
 def _percentile(sorted_vals, pct):
@@ -279,67 +272,59 @@ def _robust_spread(values, med):
     return max(abs(med) * 0.25, 100.0) if med > 0 else 100.0
 
 
+def _anomaly_flag(total_pt, expected_pt, z_score):
+    if expected_pt <= 0:
+        return "normal"
+    if z_score >= 1.75 and total_pt - expected_pt >= 2000:
+        return "high"
+    return "low" if z_score <= -1.75 else "normal"
+
+
+def _build_profile_entry(cid, total_pt, grand, cnt, tix, hist_vals, pace_factor, nodes):
+    nonzero_hist = [v for v in hist_vals if v > 0]
+    base_med = int(median(nonzero_hist)) if nonzero_hist else 0
+    expected_pt = round(base_med * pace_factor)
+    scale = _robust_spread(nonzero_hist, base_med) * pace_factor if nonzero_hist else 0.0
+    z_score = round((total_pt - expected_pt) / scale, 2) if (expected_pt > 0 and scale > 0) else 0.0
+    meta = _node_meta(cid, nodes)
+    q1, q3 = _percentile(tix, 0.25), _percentile(tix, 0.75)
+    return {
+        "id": cid, "name_en": meta["name_en"], "name_ar": meta["name_ar"],
+        "canonical": meta["canonical"], "canonical_en": meta["canonical_en"],
+        "pinned": bool(meta.get("pinned")), "limit_pt": meta.get("limit_pt"),
+        "total_pt": total_pt, "count": cnt,
+        "share_pct": round((total_pt / grand) * 100, 1) if grand > 0 else 0.0,
+        "mean_pt": total_pt // cnt if cnt else 0, "median_pt": int(median(tix)),
+        "p90_pt": _percentile(tix, 0.90), "max_pt": tix[-1],
+        "iqr_pt": max(0, q3 - q1), "baseline_median_pt": base_med,
+        "expected_pt": expected_pt, "delta_vs_baseline_pt": total_pt - expected_pt,
+        "delta_vs_baseline_pct": _delta_pct(total_pt, expected_pt),
+        "robust_z": z_score, "anomaly": _anomaly_flag(total_pt, expected_pt, z_score),
+        "sparkline": [*hist_vals, total_pt],
+    }
+
+
+def _pace_factor_for(bounds):
+    full_days = max(1, (bounds["full_end"] - bounds["start"]).days + 1) if bounds.get("full_end") and bounds.get("start") else 30
+    elapsed_days = max(1, (bounds["end"] - bounds["start"]).days + 1) if bounds.get("end") and bounds.get("start") else full_days
+    return elapsed_days / full_days if bounds.get("range") == "month" else 1.0
+
+
 def category_profiles(period_rows, history_rows, nodes, bounds, *, kinds=("free",), account="", basis="mine", trailing_months=6):
     """Statistical distribution + pace-adjusted trailing baseline + MAD anomaly flags per category."""
     cur_pt, cur_cnt, cur_tickets = _aggregate_by_node(period_rows, nodes, basis)
     grand = sum(cur_pt.values())
     anchor = bounds.get("anchor_month") or date.today().strftime("%Y-%m")
     hist_months = planner.recent_months(anchor, trailing_months + 1)[:-1]
-    analytics_kinds = (*kinds, "refund") if "free" in kinds else kinds
-    by_month_cat = defaultdict(lambda: defaultdict(int))
-    for row in history_rows:
-        m = (row.get("date") or "")[:7]
-        if m not in hist_months or row.get("kind") not in analytics_kinds:
-            continue
-        if account and row.get("account") != account:
-            continue
-        for cid, pt in _row_category_slices(row, nodes, basis):
-            by_month_cat[m][cid] += pt
-
-    full_days = max(1, (bounds["full_end"] - bounds["start"]).days + 1) if bounds.get("full_end") and bounds.get("start") else 30
-    elapsed_days = max(1, (bounds["end"] - bounds["start"]).days + 1) if bounds.get("end") and bounds.get("start") else full_days
-    pace_factor = elapsed_days / full_days if bounds.get("range") == "month" else 1.0
-
-    profiles = []
-    for cid, total_pt in sorted(cur_pt.items(), key=lambda p: (-p[1], p[0])):
-        tix = sorted(cur_tickets.get(cid) or [max(0, total_pt)])
-        cnt = cur_cnt.get(cid, 0)
-        med_ticket = int(median(tix))
-        mean_ticket = total_pt // cnt if cnt else 0
-        q1, q3 = _percentile(tix, 0.25), _percentile(tix, 0.75)
-        hist_vals = [by_month_cat[m].get(cid, 0) for m in hist_months]
-        nonzero_hist = [v for v in hist_vals if v > 0]
-        base_med = int(median(nonzero_hist)) if nonzero_hist else 0
-        expected_pt = round(base_med * pace_factor)
-        scale = _robust_spread(nonzero_hist, base_med) * pace_factor if nonzero_hist else 0.0
-        z_score = round((total_pt - expected_pt) / scale, 2) if (expected_pt > 0 and scale > 0) else 0.0
-        anomaly = "high" if (expected_pt > 0 and z_score >= 1.75 and total_pt - expected_pt >= 2000) else ("low" if (expected_pt > 0 and z_score <= -1.75) else "normal")
-        meta = _node_meta(cid, nodes)
-        profiles.append({
-            "id": cid,
-            "name_en": meta["name_en"],
-            "name_ar": meta["name_ar"],
-            "canonical": meta["canonical"],
-            "canonical_en": meta["canonical_en"],
-            "pinned": bool(meta.get("pinned")),
-            "limit_pt": meta.get("limit_pt"),
-            "total_pt": total_pt,
-            "count": cnt,
-            "share_pct": round((total_pt / grand) * 100, 1) if grand > 0 else 0.0,
-            "mean_pt": mean_ticket,
-            "median_pt": med_ticket,
-            "p90_pt": _percentile(tix, 0.90),
-            "max_pt": tix[-1] if tix else 0,
-            "iqr_pt": max(0, q3 - q1),
-            "baseline_median_pt": base_med,
-            "expected_pt": expected_pt,
-            "delta_vs_baseline_pt": total_pt - expected_pt,
-            "delta_vs_baseline_pct": _delta_pct(total_pt, expected_pt),
-            "robust_z": z_score,
-            "anomaly": anomaly,
-            "sparkline": [*hist_vals, total_pt],
-        })
-    return profiles
+    by_month_cat, _ = _month_cat_totals(history_rows, nodes, set(hist_months), kinds, account, basis)
+    pace_factor = _pace_factor_for(bounds)
+    return [
+        _build_profile_entry(
+            cid, total_pt, grand, cur_cnt.get(cid, 0), sorted(cur_tickets.get(cid) or [max(0, total_pt)]),
+            [by_month_cat[m].get(cid, 0) for m in hist_months], pace_factor, nodes,
+        )
+        for cid, total_pt in sorted(cur_pt.items(), key=lambda p: (-p[1], p[0]))
+    ]
 
 
 def frequency_ticket_quadrant(period_rows, nodes, *, basis="mine"):
@@ -369,28 +354,20 @@ def frequency_ticket_quadrant(period_rows, nodes, *, basis="mine"):
 def pareto_concentration(profiles):
     positive = [p for p in profiles if p["total_pt"] > 0]
     total = sum(p["total_pt"] for p in positive)
-    cum = 0
-    curve = []
-    hhi = 0.0
+    cum, curve, hhi = 0, [], 0.0
     for idx, p in enumerate(positive, 1):
         cum += p["total_pt"]
-        share = (p["total_pt"] / total) * 100 if total > 0 else 0.0
+        share = (p["total_pt"] / total) * 100
         hhi += share * share
         curve.append({
-            "rank": idx,
-            "id": p["id"],
-            "name_en": p["name_en"],
-            "name_ar": p["name_ar"],
-            "total_pt": p["total_pt"],
-            "share_pct": round(share, 1),
-            "cumulative_pct": round((cum / total) * 100, 1) if total > 0 else 0.0,
+            "rank": idx, "id": p["id"], "name_en": p["name_en"], "name_ar": p["name_ar"],
+            "total_pt": p["total_pt"], "share_pct": round(share, 1),
+            "cumulative_pct": round((cum / total) * 100, 1),
         })
-    top3 = curve[min(2, len(curve) - 1)]["cumulative_pct"] if curve else 0.0
-    top5 = curve[min(4, len(curve) - 1)]["cumulative_pct"] if curve else 0.0
     return {
         "curve": curve,
-        "top3_share_pct": top3,
-        "top5_share_pct": top5,
+        "top3_share_pct": curve[min(2, len(curve) - 1)]["cumulative_pct"] if curve else 0.0,
+        "top5_share_pct": curve[min(4, len(curve) - 1)]["cumulative_pct"] if curve else 0.0,
         "hhi": round(hhi, 1),
         "effective_categories": round(10000 / hhi, 1) if hhi > 0 else 0.0,
     }
@@ -418,15 +395,11 @@ def category_weekday_heatmap(period_rows, nodes, *, basis="mine", top_k=8):
     return {"columns": [k for _, k in WEEKDAYS_EGYPT], "rows": rows_out, "max_pt": max_val}
 
 
-def category_merchant_heatmap(period_rows, nodes, merchants=(), *, basis="mine", top_cats=8, top_merchants=8):
-    cur_pt, _, _ = _aggregate_by_node(period_rows, nodes, basis)
-    top_cat_ids = [cid for cid, _ in sorted(cur_pt.items(), key=lambda p: (-p[1], p[0]))[:top_cats]]
-    m_names = {m["RowKey"]: m.get("name") or m["RowKey"] for m in merchants if m.get("RowKey")}
-    m_totals = defaultdict(int)
-    grid = defaultdict(lambda: defaultdict(int))
+def _collect_merchant_grid(period_rows, nodes, m_names, top_cat_ids, basis):
+    m_totals, grid = defaultdict(int), defaultdict(lambda: defaultdict(int))
     for row in period_rows:
         raw_m = str(row.get("merchant") or "").strip()
-        mk = str(row.get("merchant_key") or (policy.merchant_key(raw_m) if raw_m else "") or "").strip()
+        mk = str(row.get("merchant_key") or (policy.merchant_key(raw_m) if raw_m else "")).strip()
         if not mk:
             continue
         m_names.setdefault(mk, raw_m or mk)
@@ -434,56 +407,75 @@ def category_merchant_heatmap(period_rows, nodes, merchants=(), *, basis="mine",
             m_totals[mk] += pt
             if cid in top_cat_ids:
                 grid[cid][mk] += pt
-    top_m = [mk for mk, _ in sorted(m_totals.items(), key=lambda p: (-p[1], p[0]))[:top_merchants]]
-    rows_out = []
-    max_val = 0
+    return m_totals, grid
+
+
+def _heatmap_rows(top_cat_ids, top_m, grid, nodes):
+    rows_out, max_val = [], 0
     for cid in top_cat_ids:
         meta = _node_meta(cid, nodes)
-        cells = []
-        for mk in top_m:
-            val = grid[cid][mk]
-            max_val = max(max_val, val)
-            cells.append({"col": mk, "pt": val})
+        cells = [{"col": mk, "pt": grid[cid][mk]} for mk in top_m]
+        max_val = max(max_val, *(c["pt"] for c in cells), 0)
         rows_out.append({"id": cid, "name_en": meta["name_en"], "name_ar": meta["name_ar"], "cells": cells})
+    return rows_out, max_val
+
+
+def category_merchant_heatmap(period_rows, nodes, merchants=(), *, basis="mine", top_cats=8, top_merchants=8):
+    cur_pt, _, _ = _aggregate_by_node(period_rows, nodes, basis)
+    top_cat_ids = [cid for cid, _ in sorted(cur_pt.items(), key=lambda p: (-p[1], p[0]))[:top_cats]]
+    m_names = {m["RowKey"]: m.get("name") or m["RowKey"] for m in merchants if m.get("RowKey")}
+    m_totals, grid = _collect_merchant_grid(period_rows, nodes, m_names, set(top_cat_ids), basis)
+    top_m = [mk for mk, _ in sorted(m_totals.items(), key=lambda p: (-p[1], p[0]))[:top_merchants]]
+    rows_out, max_val = _heatmap_rows(top_cat_ids, top_m, grid, nodes)
     return {"columns": [{"key": mk, "label": m_names.get(mk, mk)} for mk in top_m], "rows": rows_out, "max_pt": max_val}
+
+
+def _conf_bucket(conf):
+    if conf < 0.5:
+        return "0.0-0.5"
+    if conf < 0.7:
+        return "0.5-0.7"
+    return "0.7-0.85" if conf < 0.85 else "0.85-1.0"
+
+
+def _row_source_key(row):
+    if not (row.get("category_id") or row.get("category") or "").strip():
+        return "uncategorized"
+    src = row.get("category_source") or ""
+    return src if src in ("rule", "ai", "owner") else "owner"
+
+
+def _accumulate_telemetry_rows(cat_rows):
+    source_mix = {"rule": 0, "ai": 0, "owner": 0, "uncategorized": 0}
+    hist = {"0.0-0.5": 0, "0.5-0.7": 0, "0.7-0.85": 0, "0.85-1.0": 0}
+    ai_eval, ai_overridden, needs_review = 0, 0, 0
+    for row in cat_rows:
+        src = _row_source_key(row)
+        source_mix[src] += 1
+        needs_review += int(bool(row.get("category_needs_review")))
+        orig_ai = row.get("category_ai_original_id") or ""
+        if orig_ai:
+            ai_eval += 1
+            ai_overridden += int(bool(row.get("category_id") and row["category_id"] != orig_ai and src == "owner"))
+        if src == "ai" or row.get("category_needs_review"):
+            hist[_conf_bucket(float(row.get("category_confidence") or 0.0))] += 1
+    return source_mix, hist, ai_eval, ai_overridden, needs_review
+
+
+def _telemetry_meta_counts(nodes, rules, open_proposals):
+    open_props = sum(1 for p in open_proposals if p.get("status") == "open" and p.get("type") in ("cat_split", "cat_rule_suggest"))
+    active_rules = sum(1 for r in rules if r.get("enabled", True))
+    pinned = sum(1 for n in nodes.values() if n.get("pinned"))
+    return open_props, active_rules, pinned
 
 
 def classification_telemetry(all_rows, nodes, rules=(), open_proposals=()):
     """Model & rule coverage, source mix, AI override rate, confidence distribution, and queue counts."""
     cat_rows = [r for r in all_rows if not r.get("deleted") and r.get("kind") in ("free", "fixed", "goal", "refund")]
     total = len(cat_rows)
-    source_mix = {"rule": 0, "ai": 0, "owner": 0, "uncategorized": 0}
-    hist = {"0.0-0.5": 0, "0.5-0.7": 0, "0.7-0.85": 0, "0.85-1.0": 0}
-    ai_eval, ai_overridden, needs_review = 0, 0, 0
-    for row in cat_rows:
-        has_cat = bool((row.get("category_id") or row.get("category") or "").strip())
-        src = row.get("category_source") or ""
-        if not has_cat:
-            source_mix["uncategorized"] += 1
-        elif src in ("rule", "ai", "owner"):
-            source_mix[src] += 1
-        else:
-            source_mix["owner"] += 1
-        if row.get("category_needs_review"):
-            needs_review += 1
-        orig_ai = row.get("category_ai_original_id") or ""
-        if orig_ai:
-            ai_eval += 1
-            if row.get("category_id") and row["category_id"] != orig_ai and src == "owner":
-                ai_overridden += 1
-        conf = float(row.get("category_confidence") or 0.0)
-        if src == "ai" or row.get("category_needs_review"):
-            if conf < 0.5:
-                hist["0.0-0.5"] += 1
-            elif conf < 0.7:
-                hist["0.5-0.7"] += 1
-            elif conf < 0.85:
-                hist["0.7-0.85"] += 1
-            else:
-                hist["0.85-1.0"] += 1
+    source_mix, hist, ai_eval, ai_overridden, needs_review = _accumulate_telemetry_rows(cat_rows)
     categorized = total - source_mix["uncategorized"]
-    active_rules = sum(1 for r in rules if r.get("enabled", True))
-    open_cat_props = sum(1 for p in open_proposals if p.get("status") == "open" and p.get("type") in ("cat_split", "cat_rule_suggest"))
+    open_props, active_rules, pinned = _telemetry_meta_counts(nodes, rules, open_proposals)
     return {
         "total_categorizable": total,
         "categorized_count": categorized,
@@ -495,10 +487,26 @@ def classification_telemetry(all_rows, nodes, rules=(), open_proposals=()):
         "ai_override_rate_pct": round((ai_overridden / ai_eval) * 100, 1) if ai_eval > 0 else 0.0,
         "confidence_histogram": [{"bucket": k, "count": v} for k, v in hist.items()],
         "needs_review_count": needs_review,
-        "open_proposals_count": open_cat_props,
+        "open_proposals_count": open_props,
         "active_rules_count": active_rules,
-        "pinned_nodes_count": sum(1 for n in nodes.values() if n.get("pinned")),
+        "pinned_nodes_count": pinned,
     }
+
+
+def _baseline_row_match(row, hist_months, analytics_kinds, account):
+    return (row.get("date") or "")[:7] in hist_months and row.get("kind") in analytics_kinds and (not account or row.get("account") == account)
+
+
+def _baseline_rows_and_scale(all_rows, prev_rows, bounds, baseline, kinds, account):
+    if baseline not in ("3m", "6m"):
+        return prev_rows, 1.0
+    n_m = 3 if baseline == "3m" else 6
+    anchor = bounds.get("anchor_month") or date.today().strftime("%Y-%m")
+    hist_months = set(planner.recent_months(anchor, n_m + 1)[:-1])
+    analytics_kinds = (*kinds, "refund") if "free" in kinds else kinds
+    base_rows = [r for r in all_rows if _baseline_row_match(r, hist_months, analytics_kinds, account)]
+    seen_months = {(r.get("date") or "")[:7] for r in base_rows} or hist_months
+    return base_rows, 1.0 / max(1, len(seen_months))
 
 
 def build_category_analytics(
@@ -518,23 +526,10 @@ def build_category_analytics(
     open_proposals=(),
 ):
     """Assemble the complete 7-module Category Intelligence analytics payload."""
-    hierarchy = category_hierarchy(period_rows, prev_rows, nodes, basis=basis)
     profiles = category_profiles(period_rows, all_rows, nodes, bounds, kinds=kinds, account=account, basis=basis)
-    if baseline in ("3m", "6m"):
-        n_m = 3 if baseline == "3m" else 6
-        anchor = bounds.get("anchor_month") or date.today().strftime("%Y-%m")
-        hist_months = set(planner.recent_months(anchor, n_m + 1)[:-1])
-        analytics_kinds = (*kinds, "refund") if "free" in kinds else kinds
-        base_rows = [
-            r for r in all_rows
-            if (r.get("date") or "")[:7] in hist_months and r.get("kind") in analytics_kinds and (not account or r.get("account") == account)
-        ]
-        scale = 1.0 / max(1, len({(r.get("date") or "")[:7] for r in base_rows} or hist_months))
-    else:
-        base_rows = prev_rows
-        scale = 1.0
+    base_rows, scale = _baseline_rows_and_scale(all_rows, prev_rows, bounds, baseline, kinds, account)
     return {
-        "hierarchy": hierarchy,
+        "hierarchy": category_hierarchy(period_rows, prev_rows, nodes, basis=basis),
         "variance_bridge": variance_bridge(period_rows, base_rows, nodes, basis=basis, baseline_scale=scale),
         "trends": category_trends(all_rows, nodes, trend_months, kinds=kinds, account=account, basis=basis),
         "profiles": profiles,

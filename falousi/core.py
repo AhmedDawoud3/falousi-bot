@@ -2288,7 +2288,7 @@ class Core:
         if not (label or "").strip():
             return ""
         known = self.store.get("categories", policy.category_key(label))
-        if known:
+        if known and known.get("canonical"):
             return known["canonical"]
         nodes = taxonomy.load_nodes(self.store)
         existing = taxonomy.resolve_node(nodes, label)
@@ -2634,7 +2634,8 @@ class Core:
                 seen_ids.update(node.get("ancestors", [node["id"]]))
         for nid in sorted(seen_ids):
             node = all_nodes.get(nid)
-            limit = node.get("limit_pt") if node else None
+            legacy_row = self.store.get("categories", policy.category_key(node["canonical"])) if node else None
+            limit = (node.get("limit_pt") if node else None) or (legacy_row.get("limit_pt") if legacy_row else None)
             if not limit or limit_alerts.get(nid) == month.key:
                 continue
             used = sum(

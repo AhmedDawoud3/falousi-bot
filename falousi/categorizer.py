@@ -130,18 +130,6 @@ def _node_summary(node, counts):
     }
 
 
-def _receipt_items_for_row(row):
-    raw = (row or {}).get("receipt")
-    if not raw:
-        return []
-    try:
-        rec = json.loads(raw) if isinstance(raw, str) else raw
-    except (TypeError, ValueError):
-        return []
-    lines = rec.get("lines") or () if isinstance(rec, dict) else ()
-    return [str(ln.get("name") or ln.get("original") or "").strip() for ln in lines if isinstance(ln, dict) and str(ln.get("name") or ln.get("original") or "").strip()][:10]
-
-
 def _record_node_span(name, input_data, output_data):
     with trace.step(name, "graph_node", input=input_data) as sp:
         sp.output = output_data
@@ -149,6 +137,8 @@ def _record_node_span(name, input_data, output_data):
 
 def _node_extract_context(state):
     row = state["row"]
+    core = state["ctx"]["core"]
+    items = core._receipt_item_names(row)[:10] if hasattr(core, "_receipt_item_names") else []
     features = {
         "row_key": row.get("RowKey", ""),
         "note": (row.get("note") or "").strip(),
@@ -156,7 +146,7 @@ def _node_extract_context(state):
         "merchant_key": row.get("merchant_key") or policy.merchant_key(row.get("merchant") or ""),
         "kind": row.get("kind", "free"),
         "amount_pt": int(row.get("amount_pt") or 0),
-        "items": _receipt_items_for_row(row),
+        "items": items,
     }
     exec_log = [*state.get("execution", []), "extract_context"]
     _record_node_span("extract_context", {"row_key": features["row_key"]}, features)
@@ -208,58 +198,63 @@ def _candidate_tree_nodes(nodes, allowed_root_id, counts):
     return [_node_summary(n, counts) for n in sorted(eligible, key=lambda x: x["canonical"])]
 
 
-def _sibling_samples(nodes, txs, query, allowed_root_id):
+def _bucket_by_category(nodes, txs, allowed_root_id):
     by_cat = defaultdict(list)
     for tx in txs:
         cid = tx.get("category_id") or ""
-        if cid and cid in nodes and (not allowed_root_id or taxonomy.is_descendant(nodes, cid, allowed_root_id)):
+        if cid in nodes and (not allowed_root_id or taxonomy.is_descendant(nodes, cid, allowed_root_id)):
             by_cat[cid].append({"row_key": tx["RowKey"], "note": tx.get("note", ""), "merchant": tx.get("merchant", ""), "amount_egp": round((tx.get("amount_pt") or 0) / 100, 2)})
+    return by_cat
+
+
+def _sibling_samples(nodes, txs, query, allowed_root_id):
+    by_cat = _bucket_by_category(nodes, txs, allowed_root_id)
     scored = []
     for cid, entries in by_cat.items():
         node = nodes[cid]
-        best_sim = max([_text_similarity(query, node["canonical"] + " " + node["canonical_en"])] + [_text_similarity(query, e["note"] + " " + e["merchant"]) for e in entries[:15]])
-        scored.append((best_sim, len(entries), cid, entries[:SIBLINGS_PER_LEAF]))
+        node_sim = _text_similarity(query, f"{node['canonical']} {node['canonical_en']}")
+        entry_sims = (_text_similarity(query, f"{e['note']} {e['merchant']}") for e in entries[:15])
+        scored.append((max([node_sim, *entry_sims]), len(entries), cid, entries[:SIBLINGS_PER_LEAF]))
     scored.sort(key=lambda item: (-item[0], -item[1]))
     return {cid: entries for _, _, cid, entries in scored[:CANDIDATE_LEAVES_LIMIT]}
 
 
-def _node_retrieve_evidence(state):
-    ctx = state["ctx"]
-    nodes = ctx["nodes"]
-    txs = ctx["transactions"]
-    feat = state["entry_features"]
-    allowed_root = state.get("allowed_root_id") or ""
-    counts = Counter(tx.get("category_id") for tx in txs if tx.get("category_id"))
+def _similar_entries_for_query(txs, feat):
     query = f"{feat['note']} {feat['merchant']} {' '.join(feat['items'])}".strip()
-    similar_txs = sorted(
+    ranked = sorted(
         (
-            (
-                _text_similarity(query, f"{tx.get('note', '')} {tx.get('merchant', '')}"),
-                tx.get("category_source") == "owner",
-                tx,
-            )
+            (_text_similarity(query, f"{tx.get('note', '')} {tx.get('merchant', '')}"), tx.get("category_source") == "owner", tx)
             for tx in txs
             if tx.get("category_id") and tx["RowKey"] != feat["row_key"]
         ),
         key=lambda item: (-item[0], -int(item[1])),
     )
+    return [
+        {
+            "row_key": tx["RowKey"],
+            "note": tx.get("note", ""),
+            "merchant": tx.get("merchant", ""),
+            "category_id": tx.get("category_id", ""),
+            "category": tx.get("category", ""),
+            "source": tx.get("category_source", ""),
+            "score": round(sim, 3),
+        }
+        for sim, _, tx in ranked[:10]
+        if sim > 0.15
+    ]
+
+
+def _node_retrieve_evidence(state):
+    ctx = state["ctx"]
+    nodes, txs, feat = ctx["nodes"], ctx["transactions"], state["entry_features"]
+    allowed_root = state.get("allowed_root_id") or ""
+    counts = Counter(tx.get("category_id") for tx in txs if tx.get("category_id"))
+    query = f"{feat['note']} {feat['merchant']} {' '.join(feat['items'])}".strip()
     evidence = {
         "tree": _candidate_tree_nodes(nodes, allowed_root, counts),
         "allowed_root": _node_summary(nodes[allowed_root], counts) if allowed_root in nodes else None,
         "pinned_nodes": [_node_summary(n, counts) for n in nodes.values() if n.get("pinned")],
-        "similar_entries": [
-            {
-                "row_key": tx["RowKey"],
-                "note": tx.get("note", ""),
-                "merchant": tx.get("merchant", ""),
-                "category_id": tx.get("category_id", ""),
-                "category": tx.get("category", ""),
-                "source": tx.get("category_source", ""),
-                "score": round(sim, 3),
-            }
-            for sim, _, tx in similar_txs[:10]
-            if sim > 0.15
-        ],
+        "similar_entries": _similar_entries_for_query(txs, feat),
         "leaf_siblings": _sibling_samples(nodes, txs, query, allowed_root),
     }
     exec_log = [*state.get("execution", []), "retrieve_evidence"]
@@ -342,6 +337,10 @@ def _check_assign_action(decision, nodes, allowed_root):
     return []
 
 
+def _subtree_allows(nodes, pid, allowed_root):
+    return not allowed_root or pid == allowed_root or taxonomy.is_descendant(nodes, pid, allowed_root)
+
+
 def _check_create_action(decision, nodes, allowed_root):
     spec = decision.get("new_category")
     if not spec:
@@ -349,12 +348,16 @@ def _check_create_action(decision, nodes, allowed_root):
     pid = spec.get("parent_id") or ""
     if pid and pid not in nodes:
         return [f"parent_id {pid} does not exist"]
-    if allowed_root and not (pid == allowed_root or taxonomy.is_descendant(nodes, pid, allowed_root)):
+    if not _subtree_allows(nodes, pid, allowed_root):
         return [f"new category parent {pid} must stay inside allowed_root {allowed_root}"]
     conflict = taxonomy.find_pinned_conflict(nodes, pid, spec.get("name_en", ""), spec.get("name_ar", ""))
     if conflict:
         return [f"cannot recreate pinned category '{conflict['canonical_en']}' ({conflict['id']}) under parent {pid or 'root'}"]
     return []
+
+
+def _split_child_keys(plan):
+    return {c["key"] for c in plan.get("children") or []}
 
 
 def _check_split_action(decision, nodes, allowed_root, ctx):
@@ -366,36 +369,33 @@ def _check_split_action(decision, nodes, allowed_root, ctx):
         return [f"split parent_id {pid} does not exist"], False
     if allowed_root and not taxonomy.is_descendant(nodes, pid, allowed_root):
         return [f"split parent_id {pid} must stay inside allowed_root {allowed_root}"], False
-    child_keys = {c["key"] for c in plan.get("children") or []}
-    if plan.get("new_entry_target_child") not in child_keys:
+    if plan.get("new_entry_target_child") not in _split_child_keys(plan):
         return ["new_entry_target_child must match one of split_plan.children"], False
     oversized = len(plan.get("reassignments") or []) > ctx["guardrails"]["max_auto_split"]
     return [], oversized
 
 
+def _compute_verdict(action, decision, violations, oversized, retries, threshold):
+    if violations and retries < MAX_VERIFY_RETRIES:
+        return "retry"
+    low_conf = float(decision.get("confidence") or 0.0) < threshold
+    return "propose" if (violations or action == "uncertain" or low_conf or oversized) else "valid"
+
+
 def _node_verify_guardrails(state):
     ctx = state["ctx"]
-    nodes = ctx["nodes"]
     decision = state.get("decision") or {}
     action = decision.get("action") or "uncertain"
     allowed_root = state.get("allowed_root_id") or ""
     retries = int(state.get("retries") or 0)
     violations, oversized = [], False
-
     if action == "assign_existing":
-        violations = _check_assign_action(decision, nodes, allowed_root)
+        violations = _check_assign_action(decision, ctx["nodes"], allowed_root)
     elif action == "create_category":
-        violations = _check_create_action(decision, nodes, allowed_root)
+        violations = _check_create_action(decision, ctx["nodes"], allowed_root)
     elif action == "split_leaf":
-        violations, oversized = _check_split_action(decision, nodes, allowed_root, ctx)
-
-    low_conf = float(decision.get("confidence") or 0.0) < ctx["guardrails"]["confidence_threshold"]
-    if violations and retries < MAX_VERIFY_RETRIES:
-        verdict = "retry"
-    elif violations or action == "uncertain" or low_conf or oversized:
-        verdict = "propose"
-    else:
-        verdict = "valid"
+        violations, oversized = _check_split_action(decision, ctx["nodes"], allowed_root, ctx)
+    verdict = _compute_verdict(action, decision, violations, oversized, retries, ctx["guardrails"]["confidence_threshold"])
     exec_log = [*state.get("execution", []), "verify_guardrails"]
     _record_node_span("verify_guardrails", {"action": action, "confidence": decision.get("confidence", 0)}, {"verdict": verdict, "violations": violations, "oversized": oversized})
     return {"violations": violations, "verdict": verdict, "retries": retries + (1 if verdict == "retry" else 0), "execution": exec_log}
@@ -441,106 +441,123 @@ def _maybe_propose_rule(ctx, row, cat_id):
     return proposals.save(core.store, "cat_rule_suggest", sugg, reason, "", ctx["now"])
 
 
-def _dry_run_node(nodes, decision):
-    if decision["action"] == "assign_existing":
-        return taxonomy.resolve_node(nodes, decision.get("target_category_id")) or {"id": "", "canonical": "", "canonical_en": ""}
-    if decision["action"] == "create_category":
-        spec = decision.get("new_category") or {}
-        parent = nodes.get(spec.get("parent_id") or "")
-        ar = policy.CATEGORY_SEP.join([parent["canonical"], spec.get("name_ar", "")]) if parent else spec.get("name_ar", "")
-        en = policy.CATEGORY_SEP.join([parent["canonical_en"], spec.get("name_en", "")]) if parent else spec.get("name_en", "")
-        return {"id": "", "canonical": ar, "canonical_en": en}
-    plan = decision.get("split_plan") or {}
-    parent = nodes.get(plan.get("parent_id") or "")
-    child = next((c for c in plan.get("children") or [] if c["key"] == plan.get("new_entry_target_child")), {})
-    ar = policy.CATEGORY_SEP.join([parent["canonical"], child.get("name_ar", "")]) if parent else child.get("name_ar", "")
-    en = policy.CATEGORY_SEP.join([parent["canonical_en"], child.get("name_en", "")]) if parent else child.get("name_en", "")
+def _write_tx_patch(ctx, row_key, action, patch):
+    if ctx.get("dry_run") or not row_key:
+        return
+    if ctx.get("audit") is not None:
+        ctx["audit"].write(ctx["run_id"], "transactions", row_key, action, patch, ctx["now"])
+    else:
+        ctx["core"].store.merge("transactions", row_key, patch)
+
+
+def _join_preview_path(parent, ar_part, en_part):
+    ar = policy.CATEGORY_SEP.join([parent["canonical"], ar_part]) if parent else ar_part
+    en = policy.CATEGORY_SEP.join([parent["canonical_en"], en_part]) if parent else en_part
     return {"id": "", "canonical": ar, "canonical_en": en}
 
 
-def _node_commit(state):
-    ctx = state["ctx"]
-    core, row, now = ctx["core"], state["row"], ctx["now"]
-    rm = state.get("rule_match")
-    split_count, rule_suggestion_id = 0, ""
-    if rm and rm.get("scope") == "exact":
-        nodes = taxonomy.load_nodes(core.store)
-        node = nodes.get(rm["target_category_id"])
-        cat_id, cat_ar, cat_en = (node["id"], node["canonical"], node["canonical_en"]) if node else (rm["target_category_id"], rm["target_path"], rm["target_path"])
-        source, conf, reason, rule_id, action = "rule", 1.0, rm["reason"], rm["rule_id"], "exact_rule"
-    else:
-        decision = state["decision"]
-        if ctx.get("dry_run"):
-            node, split_count = _dry_run_node(ctx["nodes"], decision), 0
-        else:
-            node, split_count = _apply_decision_to_tree(core, ctx["audit"], ctx["run_id"], decision, row, now)
-        cat_id, cat_ar, cat_en = node["id"], node["canonical"], node["canonical_en"]
-        source, conf, reason, rule_id, action = "ai", float(decision.get("confidence") or 0.0), str(decision.get("reason") or "")[:240], (rm["rule_id"] if rm else ""), decision["action"]
+def _dry_run_split(nodes, decision):
+    plan = decision.get("split_plan") or {}
+    target_key = plan.get("new_entry_target_child")
+    child = next((c for c in plan.get("children") or [] if c["key"] == target_key), {})
+    return _join_preview_path(nodes.get(plan.get("parent_id") or ""), child.get("name_ar", ""), child.get("name_en", ""))
 
+
+def _dry_run_node(nodes, decision):
+    action = decision["action"]
+    if action == "assign_existing":
+        return taxonomy.resolve_node(nodes, decision.get("target_category_id")) or {"id": "", "canonical": "", "canonical_en": ""}
+    if action == "create_category":
+        spec = decision.get("new_category") or {}
+        return _join_preview_path(nodes.get(spec.get("parent_id") or ""), spec.get("name_ar", ""), spec.get("name_en", ""))
+    return _dry_run_split(nodes, decision)
+
+
+def _resolve_commit_target(state):
+    ctx = state["ctx"]
+    rm = state.get("rule_match")
+    if rm and rm.get("scope") == "exact":
+        node = taxonomy.load_nodes(ctx["core"].store).get(rm["target_category_id"])
+        cat_id, cat_ar, cat_en = (node["id"], node["canonical"], node["canonical_en"]) if node else (rm["target_category_id"], rm["target_path"], rm["target_path"])
+        return {"cat_id": cat_id, "cat_ar": cat_ar, "cat_en": cat_en, "source": "rule", "conf": 1.0, "reason": rm["reason"], "rule_id": rm["rule_id"], "action": "exact_rule", "split_count": 0}
+    decision = state["decision"]
+    if ctx.get("dry_run"):
+        node, split_count = _dry_run_node(ctx["nodes"], decision), 0
+    else:
+        node, split_count = _apply_decision_to_tree(ctx["core"], ctx["audit"], ctx["run_id"], decision, state["row"], ctx["now"])
+    return {
+        "cat_id": node["id"],
+        "cat_ar": node["canonical"],
+        "cat_en": node["canonical_en"],
+        "source": "ai",
+        "conf": float(decision.get("confidence") or 0.0),
+        "reason": str(decision.get("reason") or "")[:240],
+        "rule_id": rm["rule_id"] if rm else "",
+        "action": decision["action"],
+        "split_count": split_count,
+    }
+
+
+def _node_commit(state):
+    ctx, row = state["ctx"], state["row"]
+    info = _resolve_commit_target(state)
     patch = {
-        "category_id": cat_id,
-        "category": cat_ar,
-        "category_source": source,
-        "category_confidence": conf,
-        "category_reason": reason,
-        "category_rule_id": rule_id,
+        "category_id": info["cat_id"],
+        "category": info["cat_ar"],
+        "category_source": info["source"],
+        "category_confidence": info["conf"],
+        "category_reason": info["reason"],
+        "category_rule_id": info["rule_id"],
         "category_needs_review": False,
     }
-    if source == "ai" and not row.get("category_ai_original_id") and cat_id:
-        patch["category_ai_original_id"] = cat_id
-    if not ctx.get("dry_run") and row.get("RowKey"):
-        if ctx.get("audit") is not None:
-            ctx["audit"].write(ctx["run_id"], "transactions", row["RowKey"], "categorize", patch, now)
-        else:
-            core.store.merge("transactions", row["RowKey"], patch)
-        if source == "ai" and cat_id:
-            rule_suggestion_id = _maybe_propose_rule(ctx, row, cat_id)
+    if info["source"] == "ai" and not row.get("category_ai_original_id") and info["cat_id"]:
+        patch["category_ai_original_id"] = info["cat_id"]
+    _write_tx_patch(ctx, row.get("RowKey"), "categorize", patch)
+    rule_sugg = _maybe_propose_rule(ctx, row, info["cat_id"]) if (not ctx.get("dry_run") and info["source"] == "ai" and info["cat_id"]) else ""
     result = {
-        "category_id": cat_id,
-        "category": cat_ar,
-        "category_en": cat_en,
-        "source": source,
-        "confidence": conf,
-        "reason": reason,
-        "action": action,
+        "category_id": info["cat_id"],
+        "category": info["cat_ar"],
+        "category_en": info["cat_en"],
+        "source": info["source"],
+        "confidence": info["conf"],
+        "reason": info["reason"],
+        "action": info["action"],
         "needs_review": False,
-        "split_count": split_count,
+        "split_count": info["split_count"],
         "proposal_id": "",
-        "rule_suggestion_id": rule_suggestion_id,
+        "rule_suggestion_id": rule_sugg,
     }
-    exec_log = [*state.get("execution", []), "commit"]
-    _record_node_span("commit", {"action": action, "dry_run": bool(ctx.get("dry_run"))}, result)
-    return {"result": result, "execution": exec_log}
+    _record_node_span("commit", {"action": info["action"], "dry_run": bool(ctx.get("dry_run"))}, result)
+    return {"result": result, "execution": [*state.get("execution", []), "commit"]}
+
+
+def _save_split_proposal(ctx, decision):
+    plan = decision.get("split_plan")
+    if decision.get("action") != "split_leaf" or not plan or ctx.get("dry_run"):
+        return ""
+    msg = f"Split category with {len(plan.get('reassignments') or [])} entries: {decision.get('reason') or ''}"[:240]
+    return proposals.save(ctx["core"].store, "cat_split", plan, msg, ctx.get("run_id") or "", ctx["now"])
+
+
+def _review_candidates(nodes, decision):
+    cands = [c for c in (decision.get("candidate_category_ids") or []) if c in nodes][:3]
+    if not cands and decision.get("target_category_id") in nodes:
+        return [decision["target_category_id"]]
+    return cands
 
 
 def _node_queue_review(state):
-    ctx = state["ctx"]
-    core, row, now = ctx["core"], state["row"], ctx["now"]
+    ctx, row = state["ctx"], state["row"]
     decision = state.get("decision") or {}
-    plan = decision.get("split_plan")
-    proposal_id = ""
-    if decision.get("action") == "split_leaf" and plan and not ctx.get("dry_run"):
-        proposal_id = proposals.save(
-            core.store,
-            "cat_split",
-            plan,
-            f"Split category with {len(plan.get('reassignments') or [])} entries: {decision.get('reason') or ''}"[:240],
-            ctx.get("run_id") or "",
-            now,
-        )
-    cands = [c for c in (decision.get("candidate_category_ids") or []) if c in ctx["nodes"]][:3]
-    if not cands and decision.get("target_category_id") in ctx["nodes"]:
-        cands = [decision["target_category_id"]]
+    proposal_id = _save_split_proposal(ctx, decision)
+    cands = _review_candidates(ctx["nodes"], decision)
+    fallback_msg = "; ".join(state["violations"]) if state.get("violations") else "Needs review"
     patch = {
         "category_needs_review": True,
         "category_confidence": float(decision.get("confidence") or 0.0),
-        "category_reason": str(decision.get("reason") or ("Needs review" if not state.get("violations") else "; ".join(state["violations"])))[:240],
+        "category_reason": str(decision.get("reason") or fallback_msg)[:240],
     }
-    if not ctx.get("dry_run") and row.get("RowKey"):
-        if ctx.get("audit") is not None:
-            ctx["audit"].write(ctx["run_id"], "transactions", row["RowKey"], "categorize_review", patch, now)
-        else:
-            core.store.merge("transactions", row["RowKey"], patch)
+    _write_tx_patch(ctx, row.get("RowKey"), "categorize_review", patch)
     result = {
         "category_id": "",
         "category": "",
@@ -555,9 +572,8 @@ def _node_queue_review(state):
         "proposal_id": proposal_id,
         "rule_suggestion_id": "",
     }
-    exec_log = [*state.get("execution", []), "queue_review"]
     _record_node_span("queue_review", {"action": result["action"]}, result)
-    return {"result": result, "execution": exec_log}
+    return {"result": result, "execution": [*state.get("execution", []), "queue_review"]}
 
 
 @cache
@@ -663,50 +679,86 @@ def categorize_batch(core, rows, *, now, dry_run=False, include_owner=False, for
     }
 
 
-def categorize_receipt_lines_v2(core, row, *, now):
-    """Classify uncategorized v2 receipt lines and ensure bilingual category_id links exist."""
-    if not row.get("receipt") or not core._categorize_lines or usage.over_cap(core.store, now):
-        return ""
-    try:
-        raw_rec = json.loads(row["receipt"])
-    except ValueError:
-        return ""
-    if not isinstance(raw_rec, dict):
-        return ""
-    v2 = policy.receipt_v2(raw_rec)
-    pending = [ln for ln in v2["lines"] if not ln.get("category") and ln.get("category_source") != "owner"]
-    if not pending:
-        return ""
-    merchant = v2.get("merchant") or ""
-    chosen = core._categorize_lines(lines=pending, examples=core.examples(f"{row.get('note', '')} {merchant}", only_matching=True), merchant=merchant) or {}
-    nodes = taxonomy.load_nodes(core.store)
+def _resolve_or_create_line_node(store, nodes, proposed, now):
+    node = taxonomy.resolve_node(nodes, proposed)
+    if node:
+        return node, nodes
+    pid = ""
+    for part in policy.category_parts(proposed):
+        node = taxonomy.create_node(store, None, "", pid, part, part, now)
+        pid = node["id"]
+    return node, taxonomy.load_nodes(store)
+
+
+def _apply_line_categories(store, lines, chosen, now):
+    nodes = taxonomy.load_nodes(store)
     changed = False
-    for line in v2["lines"]:
+    for line in lines:
         if line.get("category") or line.get("category_source") == "owner":
             continue
         proposed = (chosen.get(line["id"], "") or "").strip()
         if not proposed:
             continue
-        node = taxonomy.resolve_node(nodes, proposed)
-        if not node:
-            parts = policy.category_parts(proposed)
-            pid = ""
-            for part in parts:
-                node = taxonomy.create_node(core.store, None, "", pid, part, part, now)
-                pid = node["id"]
-            nodes = taxonomy.load_nodes(core.store)
+        node, nodes = _resolve_or_create_line_node(store, nodes, proposed, now)
         if node:
-            line["category"] = node["canonical"]
-            line["category_id"] = node["id"]
-            line["category_source"] = "ai"
+            line["category"], line["category_id"], line["category_source"] = node["canonical"], node["id"], "ai"
             changed = True
-    return json.dumps(v2, ensure_ascii=False) if changed else ""
+    return changed
+
+
+def categorize_receipt_lines_v2(core, row, *, now):
+    """Classify uncategorized v2 receipt lines and ensure bilingual category_id links exist."""
+    v2_raw = catrules._parse_json_dict(row.get("receipt")) if (core._categorize_lines and not usage.over_cap(core.store, now)) else {}
+    if not v2_raw:
+        return ""
+    v2 = policy.receipt_v2(v2_raw)
+    pending = [ln for ln in v2["lines"] if not ln.get("category") and ln.get("category_source") != "owner"]
+    if not pending:
+        return ""
+    merchant = v2.get("merchant") or ""
+    examples = core.examples(f"{row.get('note', '')} {merchant}", only_matching=True)
+    chosen = core._categorize_lines(lines=pending, examples=examples, merchant=merchant) or {}
+    return json.dumps(v2, ensure_ascii=False) if _apply_line_categories(core.store, v2["lines"], chosen, now) else ""
+
+
+def _preview_reparent(op, node, nodes, subtree):
+    parent = taxonomy.resolve_node(nodes, op.new_parent_id) if op.op == "reparent" else None
+    prefix = f"{parent['canonical']} › " if parent else ""
+    base_len = len(node["canonical"])
+    return [{"id": nid, "before": nodes[nid]["canonical"], "after": prefix + node["name_ar"] + nodes[nid]["canonical"][base_len:]} for nid in subtree]
+
+
+def _preview_merge(op, node, nodes, _subtree):
+    tgt = taxonomy.resolve_node(nodes, op.into_id)
+    return [{"id": node["id"], "before": node["canonical"], "after": tgt["canonical"]}] if tgt else []
+
+
+def _preview_rename(op, node, _nodes, _subtree):
+    prefix = f"{node['parent']} › " if node["parent"] else ""
+    return [{"id": node["id"], "before": node["canonical"], "after": prefix + (op.name_ar or node["name_ar"])}]
+
+
+def _preview_simple(after_label):
+    return lambda _op, node, _nodes, _subtree: [{"id": node["id"], "before": node["canonical"], "after": after_label(node)}]
+
+
+_PREVIEW_DISPATCH = {
+    "promote": _preview_reparent,
+    "reparent": _preview_reparent,
+    "merge": _preview_merge,
+    "rename": _preview_rename,
+    "delete": _preview_simple(lambda _n: "(uncategorized)"),
+    "pin": _preview_simple(lambda n: f"{n['canonical']} [pinned]"),
+}
+
+
+def _preview_op_changes(op, node, nodes, subtree):
+    fn = _PREVIEW_DISPATCH.get(op.op)
+    return fn(op, node, nodes, subtree) if fn else []
 
 
 def _simulate_command_preview(ops, nodes, txs):
-    affected = set()
-    before_after = []
-    warnings = []
+    affected, before_after, warnings = set(), [], []
     for op in ops:
         node = taxonomy.resolve_node(nodes, op.target_id)
         if not node:
@@ -716,30 +768,7 @@ def _simulate_command_preview(ops, nodes, txs):
         for tx in txs:
             if tx.get("category_id") in subtree or policy.in_category(tx.get("category", ""), node["canonical"]):
                 affected.add(tx["RowKey"])
-        if op.op == "promote":
-            for nid in subtree:
-                cur = nodes[nid]["canonical"]
-                tail = cur[len(node["canonical"]) :]
-                after = node["name_ar"] + tail
-                before_after.append({"id": nid, "before": cur, "after": after})
-        elif op.op == "reparent":
-            parent = taxonomy.resolve_node(nodes, op.new_parent_id)
-            prefix = f"{parent['canonical']} › " if parent else ""
-            for nid in subtree:
-                cur = nodes[nid]["canonical"]
-                tail = cur[len(node["canonical"]) :]
-                before_after.append({"id": nid, "before": cur, "after": prefix + node["name_ar"] + tail})
-        elif op.op == "merge":
-            tgt = taxonomy.resolve_node(nodes, op.into_id)
-            if tgt:
-                before_after.append({"id": node["id"], "before": node["canonical"], "after": tgt["canonical"]})
-        elif op.op == "rename":
-            new_ar = op.name_ar or node["name_ar"]
-            before_after.append({"id": node["id"], "before": node["canonical"], "after": (f"{node['parent']} › " if node["parent"] else "") + new_ar})
-        elif op.op == "delete":
-            before_after.append({"id": node["id"], "before": node["canonical"], "after": "(uncategorized)"})
-        elif op.op == "pin":
-            before_after.append({"id": node["id"], "before": node["canonical"], "after": f"{node['canonical']} [pinned]"})
+        before_after.extend(_preview_op_changes(op, node, nodes, subtree))
     return {"affected_entries": len(affected), "before_after": before_after, "warnings": warnings}
 
 
@@ -774,6 +803,43 @@ def preview_category_command(core, instruction, *, now):
     }
 
 
+def _exec_move(core, audit, run_id, op, nodes, node, now):
+    pin_flag = True if op.pin is None else op.pin
+    parent = taxonomy.resolve_node(nodes, op.new_parent_id) if op.op == "reparent" else None
+    taxonomy.move_node(core.store, audit, run_id, node["id"], parent["id"] if parent else "", pinned=pin_flag, now=now)
+
+
+def _exec_merge(core, audit, run_id, op, nodes, node, now):
+    tgt = taxonomy.resolve_node(nodes, op.into_id)
+    if tgt:
+        taxonomy.merge_nodes(core.store, audit, run_id, node["id"], tgt["id"], now=now)
+
+
+def _exec_rename(core, audit, run_id, op, _nodes, node, now):
+    pin_flag = op.pin if op.op == "rename" else (True if op.pin is None else op.pin)
+    taxonomy.rename_node(core.store, audit, run_id, node["id"], name_en=op.name_en or None, name_ar=op.name_ar or None, pinned=pin_flag, now=now)
+
+
+def _exec_delete(core, audit, run_id, _op, _nodes, node, now):
+    taxonomy.delete_node(core.store, audit, run_id, node["id"], now=now)
+
+
+_EXEC_DISPATCH = {
+    "promote": _exec_move,
+    "reparent": _exec_move,
+    "merge": _exec_merge,
+    "rename": _exec_rename,
+    "pin": _exec_rename,
+    "delete": _exec_delete,
+}
+
+
+def _execute_command_op(core, audit, run_id, op, nodes, node, now):
+    fn = _EXEC_DISPATCH.get(op.op)
+    if fn:
+        fn(core, audit, run_id, op, nodes, node, now)
+
+
 def apply_category_command(core, operations, *, now):
     """Execute validated taxonomy command operations inside a single undoable Audit run."""
     run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
@@ -785,49 +851,21 @@ def apply_category_command(core, operations, *, now):
         node = taxonomy.resolve_node(nodes, op.target_id)
         if not node:
             continue
-        if op.op == "promote":
-            taxonomy.move_node(core.store, audit, run_id, node["id"], "", pinned=True if op.pin is None else op.pin, now=now)
-        elif op.op == "reparent":
-            parent = taxonomy.resolve_node(nodes, op.new_parent_id)
-            taxonomy.move_node(core.store, audit, run_id, node["id"], parent["id"] if parent else "", pinned=True if op.pin is None else op.pin, now=now)
-        elif op.op == "merge":
-            tgt = taxonomy.resolve_node(nodes, op.into_id)
-            if tgt:
-                taxonomy.merge_nodes(core.store, audit, run_id, node["id"], tgt["id"], now=now)
-        elif op.op == "rename":
-            taxonomy.rename_node(core.store, audit, run_id, node["id"], name_en=op.name_en or None, name_ar=op.name_ar or None, pinned=op.pin, now=now)
-        elif op.op == "pin":
-            taxonomy.rename_node(core.store, audit, run_id, node["id"], pinned=True if op.pin is None else op.pin, now=now)
-        elif op.op == "delete":
-            taxonomy.delete_node(core.store, audit, run_id, node["id"], now=now)
+        _execute_command_op(core, audit, run_id, op, nodes, node, now)
         applied += 1
     core.bust_caches()
     return {"applied": applied, "undo": {"run_id": run_id, "changes": applied} if applied else None}
 
 
-def llm_decide_category(client, deployment, payload, *, on_usage=None):
-    """Closed Foundry LLM call returning CategorizeDecision dict or None."""
+def _llm_structured(client, deployment, prompt, payload, response_format, timeout, on_usage=None):
     import openai
 
-    prompt = (
-        "You are an Egyptian personal-finance taxonomy classifier.\n"
-        "Decide how to categorize the entry below using the existing bilingual category tree, sibling entry examples, and pinned nodes.\n"
-        "Actions:\n"
-        "- assign_existing: pick an existing node's `id` (`target_category_id`).\n"
-        "- create_category: create a clean new Arabic + English node (`new_category: {parent_id, name_en, name_ar, description}`).\n"
-        "- split_leaf: when a leaf category holds mixed items (e.g. Coffee has cups and now beans arrive), split it into 2-4 sub-leaves and reassign the existing sibling entries (`reassignments` using exact `row_key`) plus `new_entry_target_child`.\n"
-        "- uncertain: when the description is genuinely ambiguous; list up to 3 `candidate_category_ids` and set low confidence (<0.70).\n"
-        "Rules:\n"
-        "- If `allowed_root_id` is non-empty, you MUST stay inside that subtree.\n"
-        "- NEVER create a duplicate sibling or recreate a pinned node under another parent.\n"
-        "- If `violations` is non-empty, fix every listed violation."
-    )
     try:
         completion = client.chat.completions.parse(
             model=deployment,
             messages=[{"role": "system", "content": prompt}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
-            response_format=CategorizeDecision,
-            timeout=25,
+            response_format=response_format,
+            timeout=timeout,
         )
     except (openai.OpenAIError, Exception):  # noqa: BLE001
         return None
@@ -835,28 +873,35 @@ def llm_decide_category(client, deployment, payload, *, on_usage=None):
         on_usage(completion.usage)
     parsed = completion.choices[0].message.parsed
     return parsed.model_dump() if parsed else None
+
+
+_DECIDE_PROMPT = (
+    "You are an Egyptian personal-finance taxonomy classifier.\n"
+    "Decide how to categorize the entry below using the existing bilingual category tree, sibling entry examples, and pinned nodes.\n"
+    "Actions:\n"
+    "- assign_existing: pick an existing node's `id` (`target_category_id`).\n"
+    "- create_category: create a clean new Arabic + English node (`new_category: {parent_id, name_en, name_ar, description}`).\n"
+    "- split_leaf: when a leaf category holds mixed items (e.g. Coffee has cups and now beans arrive), split it into 2-4 sub-leaves and reassign the existing sibling entries (`reassignments` using exact `row_key`) plus `new_entry_target_child`.\n"
+    "- uncertain: when the description is genuinely ambiguous; list up to 3 `candidate_category_ids` and set low confidence (<0.70).\n"
+    "Rules:\n"
+    "- If `allowed_root_id` is non-empty, you MUST stay inside that subtree.\n"
+    "- NEVER create a duplicate sibling or recreate a pinned node under another parent.\n"
+    "- If `violations` is non-empty, fix every listed violation."
+)
+
+_COMMAND_PROMPT = (
+    "Translate the owner's category-tree instruction into exact operations over the given `tree` nodes.\n"
+    "Each operation uses existing node IDs (`target_id`, `new_parent_id`, `into_id`) from `tree`.\n"
+    "Examples: 'Make Coffee its own category' -> op='promote' on the Coffee node id with pin=true.\n"
+    "'Move Tea under Drinks' -> op='reparent' target_id=Tea, new_parent_id=Drinks."
+)
+
+
+def llm_decide_category(client, deployment, payload, *, on_usage=None):
+    """Closed Foundry LLM call returning CategorizeDecision dict or None."""
+    return _llm_structured(client, deployment, _DECIDE_PROMPT, payload, CategorizeDecision, 25, on_usage=on_usage)
 
 
 def llm_plan_category_command(client, deployment, payload, *, on_usage=None):
     """Closed Foundry LLM call translating an owner's NL taxonomy instruction into CategoryCommandPlan."""
-    import openai
-
-    prompt = (
-        "Translate the owner's category-tree instruction into exact operations over the given `tree` nodes.\n"
-        "Each operation uses existing node IDs (`target_id`, `new_parent_id`, `into_id`) from `tree`.\n"
-        "Examples: 'Make Coffee its own category' -> op='promote' on the Coffee node id with pin=true.\n"
-        "'Move Tea under Drinks' -> op='reparent' target_id=Tea, new_parent_id=Drinks."
-    )
-    try:
-        completion = client.chat.completions.parse(
-            model=deployment,
-            messages=[{"role": "system", "content": prompt}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
-            response_format=CategoryCommandPlan,
-            timeout=20,
-        )
-    except (openai.OpenAIError, Exception):  # noqa: BLE001
-        return None
-    if on_usage:
-        on_usage(completion.usage)
-    parsed = completion.choices[0].message.parsed
-    return parsed.model_dump() if parsed else None
+    return _llm_structured(client, deployment, _COMMAND_PROMPT, payload, CategoryCommandPlan, 20, on_usage=on_usage)

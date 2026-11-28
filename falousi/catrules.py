@@ -51,48 +51,80 @@ class CategoryRuleInput(BaseModel):
         return value
 
 
-def _receipt_item_text(row):
-    raw = (row or {}).get("receipt")
+def _parse_json_dict(raw):
     if not raw:
-        return ""
+        return {}
+    if isinstance(raw, dict):
+        return raw
     try:
-        rec = json.loads(raw) if isinstance(raw, str) else raw
+        parsed = json.loads(raw)
     except (TypeError, ValueError):
-        return ""
-    lines = rec.get("lines") or () if isinstance(rec, dict) else ()
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _receipt_item_text(row):
+    rec = _parse_json_dict((row or {}).get("receipt"))
+    lines = rec.get("lines") or ()
     return " ".join(str(ln.get("name") or ln.get("original") or "") for ln in lines if isinstance(ln, dict))
 
 
 def _row_search_text(row):
-    parts = [row.get("note") or "", row.get("merchant") or "", _receipt_item_text(row)]
+    parts = (row.get("note") or "", row.get("merchant") or "", _receipt_item_text(row))
     return " ".join(p for p in parts if p).strip()
 
 
+def _parse_bound(val):
+    return None if val in (None, "", 0) else int(val)
+
+
+def _bounds_ok(amount_pt, lo, hi):
+    if lo is not None and hi is not None and lo == hi:
+        return abs(amount_pt - lo) <= policy.AMOUNT_RULE_TOLERANCE_PT
+    return (lo is None or amount_pt >= lo) and (hi is None or amount_pt <= hi)
+
+
 def _amount_in_bounds(amount_pt, rule):
-    lo = rule.get("min_amount_pt")
-    hi = rule.get("max_amount_pt")
+    lo = _parse_bound(rule.get("min_amount_pt"))
+    hi = _parse_bound(rule.get("max_amount_pt"))
     if lo is None and hi is None:
         return True
-    if amount_pt <= 0:
-        return False
-    if lo is not None and hi is not None and int(lo) == int(hi):
-        return abs(amount_pt - int(lo)) <= policy.AMOUNT_RULE_TOLERANCE_PT
-    if lo is not None and amount_pt < int(lo):
-        return False
-    return not (hi is not None and amount_pt > int(hi))
+    return amount_pt > 0 and _bounds_ok(amount_pt, lo, hi)
+
+
+def _row_merchant_key(row):
+    return row.get("merchant_key") or policy.merchant_key(row.get("merchant") or "")
 
 
 def _matches_merchant(row, pattern, merchants_by_key):
     pat_key = policy.merchant_key(pattern)
     if not pat_key:
         return False
-    row_mk = row.get("merchant_key") or policy.merchant_key(row.get("merchant") or "")
-    if row_mk == pat_key:
+    row_mk = _row_merchant_key(row)
+    if row_mk == pat_key or pat_key == policy.merchant_key(row.get("note") or ""):
         return True
     mrow = merchants_by_key.get(row_mk)
-    if mrow and any((policy.merchant_key(a) or a) == pat_key for a in policy.merchant_aliases(mrow)):
-        return True
-    return pat_key == policy.merchant_key(row.get("note") or "")
+    return bool(mrow and any((policy.merchant_key(a) or a) == pat_key for a in policy.merchant_aliases(mrow)))
+
+
+def _match_regex(pattern, text):
+    try:
+        return bool(re.search(pattern, text, re.IGNORECASE))
+    except re.error:
+        return False
+
+
+def _match_pattern(row, mtype, pattern, amount_pt, merchants_by_key):
+    if mtype == "merchant":
+        return _matches_merchant(row, pattern, merchants_by_key)
+    if mtype == "merchant_amount":
+        return amount_pt > 0 and _matches_merchant(row, pattern, merchants_by_key)
+    if mtype == "keyword":
+        needle = policy.normalize(pattern)
+        return bool(needle and needle in policy.normalize(_row_search_text(row)))
+    if mtype == "regex":
+        return _match_regex(pattern, _row_search_text(row))
+    return False
 
 
 def _rule_matches_row(row, rule, merchants_by_key):
@@ -102,26 +134,10 @@ def _rule_matches_row(row, rule, merchants_by_key):
     if kf and row.get("kind") != kf:
         return False
     amount_pt = int(row.get("amount_pt") or 0)
-    if not _amount_in_bounds(amount_pt, rule):
-        return False
-    mtype = rule.get("match_type")
     pattern = str(rule.get("pattern") or "").strip()
-    if not pattern:
+    if not pattern or not _amount_in_bounds(amount_pt, rule):
         return False
-    if mtype == "merchant":
-        return _matches_merchant(row, pattern, merchants_by_key)
-    if mtype == "merchant_amount":
-        return amount_pt > 0 and _matches_merchant(row, pattern, merchants_by_key)
-    if mtype == "keyword":
-        hay = policy.normalize(_row_search_text(row))
-        needle = policy.normalize(pattern)
-        return bool(needle and needle in hay)
-    if mtype == "regex":
-        try:
-            return bool(re.search(pattern, _row_search_text(row), re.IGNORECASE))
-        except re.error:
-            return False
-    return False
+    return _match_pattern(row, rule.get("match_type"), pattern, amount_pt, merchants_by_key)
 
 
 def _resolve_target(target_ref, nodes_by_id):
@@ -138,28 +154,31 @@ def _resolve_target(target_ref, nodes_by_id):
 
 
 def _explicit_merchant_fallback(row, merchants_by_key, nodes_by_id):
-    mk = row.get("merchant_key") or policy.merchant_key(row.get("merchant") or "")
+    mk = _row_merchant_key(row)
     mrow = merchants_by_key.get(mk)
-    if not mrow:
-        return None
-    cat, _, _ = policy.resolve_explicit_merchant_rule(mrow, int(row.get("amount_pt") or 0))
+    cat, _, _ = policy.resolve_explicit_merchant_rule(mrow, int(row.get("amount_pt") or 0)) if mrow else ("", "", "")
     if not cat:
         return None
     tid, tpath = _resolve_target(cat, nodes_by_id)
     return RuleMatch(rule_id=f"merchant:{mk}", scope="exact", target_category_id=tid, target_path=tpath, reason=f"Matched merchant rule: {mrow.get('name') or mk}")
 
 
+def _lesson_matches(les, note_norm, row_kind):
+    if not les.get("category"):
+        return False
+    lkind = les.get("kind", "free")
+    if lkind != row_kind and not (row_kind == "refund" and lkind == "free"):
+        return False
+    keys = (les.get("was") or "", les.get("note") or "")
+    return any(note_norm == policy.normalize(x) for x in keys if x)
+
+
 def _lesson_fallback(row, lessons, nodes_by_id):
     note_norm = policy.normalize(row.get("note") or "")
-    row_kind = row.get("kind", "free")
     if not note_norm or not lessons:
         return None
-    hits = [
-        les for les in lessons
-        if les.get("category")
-        and (les.get("kind", "free") == row_kind or (row_kind == "refund" and les.get("kind", "free") == "free"))
-        and note_norm in {policy.normalize(x) for x in (les.get("was") or "", les.get("note") or "") if x}
-    ]
+    row_kind = row.get("kind", "free")
+    hits = [les for les in lessons if _lesson_matches(les, note_norm, row_kind)]
     if not hits:
         return None
     best = max(hits, key=lambda item: item.get("updated_utc", ""))
@@ -167,24 +186,36 @@ def _lesson_fallback(row, lessons, nodes_by_id):
     return RuleMatch(rule_id=f"lesson:{best.get('RowKey') or note_norm}", scope="exact", target_category_id=tid, target_path=tpath, reason="Matched owner correction")
 
 
+def _rule_sort_key(rule):
+    return (int(rule.get("priority") or 100), 0 if rule.get("scope") == "exact" else 1, str(rule.get("RowKey") or ""))
+
+
+def _first_custom_rule_match(row, rules, merchants_by_key, nodes_by_id):
+    for rule in sorted(rules or (), key=_rule_sort_key):
+        if not _rule_matches_row(row, rule, merchants_by_key):
+            continue
+        tid, tpath = _resolve_target(rule.get("target_category_id") or "", nodes_by_id)
+        if tid:
+            return RuleMatch(
+                rule_id=str(rule.get("RowKey") or ""),
+                scope="subtree" if rule.get("scope") == "subtree" else "exact",
+                target_category_id=tid,
+                target_path=tpath,
+                reason=f"Matched rule: {rule.get('name') or rule.get('pattern')}",
+            )
+    return None
+
+
 def evaluate_rules(row, rules, *, merchants=(), lessons=(), nodes_by_id=None):
     """Return highest-priority matching RuleMatch (exact or subtree), or None."""
     if not row:
         return None
     merchants_by_key = {m["RowKey"]: m for m in merchants if m.get("RowKey")}
-    ordered = sorted(rules or (), key=lambda r: (int(r.get("priority") or 100), 0 if r.get("scope") == "exact" else 1, str(r.get("RowKey") or "")))
-    for rule in ordered:
-        if _rule_matches_row(row, rule, merchants_by_key):
-            tid, tpath = _resolve_target(rule.get("target_category_id") or "", nodes_by_id)
-            if tid:
-                return RuleMatch(
-                    rule_id=str(rule.get("RowKey") or ""),
-                    scope="subtree" if rule.get("scope") == "subtree" else "exact",
-                    target_category_id=tid,
-                    target_path=tpath,
-                    reason=f"Matched rule: {rule.get('name') or rule.get('pattern')}",
-                )
-    return _explicit_merchant_fallback(row, merchants_by_key, nodes_by_id) or _lesson_fallback(row, lessons, nodes_by_id)
+    return (
+        _first_custom_rule_match(row, rules, merchants_by_key, nodes_by_id)
+        or _explicit_merchant_fallback(row, merchants_by_key, nodes_by_id)
+        or _lesson_fallback(row, lessons, nodes_by_id)
+    )
 
 
 def test_rule_against_rows(rule, rows, merchants=()):
@@ -192,37 +223,81 @@ def test_rule_against_rows(rule, rows, merchants=()):
     return [row for row in rows if not row.get("deleted") and _rule_matches_row(row, rule, merchants_by_key)]
 
 
-def detect_rule_suggestion(row, assigned_cat_id, all_txs, *, rules=(), open_proposals=(), min_hits=SUGGEST_MIN_DEFAULT, nodes_by_id=None):
-    """Suggest a merchant rule once `min_hits` consistent assignments accumulate without an existing rule or open proposal."""
-    merchant = (row.get("merchant") or "").strip()
-    mk = row.get("merchant_key") or policy.merchant_key(merchant)
-    if not mk or not assigned_cat_id:
-        return None
-    for rule in rules or ():
-        if rule.get("enabled", True) and rule.get("match_type") in ("merchant", "merchant_amount") and policy.merchant_key(rule.get("pattern") or "") == mk:
-            return None
+def _has_merchant_rule(rules, mk):
+    return any(
+        rule.get("enabled", True)
+        and rule.get("match_type") in ("merchant", "merchant_amount")
+        and policy.merchant_key(rule.get("pattern") or "") == mk
+        for rule in rules or ()
+    )
+
+
+def _has_open_rule_proposal(open_proposals, mk):
     for prop in open_proposals or ():
-        if prop.get("status") == "open" and prop.get("type") == "cat_rule_suggest":
-            try:
-                p = json.loads(prop.get("payload") or "{}")
-            except (TypeError, ValueError):
-                p = {}
-            if policy.merchant_key(p.get("pattern") or "") == mk:
-                return None
-    matches = [
-        tx for tx in all_txs
-        if not tx.get("deleted") and (tx.get("merchant_key") or policy.merchant_key(tx.get("merchant") or "")) == mk
-    ]
-    consistent = [tx for tx in matches if (tx.get("category_id") or "") == assigned_cat_id or tx.get("RowKey") == row.get("RowKey")]
-    if len(consistent) < max(2, int(min_hits)):
-        return None
-    node = (nodes_by_id or {}).get(assigned_cat_id) or {}
+        if prop.get("status") != "open" or prop.get("type") != "cat_rule_suggest":
+            continue
+        if policy.merchant_key(_parse_json_dict(prop.get("payload")).get("pattern") or "") == mk:
+            return True
+    return False
+
+
+def _consistent_merchant_hits(all_txs, mk, assigned_cat_id, row_key):
+    count = 0
+    for tx in all_txs:
+        if tx.get("deleted") or _row_merchant_key(tx) != mk:
+            continue
+        if tx.get("category_id") == assigned_cat_id or tx.get("RowKey") == row_key:
+            count += 1
+    return count
+
+
+def _suggestion_dict(merchant, mk, assigned_cat_id, hits, node):
+    label = node.get("name_en") or node.get("canonical") or assigned_cat_id
+    pat = merchant or mk
     return {
-        "name": f"{merchant or mk} → {node.get('name_en') or node.get('canonical') or assigned_cat_id}",
+        "name": f"{pat} → {label}",
         "match_type": "merchant",
-        "pattern": merchant or mk,
+        "pattern": pat,
         "scope": "exact",
         "target_category_id": assigned_cat_id,
         "target_path": node.get("canonical") or "",
-        "hits": len(consistent),
+        "hits": hits,
     }
+
+
+def list_views(store, nodes):
+    """Return sorted formatted rule views without duplicating route mapping logic."""
+    rows = sorted(store.rows("catrules"), key=lambda r: (int(r.get("priority") or 100), r.get("name", "")))
+    out = []
+    for r in rows:
+        nid = r.get("target_category_id") or ""
+        node = nodes.get(nid) or {}
+        out.append({
+            "id": r["RowKey"],
+            "name": r.get("name") or r.get("pattern") or "",
+            "match_type": r.get("match_type") or "keyword",
+            "pattern": r.get("pattern") or "",
+            "scope": r.get("scope") or "exact",
+            "target_category_id": nid,
+            "target_path": node.get("canonical") or nid,
+            "target_path_en": node.get("canonical_en") or node.get("canonical") or nid,
+            "priority": int(r.get("priority") or 100),
+            "min_amount_pt": r.get("min_amount_pt"),
+            "max_amount_pt": r.get("max_amount_pt"),
+            "kind_filter": r.get("kind_filter") or "",
+            "enabled": bool(r.get("enabled", True)),
+            "hits": int(r.get("hits") or 0),
+        })
+    return out
+
+
+def detect_rule_suggestion(row, assigned_cat_id, all_txs, *, rules=(), open_proposals=(), min_hits=SUGGEST_MIN_DEFAULT, nodes_by_id=None):
+    """Suggest a merchant rule once `min_hits` consistent assignments accumulate without an existing rule or open proposal."""
+    merchant = (row.get("merchant") or "").strip()
+    mk = _row_merchant_key(row)
+    if not mk or not assigned_cat_id or _has_merchant_rule(rules, mk) or _has_open_rule_proposal(open_proposals, mk):
+        return None
+    hits = _consistent_merchant_hits(all_txs, mk, assigned_cat_id, row.get("RowKey"))
+    if hits < max(2, int(min_hits)):
+        return None
+    return _suggestion_dict(merchant, mk, assigned_cat_id, hits, (nodes_by_id or {}).get(assigned_cat_id) or {})
