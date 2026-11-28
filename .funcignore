@@ -6,6 +6,8 @@
 .venv
 .vscode
 __pycache__
+AGENTS.md
+justfile
 local.settings.json
 local.settings.json.example
 private
@@ -24,6 +26,7 @@ web/src
 web/public
 web/node_modules
 web/index.html
+web/biome.json
 web/package.json
 web/package-lock.json
 web/postcss.config.js

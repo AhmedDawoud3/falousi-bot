@@ -7,3 +7,5 @@ azure-identity==1.27.0
 tzdata==2026.6
 azure-storage-blob==12.31.0
 langgraph==1.2.24
+Jinja2==3.1.6
+PyYAML==6.0.2

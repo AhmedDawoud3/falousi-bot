@@ -5,8 +5,18 @@ addopts = "-m 'not live'"
 markers = ["live: real Foundry and Telegram calls, costs cents (run with -m live)"]
 
 [tool.ruff]
-line-length = 120
+line-length = 100
 target-version = "py312"
+extend-exclude = ["web", ".venv"]
+
+[tool.ty.environment]
+python-version = "3.12"
+
+[tool.ty.rules]
+# Strict: every ty diagnostic that defaults to a warning fails the check.
+possibly-unresolved-reference = "error"
+possibly-missing-attribute = "error"
+possibly-missing-import = "error"
 
 [tool.mutmut]
 # Pure money, date, policy and planner logic. The rest is copied but not mutated.
