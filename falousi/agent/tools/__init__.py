@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from falousi import policy
-from falousi.agent.tools.read_ops import QUERY_LIMIT, ReadOpsMixin
+from falousi.agent.tools.read_ops import QUERY_LIMIT, ReadOpsMixin, _receipt_view
 from falousi.agent.tools.schemas import (
     ACCESS,
     CHAT_TOOLS,
@@ -133,5 +133,6 @@ __all__ = [
     "Toolbox",
     "WhatIf",
     "WriteNote",
+    "_receipt_view",
     "tools_for",
 ]

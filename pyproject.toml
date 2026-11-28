@@ -1,5 +1,5 @@
 [tool.pytest.ini_options]
-pythonpath = [".", "scripts", "tests", "tests/categories", "tests/agent"]
+pythonpath = [".", "scripts", "tests", "tests/categories", "tests/agent", "tests/receipts", "tests/sms"]
 testpaths = ["tests"]
 addopts = "-m 'not live'"
 markers = ["live: real Foundry and Telegram calls, costs cents (run with -m live)"]

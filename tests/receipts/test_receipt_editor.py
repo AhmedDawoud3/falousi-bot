@@ -448,7 +448,7 @@ def test_patch_receipt_keeps_sms_bank_amount_fixed_and_reports_mismatch(store):
 def test_receipt_editor_shows_bank_charge_mismatch_for_sms():
     from pathlib import Path
 
-    root = Path(__file__).resolve().parent.parent
+    root = Path(__file__).resolve().parents[2]
     editor = (root / "web" / "src" / "components" / "ReceiptEditor.jsx").read_text(encoding="utf-8")
     i18n = (root / "web" / "src" / "lib" / "i18n.jsx").read_text(encoding="utf-8")
 

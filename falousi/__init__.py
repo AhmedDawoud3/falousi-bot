@@ -30,6 +30,10 @@ _SUBMODULES = {
     "usage": "falousi.llm.usage",
     "export": "falousi.export",
     "transcribe": "falousi.capture.transcribe",
+    "planner": "falousi.planner",
+    "policy": "falousi.policy",
+    "receipts": "falousi.receipts",
+    "sms_rules": "falousi.sms_rules",
 }
 
 
