@@ -8,6 +8,11 @@ from typing import Any
 _SUBMODULES = {
     "llm": "falousi.llm",
     "capture": "falousi.capture",
+    "categories": "falousi.categories",
+    "categorizer": "falousi.categories",
+    "taxonomy": "falousi.categories.taxonomy",
+    "catrules": "falousi.categories.rules",
+    "cat_analytics": "falousi.categories.analytics",
     "store": "falousi.store",
     "trace": "falousi.trace",
     "telegram": "falousi.telegram",

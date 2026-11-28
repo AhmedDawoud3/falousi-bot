@@ -165,7 +165,7 @@ def build(http):
         )
 
     def categorize_decision(payload):
-        from falousi.categorizer import llm_decide_category
+        from falousi.categories import llm_decide_category
 
         entry = payload.get("entry") or {}
         trace.searchable(entry.get("note", ""))
@@ -178,7 +178,7 @@ def build(http):
         )
 
     def plan_category_command(payload):
-        from falousi.categorizer import llm_plan_category_command
+        from falousi.categories import llm_plan_category_command
 
         trace.searchable(payload.get("instruction", ""))
         return model_step(
