@@ -23,7 +23,7 @@ from azure.core.exceptions import ResourceNotFoundError
 
 from falousi import categorizer, policy
 from falousi.core import Core, Settings
-from falousi.parser import UNKNOWN
+from falousi.capture.parser import UNKNOWN
 from falousi.store import Store, transaction_row
 
 

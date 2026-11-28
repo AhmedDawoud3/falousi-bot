@@ -250,7 +250,7 @@ def test_refund_form_edit_preserves_category_and_docs_match(store):
 
     assert "refund_of" in TRANSACTION_DEFAULTS
     assert parsing.type_to_response_format_param(parser.ParseResult)["json_schema"]["strict"] is True
-    assert "refund" in (ROOT / "prompts" / "parse_system.md").read_text(encoding="utf-8")
+    assert "refund" in (ROOT / "falousi" / "capture" / "prompts" / "parse_text.yml").read_text(encoding="utf-8")
     spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
     assert "refund_of" in spec and "`refund`" in spec
 

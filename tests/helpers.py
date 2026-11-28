@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 from itertools import count
 
 from falousi.core import Core, Settings
-from falousi.parser import UNKNOWN, ParseResult
+from falousi.capture.parser import UNKNOWN, ParseResult
 
 NOW = datetime(2026, 10, 15, 12, 0, tzinfo=UTC)
 

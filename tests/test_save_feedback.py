@@ -7,8 +7,8 @@ from test_receipts import receipt
 from test_web import BASE, PASSWORD, SECRET, Client
 
 from falousi import auth, webapi
-from falousi.parser import UNKNOWN, SpokenLine
-from falousi.readers import ReceiptLine
+from falousi.capture.parser import UNKNOWN, SpokenLine
+from falousi.capture.readers import ReceiptLine
 
 
 def _web_with_screenshot(store, shot_result):

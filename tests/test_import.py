@@ -12,7 +12,7 @@ from helpers import NOW, add
 from test_web import Client
 
 from falousi import imports, readers
-from falousi.readers import SmsResult
+from falousi.capture.readers import SmsResult
 
 TODAY = date(2026, 10, 15)  # NOW in Cairo
 

@@ -44,26 +44,24 @@ def build(http):
     from falousi import trace, usage, webapi
     from falousi.agent import Agent
     from falousi.core import Core, Settings
+    from falousi.llm.factory import (
+        FoundryConfig,
+        build_lazy_client,
+        count_usage,
+        tracked_step,
+    )
     from falousi.store import connect
     from falousi.telegram import Telegram
 
     trace.watch(http)
-    base_url, api_key = os.environ["FOUNDRY_BASE_URL"], os.environ["FOUNDRY_API_KEY"]
+    cfg = FoundryConfig.from_env()
+    base_url, api_key = cfg.base_url, cfg.api_key
+    foundry, lazy_client = build_lazy_client(http, base_url, api_key)
 
-    @cache
-    def foundry():
-        import openai
-
-        return openai.OpenAI(base_url=base_url, api_key=api_key, max_retries=1, http_client=http)
-
-    class _LazyClient:
-        def __getattr__(self, name):
-            return getattr(foundry(), name)
-
-    deployment = os.environ["PARSE_DEPLOYMENT"]
-    analysis = os.environ.get("ANALYSIS_DEPLOYMENT", "")
-    vision = os.environ.get("VISION_DEPLOYMENT", "")
-    translator = os.environ.get("TRANSLATE_DEPLOYMENT") or deployment
+    deployment = cfg.parse_deployment
+    analysis = cfg.analysis_deployment
+    vision = cfg.vision_deployment
+    translator = cfg.translate_deployment
     store = connect()
     traces = trace.connect()
     if os.environ.get("TABLES_CONNECTION"):
@@ -71,100 +69,128 @@ def build(http):
         traces.create()
 
     def counted(name):
-        return lambda spent: usage.record(store, datetime.now(UTC), name, spent)
+        return count_usage(store, name)
 
-    def model_step(name, model, input, call, is_unknown=None):
-        """One traced model call; output the reader could not use is flagged for review."""
-        with trace.step(name, "model", input=input, deployment=model) as step:
-            step.output = call()
-            if is_unknown and is_unknown(step.output):
-                trace.flag("unknown")
-            return step.output
+    model_step = tracked_step
 
     def parse(text, **labels):
-        from falousi.parser import parse_text
+        from falousi.capture.parser import parse_text
 
         trace.searchable(text)
-        call = lambda: parse_text(foundry(), deployment, text, on_usage=counted(deployment), **labels)
-        return model_step("parse", deployment, {"text": text, **labels}, call, lambda out: out.intent == "unknown")
+        return model_step(
+            "parse",
+            deployment,
+            {"text": text, **labels},
+            lambda: parse_text(foundry(), deployment, text, on_usage=counted(deployment), **labels),
+            is_unknown=lambda out: out.intent == "unknown",
+        )
 
     def fit_category(label, tree=(), note="", merchant=""):
-        from falousi.parser import fit_category as fit
+        from falousi.capture.parser import fit_category as fit
 
-        call = lambda: fit(foundry(), deployment, label, tree=tree, note=note, merchant=merchant, on_usage=counted(deployment))
-        return model_step("fit_category", deployment, {"label": label, "merchant": merchant}, call, lambda out: not out)
+        return model_step(
+            "fit_category",
+            deployment,
+            {"label": label, "merchant": merchant},
+            lambda: fit(foundry(), deployment, label, tree=tree, note=note, merchant=merchant, on_usage=counted(deployment)),
+            is_unknown=lambda out: not out,
+        )
 
     def tidy_categories(tree=()):
-        from falousi.parser import tidy_categories as tidy
+        from falousi.capture.parser import tidy_categories as tidy
 
-        call = lambda: tidy(foundry(), deployment, tree=tree, on_usage=counted(deployment))
-        return model_step("tidy_categories", deployment, {"categories": len(tree)}, call, lambda out: not out)
+        return model_step(
+            "tidy_categories",
+            deployment,
+            {"categories": len(tree)},
+            lambda: tidy(foundry(), deployment, tree=tree, on_usage=counted(deployment)),
+            is_unknown=lambda out: not out,
+        )
 
     def categorize(note, examples=(), merchant="", kind="free", amount=None, items=()):
-        from falousi.parser import categorize_entry
+        from falousi.capture.parser import categorize_entry
 
         trace.searchable(note)
-        call = lambda: categorize_entry(
-            foundry(),
+        return model_step(
+            "categorize",
             deployment,
-            note,
-            examples=examples,
-            merchant=merchant,
-            kind=kind,
-            amount=amount,
-            items=items,
-            on_usage=counted(deployment),
+            {"note": note, "merchant": merchant, "kind": kind},
+            lambda: categorize_entry(
+                foundry(),
+                deployment,
+                note,
+                examples=examples,
+                merchant=merchant,
+                kind=kind,
+                amount=amount,
+                items=items,
+                on_usage=counted(deployment),
+            ),
+            is_unknown=lambda out: not out,
         )
-        return model_step("categorize", deployment, {"note": note, "merchant": merchant, "kind": kind}, call, lambda out: not out)
 
     def categorize_lines(lines, examples=(), merchant=""):
-        from falousi.parser import categorize_receipt_lines
+        from falousi.capture.parser import categorize_receipt_lines
 
-        call = lambda: categorize_receipt_lines(
-            foundry(),
+        return model_step(
+            "categorize_lines",
             deployment,
-            lines,
-            examples=examples,
-            merchant=merchant,
-            on_usage=counted(deployment),
+            {"count": len(lines), "merchant": merchant},
+            lambda: categorize_receipt_lines(
+                foundry(),
+                deployment,
+                lines,
+                examples=examples,
+                merchant=merchant,
+                on_usage=counted(deployment),
+            ),
+            is_unknown=lambda out: not out,
         )
-        return model_step("categorize_lines", deployment, {"count": len(lines), "merchant": merchant}, call, lambda out: not out)
 
     def estimate_price(item_name, city="Cairo"):
-        from falousi.parser import estimate_unit_price
+        from falousi.capture.parser import estimate_unit_price
 
-        call = lambda: estimate_unit_price(
-            foundry(),
+        return model_step(
+            "estimate_price",
             deployment,
-            item_name,
-            city=city,
-            on_usage=counted(deployment),
+            {"item": item_name, "city": city},
+            lambda: estimate_unit_price(
+                foundry(),
+                deployment,
+                item_name,
+                city=city,
+                on_usage=counted(deployment),
+            ),
+            is_unknown=lambda out: out is None,
         )
-        return model_step("estimate_price", deployment, {"item": item_name, "city": city}, call, lambda out: out is None)
 
     def categorize_decision(payload):
         from falousi.categorizer import llm_decide_category
 
         entry = payload.get("entry") or {}
         trace.searchable(entry.get("note", ""))
-        call = lambda: llm_decide_category(foundry(), deployment, payload, on_usage=counted(deployment))
         return model_step(
             "categorize_decide",
             deployment,
             {"note": entry.get("note", ""), "merchant": entry.get("merchant", ""), "allowed_root_id": payload.get("allowed_root_id", "")},
-            call,
-            lambda out: not out or out.get("action") == "uncertain",
+            lambda: llm_decide_category(foundry(), deployment, payload, on_usage=counted(deployment)),
+            is_unknown=lambda out: not out or out.get("action") == "uncertain",
         )
 
     def plan_category_command(payload):
         from falousi.categorizer import llm_plan_category_command
 
         trace.searchable(payload.get("instruction", ""))
-        call = lambda: llm_plan_category_command(foundry(), deployment, payload, on_usage=counted(deployment))
-        return model_step("plan_category_command", deployment, {"instruction": payload.get("instruction", "")}, call, lambda out: not out)
+        return model_step(
+            "plan_category_command",
+            deployment,
+            {"instruction": payload.get("instruction", "")},
+            lambda: llm_plan_category_command(foundry(), deployment, payload, on_usage=counted(deployment)),
+            is_unknown=lambda out: not out,
+        )
 
     def listen(audio, content_type="audio/ogg"):
-        from falousi.transcribe import transcribe
+        from falousi.capture.transcribe import transcribe
 
         with trace.step("speech_to_text", "model", input=trace.Media(audio, content_type)) as step:
             step.output = transcribe(http, base_url, api_key, audio, content_type)
@@ -175,8 +201,12 @@ def build(http):
             return ""
         from falousi.agent import guess_unlogged
 
-        call = lambda: guess_unlogged(foundry(), analysis, notes, gap, counted(analysis))
-        return model_step("guess_unlogged", analysis, {"notes": notes, "gap": gap}, call)
+        return model_step(
+            "guess_unlogged",
+            analysis,
+            {"notes": notes, "gap": gap},
+            lambda: guess_unlogged(foundry(), analysis, notes, gap, counted(analysis)),
+        )
 
     # Both readers stay off until Gate G1b measures them on real samples.
     active_accounts = lambda: [f"{row['name']}: {row['type']}" for row in core.read_accounts() if not row.get("archived")]
@@ -184,37 +214,55 @@ def build(http):
     if vision:
 
         def read_photo(image, media_type):
-            from falousi import readers
+            from falousi.capture import readers
 
-            call = lambda: readers.read_screenshot(
-                foundry(), vision, image, media_type, counted(vision), core.category_tree(), core.examples(""), active_accounts()
+            return model_step(
+                "read_screenshot",
+                vision,
+                trace.Media(image, media_type),
+                lambda: readers.read_screenshot(
+                    foundry(), vision, image, media_type, counted(vision), core.category_tree(), core.examples(""), active_accounts()
+                ),
+                is_unknown=lambda out: out.doc_type == "unknown",
             )
-            return model_step("read_screenshot", vision, trace.Media(image, media_type), call, lambda out: out.doc_type == "unknown")
 
     def read_sms(text):
-        from falousi import readers
+        from falousi.capture import readers
 
         accounts = active_accounts()
         categories = core.category_tree()
         examples = core.examples(text)
-        call = lambda: readers.read_sms(foundry(), deployment, text, accounts, counted(deployment), categories, examples)
-        return model_step("read_sms", deployment, {"text": text, "accounts": accounts, "examples": examples}, call, lambda out: out.kind == "unknown")
+        return model_step(
+            "read_sms",
+            deployment,
+            {"text": text, "accounts": accounts, "examples": examples},
+            lambda: readers.read_sms(foundry(), deployment, text, accounts, counted(deployment), categories, examples),
+            is_unknown=lambda out: out.kind == "unknown",
+        )
 
     def read_mapping(columns, rows):
-        from falousi import readers
+        from falousi.capture import readers
 
-        call = lambda: readers.read_mapping(foundry(), deployment, columns, rows, counted(deployment))
-        return model_step("read_mapping", deployment, {"columns": columns, "rows": rows}, call)
+        return model_step(
+            "read_mapping",
+            deployment,
+            {"columns": columns, "rows": rows},
+            lambda: readers.read_mapping(foundry(), deployment, columns, rows, counted(deployment)),
+        )
 
     read_email = None
     if analysis and os.environ.get("THNDR_READER_ENABLED") == "1":
 
         def read_email(subject, body):
-            from falousi import readers
+            from falousi.capture import readers
 
             trace.searchable(subject)
-            call = lambda: readers.read_email(foundry(), analysis, subject, body, counted(analysis))
-            return model_step("read_email", analysis, {"subject": subject, "body": body}, call)
+            return model_step(
+                "read_email",
+                analysis,
+                {"subject": subject, "body": body},
+                lambda: readers.read_email(foundry(), analysis, subject, body, counted(analysis)),
+            )
 
     settings = Settings.from_env()
     chat_id = int(os.environ["ALLOWED_CHAT_ID"])
@@ -229,17 +277,21 @@ def build(http):
     def _capped_match_step(step_name, fn, meta, *args):
         if usage.over_cap(store, datetime.now(UTC)):
             return None
-        call = lambda: fn(foundry(), deployment, *args, on_usage=counted(deployment))
-        return model_step(step_name, deployment, meta, call)
+        return model_step(
+            step_name,
+            deployment,
+            meta,
+            lambda: fn(foundry(), deployment, *args, on_usage=counted(deployment)),
+        )
 
     def match_merchant_alias(spoken, known):
-        from falousi import parser as parser_mod
+        from falousi.capture import parser as parser_mod
 
         trace.searchable(spoken)
         return _capped_match_step("match_merchant_alias", parser_mod.match_merchant_alias, {"spoken": spoken, "candidates": len(known)}, spoken, known)
 
     def match_sms_candidate(incoming, candidates):
-        from falousi import parser as parser_mod
+        from falousi.capture import parser as parser_mod
 
         return _capped_match_step("match_sms_candidate", parser_mod.match_sms_candidate, {"incoming": incoming, "candidates": len(candidates)}, incoming, candidates)
 
@@ -266,7 +318,7 @@ def build(http):
     if analysis:
         agent = Agent(
             core,
-            _LazyClient(),
+            lazy_client,
             analysis,
             send,
             max_steps=int(os.environ.get("AGENT_MAX_STEPS", "20")),
@@ -285,22 +337,21 @@ def build(http):
             return step.output
 
     def suggest_budget(ctx, *, lang="ar"):
-        from falousi import parser as parser_mod
+        from falousi.capture import parser as parser_mod
 
         budget_model = analysis or deployment
         trace.searchable(ctx.get("note", ""))
-        call = lambda: parser_mod.suggest_budget_split(
-            foundry(),
-            budget_model,
-            ctx,
-            lang=lang,
-            on_usage=counted(budget_model),
-        )
         return model_step(
             "suggest_budget",
             budget_model,
             {"income_pt": ctx["income_pt"], "mode": ctx["mode"], "note": ctx.get("note", "")},
-            call,
+            lambda: parser_mod.suggest_budget_split(
+                foundry(),
+                budget_model,
+                ctx,
+                lang=lang,
+                on_usage=counted(budget_model),
+            ),
         )
 
     web_api = webapi.WebApi(

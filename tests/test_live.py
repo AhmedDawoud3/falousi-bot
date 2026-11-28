@@ -11,7 +11,7 @@ from test_receipts import dinner
 
 from falousi import policy
 from falousi.agent import Agent
-from falousi.parser import parse_text
+from falousi.capture.parser import parse_text
 from falousi.telegram import Telegram
 
 pytestmark = pytest.mark.live

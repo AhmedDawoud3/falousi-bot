@@ -7,18 +7,20 @@ from typing import Any
 
 _SUBMODULES = {
     "llm": "falousi.llm",
+    "capture": "falousi.capture",
     "store": "falousi.store",
     "trace": "falousi.trace",
     "telegram": "falousi.telegram",
     "webapi": "falousi.webapi",
     "core": "falousi.core",
     "agent": "falousi.agent",
-    "parser": "falousi.parser",
-    "readers": "falousi.readers",
+    "parser": "falousi.capture.parser",
+    "readers": "falousi.capture.readers",
+    "imports": "falousi.capture.imports",
     "translate": "falousi.llm.translate",
     "usage": "falousi.llm.usage",
     "export": "falousi.export",
-    "transcribe": "falousi.transcribe",
+    "transcribe": "falousi.capture.transcribe",
 }
 
 

@@ -1,6 +1,9 @@
-"""Speech to text with MAI-Transcribe-2. Audio stays in memory and is never stored here."""
+"""Speech-to-text via MAI-Transcribe-2 (in memory only)."""
+
+from __future__ import annotations
 
 import json
+from typing import Any
 from urllib.parse import urlsplit
 
 from falousi.net import with_retry
@@ -31,9 +34,17 @@ PHRASES = [
 ]
 
 
-def transcribe(http, base_url, api_key, audio, content_type="audio/ogg"):
-    """Return the transcript, or an empty string if nothing was heard. HTTP errors raise."""
+def transcribe(
+    http: Any,
+    base_url: str,
+    api_key: str,
+    audio: bytes,
+    content_type: str = "audio/ogg",
+) -> str:
+    """Return the transcript, or an empty string if nothing was heard."""
     media_type = content_type.split(";")[0].strip() or "audio/ogg"
+    host = urlsplit(base_url).hostname or ""
+    resource = host.split(".")[0]
     definition = {
         "locales": ["ar"],
         "enhancedMode": {"enabled": True, "model": "MAI-Transcribe-2"},
@@ -41,7 +52,7 @@ def transcribe(http, base_url, api_key, audio, content_type="audio/ogg"):
     }
     response = with_retry(
         lambda: http.post(
-            API_URL.format(resource=urlsplit(base_url).hostname.split(".")[0]),
+            API_URL.format(resource=resource),
             params={"api-version": API_VERSION},
             headers={"Ocp-Apim-Subscription-Key": api_key},
             files={

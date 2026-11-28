@@ -9,7 +9,7 @@ from helpers import NOW, Bot
 from pydantic import ValidationError
 
 from falousi import auth, investments, planner, proposals, readers, webapi
-from falousi.readers import EmailResult, ReadHolding, ReadTrade, ScreenshotResult
+from falousi.capture.readers import EmailResult, ReadHolding, ReadTrade, ScreenshotResult
 
 BASE = "https://app.example"
 INBOUND = "inbound-secret"

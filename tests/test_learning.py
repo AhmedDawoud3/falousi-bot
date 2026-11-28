@@ -16,7 +16,7 @@ from falousi import agent as agent_module
 from falousi import core as core_module
 from falousi import messages, policy, readers, threads
 from falousi.agent import Agent
-from falousi.parser import UNKNOWN, parse_text
+from falousi.capture.parser import UNKNOWN, parse_text
 
 BEANS = "أكل › قهوة › بن"
 

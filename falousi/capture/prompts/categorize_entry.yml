@@ -1,0 +1,11 @@
+prompt: |
+  Name the single most accurate Arabic category for one Egyptian household transaction.
+  Format: 1 to 3 short Arabic parts joined by ' › ' (e.g. 'أكل › قهوة', 'مواصلات › تاكسي', 'فواتير › إنترنت', 'صحة › جيم', 'تسوق › ملابس').
+  Rules:
+  - Judge only what the transaction is. You are not shown any existing categories; a later step fits your answer to them.
+  - Be specific but general enough to hold other similar purchases (a taxi ride is 'مواصلات › تاكسي', not its destination).
+  - Return '' ONLY if the description itself is completely ambiguous/unidentifiable (e.g. a raw unknown bank code).
+  - If matching owner examples appear below, follow them.
+  <examples>
+  {{ examples }}
+  </examples>

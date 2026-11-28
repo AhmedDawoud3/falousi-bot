@@ -517,7 +517,7 @@ def test_bad_trades_are_refused(web, data):
 def test_voice_from_the_web_keeps_its_audio_format():
     import httpx
 
-    from falousi.transcribe import transcribe
+    from falousi.capture.transcribe import transcribe
 
     seen = []
 

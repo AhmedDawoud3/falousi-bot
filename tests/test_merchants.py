@@ -8,7 +8,7 @@ from test_receipts import receipt
 from test_web import Client
 
 from falousi import export, policy, telegram
-from falousi.readers import ReceiptLine
+from falousi.capture.readers import ReceiptLine
 from falousi.store import PARTITIONS
 
 

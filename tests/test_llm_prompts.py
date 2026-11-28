@@ -104,3 +104,33 @@ def test_all_llm_yaml_prompts_render():
     rendered = llm_prompts.render_prompt(ROOT / "llm" / "prompts", "translate", target_language="English")
     assert "English" in rendered
     assert "Falousi" in rendered
+
+
+def test_all_capture_yaml_prompts_render():
+    cap_prompts = ROOT / "capture" / "prompts"
+    vars_by_prompt = {
+        "parse_text": {
+            "categories": "أكل",
+            "goals": "(none)",
+            "accounts": "فلوس",
+            "people": "أحمد",
+            "examples": "(none)",
+        },
+        "categorize_entry": {"examples": "(none)"},
+        "fit_category": {"tree": "أكل (3)"},
+        "tidy_categories": {"tree": "أكل (3)"},
+        "categorize_lines": {"examples": "(none)"},
+        "estimate_price": {"city": "Cairo"},
+        "budget_split": {},
+        "match_merchant": {},
+        "match_sms": {},
+        "read_email": {},
+        "read_screenshot": {"categories": "أكل", "accounts": "فلوس: cash", "examples": "(none)"},
+        "read_sms": {"accounts": "فلوس: cash", "categories": "أكل", "examples": "(none)"},
+        "read_mapping": {},
+    }
+    yml_names = {p.stem for p in cap_prompts.glob("*.yml")}
+    assert yml_names == set(vars_by_prompt)
+    for name, kwargs in vars_by_prompt.items():
+        rendered = llm_prompts.render_prompt(cap_prompts, name, **kwargs)
+        assert rendered, f"{name}.yml rendered empty"

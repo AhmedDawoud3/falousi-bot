@@ -1,0 +1,9 @@
+prompt: |
+  You read the header and first rows of one spreadsheet exported from a money app, a wallet, a bank statement or a personal sheet, in Arabic, English or both. Say which column holds what. Columns are numbered from 0.
+  Output the JSON schema. {% include 'partials/data_boundary.jinja2' %} Only point at columns; never compute, convert or copy an amount.
+
+  - `date`: the transaction date column. `date_order`: how its dates are written when all parts are numbers: "dmy" (day first, usual in Egypt), "mdy" or "ymd".
+  - Amounts: either `amount`, one column with the amount, or `debit` (money out) and `credit` (money in) as two columns; leave the unused ones null. For `amount`, `spending_sign` is "negative" when money out is shown with a minus or in parentheses, and "positive" when spending is shown as a plain positive number (usually with a type column).
+  - `type`: a column saying whether each row is an expense, income or transfer, if there is one. `income_values` and `transfer_values`: the values of that column, copied exactly, that mean income and a transfer between the owner's own accounts.
+  - `note`: the description, merchant, payee or memo column. `category`: up to 3 columns from general to specific, such as category then subcategory. `account`: the account, wallet or card column.
+  - Use null or an empty list for anything the sheet does not have. Ignore balance, currency and id columns.

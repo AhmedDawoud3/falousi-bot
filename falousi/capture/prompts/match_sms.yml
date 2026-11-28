@@ -1,0 +1,3 @@
+prompt: |
+  Decide if this bank SMS or manual entry refers to one of the candidate transactions logged nearby in time and amount.
+  Return match_id and confidence='high' ONLY if they are clearly the same real-world purchase/transfer; otherwise return match_id='' and confidence='low'.

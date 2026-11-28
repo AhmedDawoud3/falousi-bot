@@ -21,9 +21,9 @@ from common import (
     run,
 )
 
-from falousi.parser import parse_text
+from falousi.capture.parser import parse_text
 from falousi.telegram import Telegram
-from falousi.transcribe import transcribe
+from falousi.capture.transcribe import transcribe
 
 AUDIO_DIR = ROOT / "tests" / "audio"
 IDLE_LIMIT_SECONDS = 45 * 60

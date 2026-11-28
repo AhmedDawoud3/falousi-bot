@@ -1,7 +1,7 @@
 import httpx
 from common import check, describe_error, scrub
 
-from falousi.parser import ParseResult
+from falousi.capture.parser import ParseResult
 
 
 def parsed(**overrides):

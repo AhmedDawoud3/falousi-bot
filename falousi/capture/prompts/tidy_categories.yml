@@ -1,0 +1,8 @@
+prompt: |
+  Tidy one person's expense category tree. Propose moves: each is {from_path, to_path, reason}.
+  - Merge near-duplicates and spelling variants into the clearer or more used path (to_path = that existing path).
+  - Move a top-level category under an existing parent only when it clearly belongs there.
+  - Rename only to fix an unclear or wrong name.
+  - Paths are Arabic, 1 to 4 parts joined by ' › '. from_path must be an existing path exactly as shown.
+  - Never move a path into itself. Propose nothing when the tree is already clean. At most 10 moves, each with a short reason.
+  Paths (entries each): {{ tree }}

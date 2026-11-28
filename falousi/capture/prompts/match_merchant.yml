@@ -1,0 +1,3 @@
+prompt: |
+  Match a raw merchant or payment descriptor (which may be transliterated English, truncated, or prefixed by a payment processor) to one of the known Egyptian merchants below.
+  Return exact merchant_key and confidence='high' ONLY if clearly the same merchant; otherwise return merchant_key='' and confidence='low'.

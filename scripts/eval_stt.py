@@ -20,8 +20,8 @@ from common import (
     served_model,
 )
 
-from falousi.parser import parse_text
-from falousi.transcribe import transcribe
+from falousi.capture.parser import parse_text
+from falousi.capture.transcribe import transcribe
 
 GATE_PASS = 18
 

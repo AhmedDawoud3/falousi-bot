@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, overload
 
 from pydantic import BaseModel, ValidationError
 
@@ -47,6 +47,40 @@ def _call_parse[TModel: BaseModel](
     )
 
 
+@overload
+def parse_structured[TModel: BaseModel](
+    client: Any,
+    deployment: str,
+    *,
+    messages: list[dict[str, Any]],
+    response_format: type[TModel],
+    fallback: TModel,
+    timeout: int = 20,
+    max_retries: int = 0,
+    raise_on_refusal: bool = False,
+    on_usage: Callable[[Any], None] | None = None,
+    subject: str = "response",
+    **options: Any,
+) -> TModel: ...
+
+
+@overload
+def parse_structured[TModel: BaseModel](
+    client: Any,
+    deployment: str,
+    *,
+    messages: list[dict[str, Any]],
+    response_format: type[TModel],
+    fallback: None = None,
+    timeout: int = 20,
+    max_retries: int = 0,
+    raise_on_refusal: bool = False,
+    on_usage: Callable[[Any], None] | None = None,
+    subject: str = "response",
+    **options: Any,
+) -> TModel | None: ...
+
+
 def parse_structured[TModel: BaseModel, TFallback](
     client: Any,
     deployment: str,
@@ -55,7 +89,7 @@ def parse_structured[TModel: BaseModel, TFallback](
     response_format: type[TModel],
     fallback: TFallback | None = None,
     timeout: int = 20,
-    max_retries: int = 1,
+    max_retries: int = 0,
     raise_on_refusal: bool = False,
     on_usage: Callable[[Any], None] | None = None,
     subject: str = "response",

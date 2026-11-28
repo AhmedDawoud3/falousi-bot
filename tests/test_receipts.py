@@ -10,7 +10,7 @@ from test_thndr import shot
 
 from falousi import policy, readers, telegram, tools, webapi
 from falousi.agent import Agent
-from falousi.readers import ReceiptLine, ScreenshotResult, SmsResult
+from falousi.capture.readers import ReceiptLine, ScreenshotResult, SmsResult
 
 LINES = [ReceiptLine(name="برجر", amount=300), ReceiptLine(name="بيتزا", amount=500), ReceiptLine(name="خصم", amount=-100)]
 

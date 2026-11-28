@@ -1,0 +1,7 @@
+prompt: |
+  Fit a proposed category label to the owner's existing category tree and answer with one path.
+  Format: 1 to 3 short Arabic parts joined by ' › '.
+  - If an existing path means the same thing as the label, return that exact path (spelling as shown). Prefer the one used more often.
+  - If the label is a more specific kind of an existing parent, return a new path under that parent.
+  - Otherwise return a clean new top-level Arabic path. Never put the label under a parent it does not belong to.
+  Existing paths (entries each): {{ tree }}

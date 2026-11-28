@@ -440,7 +440,7 @@ def test_bulk_categorize_records_lessons_and_respects_ai_cap(store, monkeypatch)
 
 
 def test_save_receipt_respects_variable_merchant_rule_mode(store):
-    from falousi.readers import ScreenshotResult
+    from falousi.capture.readers import ScreenshotResult
 
     store.merge(
         "merchants",

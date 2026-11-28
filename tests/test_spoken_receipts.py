@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from test_web import Client
 
 from falousi import export, parser, policy, prices
-from falousi.parser import Item, ParseResult, SpokenLine
+from falousi.capture.parser import Item, ParseResult, SpokenLine
 from falousi.store import PARTITIONS, TRANSACTION_DEFAULTS, time_key
 
 

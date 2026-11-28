@@ -4,7 +4,7 @@ import re
 import httpx
 import pytest
 
-from falousi.transcribe import API_VERSION, PHRASES, transcribe
+from falousi.capture.transcribe import API_VERSION, PHRASES, transcribe
 
 BASE_URL = "https://example.openai.azure.com/openai/v1/"
 NUMBER_WORDS = re.compile(r"خمس|تلات|تلت|ميتين|مية|الف|ألف|عشر|سبع|تمان|تسع|ستة|اتنين")

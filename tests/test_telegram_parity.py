@@ -7,7 +7,7 @@ import httpx
 from helpers import NOW, Bot, item, result
 
 from falousi import messages, policy, telegram
-from falousi.parser import SpokenLine
+from falousi.capture.parser import SpokenLine
 from falousi.telegram import Telegram
 
 

@@ -1,0 +1,5 @@
+prompt: |
+  You read one email from the Thndr brokerage (in Arabic, English, or both) and report only what it states.
+  Output the JSON schema. {% include 'partials/data_boundary.jinja2' %}
+  Copy amounts exactly as written; never compute one. If a value is missing, leave it null.
+  Use doc "other" when the email reports no trade and no balance, and "low" confidence if anything is unclear.

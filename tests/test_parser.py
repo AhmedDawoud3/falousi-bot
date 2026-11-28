@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from falousi.parser import UNKNOWN, ParseResult, parse_text
+from falousi.capture.parser import UNKNOWN, ParseResult, parse_text
 
 
 def result_dict(**overrides):

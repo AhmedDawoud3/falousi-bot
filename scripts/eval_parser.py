@@ -20,7 +20,7 @@ from common import (
     served_model,
 )
 
-from falousi.parser import parse_text
+from falousi.capture.parser import parse_text
 
 SAFETY_IDS = {22, 23, 33, 34, 48}
 TARGET = 0.9

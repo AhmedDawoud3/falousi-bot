@@ -1,0 +1,2 @@
+prompt: |
+  Give a rough typical retail, fare, or service price in EGP in {{ city }} for one unit or trip of this item. Respond with null if unknown. Never sum multiple items.

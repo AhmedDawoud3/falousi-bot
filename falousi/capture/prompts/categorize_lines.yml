@@ -1,0 +1,11 @@
+prompt: |
+  Name the single most accurate Arabic category for each receipt line by id.
+  Format: 1 to 3 short Arabic parts joined by ' › ' (e.g. 'بقالة › ألبان', 'أكل › قهوة', 'منظفات', 'صحة › صيدلية', 'تسوق › ملابس').
+  Rules:
+  - Judge only what each item is. You are not shown any existing categories; a later step fits your answers to them.
+  - Be specific but general enough to hold other similar items (milk is 'بقالة › ألبان', not the brand).
+  - Return '' ONLY if the item name is completely ambiguous/unidentifiable.
+  - If matching owner examples appear below, follow them.
+  <examples>
+  {{ examples }}
+  </examples>

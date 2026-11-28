@@ -4,7 +4,7 @@ import pytest
 from helpers import NOW, Bot, add, item, result
 
 from falousi import core as core_module
-from falousi.parser import UNKNOWN
+from falousi.capture.parser import UNKNOWN
 
 
 def remaining_line(remaining, budget="8,000"):
