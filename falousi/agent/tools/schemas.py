@@ -185,6 +185,25 @@ class SplitBill(BaseModel):
     reason: str = Field(max_length=200)
 
 
+class SplitSlice(BaseModel):
+    name: str = Field(default="", max_length=80, description="Product or item name, optional")
+    amount: float = Field(gt=0, le=100000, description="Slice amount in EGP")
+    category: str = Field(min_length=1, max_length=policy.CATEGORY_MAX)
+
+
+class SplitEntryCategories(BaseModel):
+    """Split one spending entry across item categories; remainder stays in remainder_category."""
+
+    id: str
+    slices: list[SplitSlice] = Field(min_length=1, max_length=30)
+    remainder_category: str | None = Field(
+        default=None,
+        max_length=policy.CATEGORY_MAX,
+        description="Optional fallback category for any unallocated remainder",
+    )
+    reason: str = Field(max_length=200)
+
+
 class WriteNote(BaseModel):
     """Save or replace one of your own notes."""
 
@@ -253,6 +272,7 @@ ACCESS: dict[str, tuple[type[BaseModel], ...]] = {
         MergeCategories,
         RestructureCategories,
         SplitBill,
+        SplitEntryCategories,
     ),
     "notes": (WriteNote, DeleteNote),
     "message": (SendMessage,),

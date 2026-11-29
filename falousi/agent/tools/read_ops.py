@@ -93,7 +93,7 @@ class ReadOpsMixin:
         )
         if args.category:
             key = self._input_key(args.category)
-            rows = [r for r in rows if policy.in_category(r.get("category", ""), key)]
+            rows = [r for r in rows if planner.row_in_category(r, key)]
         if args.note_contains:
             needle = policy.normalize(args.note_contains)
             rows = [r for r in rows if needle in policy.normalize(r.get("note", ""))]
@@ -101,11 +101,17 @@ class ReadOpsMixin:
             rows = [r for r in rows if r["kind"] == args.kind]
         self._guard(_run).seen(rows)
         names = self._names()
-        return {
+        out: dict[str, Any] = {
             "count": len(rows),
             "total_my_share": fmt(sum(policy.my_share(row) for row in rows)),
             "entries": [self._entry(row, names) for row in rows[:QUERY_LIMIT]],
         }
+        if args.category:
+            cat_key = self._input_key(args.category)
+            out["matched_category_total"] = fmt(
+                sum(planner.row_category_pt(row, cat_key, "mine") for row in rows)
+            )
+        return out
 
     def _tool_SpendingBy(self, args: Any, _run: str, now: datetime) -> dict[str, Any]:
         free = self._free_rows(args.month or dates.current_month(now))

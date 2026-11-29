@@ -63,6 +63,11 @@ class CategoryRuleInput(BaseModel):
         return value
 
 
+def _has_receipt_lines(row: dict[str, Any] | None) -> bool:
+    rec = _parse_json_dict((row or {}).get("receipt"))
+    return bool(rec and (rec.get("lines") or ()))
+
+
 def _receipt_item_text(row: dict[str, Any] | None) -> str:
     rec = _parse_json_dict((row or {}).get("receipt"))
     lines = rec.get("lines") or ()
@@ -71,8 +76,10 @@ def _receipt_item_text(row: dict[str, Any] | None) -> str:
     )
 
 
-def _row_search_text(row: dict[str, Any]) -> str:
-    parts = (row.get("note") or "", row.get("merchant") or "", _receipt_item_text(row))
+def _row_search_text(row: dict[str, Any], *, include_lines: bool = False) -> str:
+    parts: list[str] = [row.get("note") or "", row.get("merchant") or ""]
+    if include_lines or not _has_receipt_lines(row):
+        parts.append(_receipt_item_text(row))
     return " ".join(p for p in parts if p).strip()
 
 
@@ -125,6 +132,8 @@ def _match_pattern(
     pattern: str,
     amount_pt: int,
     merchants_by_key: dict[str, dict[str, Any]],
+    *,
+    include_lines: bool = False,
 ) -> bool:
     if mtype == "merchant":
         return _matches_merchant(row, pattern, merchants_by_key)
@@ -132,9 +141,12 @@ def _match_pattern(
         return amount_pt > 0 and _matches_merchant(row, pattern, merchants_by_key)
     if mtype == "keyword":
         needle = policy.normalize(pattern)
-        return bool(needle and needle in policy.normalize(_row_search_text(row)))
+        return bool(
+            needle
+            and needle in policy.normalize(_row_search_text(row, include_lines=include_lines))
+        )
     if mtype == "regex":
-        return _match_regex(pattern, _row_search_text(row))
+        return _match_regex(pattern, _row_search_text(row, include_lines=include_lines))
     return False
 
 
@@ -142,6 +154,8 @@ def _rule_matches_row(
     row: dict[str, Any],
     rule: dict[str, Any],
     merchants_by_key: dict[str, dict[str, Any]],
+    *,
+    include_lines: bool = False,
 ) -> bool:
     if not rule.get("enabled", True):
         return False
@@ -152,7 +166,14 @@ def _rule_matches_row(
     pattern = str(rule.get("pattern") or "").strip()
     if not pattern or not _amount_in_bounds(amount_pt, rule):
         return False
-    return _match_pattern(row, rule.get("match_type"), pattern, amount_pt, merchants_by_key)
+    return _match_pattern(
+        row,
+        rule.get("match_type"),
+        pattern,
+        amount_pt,
+        merchants_by_key,
+        include_lines=include_lines,
+    )
 
 
 def _resolve_target(
@@ -196,14 +217,20 @@ def _explicit_merchant_fallback(
     )
 
 
-def _lesson_matches(les: dict[str, Any], note_norm: str, row_kind: str) -> bool:
+def _lesson_kind_matches(les: dict[str, Any], row_kind: str) -> bool:
     if not les.get("category"):
         return False
     lkind = les.get("kind", "free")
-    if lkind != row_kind and not (row_kind == "refund" and lkind == "free"):
-        return False
+    return lkind == row_kind or (row_kind == "refund" and lkind == "free")
+
+
+def _lesson_text_matches(les: dict[str, Any], note_norm: str) -> bool:
     keys = (les.get("was") or "", les.get("note") or "")
     return any(note_norm == policy.normalize(x) for x in keys if x)
+
+
+def _lesson_matches(les: dict[str, Any], note_norm: str, row_kind: str) -> bool:
+    return _lesson_kind_matches(les, row_kind) and _lesson_text_matches(les, note_norm)
 
 
 def _lesson_fallback(
@@ -280,13 +307,13 @@ def evaluate_rules(
 def test_rule_against_rows(
     rule: dict[str, Any],
     rows: Sequence[dict[str, Any]],
-    merchants: Sequence[dict[str, Any]] = (),  # noqa: PT028  # non-pytest domain helper
+    merchants: Sequence[dict[str, Any]] = (),  # noqa: PT028  # non-pytest helper
 ) -> list[dict[str, Any]]:
-    merchants_by_key = {m["RowKey"]: m for m in merchants if m.get("RowKey")}
+    by_mk = {m["RowKey"]: m for m in merchants if m.get("RowKey")}
     return [
-        row
-        for row in rows
-        if not row.get("deleted") and _rule_matches_row(row, rule, merchants_by_key)
+        r
+        for r in rows
+        if not r.get("deleted") and _rule_matches_row(r, rule, by_mk, include_lines=True)
     ]
 
 

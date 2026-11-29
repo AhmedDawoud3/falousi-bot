@@ -30,10 +30,11 @@ class ReceiptLineInput(BaseModel):
     unit: str = ""
     unit_pt: int | None = Field(default=None, ge=0)
     category: str = ""
+    category_id: str = ""
     category_source: str = ""
     price_source: str = ""
 
-    @field_validator("id", "unit", "category_source", "price_source", mode="before")
+    @field_validator("id", "unit", "category_id", "category_source", "price_source", mode="before")
     @classmethod
     def clip_short(cls, value: Any) -> str:
         return (value or "").strip()[:40] if isinstance(value, str) else ""

@@ -133,9 +133,7 @@ class DashboardRoutesMixin(DashboardHelpersMixin):
             now=now,
         )
         cat_filter = lambda r: (  # noqa: E731  # concise row filter predicate for period summaries
-            not cat_key
-            or r["kind"] == "income"
-            or policy.in_category(r.get("category", ""), cat_key)
+            not cat_key or r["kind"] == "income" or planner.row_in_category(r, cat_key)
         )
         summary = planner.period_summary(
             [r for r in period_all if cat_filter(r)],
@@ -143,9 +141,10 @@ class DashboardRoutesMixin(DashboardHelpersMixin):
             bounds,
             analytics_kinds,
             basis=basis,
+            cat_key=cat_key,
         )
         series = planner.period_series(
-            period_spend, prev_spend, bounds, series_budget_pt, basis=basis
+            period_spend, prev_spend, bounds, series_budget_pt, basis=basis, cat_key=cat_key
         )
         from falousi import cat_analytics, taxonomy
 

@@ -153,11 +153,19 @@ class EntryReceiptRoutesMixin(_ApiHost):
     def _build_receipt_line(
         self, index: int, item: ReceiptLineInput, old_by_id: dict[str, dict[str, Any]]
     ) -> dict[str, Any]:
+        from falousi import taxonomy
         from falousi.domain.prices import infer_unit
 
         line_id = item.id or f"l{index + 1}"
         prev = old_by_id.get(line_id, {})
-        cat = self.core.category(item.category) if item.category else ""
+        cat, cat_id = "", ""
+        if item.category_id:
+            node = taxonomy.load_nodes(self.store).get(item.category_id)
+            if node:
+                cat, cat_id = node["canonical"], node["id"]
+        if not cat and item.category:
+            cat = self.core.category(item.category)
+            cat_id = self.core._category_id_of(cat) if cat else ""
         if cat != prev.get("category", ""):
             cat_src = "owner" if cat else ""
         else:
@@ -174,16 +182,22 @@ class EntryReceiptRoutesMixin(_ApiHost):
             if not float(item.qty).is_integer()
             else ("pcs" if qty != 1 else infer_unit(item.qty, item.unit or prev.get("unit", "")))
         )
+        raw_name = item.name or ((policy.stored_parts(cat) or [""])[-1] if cat else "")
+        raw_orig = item.original or (item.name if item.name else "")
+        ik = item.item_key or (
+            policy.normalize(raw_orig or item.name)[:80] if (raw_orig or item.name) else ""
+        )
         return {
             "id": line_id,
-            "name": item.name,
-            "original": item.original,
-            "item_key": item.item_key or policy.normalize(item.original or item.name)[:80],
+            "name": raw_name,
+            "original": raw_orig,
+            "item_key": ik,
             "qty": qty,
             "unit": line_unit,
             "unit_pt": item.unit_pt,
             "pt": policy.line_pt({"qty": qty, "unit_pt": item.unit_pt}),
             "category": cat,
+            "category_id": cat_id,
             "category_source": cat_src,
             "price_source": price_src,
         }
@@ -245,6 +259,10 @@ class EntryReceiptRoutesMixin(_ApiHost):
             fields["time"] = patch.time
         run_id = store_mod.time_key(dates.epoch_ms(now), uuid4().hex[:8])
         Audit(self.store).write(run_id, "transactions", row_key, "edit", fields, now)
+        from falousi import categorizer
+
+        if categorizer.learn_receipt_lines(self.store, v2, row.get("kind", "free"), now):
+            self.core._learned = None
         self.core.learn_prices(v2, row["date"], row_key=row_key)
         self.core.record_merchant(
             v2,

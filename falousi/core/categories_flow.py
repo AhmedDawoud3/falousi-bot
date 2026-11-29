@@ -56,6 +56,9 @@ class CategoriesFlowMixin(_CoreBase):
         )
 
     def rows_in_category(self, source: str) -> list[dict[str, Any]]:
+        from falousi.categories.analytics_slices import row_touches_node
+        from falousi.planner.slices import row_in_category
+
         nodes = taxonomy.load_nodes(self.store)
         src_node = taxonomy.resolve_node(nodes, source)
         src_key = (
@@ -64,12 +67,8 @@ class CategoriesFlowMixin(_CoreBase):
         return [
             row
             for row in self.store.rows("transactions", "deleted eq false")
-            if (
-                src_node
-                and row.get("category_id")
-                and taxonomy.is_descendant(nodes, row["category_id"], src_node["id"])
-            )
-            or policy.in_category(row.get("category", ""), src_key)
+            if (src_node and row_touches_node(row, src_node["id"], nodes))
+            or row_in_category(row, src_key)
         ]
 
     def merge_category(
@@ -147,35 +146,33 @@ class CategoriesFlowMixin(_CoreBase):
 
     def category_stats(self) -> list[dict[str, Any]]:
         """Every category node with own and subtree counts and my-share spending totals."""
+        from falousi.categories.analytics_slices import row_ids_by_node
+
         nodes = taxonomy.load_nodes(self.store)
-        direct_id: dict[str, tuple[int, int]] = {}
-        direct_label: dict[str, tuple[int, int]] = {}
-        for row in self.store.rows("transactions", "deleted eq false"):
-            if row.get("kind") in CATEGORIZABLE_KINDS and (
-                row.get("category") or row.get("category_id")
-            ):
-                share = policy.my_share(row)
-                cid = row.get("category_id") or ""
-                if cid and cid in nodes:
-                    c, t = direct_id.get(cid, (0, 0))
-                    direct_id[cid] = (c + 1, t + share)
-                elif row.get("category"):
-                    c, t = direct_label.get(row["category"], (0, 0))
-                    direct_label[row["category"]] = (c + 1, t + share)
+        cat_rows = [
+            row
+            for row in self.store.rows("transactions", "deleted eq false")
+            if row.get("kind") in CATEGORIZABLE_KINDS
+            and (row.get("category") or row.get("category_id") or row.get("receipt"))
+        ]
+        own_pt, seen_rows, _ = row_ids_by_node(cat_rows, nodes, basis="mine")
         stats: list[dict[str, Any]] = []
         for node in sorted(nodes.values(), key=lambda n: policy.stored_parts(n["canonical"])):
             nid = node["id"]
             nkey = policy.category_key(node["canonical"])
-            own = [direct_id[nid]] if nid in direct_id else []
-            own += [
-                pair for label, pair in direct_label.items() if policy.category_key(label) == nkey
-            ]
-            under = [
-                pair for cid, pair in direct_id.items() if taxonomy.is_descendant(nodes, cid, nid)
-            ]
-            under += [
-                pair for label, pair in direct_label.items() if policy.in_category(label, nkey)
-            ]
+            legacy_key = f"legacy:{nkey}"
+            own_rows = seen_rows.get(nid, set()) | seen_rows.get(legacy_key, set())
+            under_ids = {
+                cid
+                for cid in own_pt
+                if cid == nid
+                or taxonomy.is_descendant(nodes, cid, nid)
+                or (
+                    cid.startswith("legacy:")
+                    and policy.in_category(cid.removeprefix("legacy:"), nkey)
+                )
+            }
+            under_rows = {rk for cid in under_ids for rk in seen_rows.get(cid, ())}
             stats.append(
                 {
                     "key": nid,
@@ -191,10 +188,10 @@ class CategoriesFlowMixin(_CoreBase):
                     "pinned": node["pinned"],
                     "description": node["description"],
                     "limit_pt": node["limit_pt"],
-                    "count": sum(c for c, _ in own),
-                    "total_pt": sum(t for _, t in own),
-                    "count_all": sum(c for c, _ in under),
-                    "total_all_pt": sum(t for _, t in under),
+                    "count": len(own_rows),
+                    "total_pt": own_pt.get(nid, 0) + own_pt.get(legacy_key, 0),
+                    "count_all": len(under_rows),
+                    "total_all_pt": sum(own_pt.get(cid, 0) for cid in under_ids),
                 }
             )
         return stats

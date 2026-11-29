@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable
 from datetime import date as date_cls
@@ -231,6 +232,89 @@ class WriteOpsMixin(MetaOpsMixin):
         res = apply_category_command(self.core, preview["operations"], now=now)
         self._guard(run_id).done(max(1, preview.get("affected_entries", 0)))
         return {"ok": True, "summary": preview.get("summary", ""), **res}
+
+    def _build_split_line(self, idx: int, sl: Any, writer: Any) -> dict[str, Any]:
+        cat = self.core.category(sl.category, writer)
+        cat_id = self.core._category_id_of(cat) if cat else ""
+        raw_name = (sl.name or "").strip()
+        name = raw_name or (policy.stored_parts(cat) or [cat])[-1]
+        ik = policy.table_key(policy.normalize(raw_name))[:80] if raw_name else ""
+        pt_val = to_pt(sl.amount)
+        return {
+            "id": f"l{idx}",
+            "name": name[:80],
+            "original": raw_name[:120],
+            "item_key": ik,
+            "qty": 1,
+            "unit": "each",
+            "unit_pt": pt_val,
+            "pt": pt_val,
+            "category": cat,
+            "category_id": cat_id,
+            "category_source": "owner" if cat else "",
+            "price_source": "owner",
+        }
+
+    def _base_split_receipt(
+        self, row: dict[str, Any], lines: list[dict[str, Any]], gross_pt: int
+    ) -> dict[str, Any]:
+        old_raw = None
+        if row.get("receipt"):
+            try:
+                old_raw = json.loads(row["receipt"])
+            except (TypeError, ValueError):
+                old_raw = None
+        base_rec = policy.receipt_v2(old_raw if isinstance(old_raw, dict) else {})
+        return policy.receipt_v2(
+            base_rec
+            | {
+                "merchant": base_rec.get("merchant") or row.get("merchant") or "",
+                "lines": lines,
+                "stated_total_pt": gross_pt,
+            }
+        )
+
+    def _remainder_patch(self, remainder_category: str | None, writer: Any) -> dict[str, Any]:
+        if remainder_category is None:
+            return {}
+        rem_cat = self.core.category(remainder_category, writer)
+        rem_cid = self.core._category_id_of(rem_cat) if rem_cat else ""
+        return {
+            "category": rem_cat,
+            "category_id": rem_cid,
+            "category_source": "owner" if rem_cat else "",
+            "category_needs_review": False,
+        }
+
+    def _tool_SplitEntryCategories(self, args: Any, run_id: str, now: datetime) -> dict[str, Any]:
+        from falousi import categorizer
+
+        row = self.store.get("transactions", args.id)
+        if not row or row.get("deleted"):
+            return {"error": "No such entry."}
+        if row.get("kind") not in ("free", "fixed", "goal", "refund"):
+            return {"error": "Only spending or refund entries can be split across categories."}
+        if refused := self._guard(run_id).refuse(entry_id=args.id):
+            return refused
+        gross_pt = policy.display_amount(row)
+        if sum(to_pt(s.amount) for s in args.slices) > gross_pt:
+            return {"error": "Split slice amounts exceed the entry total."}
+        writer = self._writer(run_id, now)
+        lines = [self._build_split_line(idx, sl, writer) for idx, sl in enumerate(args.slices, 1)]
+        v2 = self._base_split_receipt(row, lines, gross_pt)
+        patch: dict[str, Any] = {"receipt": json.dumps(v2, ensure_ascii=False)} | (
+            self._remainder_patch(args.remainder_category, writer)
+        )
+        self.audit.write(run_id, "transactions", args.id, "split_categories", patch, now)
+        if categorizer.learn_receipt_lines(self.store, v2, row.get("kind", "free"), now):
+            self.core._learned = None
+        self._guard(run_id).done()
+        return {
+            "ok": True,
+            "id": args.id,
+            "slices": len(lines),
+            "remainder_pt": max(0, gross_pt - v2["total_pt"]),
+        }
 
 
 __all__ = [

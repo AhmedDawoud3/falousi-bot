@@ -151,7 +151,7 @@ def test_all_capture_yaml_prompts_render():
 
 def test_all_categories_yaml_prompts_render():
     cat_prompts = ROOT / "categories" / "prompts"
-    assert {p.stem for p in cat_prompts.glob("*.yml")} == {"decide", "command"}
+    assert {p.stem for p in cat_prompts.glob("*.yml")} == {"decide", "decide_lines", "command"}
     plain = llm_prompts.render_prompt(cat_prompts, "decide", violations=[])
     assert "<critique_feedback>\n" not in plain
     with_critique = llm_prompts.render_prompt(
@@ -159,6 +159,7 @@ def test_all_categories_yaml_prompts_render():
     )
     assert "<critique_feedback>\n" in with_critique
     assert "must stay inside allowed_root" in with_critique
+    assert llm_prompts.render_prompt(cat_prompts, "decide_lines")
     assert llm_prompts.render_prompt(cat_prompts, "command")
 
 

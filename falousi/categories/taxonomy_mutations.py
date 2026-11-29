@@ -6,6 +6,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from falousi.categories.taxonomy_lines import merge_receipt_lines
 from falousi.categories.taxonomy_nodes import (
     _part_text,
     _refresh_all_nodes,
@@ -243,12 +244,17 @@ def _reassign_merged_txs(
     now: datetime | None,
 ) -> None:
     src_id, src_key = src["id"], policy.category_key(src["canonical"])
-    patch = {"category_id": tgt["id"], "category": tgt["canonical"]}
     for row in store.rows("transactions", "deleted eq false"):
         same_legacy = (
             not row.get("category_id") and policy.category_key(row.get("category", "")) == src_key
         )
+        patch: dict[str, Any] = {}
         if row.get("category_id") == src_id or same_legacy:
+            patch = {"category_id": tgt["id"], "category": tgt["canonical"]}
+        rec_json = merge_receipt_lines(row, src_id, src_key, tgt)
+        if rec_json:
+            patch["receipt"] = rec_json
+        if patch:
             _write_tx(store, audit, run_id, row["RowKey"], "merge", patch, now)
 
 

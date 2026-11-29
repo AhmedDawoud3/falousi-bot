@@ -270,7 +270,7 @@ def reconcile_spoken_lines(
             line["unit_pt"] = int(raw_unit.quantize(Decimal(1), rounding=ROUND_HALF_UP))
         return lines, stated, False
 
-    mismatch = bool(lines) and not guessed_lines and real_sum != stated
+    mismatch = bool(lines) and not guessed_lines and real_sum > stated
     return lines, stated, mismatch
 
 

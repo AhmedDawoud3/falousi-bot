@@ -100,7 +100,9 @@ class LedgerFlowMixin(_CoreBase):
             "remaining_pt": month.remaining_pt,
             "budget_pt": month.budget_pt,
             "alerts": self._alerts(
-                month, [row["category"] for row in rows if row["kind"] == "free"], now
+                month,
+                [cat for row in rows if row["kind"] == "free" for cat in self._row_categories(row)],
+                now,
             ),
         }
 

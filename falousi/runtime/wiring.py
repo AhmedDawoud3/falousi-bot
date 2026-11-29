@@ -83,6 +83,7 @@ def build_deps(http: Any) -> Deps:
         match_merchant_alias=steps["match_merchant_alias"],
         match_sms_candidate=steps["match_sms_candidate"],
         categorize_decision=steps["categorize_decision"],
+        categorize_lines_v2=steps["categorize_lines_v2"],
         plan_category_command=steps["plan_category_command"],
     )
 

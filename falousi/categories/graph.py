@@ -115,19 +115,47 @@ def categorize_batch(
     include_owner: bool = False,
     force_ai: bool = False,
 ) -> dict[str, Any]:
-    """Run LangGraph sequentially across rows inside one undoable Audit run."""
+    """Run LangGraph sequentially across rows and receipt lines inside one undoable Audit run."""
+    from falousi.categories.line_classifier import classify_receipt_lines
+
     run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
     audit = Audit(core.store)
     results: list[dict[str, Any]] = []
     changed = 0
     for row in rows:
-        if not include_owner and row.get("category_source") == "owner":
-            continue
-        res = run_categorize_graph(
-            core, row, now=now, dry_run=dry_run, force_ai=force_ai, audit=audit, run_id=run_id
-        )
-        results.append({"row_key": row["RowKey"], "note": row.get("note", "")} | res)
-        if not res.get("needs_review") and (res.get("category_id") or res.get("category")):
+        row_changed = False
+        res: dict[str, Any] = {}
+        if include_owner or row.get("category_source") != "owner":
+            res = run_categorize_graph(
+                core, row, now=now, dry_run=dry_run, force_ai=force_ai, audit=audit, run_id=run_id
+            )
+            if not res.get("needs_review") and (res.get("category_id") or res.get("category")):
+                row_changed = True
+        lines_changed = 0
+        if row.get("receipt"):
+            fresh = core.store.get("transactions", row["RowKey"]) or row
+            _, lines_changed = classify_receipt_lines(
+                core,
+                fresh,
+                now=now,
+                dry_run=dry_run,
+                force_ai=force_ai,
+                include_owner=include_owner,
+                audit=audit,
+                run_id=run_id,
+            )
+            if lines_changed > 0:
+                row_changed = True
+        if res or lines_changed:
+            results.append(
+                {
+                    "row_key": row["RowKey"],
+                    "note": row.get("note", ""),
+                    "lines_updated": lines_changed,
+                }
+                | res
+            )
+        if row_changed:
             changed += 1
     return {
         "count": changed,

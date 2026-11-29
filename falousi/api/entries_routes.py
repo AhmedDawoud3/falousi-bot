@@ -34,20 +34,31 @@ class EntriesRoutesMixin(_ApiHost):
         self, rows: list[dict[str, Any]], category_id: str
     ) -> list[dict[str, Any]]:
         from falousi import taxonomy
+        from falousi.categories.analytics_slices import (
+            UNCATEGORIZED_ID,
+            row_category_slices,
+            row_touches_node,
+        )
 
         nodes = taxonomy.load_nodes(self.store)
-        if category_id == "__uncategorized__":
+        if category_id == UNCATEGORIZED_ID:
             return [
-                r for r in rows if not (r.get("category_id") or r.get("category") or "").strip()
+                r
+                for r in rows
+                if any(
+                    cid == UNCATEGORIZED_ID and pt != 0
+                    for cid, pt in row_category_slices(r, nodes, basis="gross")
+                )
+                or not (r.get("category_id") or r.get("category") or "").strip()
             ]
         node = taxonomy.resolve_node(nodes, category_id)
         nid = node["id"] if node else category_id
         npath = node["canonical"] if node else ""
+        ckey = policy.category_key(npath) if npath else ""
         return [
             r
             for r in rows
-            if (r.get("category_id") and taxonomy.is_descendant(nodes, r["category_id"], nid))
-            or (npath and policy.in_category(r.get("category", ""), policy.category_key(npath)))
+            if row_touches_node(r, nid, nodes) or (ckey and planner.row_in_category(r, ckey))
         ]
 
     @staticmethod
@@ -124,15 +135,7 @@ class EntriesRoutesMixin(_ApiHost):
         category = (query.get("category") or "").strip()
         if category:
             ck = policy.category_key(category)
-            rows = [
-                row
-                for row in rows
-                if policy.in_category(row.get("category", ""), ck)
-                or any(
-                    policy.in_category(ln.get("category", ""), ck)
-                    for ln in ((_parse_receipt(row.get("receipt")) or {}).get("lines") or [])
-                )
-            ]
+            rows = [row for row in rows if planner.row_in_category(row, ck)]
         category_id = (query.get("category_id") or "").strip()
         if category_id:
             rows = self._filter_by_category_id(rows, category_id)

@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
-from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from falousi import planner
 from falousi.categories import taxonomy
 from falousi.domain import policy
+from falousi.planner.slices import allocate_receipt_slices, clamp_scaled_item
 
 UNCATEGORIZED_ID = "__uncategorized__"
 OTHER_ID = "__other__"
@@ -23,71 +22,35 @@ WEEKDAYS_EGYPT = (
     (4, "fri"),
 )
 
-
-def _line_cat_pair(ln: dict[str, Any], nodes: dict[str, dict[str, Any]]) -> tuple[str, int] | None:
-    lcat = (ln.get("category_id") or ln.get("category") or "").strip()
-    lpt = planner._receipt_line_pt(ln)
-    if not lcat or lpt is None or lpt <= 0:
-        return None
-    node = taxonomy.resolve_node(nodes, lcat)
-    return (node["id"] if node else lcat, lpt)
+_clamp_scaled_item = clamp_scaled_item
 
 
-def _receipt_cat_lines(
-    row: dict[str, Any], nodes: dict[str, dict[str, Any]]
-) -> list[tuple[str, int]]:
-    rec = planner._parse_receipt_json(row)
-    lines = (rec.get("lines") or ()) if rec else ()
-    pairs = (_line_cat_pair(ln, nodes) for ln in lines)
-    return [p for p in pairs if p is not None]
-
-
-def _clamp_scaled_item(abs_target: int, val: int, csum: int, used: int, is_last: bool) -> int:
-    if is_last:
-        return max(0, abs_target - used)
-    part = int(
-        (Decimal(abs_target) * Decimal(val) / Decimal(csum)).quantize(
-            Decimal(1), rounding=ROUND_HALF_UP
-        )
-    )
-    return min(abs_target - used, part)
-
-
-def _allocate_line_slices(
-    cat_lines: list[tuple[str, int]],
-    abs_target: int,
-    gross: int,
-    basis: str,
-) -> list[tuple[str, int]]:
-    scale = (
-        Decimal(abs_target) / Decimal(gross)
-        if basis == "mine" and gross > 0 and abs_target != gross
-        else None
-    )
-    vals = [(cid, planner._scale_pt(lpt, scale)) for cid, lpt in cat_lines]
-    csum = sum(v for _, v in vals)
-    if csum <= abs_target or csum <= 0 or abs_target < 0:
-        return vals
-    used, adj = 0, []
-    last_idx = len(vals) - 1
-    for idx, (cid, val) in enumerate(vals):
-        sv = _clamp_scaled_item(abs_target, val, csum, used, idx == last_idx)
-        used += sv
-        adj.append((cid, sv))
-    return adj
-
-
-def _row_cat_id(row: dict[str, Any], nodes: dict[str, dict[str, Any]]) -> str:
-    cid = (row.get("category_id") or "").strip()
+def _resolve_cat_ref(
+    cid: str,
+    label: str,
+    nodes: dict[str, dict[str, Any]],
+    empty: str | None = None,
+) -> str | None:
     if cid and cid in nodes:
         return cid
-    label = (row.get("category") or "").strip()
     if label:
         node = taxonomy.resolve_node(nodes, label)
         if node:
             return node["id"]
         return f"legacy:{policy.category_key(label)}"
-    return UNCATEGORIZED_ID
+    return empty
+
+
+def _line_cat_id(ln: dict[str, Any], nodes: dict[str, dict[str, Any]]) -> str | None:
+    cid = str(ln.get("category_id") or "").strip()
+    label = str(ln.get("category") or "").strip()
+    return _resolve_cat_ref(cid, label, nodes, None)
+
+
+def _row_cat_id(row: dict[str, Any], nodes: dict[str, dict[str, Any]]) -> str:
+    cid = str(row.get("category_id") or "").strip()
+    label = str(row.get("category") or "").strip()
+    return _resolve_cat_ref(cid, label, nodes, UNCATEGORIZED_ID) or UNCATEGORIZED_ID
 
 
 def _row_category_slices(
@@ -96,18 +59,29 @@ def _row_category_slices(
     basis: str = "mine",
 ) -> list[tuple[str, int]]:
     """Split a transaction (and v2 receipt lines) into `[(cat_id, signed_pt)]`."""
-    target = planner._row_value(row, basis)
-    cat_lines = _receipt_cat_lines(row, nodes)
-    if not cat_lines:
-        return [(_row_cat_id(row, nodes), target)]
-    sign = -1 if target < 0 else 1
-    abs_target = abs(target)
-    vals = _allocate_line_slices(cat_lines, abs_target, policy.display_amount(row), basis)
-    out = [(cid, sign * v) for cid, v in vals if v > 0]
-    remainder = abs_target - sum(v for _, v in vals if v > 0)
-    if remainder > 0:
-        out.append((_row_cat_id(row, nodes), sign * remainder))
-    return out
+    return allocate_receipt_slices(
+        row,
+        lambda ln: _line_cat_id(ln, nodes),
+        _row_cat_id(row, nodes),
+        basis=basis,
+    )
+
+
+row_category_slices = _row_category_slices
+
+
+def row_touches_node(
+    row: dict[str, Any],
+    target_nid: str,
+    nodes: dict[str, dict[str, Any]],
+) -> bool:
+    """True when any slice of `row` resolves to `target_nid` or one of its descendants."""
+    if not target_nid:
+        return False
+    for cid, _ in _row_category_slices(row, nodes, basis="gross"):
+        if cid == target_nid or taxonomy.is_descendant(nodes, cid, target_nid):
+            return True
+    return False
 
 
 def _node_meta(cid: str, nodes: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -137,11 +111,12 @@ def _node_meta(cid: str, nodes: dict[str, dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _aggregate_by_node(
+def row_ids_by_node(
     rows: Sequence[dict[str, Any]],
     nodes: dict[str, dict[str, Any]],
     basis: str = "mine",
-) -> tuple[dict[str, int], dict[str, int], dict[str, list[int]]]:
+) -> tuple[dict[str, int], dict[str, set[Any]], dict[str, list[int]]]:
+    """Aggregate slice totals, deduplicated row ID sets, and positive ticket lists per node."""
     own_pt: dict[str, int] = defaultdict(int)
     seen_rows: dict[str, set[Any]] = defaultdict(set)
     tickets: dict[str, list[int]] = defaultdict(list)
@@ -152,4 +127,13 @@ def _aggregate_by_node(
             seen_rows[cid].add(rk)
             if pt > 0:
                 tickets[cid].append(pt)
+    return own_pt, seen_rows, tickets
+
+
+def _aggregate_by_node(
+    rows: Sequence[dict[str, Any]],
+    nodes: dict[str, dict[str, Any]],
+    basis: str = "mine",
+) -> tuple[dict[str, int], dict[str, int], dict[str, list[int]]]:
+    own_pt, seen_rows, tickets = row_ids_by_node(rows, nodes, basis)
     return own_pt, {k: len(v) for k, v in seen_rows.items()}, tickets

@@ -92,6 +92,7 @@ class Core(
         match_sms_candidate: Any = None,
         categorize_decision: Any = None,
         plan_category_command: Any = None,
+        categorize_lines_v2: Any = None,
     ) -> None:
         self.store = store
         self.parse = parse
@@ -108,6 +109,7 @@ class Core(
         self._match_sms_candidate = match_sms_candidate
         self._categorize_decision = categorize_decision
         self._plan_category_command = plan_category_command
+        self._categorize_lines_v2 = categorize_lines_v2
         self._pending_restore = None
         self._learned = None
         if seed:

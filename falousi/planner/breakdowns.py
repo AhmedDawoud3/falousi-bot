@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import json
 from collections import defaultdict
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from typing import Any
 
 from falousi.domain.policy import (
@@ -12,14 +11,26 @@ from falousi.domain.policy import (
     category_key,
     display_amount,
     free_delta,
-    in_category,
-    line_pt,
     merchant_key,
     my_share,
     normalize,
     stored_parts,
     table_key,
 )
+from falousi.planner.slices import (
+    allocate_receipt_slices,
+    parse_receipt_json,
+    receipt_line_pt,
+    row_category_pt,
+    row_in_category,
+    row_value,
+    scale_pt,
+)
+
+_parse_receipt_json = parse_receipt_json
+_receipt_line_pt = receipt_line_pt
+_row_value = row_value
+_scale_pt = scale_pt
 
 TOP_NOTES = 8
 WEEKDAYS_EGYPT = (
@@ -31,36 +42,6 @@ WEEKDAYS_EGYPT = (
     (3, "thu"),
     (4, "fri"),
 )
-
-
-def _row_value(row: dict[str, Any], basis: str = "mine") -> int:
-    val = display_amount(row) if basis == "gross" else my_share(row)
-    return -val if row.get("kind") == "refund" else val
-
-
-def _parse_receipt_json(row: dict[str, Any]) -> dict[str, Any] | None:
-    raw = row.get("receipt")
-    if not raw:
-        return None
-    try:
-        data = json.loads(raw) if isinstance(raw, str) else raw
-    except (TypeError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
-
-
-def _receipt_line_pt(line: dict[str, Any]) -> int | None:
-    if line.get("pt") is not None:
-        return int(line["pt"])
-    if line.get("unit_pt") is not None:
-        return line_pt(line)
-    return None
-
-
-def _scale_pt(val: int, scale: Decimal | None) -> int:
-    if scale is None:
-        return int(val)
-    return int((Decimal(int(val)) * scale).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 def day_groups(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -124,10 +105,11 @@ def month_history(
         if account and row.get("account") != account:
             continue
         if row["kind"] in spent or row["kind"] == "refund":
-            if cat_key and not in_category(row.get("category", ""), cat_key):
+            if cat_key and not row_in_category(row, cat_key):
                 continue
             bucket = "free" if row["kind"] == "refund" else row["kind"]
-            spent[bucket][row["date"][:7]] += _row_value(row, basis)
+            val = row_category_pt(row, cat_key, basis) if cat_key else _row_value(row, basis)
+            spent[bucket][row["date"][:7]] += val
         elif row["kind"] == "income" and not cat_key:
             income[row["date"][:7]] += row["amount_pt"]
     return [
@@ -239,20 +221,9 @@ def top_merchants(
 
 
 def _cap_line_vals(line_vals: list[tuple[str, int]], abs_target: int) -> list[tuple[str, int]]:
-    cat_sum = sum(v for _, v in line_vals)
-    if not (cat_sum > abs_target >= 0 and cat_sum > 0):
-        return line_vals
-    used = 0
-    adj: list[tuple[str, int]] = []
-    for li, (lcat, val) in enumerate(line_vals):
-        if li < len(line_vals) - 1:
-            scaled = Decimal(abs_target) * Decimal(val) / Decimal(cat_sum)
-            sv = min(abs_target - used, int(scaled.quantize(Decimal(1), rounding=ROUND_HALF_UP)))
-            used += sv
-        else:
-            sv = max(0, abs_target - used)
-        adj.append((lcat, sv))
-    return adj
+    from falousi.planner.slices import _proportional_allocate
+
+    return _proportional_allocate(line_vals, abs_target)
 
 
 def by_category(
@@ -297,38 +268,15 @@ def by_category(
 
     for idx, row in enumerate(free_rows):
         row_id = row.get("RowKey") or idx
-        target = _row_value(row, basis)
-        sign = -1 if target < 0 else 1
-        abs_target = abs(target)
-        gross = display_amount(row)
-        rec = _parse_receipt_json(row)
-        lines = (rec.get("lines") or []) if rec else []
-        cat_lines = [
-            (lcat, lpt)
-            for ln in lines
-            if (lcat := (ln.get("category") or "").strip())
-            and (lpt := _receipt_line_pt(ln)) is not None
-            and lpt > 0
-        ]
-        if cat_lines:
-            scale = (
-                Decimal(abs_target) / Decimal(gross)
-                if basis == "mine" and gross > 0 and abs_target != gross
-                else None
-            )
-            line_vals = _cap_line_vals(
-                [(lcat, _scale_pt(lpt, scale)) for lcat, lpt in cat_lines], abs_target
-            )
-            attributed = 0
-            for lcat, val in line_vals:
-                if val > 0:
-                    credit(row_id, lcat, sign * val)
-                    attributed += val
-            remainder = abs_target - attributed
-            if remainder > 0:
-                credit(row_id, row.get("category"), sign * remainder)
-        else:
-            credit(row_id, row.get("category"), target)
+        fallback = (row.get("category") or "").strip()
+        slices = allocate_receipt_slices(
+            row,
+            lambda ln: (ln.get("category") or "").strip() or None,
+            fallback,
+            basis=basis,
+        )
+        for cat_label, val in slices:
+            credit(row_id, cat_label, val)
 
     def ranked(level: list[dict[str, Any]], is_root: bool = False) -> list[dict[str, Any]]:
         if sort == "count":

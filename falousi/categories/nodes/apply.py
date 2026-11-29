@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from typing import Any
 
-from falousi import proposals, usage
+from falousi import proposals
 from falousi.categories import rules, taxonomy
 from falousi.categories.nodes.prepare import record_node_span
 from falousi.categories.state import CategorizeState
@@ -253,68 +252,9 @@ def queue_review(state: CategorizeState) -> dict[str, Any]:
     return {"result": result, "execution": [*state.get("execution", []), "queue_review"]}
 
 
-def _resolve_or_create_line_node(
-    store: Any,
-    nodes: dict[str, dict[str, Any]],
-    proposed: str,
-    now: datetime,
-) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
-    node = taxonomy.resolve_node(nodes, proposed)
-    if node:
-        return node, nodes
-    pid = ""
-    current: dict[str, Any] | None = None
-    for part in policy.category_parts(proposed):
-        current = taxonomy.create_node(store, None, "", pid, part, part, now)
-        pid = current["id"]
-    return current, taxonomy.load_nodes(store)
-
-
-def _apply_line_categories(
-    store: Any,
-    lines: list[dict[str, Any]],
-    chosen: dict[str, str],
-    now: datetime,
-) -> bool:
-    nodes = taxonomy.load_nodes(store)
-    changed = False
-    for line in lines:
-        if line.get("category") or line.get("category_source") == "owner":
-            continue
-        proposed = (chosen.get(line["id"], "") or "").strip()
-        if not proposed:
-            continue
-        node, nodes = _resolve_or_create_line_node(store, nodes, proposed, now)
-        if node:
-            line["category"], line["category_id"], line["category_source"] = (
-                node["canonical"],
-                node["id"],
-                "ai",
-            )
-            changed = True
-    return changed
-
-
 def categorize_receipt_lines_v2(core: Any, row: dict[str, Any], *, now: datetime) -> str:
-    """Classify uncategorized v2 receipt lines and ensure bilingual category_id links exist."""
-    v2_raw = (
-        rules._parse_json_dict(row.get("receipt"))
-        if (core._categorize_lines and not usage.over_cap(core.store, now))
-        else {}
-    )
-    if not v2_raw:
-        return ""
-    v2 = policy.receipt_v2(v2_raw)
-    pending = [
-        ln for ln in v2["lines"] if not ln.get("category") and ln.get("category_source") != "owner"
-    ]
-    if not pending:
-        return ""
-    merchant = v2.get("merchant") or ""
-    examples = core.examples(f"{row.get('note', '')} {merchant}", only_matching=True)
-    chosen = core._categorize_lines(lines=pending, examples=examples, merchant=merchant) or {}
-    return (
-        json.dumps(v2, ensure_ascii=False)
-        if _apply_line_categories(core.store, v2["lines"], chosen, now)
-        else ""
-    )
+    """Classify uncategorized v2 receipt lines via deterministic rules, item memory, and v2 AI."""
+    from falousi.categories.line_classifier import classify_receipt_lines
+
+    rec_json, _ = classify_receipt_lines(core, row, now=now)
+    return rec_json

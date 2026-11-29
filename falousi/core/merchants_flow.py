@@ -73,7 +73,7 @@ class MerchantsFlowMixin(_CoreBase):
         if (
             amount_pt > 0
             and (cat or note)
-            and match.get("rule_mode") != "fixed"
+            and match.get("rule_mode") not in ("fixed", "mixed")
             and (len(cat_counts) > 1 or match.get("rule_mode") == "variable")
         ):
             rules = policy.upsert_amount_rule(
@@ -149,7 +149,7 @@ class MerchantsFlowMixin(_CoreBase):
         day: str = "",
         row_key: str = "",
     ) -> str:
-        """Set rule_mode ('always' -> fixed, 'amount' -> variable + amount_rule)."""
+        """Set rule_mode ('always' -> fixed, 'mixed' -> mixed, 'amount' -> variable)."""
         key = self.record_merchant(
             {"merchant": merchant_name}, day or "2026-01-01", category=category, row_key=""
         )
@@ -163,6 +163,14 @@ class MerchantsFlowMixin(_CoreBase):
                 "category": cat,
                 "default_kind": kind if kind in SPENDING_KINDS else row.get("default_kind", ""),
                 "default_note": (note or row.get("default_note") or "")[:80],
+            }
+            self.store.merge("merchants", key, patch)
+        elif mode == "mixed":
+            patch = {
+                "rule_mode": "mixed",
+                "category": cat,
+                "default_kind": kind if kind in SPENDING_KINDS else row.get("default_kind", ""),
+                "default_note": "",
             }
             self.store.merge("merchants", key, patch)
         elif mode == "amount":

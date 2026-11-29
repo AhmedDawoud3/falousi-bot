@@ -590,6 +590,7 @@ def test_chat_logs_an_entry_it_is_asked_to(setup):
         "DeleteTransaction",
         "MergeCategories",
         "RestructureCategories",
+        "SplitEntryCategories",
         "SplitBill",
         "FollowUp",
         "CancelFollowUp",

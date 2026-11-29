@@ -13,11 +13,17 @@ def _receipt_view(text: str) -> dict[str, Any]:
     receipt = json.loads(text)
     lines: list[dict[str, Any]] = []
     for index, line in enumerate(receipt.get("lines") or []):
-        row: dict[str, Any] = {"index": index, "name": line["name"], "amount": fmt(line["pt"])}
+        row: dict[str, Any] = {
+            "index": index,
+            "name": line.get("name", ""),
+            "amount": fmt(line["pt"]) if line.get("pt") is not None else None,
+        }
         if line.get("item"):
             row["item"] = line["item"]
         if line.get("qty") is not None:
             row["qty"] = line["qty"]
+        if line.get("category"):
+            row["category"] = line["category"]
         lines.append(row)
     view: dict[str, Any] = {
         "merchant": receipt.get("merchant", ""),

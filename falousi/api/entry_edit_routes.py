@@ -223,7 +223,7 @@ class EntryEditRoutesMixin(_ApiHost):
                 category_source=eff_cat_src,
             )
         rule_choice = data.get("merchant_rule")
-        if rule_choice in ("always", "amount") and eff_merchant:
+        if rule_choice in ("always", "mixed", "amount") and eff_merchant:
             self.core.set_merchant_rule(
                 eff_merchant,
                 rule_choice,
@@ -250,6 +250,12 @@ class EntryEditRoutesMixin(_ApiHost):
             run_id = store_mod.time_key(dates.epoch_ms(now), uuid4().hex[:8])
             Audit(self.store).write(run_id, "transactions", row_key, "edit", fields, now)
             self.core.learn(row, fields, now)
+        if built_v2:
+            from falousi import categorizer
+
+            eff_kind = fields.get("kind", row.get("kind", "free"))
+            if categorizer.learn_receipt_lines(self.store, built_v2, eff_kind, now):
+                self.core._learned = None
         self._sync_merchant_after_edit(data, row, fields, built_v2, row_key)
         updated = self.store.get("transactions", row_key)
         view = entry_view(updated, self._names())

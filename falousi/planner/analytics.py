@@ -7,7 +7,7 @@ from datetime import date
 from typing import Any
 
 from falousi.domain.money import delta_pct as _delta_pct
-from falousi.domain.policy import account_balances, in_category
+from falousi.domain.policy import account_balances
 from falousi.planner.breakdowns import (
     TOP_NOTES,
     WEEKDAYS_EGYPT,
@@ -21,6 +21,8 @@ from falousi.planner.breakdowns import (
     entries_summary,
     flat_categories,
     month_history,
+    row_category_pt,
+    row_in_category,
     top_items,
     top_merchants,
     top_notes,
@@ -52,9 +54,11 @@ def spending_by_account(
     for row in period_rows:
         acc = row.get("account", "")
         if row["kind"] in kinds or (row["kind"] == "refund" and "free" in kinds):
-            if cat_key and not in_category(row.get("category", ""), cat_key):
+            if cat_key and not row_in_category(row, cat_key):
                 continue
-            spend[acc] += _row_value(row, basis)
+            spend[acc] += (
+                row_category_pt(row, cat_key, basis) if cat_key else _row_value(row, basis)
+            )
             counts[acc] += 1
         elif row["kind"] == "income" and not cat_key:
             income[acc] += row["amount_pt"]
@@ -114,6 +118,7 @@ def period_summary(
     bounds: dict[str, Any],
     kinds: tuple[str, ...] | set[str],
     basis: str = "mine",
+    cat_key: str = "",
 ) -> dict[str, Any]:
     """Summary metrics and previous-period deltas for the active analytics filter slice."""
     days = max(1, (bounds["end"] - bounds["start"]).days + 1)
@@ -124,7 +129,7 @@ def period_summary(
     for row in period_rows:
         kind = row.get("kind")
         if kind in ("free", "fixed", "goal", "refund"):
-            val = _row_value(row, basis)
+            val = row_category_pt(row, cat_key, basis) if cat_key else _row_value(row, basis)
             bucket = "free" if kind == "refund" else str(kind)
             by_kind[bucket] += val
             if kind in kinds or (kind == "refund" and "free" in kinds):
@@ -138,7 +143,9 @@ def period_summary(
     if bounds.get("prev_start"):
         for row in prev_rows:
             if row.get("kind") in kinds or (row.get("kind") == "refund" and "free" in kinds):
-                prev_spend += _row_value(row, basis)
+                prev_spend += (
+                    row_category_pt(row, cat_key, basis) if cat_key else _row_value(row, basis)
+                )
             elif row.get("kind") == "income":
                 prev_income += row["amount_pt"]
 
@@ -216,6 +223,8 @@ __all__ = [
     "period_series",
     "period_summary",
     "resolve_range",
+    "row_category_pt",
+    "row_in_category",
     "spending_by_account",
     "spending_by_weekday",
     "top_items",

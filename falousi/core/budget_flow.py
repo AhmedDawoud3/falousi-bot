@@ -282,9 +282,21 @@ class BudgetFlowMixin(_CoreBase):
             )
         return "\n".join(lines)
 
+    @staticmethod
+    def _row_categories(row: dict[str, Any]) -> list[str]:
+        cats = [str(row.get("category") or "")]
+        rec = planner._parse_receipt_json(row)
+        if rec:
+            for ln in rec.get("lines") or ():
+                if isinstance(ln, dict) and ln.get("category"):
+                    cats.append(str(ln["category"]))
+        return cats
+
     def _limit_alerts(
         self, month: Month, config: dict[str, Any], categories: list[str]
     ) -> tuple[dict[str, str], list[str]]:
+        from falousi.categories.analytics_slices import row_category_slices
+
         lines: list[str] = []
         limit_alerts: dict[str, str] = json.loads(config.get("limit_alerts", "{}"))
         all_nodes = taxonomy.load_nodes(self.store)
@@ -293,6 +305,12 @@ class BudgetFlowMixin(_CoreBase):
             node = taxonomy.resolve_node(all_nodes, cat)
             if node:
                 seen_ids.update(node.get("ancestors", [node["id"]]))
+        if not seen_ids:
+            return limit_alerts, lines
+        by_cid: dict[str, int] = {}
+        for row in month.free_rows:
+            for scid, spt in row_category_slices(row, all_nodes, basis="mine"):
+                by_cid[scid] = by_cid.get(scid, 0) + spt
         for nid in sorted(seen_ids):
             node = all_nodes.get(nid)
             if not node:
@@ -301,15 +319,15 @@ class BudgetFlowMixin(_CoreBase):
             limit = node.get("limit_pt") or (legacy_row.get("limit_pt") if legacy_row else None)
             if not limit or limit_alerts.get(nid) == month.key:
                 continue
+            nkey = policy.category_key(node["canonical"])
             used = sum(
-                policy.my_share(row)
-                for row in month.free_rows
-                if (
-                    row.get("category_id")
-                    and taxonomy.is_descendant(all_nodes, row["category_id"], nid)
-                )
-                or policy.in_category(
-                    row.get("category", ""), policy.category_key(node["canonical"])
+                spt
+                for scid, spt in by_cid.items()
+                if scid == nid
+                or taxonomy.is_descendant(all_nodes, scid, nid)
+                or (
+                    scid.startswith("legacy:")
+                    and policy.in_category(scid.removeprefix("legacy:"), nkey)
                 )
             )
             if used > limit:

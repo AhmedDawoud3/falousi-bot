@@ -11,7 +11,7 @@ DIACRITICS = re.compile(r"[ً-ْٰـ]")
 ALEF_FORMS = str.maketrans("أإآٱ", "اااا")
 EASTERN_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫٬", "0123456789.,")
 
-MERCHANT_RULE_MODES = ("auto", "fixed", "variable")
+MERCHANT_RULE_MODES = ("auto", "fixed", "mixed", "variable")
 AMOUNT_RULE_TOLERANCE_PT = 200
 
 _TABLE_UNSAFE = re.compile(r"[/\\#?\x00-\x1f\x7f-\x9f]")
@@ -149,6 +149,8 @@ def resolve_merchant_defaults(
     dnote = row.get("default_note") or ""
     if mode == "fixed":
         return cat, dkind, dnote
+    if mode == "mixed":
+        return cat, dkind, ""
     best = _best_amount_rule(row, amount_pt)
     if best:
         return best["category"] or cat, best["kind"] or dkind, best["note"] or dnote
@@ -169,6 +171,8 @@ def resolve_explicit_merchant_rule(
     dnote = row.get("default_note") or ""
     if mode == "fixed":
         return cat, dkind, dnote
+    if mode == "mixed":
+        return cat, dkind, ""
     best = _best_amount_rule(row, amount_pt)
     if best:
         return best["category"] or cat, best["kind"] or dkind, best["note"] or dnote

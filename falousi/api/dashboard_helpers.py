@@ -97,14 +97,17 @@ class DashboardHelpersMixin(_ApiHost):
                 row
                 for row in month_state.free_rows
                 if (not account or row.get("account") == account)
-                and (not cat_key or policy.in_category(row.get("category", ""), cat_key))
+                and (not cat_key or planner.row_in_category(row, cat_key))
             ]
             dash_budget_pt = month_state.budget_pt
-            dash_used_pt = (
-                sum(policy.free_delta(row) for row in free_pool)
-                if (account or cat_key)
-                else month_state.used_pt
-            )
+            if cat_key:
+                dash_used_pt = sum(
+                    planner.row_category_pt(row, cat_key, "mine") for row in free_pool
+                )
+            elif account:
+                dash_used_pt = sum(policy.free_delta(row) for row in free_pool)
+            else:
+                dash_used_pt = month_state.used_pt
             dash_remaining_pt = dash_budget_pt - dash_used_pt
             on_track = planner.spending_pace(
                 free_pool,
@@ -129,7 +132,7 @@ class DashboardHelpersMixin(_ApiHost):
             if row["kind"] in ("free", "refund")
             and row["date"].startswith(anchor)
             and (not account or row.get("account") == account)
-            and (not cat_key or policy.in_category(row.get("category", ""), cat_key))
+            and (not cat_key or planner.row_in_category(row, cat_key))
         ]
         on_track = planner.spending_pace(free_anchor, budget, anchor, today, pace_start=pace_start)
         return (

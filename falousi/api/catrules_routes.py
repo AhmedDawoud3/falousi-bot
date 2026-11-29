@@ -175,7 +175,7 @@ class CatRulesRoutesMixin(_ApiHost):
         )
 
     def delete_lesson(self, key: str, **_: Any) -> Response:
-        self.core.forget_lesson(key)
+        self.core.forget_lesson(unquote(key))
         return _json({"ok": True})
 
     @staticmethod

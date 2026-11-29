@@ -107,9 +107,10 @@ class ItemRepliesMixin(_CoreBase):
         owed = [messages.balance_line(names[key], balances.get(key, 0)) for key in sorted(touched)]
         earlier = not month.counts(entry["date"])
         counted = [
-            row["category"]
+            cat
             for row in rows
             if row["kind"] == "free" and policy.my_share(row) and not earlier
+            for cat in self._row_categories(row)
         ]
         left = (
             messages.LEFT.format(remaining=fmt(month.remaining_pt), budget=fmt(month.budget_pt))
@@ -216,6 +217,11 @@ class ItemRepliesMixin(_CoreBase):
             if month.start
             else messages.SAVED_PREVIOUS_MONTH
         )
-        counted = [row["category"] for row in rows if row["kind"] == "free" and not earlier]
+        counted = [
+            cat
+            for row in rows
+            if row["kind"] == "free" and not earlier
+            for cat in self._row_categories(row)
+        ]
         alerts = self._alerts(month, counted, now) if counted else ""
         return messages.join(main, mismatch_note, fixed, earlier, alerts)

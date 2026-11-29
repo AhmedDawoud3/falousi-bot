@@ -64,3 +64,15 @@ class CategoryCommandOp(BaseModel):
 class CategoryCommandPlan(BaseModel):
     summary: str = Field(default="", max_length=240)
     operations: list[CategoryCommandOp] = Field(default_factory=list, max_length=10)
+
+
+class LineCategoryDecision(BaseModel):
+    line_id: str = Field(min_length=1, max_length=40)
+    action: Literal["assign_existing", "create_category", "uncertain"]
+    target_category_id: str = ""
+    new_category: NewCategorySpec | None = None
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+
+
+class CategorizeLinesDecision(BaseModel):
+    decisions: list[LineCategoryDecision] = Field(default_factory=list, max_length=100)

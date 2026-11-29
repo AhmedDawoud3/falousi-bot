@@ -32,12 +32,16 @@ class EntryBulkRoutesMixin(_ApiHost):
     def categorize_entry(
         self, row_key: str, *, body: bytes = b"", now: datetime, **_: Any
     ) -> Response:
+        import json
+
+        from falousi import categorizer
+
         row = self.store.get("transactions", row_key)
         if not row or row.get("deleted"):
             return _empty(404)
         draft = dict(row)
-        if body:
-            data = self._body(body)
+        data = self._body(body) if body else {}
+        if data:
             if "note" in data:
                 draft["note"] = _text(data.get("note", ""), "note")
             if "merchant" in data:
@@ -46,7 +50,23 @@ class EntryBulkRoutesMixin(_ApiHost):
                 draft["merchant_key"] = policy.merchant_key(m) if m else ""
             if "kind" in data and data["kind"] in CATEGORY_KINDS:
                 draft["kind"] = data["kind"]
-        return _json({"category": self.core._call_suggest_category(draft, now, force_ai=True)})
+            if isinstance(data.get("receipt"), dict):
+                draft["receipt"] = json.dumps(data["receipt"], ensure_ascii=False)
+            elif isinstance(data.get("lines"), list):
+                draft["receipt"] = json.dumps(
+                    {"v": 2, "merchant": draft.get("merchant", ""), "lines": data["lines"]},
+                    ensure_ascii=False,
+                )
+        out: dict[str, Any] = {
+            "category": self.core._call_suggest_category(draft, now, force_ai=True)
+        }
+        if draft.get("receipt"):
+            rec_json, updated_cnt = categorizer.classify_receipt_lines(
+                self.core, draft, now=now, dry_run=True, force_ai=True
+            )
+            if updated_cnt and rec_json:
+                out["lines"] = json.loads(rec_json).get("lines", [])
+        return _json(out)
 
     def categorize_entries(self, *, body: bytes, now: datetime, **_: Any) -> Response:
         data = self._body(body)
@@ -73,6 +93,8 @@ class EntryBulkRoutesMixin(_ApiHost):
         return count
 
     def _bulk_suggest_ids(self, audit: Any, run_id: str, ids: list[str], now: datetime) -> int:
+        from falousi import categorizer
+
         seen: set[str] = set()
         count = 0
         for row_key in ids:
@@ -85,16 +107,35 @@ class EntryBulkRoutesMixin(_ApiHost):
             ):
                 continue
             seen.add(row_key)
+            row_updated = False
             suggested = self.core._call_suggest_category(row, now, force_ai=True)
             if suggested:
+                cat = self.core.category(suggested)
                 audit.write(
                     run_id,
                     "transactions",
                     row_key,
                     "edit",
-                    {"category": self.core.category(suggested), "category_source": "ai"},
+                    {
+                        "category": cat,
+                        "category_id": self.core._category_id_of(cat),
+                        "category_source": "ai",
+                    },
                     now,
                 )
+                row_updated = True
+            if row.get("receipt"):
+                _, lines_cnt = categorizer.classify_receipt_lines(
+                    self.core,
+                    self.store.get("transactions", row_key) or row,
+                    now=now,
+                    force_ai=True,
+                    audit=audit,
+                    run_id=run_id,
+                )
+                if lines_cnt:
+                    row_updated = True
+            if row_updated:
                 count += 1
         return count
 

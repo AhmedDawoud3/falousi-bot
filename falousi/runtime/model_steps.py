@@ -151,6 +151,17 @@ def build_core_steps(
             is_unknown=lambda out: not out or out.get("action") == "uncertain",
         )
 
+    def categorize_lines_v2(payload: dict[str, Any]) -> Any:
+        from falousi.categories import llm_decide_lines
+
+        return tracked_step(
+            "categorize_lines_v2",
+            deployment,
+            {"count": len(payload.get("lines") or ()), "merchant": payload.get("merchant", "")},
+            lambda: llm_decide_lines(foundry(), deployment, payload, on_usage=counted(deployment)),
+            is_unknown=lambda out: not out,
+        )
+
     def plan_category_command(payload: dict[str, Any]) -> Any:
         from falousi.categories import llm_plan_category_command
 
@@ -226,6 +237,7 @@ def build_core_steps(
         "categorize_lines": categorize_lines,
         "estimate_price": estimate_price,
         "categorize_decision": categorize_decision,
+        "categorize_lines_v2": categorize_lines_v2,
         "plan_category_command": plan_category_command,
         "listen": listen,
         "guess": guess,

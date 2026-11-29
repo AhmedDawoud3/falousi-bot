@@ -7,9 +7,9 @@ from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any
 
-from falousi.domain.policy import in_category
 from falousi.planner.breakdowns import _row_value
 from falousi.planner.budget import _month_index, add_months
+from falousi.planner.slices import row_category_pt, row_in_category
 
 ANALYTICS_RANGES = ("month", "last_month", "30d", "90d", "ytd", "12m", "all", "custom")
 
@@ -121,7 +121,7 @@ def filter_rows(
             continue
         if account and row.get("account") != account:
             continue
-        if cat_key and not in_category(row.get("category", ""), cat_key):
+        if cat_key and not row_in_category(row, cat_key):
             continue
         out.append(row)
     return out
@@ -162,6 +162,7 @@ def period_series(
     bounds: dict[str, Any],
     budget_pt: int,
     basis: str = "mine",
+    cat_key: str = "",
 ) -> dict[str, Any]:
     """Spending series over time (daily/weekly/monthly depending on horizon)."""
     start, end = bounds["start"], bounds["end"]
@@ -172,16 +173,19 @@ def period_series(
     cur_by: dict[Any, int] = defaultdict(int)
     prev_by: dict[int, int] = defaultdict(int)
 
+    def _val(row: dict[str, Any]) -> int:
+        return row_category_pt(row, cat_key, basis) if cat_key else _row_value(row, basis)
+
     if span_days <= 92:
         granularity = "day"
         is_month = bounds["range"] in ("month", "last_month")
         for row in spend_rows:
-            cur_by[date.fromisoformat(row["date"])] += _row_value(row, basis)
+            cur_by[date.fromisoformat(row["date"])] += _val(row)
         if prev_start:
             for row in prev_rows:
                 idx = (date.fromisoformat(row["date"]) - prev_start).days
                 if idx >= 0:
-                    prev_by[idx] += _row_value(row, basis)
+                    prev_by[idx] += _val(row)
         days = [start + timedelta(days=idx) for idx in range(span_days)]
         buckets = [(d, str(d.day) if is_month else d.isoformat()[5:]) for d in days]
         pace: list[int | None] = [
@@ -196,12 +200,12 @@ def period_series(
         granularity = "week"
         n_buckets = (span_days + 6) // 7
         for row in spend_rows:
-            cur_by[(date.fromisoformat(row["date"]) - start).days // 7] += _row_value(row, basis)
+            cur_by[(date.fromisoformat(row["date"]) - start).days // 7] += _val(row)
         if prev_start:
             for row in prev_rows:
                 idx = (date.fromisoformat(row["date"]) - prev_start).days // 7
                 if idx >= 0:
-                    prev_by[idx] += _row_value(row, basis)
+                    prev_by[idx] += _val(row)
         bucket_days = [start + timedelta(days=idx * 7) for idx in range(n_buckets)]
         buckets = [(d, d.isoformat()[5:]) for d in bucket_days]
         pace_none: list[int | None] = [None] * n_buckets
@@ -225,13 +229,13 @@ def period_series(
         months.append(cur)
         cur = add_months(cur, 1)
     for row in spend_rows:
-        cur_by[row["date"][:7]] += _row_value(row, basis)
+        cur_by[row["date"][:7]] += _val(row)
     if prev_start:
         p_first = prev_start.strftime("%Y-%m")
         for row in prev_rows:
             idx = _month_index(row["date"][:7]) - _month_index(p_first)
             if idx >= 0:
-                prev_by[idx] += _row_value(row, basis)
+                prev_by[idx] += _val(row)
     buckets = [(date.fromisoformat(f"{m}-01"), m) for m in months]
     pace_m: list[int | None] = [None] * len(months)
     return {

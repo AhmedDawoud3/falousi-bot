@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
+from falousi.categories.taxonomy_lines import clear_deleted_lines, link_line_categories
 from falousi.categories.taxonomy_mutations import (
     _apply_tree_change,
     _delete_node_row,
@@ -68,11 +69,16 @@ def _clear_deleted_txs(
     }
     moved = 0
     for row in store.rows("transactions", "deleted eq false"):
-        if (
+        row_hit = (
             row.get("category_id") in subtree_ids
             or policy.category_key(row.get("category", "")) in subtree_paths
-        ):
-            _write_tx(store, audit, run_id, row["RowKey"], "delete_category", blank, now)
+        )
+        patch: dict[str, Any] = dict(blank) if row_hit else {}
+        rec_json = clear_deleted_lines(row, subtree_ids, subtree_paths)
+        if rec_json:
+            patch["receipt"] = rec_json
+        if patch:
+            _write_tx(store, audit, run_id, row["RowKey"], "delete_category", patch, now)
             moved += 1
     return moved
 
@@ -221,21 +227,27 @@ def _link_tx_categories(
 ) -> tuple[int, int]:
     migrated, linked = 0, 0
     for tx in store.rows("transactions", "deleted eq false"):
+        patch: dict[str, Any] = {}
         cat = (tx.get("category") or "").strip()
-        if not cat or tx.get("category_id") in all_nodes:
-            continue
-        ckey = policy.category_key(cat)
-        cid = key_to_id.get(ckey)
-        if not cid and policy.stored_parts(cat):
-            cid, added = _ensure_legacy_chain(store, policy.stored_parts(cat), {}, key_to_id, now)
-            migrated += added
-            all_nodes = load_nodes(store)
-        if cid and cid in all_nodes:
-            store.merge(
-                "transactions",
-                tx["RowKey"],
-                {"category_id": cid, "category": all_nodes[cid]["canonical"]},
-            )
+        if cat and tx.get("category_id") not in all_nodes:
+            ckey = policy.category_key(cat)
+            cid = key_to_id.get(ckey)
+            if not cid and policy.stored_parts(cat):
+                cid, added = _ensure_legacy_chain(
+                    store, policy.stored_parts(cat), {}, key_to_id, now
+                )
+                migrated += added
+                all_nodes = load_nodes(store)
+            if cid and cid in all_nodes:
+                patch = {"category_id": cid, "category": all_nodes[cid]["canonical"]}
+        rec_json, line_added, all_nodes = link_line_categories(
+            store, tx, all_nodes, key_to_id, now, _ensure_legacy_chain, load_nodes
+        )
+        migrated += line_added
+        if rec_json:
+            patch["receipt"] = rec_json
+        if patch:
+            store.merge("transactions", tx["RowKey"], patch)
             linked += 1
     return migrated, linked
 
