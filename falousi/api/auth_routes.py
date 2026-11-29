@@ -21,6 +21,8 @@ def user_view(user: dict[str, Any], user_store: Any, now: datetime) -> dict[str,
         "status": user.get("status", "active"),
         "needs_onboarding": not is_admin and not bool(user.get("handle")),
         "telegram_linked": bool(user.get("telegram_chat_id")),
+        "sms_key_configured": bool(user.get("sms_token_hash")),
+        "sms_key_hint": str(user.get("sms_token_hint") or ""),
         "ai_cap_usd": None if is_admin else float(user.get("ai_cap_usd") or 0.0),
         "ai_used_usd": round(usage.month_usd(user_store, now), 4),
     }
@@ -36,6 +38,10 @@ class AuthRoutesMixin(_ApiHost):
             (
                 r"me/telegram-link",
                 {"POST": self.create_my_telegram_link, "DELETE": self.delete_my_telegram_link},
+            ),
+            (
+                r"me/sms-token",
+                {"POST": self.create_my_sms_token, "DELETE": self.delete_my_sms_token},
             ),
             (r"admin/users", {"GET": self.admin_users}),
             (r"admin/users/([\w-]+)", {"PATCH": self.admin_patch_user}),
@@ -109,6 +115,33 @@ class AuthRoutesMixin(_ApiHost):
             raise Invalid("users_unavailable")
         try:
             updated = self.users.unlink_telegram(self.current_user["id"], now)
+        except ValueError as err:
+            raise Invalid(str(err)) from err
+        return _json(user_view(updated, self.store, now))
+
+    def create_my_sms_token(self, *, now: datetime, **_: Any) -> Response:
+        if not self.users:
+            raise Invalid("users_unavailable")
+        try:
+            raw, updated = self.users.rotate_sms_token(self.current_user["id"], now)
+        except ValueError as err:
+            raise Invalid(str(err)) from err
+        base = self.base_url.rstrip("/")
+        return _json(
+            {
+                "token": raw,
+                "hint": updated["sms_token_hint"],
+                "header": "X-SMS-Secret",
+                "endpoint": f"{base}/api/inbound/sms" if base else "/api/inbound/sms",
+                "user": user_view(updated, self.store, now),
+            }
+        )
+
+    def delete_my_sms_token(self, *, now: datetime, **_: Any) -> Response:
+        if not self.users:
+            raise Invalid("users_unavailable")
+        try:
+            updated = self.users.revoke_sms_token(self.current_user["id"], now)
         except ValueError as err:
             raise Invalid(str(err)) from err
         return _json(user_view(updated, self.store, now))

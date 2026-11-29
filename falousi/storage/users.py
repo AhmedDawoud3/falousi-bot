@@ -28,6 +28,8 @@ _TEXT_DEFAULTS = (
     ("telegram_chat_id", ""),
     ("clerk_invitation_id", ""),
     ("auto_friend_by", ""),
+    ("sms_token_hash", ""),
+    ("sms_token_hint", ""),
     ("created_utc", ""),
     ("updated_utc", ""),
 )
@@ -373,6 +375,49 @@ class UserDirectory:
         if allowed_chat_id and chat_id == allowed_chat_id:
             return self.get(OWNER_ID) or self.ensure_owner(allowed_chat_id=allowed_chat_id)
         idx = self._get("tg", str(chat_id))
+        if not idx:
+            return None
+        user = self.get(str(idx["user_id"]))
+        return user if (user and user["status"] == "active") else None
+
+    def rotate_sms_token(self, user_id: str, now: datetime) -> tuple[str, dict[str, Any]]:
+        """Generate/rotate a personal SMS API key; stores only its SHA-256 hash."""
+        user = self.get(user_id)
+        if not user and user_id == OWNER_ID:
+            user = self.ensure_owner(now=now)
+        if not user:
+            raise ValueError("unknown_user")
+        if user["sms_token_hash"]:
+            self._delete("sms", user["sms_token_hash"])
+        raw = f"fls_sms_{secrets.token_urlsafe(24)}"
+        digest = _token_hash(raw)
+        hint = f"{raw[:12]}…{raw[-4:]}"
+        patch = {
+            "sms_token_hash": digest,
+            "sms_token_hint": hint,
+            "updated_utc": now.isoformat(),
+        }
+        self._upsert("u", user_id, patch)
+        self._upsert("sms", digest, {"user_id": user_id})
+        return raw, _clean_user(user | {"RowKey": user_id} | patch)
+
+    def revoke_sms_token(self, user_id: str, now: datetime) -> dict[str, Any]:
+        """Revoke the user's personal SMS API key."""
+        user = self.get(user_id)
+        if not user:
+            raise ValueError("unknown_user")
+        if user["sms_token_hash"]:
+            self._delete("sms", user["sms_token_hash"])
+        patch = {"sms_token_hash": "", "sms_token_hint": "", "updated_utc": now.isoformat()}
+        self._upsert("u", user_id, patch)
+        return _clean_user(user | {"RowKey": user_id} | patch)
+
+    def by_sms_token(self, raw_token: str) -> dict[str, Any] | None:
+        """Resolve an `X-SMS-Secret` token to an active user in O(1)."""
+        cleaned = str(raw_token or "").strip()
+        if not cleaned:
+            return None
+        idx = self._get("sms", _token_hash(cleaned))
         if not idx:
             return None
         user = self.get(str(idx["user_id"]))

@@ -671,3 +671,179 @@ def test_parser_closed_helpers_cover_alias_match_and_budget():
     assert s_res == {"match_id": "m1", "confidence": "high"}
     assert b_res["free_egp"] == 100
     assert len(usages) == 3 and len(seen) == 3
+
+
+def test_per_user_sms_key_routing_rotation_revocation_and_trace_privacy(store):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    import jwt
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    from falousi.core import Core, Settings
+    from falousi.storage.users import UserDirectory
+
+    now_utc = datetime(2026, 11, 29, 20, 0, tzinfo=UTC)
+    priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pub_pem = (
+        priv.public_key()
+        .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        .decode("ascii")
+    )
+    users = UserDirectory(store.service)
+    users.ensure_owner("admin@example.com", 111, now_utc)
+    sara = users.create_invite("sara@example.com", now_utc, ai_cap_usd=5.0)
+    base = "https://falousi.example"
+    notified = []
+
+    def make_rt(uid):
+        u_store = store if uid == "owner" else store.for_user(uid)
+        core = Core(u_store, lambda text, **kw: None, Settings(), seed=(uid == "owner"))
+        return SimpleNamespace(
+            user_id=uid,
+            store=u_store,
+            core=core,
+            agent=None,
+            read_photo=None,
+            read_sms=lambda text: _sms_res(amount=250.0, payee="Uber", reference="SMS-SARA-1"),
+            suggest_budget=None,
+            notify=lambda msg, **kw: notified.append((uid, msg)),
+        )
+
+    owner_rt = make_rt("owner")
+    api = webapi.WebApi(
+        owner_rt.core,
+        "",
+        base,
+        lambda *a: "",
+        read_sms=owner_rt.read_sms,
+        notify=owner_rt.notify,
+        inbound_sms_secret="owner-env-sms-secret",
+        clerk_jwt_key=pub_pem,
+        super_admin_email="admin@example.com",
+        allowed_chat_id=111,
+        users=users,
+        user_runtime=make_rt,
+    )
+    tok_sara = jwt.encode(
+        {
+            "sub": "ck_sara",
+            "email": "sara@example.com",
+            "azp": base,
+            "iat": int(now_utc.timestamp()),
+            "exp": int(now_utc.timestamp()) + 3600,
+        },
+        priv,
+        algorithm="RS256",
+    )
+
+    # 1. Sara generates a personal SMS webhook key
+    gen = api.handle(
+        "POST",
+        "/api/me/sms-token",
+        {},
+        {"origin": base, "authorization": f"Bearer {tok_sara}"},
+        b"{}",
+        now_utc,
+    )
+    assert gen.status == 200
+    gen_data = json.loads(gen.body)
+    key1 = gen_data["token"]
+    assert key1.startswith("fls_sms_")
+    assert gen_data["header"] == "X-SMS-Secret"
+    assert gen_data["endpoint"] == f"{base}/api/inbound/sms"
+    assert gen_data["user"]["sms_key_configured"] is True
+    assert gen_data["user"]["sms_key_hint"] == gen_data["hint"]
+
+    # GET /api/me exposes only hint, never raw token
+    me_data = json.loads(
+        api.handle("GET", "/api/me", {}, {"authorization": f"Bearer {tok_sara}"}, b"", now_utc).body
+    )
+    assert me_data["sms_key_configured"] is True
+    assert me_data["sms_key_hint"] == gen_data["hint"]
+    assert key1 not in json.dumps(me_data)
+
+    # 2. Inbound SMS with Sara's X-SMS-Secret routes strictly into Sara's ledger with redacted trace
+    sink = _FakeSink()
+    with trace.request(sink, "sms", "POST /api/inbound/sms") as traced:
+        sms_res = api.handle(
+            "POST",
+            "/api/inbound/sms",
+            {},
+            {"x-sms-secret": key1},
+            json.dumps({"text": "Debited 250.00 EGP at Uber on card **1234"}).encode(),
+            now_utc,
+        )
+    assert sms_res.status == 200
+    assert json.loads(sms_res.body)["status"] == "logged"
+    assert api.last_authenticated_user_id == sara["id"]
+    assert traced.redacted is True
+    assert notified == [(sara["id"], "من رسالة البنك: 250 ج على «Uber»")]
+    assert len(store.for_user(sara["id"]).rows("transactions", "deleted eq false")) == 1
+    assert store.rows("transactions", "deleted eq false") == []
+
+    # 3. Legacy INBOUND_SMS_SECRET still routes to owner without interfering with Sara's ledger
+    notified.clear()
+    owner_sms = api.handle(
+        "POST",
+        "/api/inbound/sms",
+        {},
+        {"x-sms-secret": "owner-env-sms-secret"},
+        json.dumps({"text": "Debited 250.00 EGP at Uber on card **1234"}).encode(),
+        now_utc,
+    )
+    assert json.loads(owner_sms.body)["status"] == "logged"
+    assert notified == [("owner", "من رسالة البنك: 250 ج على «Uber»")]
+    assert len(store.rows("transactions", "deleted eq false")) == 1
+
+    # 4. Rotating invalidates old key immediately; new key works; revoking disables all keys
+    gen2 = json.loads(
+        api.handle(
+            "POST",
+            "/api/me/sms-token",
+            {},
+            {"origin": base, "authorization": f"Bearer {tok_sara}"},
+            b"{}",
+            now_utc,
+        ).body
+    )
+    key2 = gen2["token"]
+    assert key2 != key1
+
+    sink.saved.clear()
+    with trace.request(sink, "sms", "POST /api/inbound/sms"):
+        old_rej = api.handle(
+            "POST",
+            "/api/inbound/sms",
+            {},
+            {"x-sms-secret": key1},
+            json.dumps({"text": "Debited 50 EGP at Cafe"}).encode(),
+            now_utc,
+        )
+    assert old_rej.status == 200 and old_rej.body == b""
+    assert sink.saved[0].outsider == "bad_secret"
+
+    rev = api.handle(
+        "DELETE",
+        "/api/me/sms-token",
+        {},
+        {"origin": base, "authorization": f"Bearer {tok_sara}"},
+        b"",
+        now_utc,
+    )
+    assert rev.status == 200
+    assert json.loads(rev.body)["sms_key_configured"] is False
+
+    sink.saved.clear()
+    with trace.request(sink, "sms", "POST /api/inbound/sms"):
+        rev_rej = api.handle(
+            "POST",
+            "/api/inbound/sms",
+            {},
+            {"x-sms-secret": key2},
+            json.dumps({"text": "Debited 50 EGP at Cafe"}).encode(),
+            now_utc,
+        )
+    assert rev_rej.status == 200 and rev_rej.body == b""
+    assert sink.saved[0].outsider == "bad_secret"

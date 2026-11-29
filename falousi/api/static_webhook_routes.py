@@ -12,6 +12,7 @@ from typing import Any
 
 from falousi import proposals, trace, usage
 from falousi.api.helpers import GZIP_EXTS, Response, _ApiHost, _empty, _json, _text, dist_dir
+from falousi.api.request_scope import active_scope, last_uid
 from falousi.domain import dates, messages, policy
 from falousi.domain.money import fmt, to_pt
 
@@ -129,14 +130,15 @@ class StaticWebhookRoutesMixin(_ApiHost):
             pass
         return text.strip()[:2000], sender, received_at
 
-    def _inbound_sms(self, headers: dict[str, Any], body: bytes, now: datetime) -> Response:
-        """iOS Shortcut / webhook SMS endpoint."""
-        given = str(headers.get("x-sms-secret", ""))
-        if not self.inbound_sms_secret or not hmac.compare_digest(
+    def _resolve_sms_user(self, given: str) -> tuple[bool, dict[str, Any] | None]:
+        if self.inbound_sms_secret and hmac.compare_digest(
             given.encode(), self.inbound_sms_secret.encode()
         ):
-            trace.outsider("bad_secret")
-            return _empty(200)
+            return True, None
+        user = self.users.by_sms_token(given) if (given and self.users) else None
+        return (True, user) if user is not None else (False, None)
+
+    def _process_sms(self, body: bytes, now: datetime) -> Response:
         text, sender, received_at = self._extract_sms_payload(body)
         if not text or not policy.looks_like_money_sms(text):
             trace.drop()
@@ -156,6 +158,25 @@ class StaticWebhookRoutesMixin(_ApiHost):
         if out.get("status") == "ignored":
             trace.drop()
         return _json(out)
+
+    def _inbound_sms(self, headers: dict[str, Any], body: bytes, now: datetime) -> Response:
+        """iOS Shortcut / webhook SMS endpoint supporting owner env secret and per-user keys."""
+        given = str(headers.get("x-sms-secret", ""))
+        ok, user = self._resolve_sms_user(given)
+        if not ok:
+            trace.outsider("bad_secret")
+            return _empty(200)
+        if user is None:
+            return self._process_sms(body, now)
+        if user.get("role") != "super_admin":
+            trace.redact()
+        scope = self._build_scope(user)
+        last_uid.set(user["id"])
+        token = active_scope.set(scope)
+        try:
+            return self._process_sms(body, now)
+        finally:
+            active_scope.reset(token)
 
     @staticmethod
     def _accepts_gzip(headers: dict[str, Any] | None) -> bool:

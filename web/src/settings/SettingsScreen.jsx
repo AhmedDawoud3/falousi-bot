@@ -10,6 +10,9 @@ const CategoryRulesPanel = lazy(() =>
 const SettingsAccountCard = lazy(() =>
   import("./SettingsAccountCard.jsx").then((m) => ({ default: m.SettingsAccountCard })),
 );
+const SettingsSmsKeyCard = lazy(() =>
+  import("./SettingsSmsKeyCard.jsx").then((m) => ({ default: m.SettingsSmsKeyCard })),
+);
 
 import { Suspense } from "react";
 import { api, onDataChanged } from "../api/api.js";
@@ -319,6 +322,10 @@ export function SettingsScreen({ onNavigate }) {
           ]}
         />
       </SettingsRow>
+
+      <Suspense fallback={null}>
+        <SettingsSmsKeyCard />
+      </Suspense>
 
       <SettingsRow title={t.incomeUi.modeTitle} description={t.incomeUi.modeDesc}>
         <div className="space-y-4">

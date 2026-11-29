@@ -230,6 +230,17 @@ export function mockApiResponse(mode, path, options = {}) {
   const body = options.body || {};
 
   if (method !== "GET") {
+    if (clean === "me/sms-token" && method === "POST") {
+      return {
+        token: "fls_sms_demo_token_1234567890",
+        hint: "fls_sms_demo…7890",
+        header: "X-SMS-Secret",
+        endpoint: "/api/inbound/sms",
+      };
+    }
+    if (clean === "me/sms-token" && method === "DELETE") {
+      return { ok: true };
+    }
     if (clean === "friends/request" && method === "POST") {
       return { ok: true, proposal_id: "prop-fr-demo" };
     }
@@ -349,6 +360,8 @@ export function mockApiResponse(mode, path, options = {}) {
         status: "active",
         needs_onboarding: false,
         telegram_linked: true,
+        sms_key_configured: true,
+        sms_key_hint: "fls_sms_demo…7890",
         ai_cap_usd: null,
         ai_used_usd: 1.42,
       },
@@ -364,6 +377,8 @@ export function mockApiResponse(mode, path, options = {}) {
       status: "active",
       needs_onboarding: false,
       telegram_linked: true,
+      sms_key_configured: true,
+      sms_key_hint: "fls_sms_demo…7890",
       ai_cap_usd: null,
       ai_used_usd: 1.42,
     };
