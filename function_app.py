@@ -220,14 +220,14 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
         headers = {name.lower(): value for name, value in req.headers.items()}
         body = req.get_body()
         # Login form carries the password and restore carries backup rows: never keep bodies.
+        # Unauthenticated requests never parse body before auth succeeds.
         clean_path = path.strip("/")
         trace_source = "sms" if clean_path == "api/inbound/sms" else "web"
-        kept = (
-            {"bytes": len(body)}
-            if clean_path in ("login", "api/restore", "api/inbound/sms")
-            else trace.body(headers.get("content-type"), body)
-        )
-        sent = {"query": dict(req.params), "headers": trace.headers(headers), "body": kept}
+        sent: dict[str, Any] = {
+            "query": dict(req.params),
+            "headers": trace.headers(headers),
+            "body": {"bytes": len(body)},
+        }
         pending_work: dict[str, Any] = {}
         trace_timing: dict[str, Any] = {}
 
@@ -256,12 +256,15 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
             answer = d.web.handle(
                 req.method, path, dict(req.params), headers, body, datetime.now(UTC)
             )
-            shown = trace.body(answer.content_type, answer.body)
-            traced.root.output = {"status": answer.status, "body": shown}
-            if isinstance(shown, dict):
-                trace.searchable(shown.get("reply"))
             if answer.status in (401, 403):
                 trace.outsider(f"http {answer.status}")
+            else:
+                if clean_path not in ("login", "api/restore", "api/inbound/sms"):
+                    sent["body"] = trace.body(headers.get("content-type"), body)
+                shown = trace.body(answer.content_type, answer.body)
+                traced.root.output = {"status": answer.status, "body": shown}
+                if isinstance(shown, dict):
+                    trace.searchable(shown.get("reply"))
             _build_work_payload(d, pending_work, income, spending, enrich)
             if pending_work:
                 pending_work["trace"] = traced.id

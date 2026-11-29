@@ -9,8 +9,11 @@ import logging
 import os
 import time
 from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
+from itertools import islice
 from typing import Any
 
+from falousi.domain import dates
 from falousi.trace.models import (
     CASES,
     CONTAINER,
@@ -30,10 +33,13 @@ class Sink:
 
     SLOW_SAVE_MS = 100.0
     OFFLOAD_MAX_BYTES = 48_000
+    OUTSIDER_DAILY_CAP = 25
 
     def __init__(self, table: Any, container: Any, cases: Any) -> None:
         self.table, self.container, self.cases = table, container, cases
         self.last_save_ms = 0.0
+        self._outsider_day = ""
+        self._outsider_count = 0
 
     def create(self) -> None:
         from azure.core.exceptions import ResourceExistsError
@@ -83,6 +89,26 @@ class Sink:
             return None
         return payload
 
+    def _allow_outsider(self, created_utc: str) -> bool:
+        day = dates.local_date(datetime.fromisoformat(created_utc))
+        if day != self._outsider_day:
+            day_start_utc = datetime.fromtimestamp(dates.day_start_ms(day) / 1000, UTC).isoformat()
+            self._outsider_day = day
+            query = (
+                f"PartitionKey eq '{PARTITION}' and status eq 'outsider' "
+                f"and created_utc ge '{day_start_utc}'"
+            )
+            existing = self.table.query_entities(
+                query,
+                select=["RowKey"],
+                results_per_page=self.OUTSIDER_DAILY_CAP,
+            )
+            self._outsider_count = sum(1 for _ in islice(existing, self.OUTSIDER_DAILY_CAP))
+        if self._outsider_count >= self.OUTSIDER_DAILY_CAP:
+            return False
+        self._outsider_count += 1
+        return True
+
     def write_prepared(self, prepared: dict[str, Any]) -> float:
         from azure.storage.blob import ContentSettings
 
@@ -101,7 +127,8 @@ class Sink:
                 overwrite=True,
                 content_settings=ContentSettings(content_type="application/json"),
             )
-        self.table.upsert_entity(prepared["index"])
+        if not prepared["outsider"] or self._allow_outsider(prepared["index"]["created_utc"]):
+            self.table.upsert_entity(prepared["index"])
         for trace_id, flag_name, detail in prepared["marks"]:
             try:
                 self.mark(trace_id, flag_name, detail)
@@ -265,6 +292,8 @@ class Sink:
         for name in self.container.list_blob_names(name_starts_with=f"{trace_id}/"):
             self.container.delete_blob(name)
         self.table.delete_entity(PARTITION, trace_id)
+        self._outsider_day = ""
+        self._outsider_count = 0
 
     def wipe(self) -> None:
         from azure.core.exceptions import ResourceNotFoundError
@@ -273,6 +302,8 @@ class Sink:
 
         delete_all_entities(self.table)
         delete_all_entities(self.cases)
+        self._outsider_day = ""
+        self._outsider_count = 0
         try:
             names = list(self.container.list_blob_names())
         except ResourceNotFoundError:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -112,6 +112,13 @@ class EntriesRoutesMixin(_ApiHost):
         from_date = (query.get("from") or "").strip()
         to_date = (query.get("to") or "").strip()
         if (from_date or to_date) and "month" not in query:
+            for raw_day in (from_date, to_date):
+                if raw_day:
+                    _date(raw_day)
+                    try:
+                        date.fromisoformat(raw_day)
+                    except ValueError as err:
+                        raise Invalid("date") from err
             rows = (
                 self.store.transactions_since(dates.day_start_ms(from_date))
                 if from_date

@@ -68,7 +68,11 @@ def request(
             try:
                 slow_threshold = getattr(sink, "SLOW_SAVE_MS", 100.0)
                 queued = False
-                if offload is not None and getattr(sink, "last_save_ms", 0.0) > slow_threshold:
+                if (
+                    offload is not None
+                    and not traced.outsider
+                    and getattr(sink, "last_save_ms", 0.0) > slow_threshold
+                ):
                     prepared = sink.prepare(traced)
                     payload = sink.offload_payload(prepared)
                     if payload is not None and offload(payload):

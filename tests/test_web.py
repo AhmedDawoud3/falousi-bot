@@ -353,6 +353,8 @@ def test_entries_by_month_and_all(web):
     ]
     assert len(web.get("entries", query={"month": "all"})["entries"]) == 2
     assert web.call("GET", "/api/entries", query={"month": "nope"}).status == 400
+    assert web.call("GET", "/api/entries", query={"from": "not-a-date"}).status == 400
+    assert web.call("GET", "/api/entries", query={"to": "2026-02-30"}).status == 400
 
 
 def test_export_csv_by_month_and_all(web):

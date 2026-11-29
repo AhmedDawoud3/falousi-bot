@@ -660,3 +660,9 @@ def test_web_home_empty_backup_send_and_restore_api(store, monkeypatch):
     assert sent.status == 200
     assert len(sent_docs) == 1
     assert sent_docs[0][0].endswith(".json.gz")
+
+
+def test_parse_backup_rejects_oversized_unpacked_gzip(monkeypatch):
+    monkeypatch.setattr(export, "MAX_UNPACKED_BACKUP_BYTES", 256)
+    with pytest.raises(export.BackupError, match="maximum unpacked size"):
+        export.parse_backup(gzip.compress(b"x" * 1024))

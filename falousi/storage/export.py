@@ -23,6 +23,7 @@ from falousi.domain.policy import my_share, shares_of
 from falousi.storage.store import BATCH, PARTITIONS
 
 MAX_BACKUP_BYTES = 45 * 1024 * 1024
+MAX_UNPACKED_BACKUP_BYTES = 100 * 1024 * 1024
 SYSTEM_FIELDS = frozenset({"Timestamp", "etag"})
 _SECRET_KEY_RE = re.compile(r"(_KEY$|_SECRET$|TOKEN|PASSWORD|HASH|CONNECTION)", re.IGNORECASE)
 SETTINGS_ALLOWLIST = (
@@ -213,9 +214,12 @@ def parse_backup(data: bytes | bytearray) -> dict[str, Any]:
     raw_bytes = bytes(data)
     if raw_bytes[:2] == b"\x1f\x8b":
         try:
-            raw_bytes = gzip.decompress(raw_bytes)
+            with gzip.GzipFile(fileobj=io.BytesIO(raw_bytes)) as gz:
+                raw_bytes = gz.read(MAX_UNPACKED_BACKUP_BYTES + 1)
         except (OSError, EOFError) as error:
             raise BackupError("corrupt gzip backup") from error
+        if len(raw_bytes) > MAX_UNPACKED_BACKUP_BYTES:
+            raise BackupError("backup exceeds maximum unpacked size")
     try:
         parsed = json.loads(raw_bytes.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:

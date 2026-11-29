@@ -52,8 +52,10 @@ def test_trade_fields_are_checked():
 
 def test_secrets_never_survive_error_text(monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:SECRET")
+    monkeypatch.setenv("INBOUND_SMS_SECRET", "sms-secret-value")
     url = "https://api.telegram.org/bot123:SECRET/getMe"
     assert "SECRET" not in scrub(f"failed {url}")
+    assert "sms-secret-value" not in scrub("header sms-secret-value")
     request = httpx.Request("POST", url)
     error = httpx.HTTPStatusError(
         f"Client error for url {url}",

@@ -556,3 +556,55 @@ def test_reset_wipes_traces_and_eval_cases_without_leaving_a_reset_trace(app, tr
     assert rows_after == []
     assert blobs_after == {}
     assert list(traces.cases.list_entities()) == []
+
+
+def test_outsider_traces_stop_writing_after_daily_cap(app, traces, monkeypatch):
+    monkeypatch.setattr(trace.Sink, "OUTSIDER_DAILY_CAP", 3)
+    for _ in range(6):
+        app.deliver({"text": "x"}, secret="wrong")
+    rows, blobs = saved(traces)
+    assert len(rows) == 3
+    assert not blobs
+
+
+def test_outsider_traces_never_offload_to_work_queue(app, traces):
+    function_app.deps().traces.last_save_ms = 500.0
+    queued = []
+    request = func.HttpRequest(
+        "GET",
+        "/api/home",
+        headers={},
+        body=b"",
+        route_params={"path": "api/home"},
+        params={},
+    )
+    response = function_app.web.build().get_user_function()(
+        request, SimpleNamespace(set=queued.append)
+    )
+    assert response.status_code == 401
+    assert queued == []
+    rows, blobs = saved(traces)
+    assert len(rows) == 1 and rows[0]["status"] == "outsider"
+    assert not blobs
+
+
+def test_unauthenticated_web_request_does_not_parse_body(app, traces, monkeypatch):
+    def explode(*args, **kwargs):
+        raise AssertionError("body should not be parsed before auth succeeds")
+
+    monkeypatch.setattr(trace, "body", explode)
+    request = func.HttpRequest(
+        "POST",
+        "/api/message",
+        headers={"content-type": "application/json"},
+        body=b'{"secret": "unparsed"}',
+        route_params={"path": "api/message"},
+        params={},
+    )
+    response = function_app.web.build().get_user_function()(
+        request, SimpleNamespace(set=lambda _: None)
+    )
+    assert response.status_code == 401
+    rows, blobs = saved(traces)
+    assert len(rows) == 1 and rows[0]["status"] == "outsider"
+    assert not blobs
