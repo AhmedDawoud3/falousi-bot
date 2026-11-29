@@ -5,6 +5,7 @@ import { Button, Field, Input, Sheet, Textarea } from "../ui/ui.jsx";
 import { SettingsRow } from "./SettingsRow.jsx";
 
 export function SettingsSystemRows({
+  isSuperAdmin = false,
   profile,
   setProfile,
   saveGeneral,
@@ -116,23 +117,25 @@ export function SettingsSystemRows({
         </Suspense>
       </SettingsRow>
 
-      <SettingsRow title={t.backupUi.title} description={t.backupUi.desc}>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Button variant="secondary" onClick={sendBackupNow} disabled={sendingBackup}>
-            <IconSend className="w-4 h-4" />
-            <span>{sendingBackup ? t.backupUi.sending : t.backupUi.sendNow}</span>
-          </Button>
-          <a
-            href="/api/backup"
-            download
-            onClick={handleBackupClick}
-            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-control border border-control bg-surface text-xs font-medium text-ink hover:bg-raised pressable"
-          >
-            <IconDownload className="w-4 h-4" />
-            <span>{t.backupUi.download}</span>
-          </a>
-        </div>
-      </SettingsRow>
+      {isSuperAdmin && (
+        <SettingsRow title={t.backupUi.title} description={t.backupUi.desc}>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button variant="secondary" onClick={sendBackupNow} disabled={sendingBackup}>
+              <IconSend className="w-4 h-4" />
+              <span>{sendingBackup ? t.backupUi.sending : t.backupUi.sendNow}</span>
+            </Button>
+            <a
+              href="/api/backup"
+              download
+              onClick={handleBackupClick}
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-control border border-control bg-surface text-xs font-medium text-ink hover:bg-raised pressable"
+            >
+              <IconDownload className="w-4 h-4" />
+              <span>{t.backupUi.download}</span>
+            </a>
+          </div>
+        </SettingsRow>
+      )}
 
       <SettingsRow
         title={t.nukeUi.title}
@@ -192,18 +195,20 @@ export function SettingsSystemRows({
             <p className="text-xs text-negative-ink leading-relaxed">{t.nukeUi.warning}</p>
           </div>
 
-          <div className="rounded-control border border-border bg-raised/50 p-3.5 flex flex-wrap items-center justify-between gap-3">
-            <span className="text-xs text-muted">{t.nukeUi.backupHint}</span>
-            <a
-              href="/api/backup"
-              download
-              onClick={handleBackupClick}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-control border border-control bg-surface text-xs font-medium text-ink hover:bg-raised pressable"
-            >
-              <IconDownload className="w-3.5 h-3.5" />
-              <span>{t.nukeUi.downloadBackup}</span>
-            </a>
-          </div>
+          {isSuperAdmin && (
+            <div className="rounded-control border border-border bg-raised/50 p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs text-muted">{t.nukeUi.backupHint}</span>
+              <a
+                href="/api/backup"
+                download
+                onClick={handleBackupClick}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-control border border-control bg-surface text-xs font-medium text-ink hover:bg-raised pressable"
+              >
+                <IconDownload className="w-3.5 h-3.5" />
+                <span>{t.nukeUi.downloadBackup}</span>
+              </a>
+            </div>
+          )}
 
           <Field
             label={

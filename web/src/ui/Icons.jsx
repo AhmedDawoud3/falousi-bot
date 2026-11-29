@@ -288,6 +288,24 @@ export function IconAlertTriangle({ className = "w-4 h-4" }) {
   );
 }
 
+export function IconShield({ className = "w-4 h-4" }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true" {...BASE}>
+      <path d="M12 3l7 3v5.5c0 4.6-3 8.4-7 9.5-4-1.1-7-4.9-7-9.5V6l7-3z" />
+      <path d="M9.5 12l1.8 1.8 3.5-3.6" />
+    </svg>
+  );
+}
+
+export function IconLogOut({ className = "w-4 h-4" }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true" {...BASE}>
+      <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+      <path d="M10 17l5-5-5-5M15 12H3" />
+    </svg>
+  );
+}
+
 export const NAV_ICONS = {
   home: IconHome,
   entries: IconEntries,
@@ -300,5 +318,6 @@ export const NAV_ICONS = {
   inbox: IconInbox,
   import: IconImport,
   traces: IconTraces,
+  admin: IconShield,
   settings: IconSettings,
 };

@@ -1,4 +1,5 @@
 import { shortId } from "../ui/money.js";
+import { getAuthHeaders, notifyUnauthorized } from "./authToken.js";
 import { getDataMode } from "./dataMode.js";
 
 export function notifyDataChanged() {
@@ -58,8 +59,8 @@ export function openTrace(id) {
 }
 
 function handleUnauthorized(status) {
-  if (status === 401 && typeof window !== "undefined") {
-    window.location.href = "/login";
+  if (status === 401) {
+    notifyUnauthorized(status);
     throw new Error("unauthorized");
   }
 }
@@ -87,9 +88,13 @@ export async function api(path, options = {}) {
     return res;
   }
 
+  const authHeaders = await getAuthHeaders();
   const response = await fetch(`/api/${endpoint}`, {
     method: options.method || "GET",
-    headers: options.body ? { "Content-Type": "application/json" } : {},
+    headers: {
+      ...authHeaders,
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+    },
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
 
@@ -120,9 +125,11 @@ export async function sendAudio(blob, seconds, messageId = shortId()) {
     return out;
   }
 
+  const authHeaders = await getAuthHeaders();
   const response = await fetch("/api/voice", {
     method: "POST",
     headers: {
+      ...authHeaders,
       "Content-Type": blob.type || "audio/wav",
       "X-Message-Id": messageId || shortId(),
       "X-Seconds": String(seconds),
@@ -222,9 +229,11 @@ export async function sendImage(file, messageId = shortId()) {
   }
 
   const prepared = await prepareImageUpload(file);
+  const authHeaders = await getAuthHeaders();
   const response = await fetch("/api/screenshot", {
     method: "POST",
     headers: {
+      ...authHeaders,
       "Content-Type": prepared.type,
       "X-Message-Id": messageId || shortId(),
     },
@@ -244,9 +253,10 @@ export async function sendImage(file, messageId = shortId()) {
 export async function uploadImport(file, mapping) {
   if (getDataMode()) throw new Error("demo");
   const query = mapping ? `?mapping=${encodeURIComponent(JSON.stringify(mapping))}` : "";
+  const authHeaders = await getAuthHeaders();
   const response = await fetch(`/api/import/file${query}`, {
     method: "POST",
-    headers: { "Content-Type": "application/octet-stream" },
+    headers: { ...authHeaders, "Content-Type": "application/octet-stream" },
     body: file,
   });
 
@@ -260,9 +270,10 @@ export async function uploadImport(file, mapping) {
 
 export async function uploadRestore(file) {
   if (getDataMode()) throw new Error("demo");
+  const authHeaders = await getAuthHeaders();
   const response = await fetch("/api/restore", {
     method: "POST",
-    headers: { "Content-Type": "application/octet-stream" },
+    headers: { ...authHeaders, "Content-Type": "application/octet-stream" },
     body: file,
   });
 

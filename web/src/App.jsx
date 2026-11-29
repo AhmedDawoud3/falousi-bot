@@ -1,6 +1,7 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { api } from "./api/api.js";
 import { AppShell } from "./app/AppShell.jsx";
+import { useCurrentUser } from "./auth/AuthContext.jsx";
 import { EntriesScreen } from "./entries/EntriesScreen.jsx";
 import { HomeScreen } from "./home/HomeScreen.jsx";
 import { useLanguage } from "./i18n/index.jsx";
@@ -74,6 +75,9 @@ const SettingsScreen = lazy(() =>
 const TracesScreen = lazy(() =>
   import("./traces/TracesScreen.jsx").then((m) => ({ default: m.TracesScreen })),
 );
+const AdminScreen = lazy(() =>
+  import("./admin/AdminScreen.jsx").then((m) => ({ default: m.AdminScreen })),
+);
 
 const VALID_TABS = [
   "home",
@@ -87,17 +91,24 @@ const VALID_TABS = [
   "inbox",
   "import",
   "traces",
+  "admin",
   "settings",
 ];
 
-function tabFromHash() {
+const ADMIN_TABS = new Set(["traces", "admin"]);
+
+function tabFromHash(isSuperAdmin = true) {
   const raw = window.location.hash.replace(/^#\/?/, "").split("?")[0].trim();
-  return VALID_TABS.includes(raw) ? raw : "home";
+  if (!VALID_TABS.includes(raw)) return "home";
+  if (!isSuperAdmin && ADMIN_TABS.has(raw)) return "home";
+  return raw;
 }
 
 export function App() {
   const { t } = useLanguage();
-  const [tab, setTab] = useState(tabFromHash);
+  const { currentUser } = useCurrentUser();
+  const isSuperAdmin = !currentUser || currentUser.role === "super_admin";
+  const [tab, setTab] = useState(() => tabFromHash(isSuperAdmin));
   const [cmdOpen, setCmdOpen] = useState(false);
   const [newEntryOpen, setNewEntryOpen] = useState(false);
   const [traceToOpen, setTraceToOpen] = useState("");
@@ -109,18 +120,23 @@ export function App() {
     people: [],
   });
 
-  const navigate = useCallback((nextTab) => {
-    const clean = VALID_TABS.includes(nextTab) ? nextTab : "home";
-    setTab(clean);
-    if (window.location.hash !== `#${clean}`) {
-      window.location.hash = `#${clean}`;
-    }
-    window.scrollTo({ top: 0, behavior: "auto" });
-  }, []);
+  const navigate = useCallback(
+    (nextTab) => {
+      const valid = VALID_TABS.includes(nextTab) ? nextTab : "home";
+      const clean = !isSuperAdmin && ADMIN_TABS.has(valid) ? "home" : valid;
+      setTab(clean);
+      if (window.location.hash !== `#${clean}`) {
+        window.location.hash = `#${clean}`;
+      }
+      window.scrollTo({ top: 0, behavior: "auto" });
+    },
+    [isSuperAdmin],
+  );
 
   useEffect(() => {
-    const onHash = () => setTab(tabFromHash());
+    const onHash = () => setTab(tabFromHash(isSuperAdmin));
     const onOpenTrace = (e) => {
+      if (!isSuperAdmin) return;
       const id = typeof e.detail === "string" ? e.detail : e.detail?.id;
       if (!id) return;
       setTraceToOpen(id);
@@ -132,7 +148,7 @@ export function App() {
       window.removeEventListener("hashchange", onHash);
       window.removeEventListener("falousi:open-trace", onOpenTrace);
     };
-  }, [navigate]);
+  }, [navigate, isSuperAdmin]);
 
   const handleHomeLoaded = useCallback((home) => {
     if (!home) return;
@@ -215,12 +231,14 @@ export function App() {
       case "import":
         return <ImportScreen />;
       case "traces":
-        return (
+        return isSuperAdmin ? (
           <TracesScreen
             initialTraceId={traceToOpen}
             onClearInitialTrace={() => setTraceToOpen("")}
           />
-        );
+        ) : null;
+      case "admin":
+        return isSuperAdmin ? <AdminScreen /> : null;
       case "settings":
         return <SettingsScreen onNavigate={navigate} />;
       default:

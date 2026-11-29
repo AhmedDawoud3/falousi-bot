@@ -7,9 +7,14 @@ const MerchantRulesPanel = lazy(() =>
 const CategoryRulesPanel = lazy(() =>
   import("../categories/CategoryRulesPanel.jsx").then((m) => ({ default: m.CategoryRulesPanel })),
 );
+const SettingsAccountCard = lazy(() =>
+  import("./SettingsAccountCard.jsx").then((m) => ({ default: m.SettingsAccountCard })),
+);
 
+import { Suspense } from "react";
 import { api, onDataChanged } from "../api/api.js";
 import { getDataMode, mockApiResponse } from "../api/fixtures.js";
+import { useCurrentUser } from "../auth/AuthContext.jsx";
 import { useLanguage } from "../i18n/index.jsx";
 import { fromEgpInput } from "../ui/money.js";
 import {
@@ -30,6 +35,8 @@ import { SettingsSystemRows } from "./SettingsSystemRows.jsx";
 
 export function SettingsScreen({ onNavigate }) {
   const { lang, setLang, theme, setTheme, t } = useLanguage();
+  const { currentUser } = useCurrentUser();
+  const isSuperAdmin = !currentUser || currentUser.role === "super_admin";
   const [settings, setSettings] = useState(null);
   const [learned, setLearned] = useState({ lessons: [], notes: [] });
   const [loading, setLoading] = useState(true);
@@ -272,6 +279,10 @@ export function SettingsScreen({ onNavigate }) {
     <div className="space-y-2">
       <PageHeader title={t.nav.settings} subtitle={t.navDesc.settings} />
 
+      <Suspense fallback={null}>
+        <SettingsAccountCard />
+      </Suspense>
+
       <SettingsRow title={t.language} description={t.languageDesc}>
         <div className="flex flex-wrap items-center justify-between gap-4">
           <Segmented
@@ -401,6 +412,7 @@ export function SettingsScreen({ onNavigate }) {
       />
 
       <SettingsSystemRows
+        isSuperAdmin={isSuperAdmin}
         profile={profile}
         setProfile={setProfile}
         saveGeneral={saveGeneral}

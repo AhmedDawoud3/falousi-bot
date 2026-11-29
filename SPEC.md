@@ -8,7 +8,7 @@ Logging must take under 5 seconds: the owner sends a voice note like «قهوة 
 The web app is the main product. Telegram is one port into the same core.
 
 ### Non-goals (do not build)
-Multiple users, currencies other than EGP, bank sync, stock picks or trade timing, market price feeds, storing audio or images, an agent with internet access.
+Open public sign-ups without an invitation, currencies other than EGP, bank sync, stock picks or trade timing, market price feeds, storing audio or images for non-admin users, an agent with internet access.
 
 ## 2. How it feels (reference exchanges)
 Telegram replies are Egyptian Arabic. Amounts use Latin digits with thousands separators.
@@ -320,15 +320,17 @@ Screens:
 - Inbox and agent activity: proposals (including `sms_match`, `sms_reimburse`, `sms_confirm` with or without agent enabled), runs, undo.
 - Settings: budget mode (with link to Planner AI calculator), Telegram SMS notification toggle (`all` / `confirm` / `off`), accounts, categories and limits, merchant/payee rules (`MerchantRulesPanel`), profile, agent notes and settings, AI usage, language.
 
-Login:
-- One password, with no link to Telegram. `scripts/set_web_password.py` sets it from the owner's own terminal, so it never enters a chat or a log. Only a salted scrypt hash is stored, in Key Vault.
-- With no password set, nobody can sign in.
-- Five wrong tries lock login for 15 minutes. A right password clears the count.
-- Success sets a signed `HttpOnly; Secure; SameSite=Strict` cookie for 30 days. Changing the password rotates `WEB_SESSION_SECRET`, which logs out everywhere.
+Login, Multi-User Isolation & Super Admin:
+- Standard website sign-in (Email/Password, Google OAuth, password reset) via Clerk (`@clerk/react` lazy-loaded on the web, stateless RS256 verification via `PyJWT` + `CLERK_JWT_KEY` on the backend).
+- Strict Invite-Only: public registration is disabled. Only the sole Super Admin (`SUPER_ADMIN_EMAIL` / `ALLOWED_CHAT_ID` -> `user_id = "owner"`) can send or revoke invitations (`/api/admin/invites` via Clerk Invitations REST API + `users` table), suspend/reactivate users, view system `Traces`, or run whole-system backups/restores. Uninvited or suspended Clerk tokens get `403`.
+- Onboarding & `@handle`: invited users claim a unique `@handle` (`[a-z0-9_]{3,20}`) and display name on first login (`POST /api/me/onboard`).
+- Partition isolation & shared catalog: `"owner"` keeps legacy partitions (`"t"`, `"a"`, `"s"`, etc.); invited users `usr_<8hex>` use `u:{user_id}:{base_pk}` in every ledger table, with `PartitionKey` enforced on every query and wipe. Canonical store facts (`name`, `aliases`, `store_type` in `merchants` `mc`) and item `prices` (`px`) are shared across users without exposing personal rules, categories, or notes.
+- Multi-user Telegram: invited users bind their Telegram chat via a 10-minute single-use deep link (`POST /api/me/telegram-link` -> `/start link_<token>`). Unlinked chats return an empty `200`.
+- Privacy-first telemetry & dual AI caps: non-admin requests run in `redacted` trace mode (durations, status, errors, model tokens/USD only — zero transcripts, amounts, notes, or media blobs). Every AI call counts against both `user.ai_cap_usd` and global `AI_MONTHLY_CAP_USD`.
 
 Security:
-- Writes check `Origin`. Unauthenticated API calls get an empty 401.
-- `Content-Security-Policy` with `default-src 'self'`, and `Referrer-Policy: same-origin` (`no-referrer` makes browsers send `Origin: null` on form posts, which the origin check refuses).
+- Writes check `Origin`. Unauthenticated API calls get an empty 401; uninvited/suspended or non-admin calls to admin/trace/backup routes get 403.
+- `Content-Security-Policy` with `default-src 'self'` plus Clerk Frontend API/Turnstile origins, and `Referrer-Policy: same-origin`.
 - Notes and model text are always rendered as text.
 - Uploads are capped in size and share `MAX_VOICE_SECONDS` and `DAILY_VOICE_LIMIT` with Telegram.
 - Web messages carry a client-generated id for dedupe.
@@ -336,7 +338,7 @@ Security:
 ## 13. Configuration
 Secrets come from Key Vault references in Azure and from `local.settings.json` locally (never committed). See `local.settings.json.example`.
 
-`TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `ALLOWED_CHAT_ID`, `WEB_SESSION_SECRET`, `WEB_PASSWORD_HASH`, `WEB_BASE_URL`, `INBOUND_EMAIL_SECRET`, `INBOUND_SMS_SECRET`, `FOUNDRY_BASE_URL`, `FOUNDRY_API_KEY`, `PARSE_DEPLOYMENT`, `ANALYSIS_DEPLOYMENT`, `VISION_DEPLOYMENT`, `TABLES_CONNECTION` (local Azurite) or `TABLES_ACCOUNT_URL` (production, managed identity), `THNDR_READER_ENABLED` (off until Gate G1b), `MONTHLY_FREE_BUDGET_DEFAULT` (8000), `CONFIRM_AMOUNT_THRESHOLD` (2000), `MAX_VOICE_SECONDS` (60), `DAILY_VOICE_LIMIT` (60), `AI_MONTHLY_CAP_USD` (75), `AGENT_MAX_STEPS` (20), `AGENT_EVERY_N_ENTRIES` (20), `AGENT_MAX_MESSAGES_PER_DAY` (3), `TIMEZONE` (Africa/Cairo).
+`TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET`, `ALLOWED_CHAT_ID`, `SUPER_ADMIN_EMAIL`, `CLERK_PUBLISHABLE_KEY`, `CLERK_JWT_KEY`, `CLERK_SECRET_KEY`, `WEB_SESSION_SECRET`, `WEB_BASE_URL`, `INBOUND_EMAIL_SECRET`, `INBOUND_SMS_SECRET`, `FOUNDRY_BASE_URL`, `FOUNDRY_API_KEY`, `PARSE_DEPLOYMENT`, `ANALYSIS_DEPLOYMENT`, `VISION_DEPLOYMENT`, `TABLES_CONNECTION` (local Azurite) or `TABLES_ACCOUNT_URL` (production, managed identity), `THNDR_READER_ENABLED` (off until Gate G1b), `MONTHLY_FREE_BUDGET_DEFAULT` (8000), `CONFIRM_AMOUNT_THRESHOLD` (2000), `MAX_VOICE_SECONDS` (60), `DAILY_VOICE_LIMIT` (60), `AI_MONTHLY_CAP_USD` (75), `AGENT_MAX_STEPS` (20), `AGENT_EVERY_N_ENTRIES` (20), `AGENT_MAX_MESSAGES_PER_DAY` (3), `TIMEZONE` (Africa/Cairo).
 
 Foundry: check current documentation for the correct OpenAI-compatible base URL and whether an API version parameter is needed. Do not guess the endpoint format.
 

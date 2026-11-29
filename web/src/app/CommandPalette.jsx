@@ -1,5 +1,6 @@
 import { Command } from "cmdk";
 import { useEffect } from "react";
+import { useCurrentUser } from "../auth/AuthContext.jsx";
 import { useLanguage } from "../i18n/index.jsx";
 import { IconDownload, IconMoon, IconPlus, IconSun, NAV_ICONS } from "../ui/Icons.jsx";
 
@@ -15,11 +16,17 @@ const ALL_PAGES = [
   "inbox",
   "import",
   "traces",
+  "admin",
   "settings",
 ];
 
+const ADMIN_ONLY = new Set(["traces", "admin"]);
+
 export function CommandPalette({ open, onOpenChange, onNavigate, onOpenNewEntry }) {
   const { lang, setLang, resolvedTheme, setTheme, t } = useLanguage();
+  const { currentUser } = useCurrentUser();
+  const isSuperAdmin = !currentUser || currentUser.role === "super_admin";
+  const pages = ALL_PAGES.filter((p) => isSuperAdmin || !ADMIN_ONLY.has(p));
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -61,7 +68,7 @@ export function CommandPalette({ open, onOpenChange, onNavigate, onOpenNewEntry 
             </Command.Empty>
 
             <Command.Group heading={t.commandNav}>
-              {ALL_PAGES.map((page) => {
+              {pages.map((page) => {
                 const Icon = NAV_ICONS[page];
                 return (
                   <Command.Item

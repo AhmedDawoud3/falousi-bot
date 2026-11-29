@@ -1,9 +1,11 @@
 import clsx from "clsx";
 import { useEffect, useState } from "react";
+import { useCurrentUser } from "../auth/AuthContext.jsx";
 import { useLanguage } from "../i18n/index.jsx";
 import {
   BrandMark,
   IconClose,
+  IconLogOut,
   IconMenu,
   IconMoon,
   IconPlus,
@@ -13,7 +15,7 @@ import {
 } from "../ui/Icons.jsx";
 import { Badge } from "../ui/ui.jsx";
 
-const NAV_GROUPS = [
+const BASE_NAV_GROUPS = [
   {
     key: "daily",
     titleKey: "navDaily",
@@ -27,9 +29,11 @@ const NAV_GROUPS = [
   {
     key: "system",
     titleKey: "navSystem",
-    items: ["chat", "inbox", "import", "traces", "settings"],
+    items: ["chat", "inbox", "import", "traces", "admin", "settings"],
   },
 ];
+
+const ADMIN_ONLY_TABS = new Set(["traces", "admin"]);
 
 const PHONE_DOCK_TABS = ["home", "entries", "planner", "chat"];
 
@@ -59,6 +63,12 @@ function NavItemButton({ id, active, count, onClick }) {
 
 function SidebarContent({ activeTab, counts, onSelect, onOpenCommand }) {
   const { lang, setLang, resolvedTheme, setTheme, t } = useLanguage();
+  const { currentUser, onSignOut } = useCurrentUser();
+  const isSuperAdmin = !currentUser || currentUser.role === "super_admin";
+  const navGroups = BASE_NAV_GROUPS.map((g) => ({
+    ...g,
+    items: g.items.filter((id) => isSuperAdmin || !ADMIN_ONLY_TABS.has(id)),
+  }));
 
   return (
     <div className="flex flex-col h-full py-4 px-3">
@@ -87,7 +97,7 @@ function SidebarContent({ activeTab, counts, onSelect, onOpenCommand }) {
       </div>
 
       <nav className="flex-1 overflow-y-auto space-y-5 pe-0.5 scroll-contain" aria-label={t.brand}>
-        {NAV_GROUPS.map((group) => (
+        {navGroups.map((group) => (
           <div key={group.key}>
             <div className="px-2.5 pb-1.5 text-[11px] font-medium text-faint">
               {t[group.titleKey]}
@@ -107,28 +117,50 @@ function SidebarContent({ activeTab, counts, onSelect, onOpenCommand }) {
         ))}
       </nav>
 
-      <div className="pt-3 mt-3 border-t border-rule flex items-center justify-between gap-2 px-1">
-        <button
-          type="button"
-          onClick={() => setLang(lang === "ar" ? "en" : "ar")}
-          className="h-8 px-2.5 rounded-control border border-border bg-surface text-xs font-medium text-muted hover:text-ink pressable"
-        >
-          {lang === "ar" ? "English" : "العربية"}
-        </button>
+      <div className="pt-3 mt-3 border-t border-rule space-y-2 px-1">
+        {currentUser && (
+          <div className="flex items-center justify-between gap-2 text-xs text-muted px-1">
+            <span className="truncate font-medium text-ink">
+              {currentUser.handle
+                ? `@${currentUser.handle}`
+                : currentUser.display_name || currentUser.email}
+            </span>
+            {onSignOut && (
+              <button
+                type="button"
+                onClick={onSignOut}
+                title={t.authUi.signOut}
+                className="text-faint hover:text-ink inline-flex items-center gap-1 shrink-0 pressable"
+              >
+                <IconLogOut className="w-3.5 h-3.5" />
+                <span>{t.authUi.signOut}</span>
+              </button>
+            )}
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setLang(lang === "ar" ? "en" : "ar")}
+            className="h-8 px-2.5 rounded-control border border-border bg-surface text-xs font-medium text-muted hover:text-ink pressable"
+          >
+            {lang === "ar" ? "English" : "العربية"}
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-          aria-label={t.themeLabel}
-          title={t.themeLabel}
-          className="h-8 w-8 rounded-control border border-border bg-surface inline-flex items-center justify-center text-muted hover:text-ink pressable"
-        >
-          {resolvedTheme === "dark" ? (
-            <IconSun className="w-4 h-4" />
-          ) : (
-            <IconMoon className="w-4 h-4" />
-          )}
-        </button>
+          <button
+            type="button"
+            onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+            aria-label={t.themeLabel}
+            title={t.themeLabel}
+            className="h-8 w-8 rounded-control border border-border bg-surface inline-flex items-center justify-center text-muted hover:text-ink pressable"
+          >
+            {resolvedTheme === "dark" ? (
+              <IconSun className="w-4 h-4" />
+            ) : (
+              <IconMoon className="w-4 h-4" />
+            )}
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -9,6 +9,7 @@
     "format": "biome check --write src"
   },
   "dependencies": {
+    "@clerk/react": "^6.19.7",
     "@number-flow/react": "^0.6.2",
     "@xyflow/react": "^13.0.3",
     "clsx": "^2.1.1",

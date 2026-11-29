@@ -323,6 +323,69 @@ export function mockApiResponse(mode, path, options = {}) {
     return { ok: true, reply: "تم الحفظ." };
   }
 
+  if (clean === "auth/status") {
+    return {
+      authenticated: true,
+      clerk_publishable_key: "",
+      bot_username: "falousi_bot",
+      user: {
+        id: "owner",
+        email: "owner@example.com",
+        handle: "ahmed",
+        display_name: "Ahmed",
+        role: "super_admin",
+        status: "active",
+        needs_onboarding: false,
+        telegram_linked: true,
+        ai_cap_usd: null,
+        ai_used_usd: 1.42,
+      },
+    };
+  }
+  if (clean === "me") {
+    return {
+      id: "owner",
+      email: "owner@example.com",
+      handle: "ahmed",
+      display_name: "Ahmed",
+      role: "super_admin",
+      status: "active",
+      needs_onboarding: false,
+      telegram_linked: true,
+      ai_cap_usd: null,
+      ai_used_usd: 1.42,
+    };
+  }
+  if (clean === "admin/users") {
+    return {
+      global_ai_used_usd: 1.85,
+      global_ai_cap_usd: 75,
+      users: [
+        {
+          id: "owner",
+          email: "owner@example.com",
+          handle: "ahmed",
+          display_name: "Ahmed",
+          role: "super_admin",
+          status: "active",
+          telegram_linked: true,
+          ai_cap_usd: null,
+          ai_used_usd: 1.42,
+        },
+        {
+          id: "usr_demo1",
+          email: "sara@example.com",
+          handle: "sara",
+          display_name: "Sara",
+          role: "user",
+          status: "active",
+          telegram_linked: true,
+          ai_cap_usd: 5,
+          ai_used_usd: 0.43,
+        },
+      ],
+    };
+  }
   if (clean === "home") return dataset.home;
   if (clean === "entries") return { month: "2026-11", entries: dataset.home.recent };
   if (clean === "planner") return dataset.planner;

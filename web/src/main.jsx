@@ -20,6 +20,7 @@ import "@fontsource/ibm-plex-mono/latin-600.css";
 import "./index.css";
 
 import { App } from "./App.jsx";
+import { AuthBootstrap } from "./auth/AuthBootstrap.jsx";
 import { LanguageProvider, useLanguage } from "./i18n/index.jsx";
 
 function AppToaster() {
@@ -65,7 +66,9 @@ window.addEventListener("load", () => {
 createRoot(document.getElementById("root")).render(
   <StrictMode>
     <LanguageProvider>
-      <App />
+      <AuthBootstrap>
+        <App />
+      </AuthBootstrap>
       <AppToaster />
     </LanguageProvider>
   </StrictMode>,
