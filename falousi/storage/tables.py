@@ -49,11 +49,20 @@ PARTITIONS = {
     "prices": "px",
     "catrules": "cr",
 }
+SHARED_MERCHANTS_PK = "mc"
 BATCH = 100
 TABLE_CACHE_SECONDS = 600
 CACHED_TABLES = frozenset(
     {"accounts", "categories", "merchants", "prices", "valuations", "catrules"}
 )
+
+
+def partition_for(user_id: str, table: str) -> str:
+    """Resolve Table Storage `PartitionKey` for `user_id` (`owner` keeps legacy keys)."""
+    base = PARTITIONS[table]
+    if table == "prices" or not user_id or user_id == "owner":
+        return base
+    return f"u:{user_id}:{base}"
 
 
 def time_key(epoch_ms: int, short_id: str) -> str:
@@ -106,18 +115,31 @@ def transaction_row(now: datetime, short_id: str, offset: int = 0, **fields: Any
     )
 
 
+def _delete_keys_in_partition(table_client: Any, partition: str, keys: list[str]) -> None:
+    batch = [("delete", {"PartitionKey": partition, "RowKey": key}) for key in keys]
+    for start in range(0, len(batch), BATCH):
+        chunk = batch[start : start + BATCH]
+        try:
+            table_client.submit_transaction(chunk)
+        except ResourceNotFoundError:
+            for _, entity in chunk:
+                with contextlib.suppress(ResourceNotFoundError):
+                    table_client.delete_entity(entity["PartitionKey"], entity["RowKey"])
+
+
+def delete_partition_entities(table_client: Any, partition: str) -> None:
+    """Delete every entity in a single `partition` of `table_client` in batches."""
+    keys = [
+        row["RowKey"]
+        for row in table_client.query_entities(f"PartitionKey eq '{partition}'", select=["RowKey"])
+    ]
+    _delete_keys_in_partition(table_client, partition, keys)
+
+
 def delete_all_entities(table_client: Any) -> None:
     """Delete every entity in a TableClient in batches of up to BATCH per partition."""
     by_partition: dict[str, list[str]] = {}
     for row in table_client.list_entities(select=["PartitionKey", "RowKey"]):
         by_partition.setdefault(row["PartitionKey"], []).append(row["RowKey"])
     for partition, keys in by_partition.items():
-        batch = [("delete", {"PartitionKey": partition, "RowKey": key}) for key in keys]
-        for start in range(0, len(batch), BATCH):
-            chunk = batch[start : start + BATCH]
-            try:
-                table_client.submit_transaction(chunk)
-            except ResourceNotFoundError:
-                for _, entity in chunk:
-                    with contextlib.suppress(ResourceNotFoundError):
-                        table_client.delete_entity(entity["PartitionKey"], entity["RowKey"])
+        _delete_keys_in_partition(table_client, partition, keys)

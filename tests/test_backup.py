@@ -24,7 +24,7 @@ from falousi.storage.store import PARTITIONS, TRANSACTION_DEFAULTS, time_key
 CHAT_ID = 987654
 SECRET = "web-session-secret"
 BASE = "https://app.example"
-HASH = auth.hash_password("strong-pass")
+HASH = "test-secret-hash-value"
 WEBHOOK_SECRET = "tg-webhook-secret"
 BOT_TOKEN = "123456:FAKE-TOKEN-NOT-REAL"
 
@@ -594,7 +594,7 @@ def test_web_home_empty_backup_send_and_restore_api(store, monkeypatch):
         send_document=lambda fname, data: sent_docs.append((fname, data)),
         send_text=sent_texts.append,
     )
-    api = webapi.WebApi(core, SECRET, BASE, None, password_hash=HASH)
+    api = webapi.WebApi(core, SECRET, BASE, None)
     cookie = auth.session_cookie(SECRET, NOW).split(";")[0]
 
     def call(method, path, raw=b"{}", headers=None):

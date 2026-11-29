@@ -3,7 +3,7 @@
 import json
 
 from helpers import NOW, Bot
-from test_web import BASE, SECRET, STORED_HASH
+from test_web import BASE, SECRET
 
 from falousi import auth, planner, usage, webapi
 
@@ -16,7 +16,6 @@ class _BudgetClient:
             SECRET,
             BASE,
             lambda audio, content_type: "",
-            password_hash=STORED_HASH,
             suggest_budget=suggest_budget,
         )
         self.cookie = auth.session_cookie(SECRET, NOW).split(";")[0]

@@ -15,6 +15,7 @@ from falousi.runtime.net import quiet_http_logs
 SECRET_NAMES = (
     "TELEGRAM_BOT_TOKEN",
     "TELEGRAM_WEBHOOK_SECRET",
+    "CLERK_SECRET_KEY",
     "WEB_SESSION_SECRET",
     "INBOUND_EMAIL_SECRET",
     "INBOUND_SMS_SECRET",

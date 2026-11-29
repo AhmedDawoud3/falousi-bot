@@ -24,11 +24,11 @@ class DashboardRoutesMixin(DashboardHelpersMixin):
 
     def dashboard(self, *, query: dict[str, Any], now: datetime, **_: Any) -> Response:
         today = now.astimezone(dates.TZ).date()
+        user_id = getattr(self.store, "user_id", "owner")
         write_version = getattr(self.store, "_write_version", 0)
-        if self._dashboard_cache_version != write_version:
-            self._dashboard_cache.clear()
-            self._dashboard_cache_version = write_version
         cache_key = (
+            user_id,
+            write_version,
             today.isoformat(),
             tuple(sorted((k, str(v)) for k, v in (query or {}).items())),
         )

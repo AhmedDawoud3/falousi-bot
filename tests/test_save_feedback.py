@@ -4,9 +4,9 @@ import json
 
 from helpers import add, item, result
 from test_receipts import receipt
-from test_web import BASE, PASSWORD, SECRET, Client
+from test_web import BASE, SECRET, Client
 
-from falousi import auth, webapi
+from falousi import webapi
 from falousi.capture.parser import UNKNOWN, SpokenLine
 from falousi.capture.readers import ReceiptLine
 
@@ -19,7 +19,6 @@ def _web_with_screenshot(store, shot_result):
         BASE,
         lambda audio, content_type: client.heard,
         read_screenshot=lambda body, media_type: shot_result,
-        password_hash=auth.hash_password(PASSWORD),
     )
     return client
 

@@ -19,7 +19,6 @@ from falousi.storage.store import time_key
 
 SECRET = "test-session-secret"
 BASE = "https://app.example"
-STORED_HASH = auth.hash_password("a-long-test-password")
 
 
 class ApiClient:
@@ -37,7 +36,6 @@ class ApiClient:
             SECRET,
             BASE,
             lambda _audio, _ctype: "قهوة بخمسين",
-            password_hash=STORED_HASH,
         )
         self.cookie = auth.session_cookie(SECRET, NOW).split(";")[0]
 

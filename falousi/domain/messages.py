@@ -196,6 +196,8 @@ RESTORE_CANCEL_BUTTON = "لأ، بلاش"
 RESTORE_DONE = "تمام، رجّعت النسخة ({summary})."
 RESTORE_CANCELLED = "تمام، مرجّعتش حاجة."
 RESTORE_EXPIRED = "تأكيد الاسترجاع انتهى. ابعت الملف تاني لو لسه عايز ترجّعه."
+RESTORE_ADMIN_ONLY = "استرجاع النسخة الكاملة متاح للمسؤول بس."
+TELEGRAM_LINKED = "تم ربط حسابك في فلوسي بنجاح! ابعت فويس أو اكتب مصروفك دلوقتي."
 
 
 def backup_summary(counts: dict[str, int]) -> str:

@@ -4,15 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any
-from urllib.parse import parse_qs
 
 from falousi import planner
-from falousi.api import auth
 from falousi.api.helpers import (
-    LOGIN_FORM,
-    LOGIN_LOCKED,
-    LOGIN_PAGE,
-    LOGIN_WRONG,
     RECENT_ENTRIES,
     SECURITY_HEADERS,
     Response,
@@ -26,7 +20,7 @@ from falousi.domain import dates
 
 
 class HomeRoutesMixin(_ApiHost):
-    """Serve the login flow and main Home dashboard payload."""
+    """Serve the legacy `/login` redirect and main Home dashboard payload."""
 
     def _origin_ok(self, headers: dict[str, Any]) -> bool:
         return str(headers.get("origin", "")).rstrip("/") == self.base_url
@@ -35,11 +29,6 @@ class HomeRoutesMixin(_ApiHost):
     def _secured(response: Response) -> Response:
         response.headers = SECURITY_HEADERS | response.headers
         return response
-
-    @staticmethod
-    def _login_page(message: str = "", status: int = 200) -> Response:
-        html = LOGIN_PAGE.format(message=message, form=LOGIN_FORM)
-        return Response(status, html.encode(), content_type="text/html; charset=utf-8")
 
     def _login(
         self,
@@ -50,20 +39,8 @@ class HomeRoutesMixin(_ApiHost):
         now: datetime,
     ) -> Response:
         if method == "GET":
-            return self._login_page()
-        if method != "POST" or not self._origin_ok(headers):
-            return _empty(403)
-        if auth.is_locked(self.store, now):
-            return self._login_page(LOGIN_LOCKED, 429)
-        password = (parse_qs(body.decode(errors="replace")).get("password") or [""])[0]
-        if not auth.password_matches(password, self.password_hash):
-            auth.record_failure(self.store, now)
-            locked = auth.is_locked(self.store, now)
-            return self._login_page(LOGIN_LOCKED if locked else LOGIN_WRONG, 429 if locked else 401)
-        auth.clear_failures(self.store)
-        return Response(
-            303, headers={"Location": "/", "Set-Cookie": auth.session_cookie(self.secret, now)}
-        )
+            return Response(303, headers={"Location": "/"})
+        return _empty(405)
 
     @staticmethod
     def _home_formula(month: Any, days_in_period: int) -> tuple[str, dict[str, Any]]:

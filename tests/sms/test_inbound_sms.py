@@ -5,7 +5,7 @@ import os
 from datetime import timedelta
 
 from helpers import NOW, Bot, add, item, result
-from test_web import BASE, SECRET, STORED_HASH
+from test_web import BASE, SECRET
 
 from falousi import auth, parser, telegram, trace, webapi
 from falousi.capture.readers import SmsResult
@@ -56,7 +56,6 @@ def _sms_client(
         SECRET,
         BASE,
         lambda audio, content_type: "",
-        password_hash=STORED_HASH,
         notify=notify,
         read_sms=read_sms,
         inbound_sms_secret=secret,

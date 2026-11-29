@@ -4,7 +4,6 @@ import gzip
 import json
 import re
 from datetime import UTC, datetime, timedelta
-from urllib.parse import urlencode
 
 import pytest
 from helpers import NOW, Bot, add, item, result
@@ -14,21 +13,17 @@ from falousi.storage import export
 
 SECRET = "test-session-secret"
 BASE = "https://app.example"
-PASSWORD = "a-long-test-password"
-STORED_HASH = auth.hash_password(PASSWORD)
 
 
 class Client:
-    def __init__(self, store, password=None):
+    def __init__(self, store):
         self.bot = Bot(store)
         self.heard = "قهوة بخمسين"
-        hashed = auth.hash_password(password) if password else STORED_HASH
         self.api = webapi.WebApi(
             self.bot.core,
             SECRET,
             BASE,
             lambda audio, content_type: self.heard,
-            password_hash=hashed,
         )
         self.cookie = auth.session_cookie(SECRET, NOW).split(";")[0]
 
@@ -55,103 +50,25 @@ def web(store):
     return Client(store)
 
 
-# Login
+# Login & Session Security
 
 
-def try_password(web, password, at=NOW, origin=BASE):
-    body = urlencode({"password": password}).encode()
-    return web.call("POST", "/login", raw=body, cookie=False, at=at, headers={"origin": origin})
+def test_legacy_login_route_redirects_to_spa_root_and_refuses_password_posts(web):
+    get_res = web.call("GET", "/login", cookie=False)
+    assert get_res.status == 303
+    assert get_res.headers["Location"] == "/"
+    assert get_res.headers["Referrer-Policy"] != "no-referrer"
+    post_res = web.call("POST", "/login", raw=b"password=secret", cookie=False)
+    assert post_res.status == 405
+    assert "Set-Cookie" not in post_res.headers
 
 
-def test_login_page_asks_for_a_password():
-    html = webapi.LOGIN_PAGE.format(message="", form=webapi.LOGIN_FORM)
-    assert 'type="password"' in html
-    assert "token" not in html
-
-
-def test_the_right_password_signs_in(web):
-    answer = try_password(web, PASSWORD)
-    assert answer.status == 303
-    assert answer.headers["Location"] == "/"
-    cookie = answer.headers["Set-Cookie"]
-    for flag in ("HttpOnly", "Secure", "SameSite=Strict", "Max-Age=2592000"):
-        assert flag in cookie
-    assert web.call("GET", "/api/home", headers={"cookie": cookie.split(";")[0]}).status == 200
-
-
-def test_a_wrong_password_gets_no_cookie(web):
-    answer = try_password(web, "not-the-password")
-    assert answer.status == 401
-    assert "Set-Cookie" not in answer.headers
-    assert "غلط" in answer.body.decode()
-
-
-@pytest.mark.parametrize(
-    "password", ["with space inside", "a&b=c+d%20e", "كلمة سر عربية", "quote'\"<>;"]
-)
-def test_any_characters_work_in_a_password(store, password):
-    client = Client(store, password)
-    assert try_password(client, password).status == 303
-    assert try_password(client, password + "x").status == 401
-
-
-def test_five_wrong_tries_lock_login_even_for_the_right_password(web):
-    for _ in range(auth.MAX_FAILURES - 1):
-        assert try_password(web, "wrong").status == 401
-    answer = try_password(web, "wrong")
-    assert answer.status == 429
-    assert "15" in answer.body.decode()
-    assert try_password(web, PASSWORD).status == 429
-
-
-def test_the_lock_ends_and_a_right_password_clears_the_count(web):
-    for _ in range(auth.MAX_FAILURES):
-        try_password(web, "wrong")
-    later = NOW + timedelta(minutes=auth.LOCK_MINUTES)
-    assert try_password(web, PASSWORD, at=later).status == 303
-    for _ in range(auth.MAX_FAILURES - 1):
-        assert try_password(web, "wrong", at=later).status == 401
-    assert try_password(web, PASSWORD, at=later).status == 303
-
-
-def test_a_wrong_try_after_the_lock_ended_starts_counting_again(web):
-    for _ in range(auth.MAX_FAILURES):
-        try_password(web, "wrong")
-    later = NOW + timedelta(minutes=auth.LOCK_MINUTES)
-    assert try_password(web, "wrong", at=later).status == 401
-
-
-def test_the_page_lets_a_browser_state_its_real_origin_on_the_login_form(web):
-    """Browsers send "Origin: null" on form posts under no-referrer, which locked the owner out of the first release."""
-    assert web.call("GET", "/login", cookie=False).headers["Referrer-Policy"] != "no-referrer"
-
-
-def test_a_null_origin_stays_refused(web):
-    assert try_password(web, PASSWORD, origin="null").status == 403
-
-
-def test_login_from_another_site_is_refused_and_not_counted(web):
-    for _ in range(auth.MAX_FAILURES + 1):
-        assert try_password(web, "wrong", origin="https://evil.example").status == 403
-    assert try_password(web, PASSWORD).status == 303
-
-
-@pytest.mark.parametrize(
-    "stored", ["", "@Microsoft.KeyVault(SecretUri=https://x/)", "scrypt$bad", "plain-text-password"]
-)
-def test_with_no_real_password_set_nobody_can_sign_in(store, stored):
-    client = Client(store)
-    client.api.password_hash = stored
-    assert try_password(client, stored).status == 401
-    assert try_password(client, "").status == 401
-
-
-def test_only_a_salted_hash_is_kept():
-    first, second = auth.hash_password(PASSWORD), auth.hash_password(PASSWORD)
-    assert first != second
-    assert PASSWORD not in first
-    assert auth.password_matches(PASSWORD, first)
-    assert auth.password_matches(PASSWORD, second)
+def test_auth_status_reports_authenticated_session_and_signed_out_state(web):
+    out = json.loads(web.call("GET", "/api/auth/status", cookie=False).body)
+    assert out["authenticated"] is False
+    signed_in = json.loads(web.call("GET", "/api/auth/status").body)
+    assert signed_in["authenticated"] is True
+    assert signed_in["user"]["role"] == "super_admin"
 
 
 def test_the_telegram_link_is_gone(web):
@@ -1110,13 +1027,13 @@ def test_home_cache_hits_and_busts_on_account_write(web, store, monkeypatch):
     table_hits = {"accounts": 0, "categories": 0}
     for tbl in table_hits:
         client = store.tables[tbl]
-        orig_list = client.list_entities
+        orig_query = client.query_entities
 
-        def wrap_list(orig=orig_list, name=tbl):
+        def wrap_query(*args, orig=orig_query, name=tbl, **kwargs):
             table_hits[name] += 1
-            return orig()
+            return orig(*args, **kwargs)
 
-        monkeypatch.setattr(client, "list_entities", wrap_list)
+        monkeypatch.setattr(client, "query_entities", wrap_query)
 
     store.bust_cache()
     first = web.call("GET", "/api/home")

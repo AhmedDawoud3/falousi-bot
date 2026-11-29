@@ -43,31 +43,22 @@ FORM_KINDS = (*SPENDING_KINDS, "refund", "income", "transfer", "to_person", "fro
 IMPORT_KINDS = ("free", "refund", "income", "transfer")
 IMPORT_SOURCES = {"file": "import", "sms": "sms"}
 IMPORT_ID = re.compile(r"[0-9a-f]{12}")
+_CLERK_ORIGINS = "https://*.clerk.accounts.dev https://*.clerk.com https://*.protect.clerk.com"
+_TURNSTILE = "https://challenges.cloudflare.com"
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
-        "default-src 'self'; style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        f"default-src 'self'; script-src 'self' {_CLERK_ORIGINS} {_TURNSTILE}; "
+        f"worker-src 'self' blob:; style-src 'self' 'unsafe-inline' {_CLERK_ORIGINS}; "
+        f"connect-src 'self' {_CLERK_ORIGINS} {_TURNSTILE}; "
+        f"img-src 'self' data: blob: https://img.clerk.com https://*.clerk.com; "
+        f"font-src 'self' https://*.clerk.com; "
+        f"frame-src 'self' {_TURNSTILE} {_CLERK_ORIGINS}; "
+        "frame-ancestors 'none'; base-uri 'none'"
     ),
     # Not no-referrer: that sends "Origin: null" on form posts, which fails origin check.
     "Referrer-Policy": "same-origin",
     "X-Content-Type-Options": "nosniff",
 }
-LOGIN_PAGE = (
-    '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">\n'
-    '<meta name="viewport" content="width=device-width,initial-scale=1"><title>فلوسي</title>\n'
-    '<link rel="stylesheet" href="/login.css"></head><body><main>\n'
-    '<div class="brand"><span class="dot"></span><span>FALOUSI LEDGER</span></div>'
-    '<h1>فلوسي</h1><p class="sub">دفتر المصاريف والثروة الشخصي</p>'
-    '<p class="msg">{message}</p>{form}</main></body></html>'
-)
-LOGIN_FORM = (
-    '<form method="post" action="/login"><label for="password">كلمة السر</label>\n'
-    '<input id="password" type="password" name="password" '
-    'autocomplete="current-password" required autofocus>\n'
-    '<button type="submit">دخول</button></form>'
-)
-LOGIN_WRONG = "كلمة السر غلط."
-LOGIN_LOCKED = "محاولات كتير غلط. جرّب تاني بعد 15 دقيقة."
 
 EVAL_INTENTS = (
     "add",
@@ -169,26 +160,82 @@ def _text(value: Any, name: str, limit: int = 80, required: bool = False) -> str
 class _ApiHost:
     """Shared typing base for WebApi route mixins."""
 
-    core: Any
-    read_sms: Any
     read_mapping: Any
-    suggest_budget: Any
     inbound_sms_secret: str
-    store: Any
+    root_store: Any
+    users: Any
+    clerk_client: Any
+    clerk_jwt_key: str
+    clerk_publishable_key: str
+    bot_username: str
+    super_admin_email: str
+    allowed_chat_id: int | None
     secret: str
     base_url: str
     listen: Any
-    agent: Any
     inbound_secret: str
     read_email: Any
-    read_screenshot: Any
-    notify: Any
-    password_hash: str
     translate: Any
     traces: Any
     _static_cache: dict[Any, tuple[bytes, bytes | None]]
     _dashboard_cache: dict[Any, bytes]
     _dashboard_cache_version: int
+
+    @property
+    def current_user(self) -> dict[str, Any]:
+        return {}
+
+    @property
+    def core(self) -> Any:
+        return None
+
+    @core.setter
+    def core(self, value: Any) -> None:
+        pass
+
+    @property
+    def store(self) -> Any:
+        return None
+
+    @property
+    def agent(self) -> Any:
+        return None
+
+    @agent.setter
+    def agent(self, value: Any) -> None:
+        pass
+
+    @property
+    def read_screenshot(self) -> Any:
+        return None
+
+    @read_screenshot.setter
+    def read_screenshot(self, value: Any) -> None:
+        pass
+
+    @property
+    def read_sms(self) -> Any:
+        return None
+
+    @read_sms.setter
+    def read_sms(self, value: Any) -> None:
+        pass
+
+    @property
+    def suggest_budget(self) -> Any:
+        return None
+
+    @suggest_budget.setter
+    def suggest_budget(self, value: Any) -> None:
+        pass
+
+    @property
+    def notify(self) -> Any:
+        return None
+
+    @notify.setter
+    def notify(self, value: Any) -> None:
+        pass
 
     if TYPE_CHECKING:
 
@@ -210,10 +257,6 @@ __all__ = [
     "IMPORT_ID",
     "IMPORT_KINDS",
     "IMPORT_SOURCES",
-    "LOGIN_FORM",
-    "LOGIN_LOCKED",
-    "LOGIN_PAGE",
-    "LOGIN_WRONG",
     "MAX_AUDIO_BYTES",
     "MAX_PREFS_CHARS",
     "RECENT_ENTRIES",

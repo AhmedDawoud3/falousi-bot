@@ -82,7 +82,7 @@ def service(tables_connection):
 def store(service):
     store = Store(service)
     yield store
-    for table in store.tables.values():
+    for table in (*store.tables.values(), service.get_table_client("users")):
         for row in table.list_entities():
             table.delete_entity(row)
 

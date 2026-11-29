@@ -211,7 +211,7 @@ class SettingsRoutesMixin(_ApiHost):
         if str(data.get("confirm") or "").strip().upper() != "RESET":
             raise Invalid("confirm")
         self.core.wipe()
-        if self.traces:
+        if self.traces and self.current_user.get("role") == "super_admin":
             self.traces.wipe()
         return _json({"ok": True})
 

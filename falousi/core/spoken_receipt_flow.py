@@ -199,7 +199,7 @@ class SpokenReceiptFlowMixin(_CoreBase):
     def _match_merchant(self, spoken: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
         if not spoken or "merchants" not in PARTITIONS:
             return None, []
-        merchants = self.store.rows("merchants")
+        merchants = self.catalog_merchants()
         row, ambiguous = policy.match_merchant(spoken, merchants)
         if ambiguous:
             cands = [cand for _, cand in policy.merchant_candidates(spoken, merchants)[:2]]

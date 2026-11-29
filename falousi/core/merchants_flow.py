@@ -21,6 +21,14 @@ def _decode_json(raw: Any, default: Any) -> Any:
 class MerchantsFlowMixin(_CoreBase):
     """Record canonical merchants, explicit merchant rules, and item prices."""
 
+    def catalog_merchants(self) -> list[dict[str, Any]]:
+        """Personal merchant rows overlaid onto shared canonical store facts."""
+        personal = {row["RowKey"]: row for row in self.store.rows("merchants")}
+        shared_fn = getattr(self.store, "shared_merchants", None)
+        for item in shared_fn() if callable(shared_fn) else ():
+            personal.setdefault(item["RowKey"], item)
+        return list(personal.values())
+
     def learn_prices(self, receipt: dict[str, Any], day: str, row_key: str = "") -> int:
         """Record real printed/owner line prices in the prices table."""
         if "prices" not in PARTITIONS:
@@ -103,7 +111,7 @@ class MerchantsFlowMixin(_CoreBase):
         raw_name = (receipt.get("merchant") or "").strip()[:80]
         if not raw_name or raw_name == messages.SCREENSHOT_NOTE:
             return ""
-        merchants = self.store.rows("merchants")
+        merchants = self.catalog_merchants()
         match, ambiguous = policy.match_merchant(raw_name, merchants)
         if match is None and ambiguous:
             exact_key = policy.merchant_key(raw_name)

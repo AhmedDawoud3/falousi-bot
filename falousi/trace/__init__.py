@@ -145,15 +145,22 @@ def flag(name: str) -> None:
 def mark(trace_id: str | None, flag_name: str, detail: dict[str, Any] | None = None) -> None:
     """Queue a flag onto an earlier trace when saved."""
     traced = _trace.get()
-    if traced is not None and trace_id and trace_id != traced.id:
+    if traced is not None and not traced.redacted and trace_id and trace_id != traced.id:
         payload = detail | {"by": traced.id} if detail else {"by": traced.id}
         traced.marks.append((trace_id, flag_name, traced.plain(payload)))
 
 
 def searchable(text: str | None) -> None:
     traced = _trace.get()
-    if traced is not None and text and text not in traced.text:
+    if traced is not None and not traced.redacted and text and text not in traced.text:
         traced.text.append(text)
+
+
+def redact() -> None:
+    """Switch the active trace to privacy-first metadata-only mode."""
+    traced = _trace.get()
+    if traced is not None:
+        traced.enable_redaction()
 
 
 def label(name: str) -> None:
@@ -263,6 +270,7 @@ __all__ = [
     "outsider",
     "percentile",
     "record_graph_node_span",
+    "redact",
     "request",
     "searchable",
     "stats",

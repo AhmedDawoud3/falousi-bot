@@ -20,6 +20,7 @@ _SUBMODULES = {
     "examples": "falousi.domain.examples",
     "storage": "falousi.storage",
     "store": "falousi.storage.store",
+    "users": "falousi.storage.users",
     "tables": "falousi.storage.tables",
     "audit": "falousi.storage.audit",
     "export": "falousi.storage.export",

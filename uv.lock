@@ -274,6 +274,7 @@ dependencies = [
     { name = "langgraph" },
     { name = "openai" },
     { name = "pydantic" },
+    { name = "pyjwt" },
     { name = "pyyaml" },
     { name = "tzdata" },
 ]
@@ -298,6 +299,7 @@ requires-dist = [
     { name = "langgraph", specifier = "==1.2.24" },
     { name = "openai", specifier = "==3.42.0" },
     { name = "pydantic", specifier = "==2.14.2" },
+    { name = "pyjwt", specifier = "==2.15.1" },
     { name = "pyyaml", specifier = "==6.0.2" },
     { name = "tzdata", specifier = "==2026.6" },
 ]

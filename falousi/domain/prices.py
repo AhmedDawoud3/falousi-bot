@@ -197,8 +197,12 @@ def record(store: Any, receipt: dict[str, Any], day: str, row_key: str = "") -> 
                 history = {}
         except (TypeError, ValueError):
             history = {}
+        user_id = str(getattr(store, "user_id", "owner") or "owner")
+        prefix = "" if user_id == "owner" else f"{user_id}:"
         sig = (
-            f"{row_key}:{line['id']}" if row_key else f"{day}:{key_mk}:{line['id']}:{int(unit_pt)}"
+            f"{prefix}{row_key}:{line['id']}"
+            if row_key
+            else f"{prefix}{day}:{key_mk}:{line['id']}:{int(unit_pt)}"
         )
         history[sig] = int(unit_pt)
         if len(history) > MAX_HISTORY:

@@ -12,7 +12,7 @@ import pytest
 from helpers import NOW, Bot, add
 
 import function_app
-from falousi import auth, webapi
+from falousi import webapi
 
 ROOT_FILES_NEVER_TRACKED = re.compile(
     r"^(local\.settings\.json|\.env.*|private/.*|tests/audio/.*|tests/samples/.*)$"
@@ -127,12 +127,12 @@ def test_a_password_never_reaches_the_logs_or_storage(store, caplog):
         "s",
         "https://x",
         None,
-        password_hash=auth.hash_password("right-password-here"),
     )
-    headers = {"origin": "https://x"}
+    headers = {"origin": "https://x", "authorization": "Bearer secret-jwt-value-here"}
     api.handle("POST", "/login", {}, headers, b"password=wrong-password-here", NOW)
-    api.handle("POST", "/login", {}, headers, b"password=right-password-here", NOW)
+    api.handle("GET", "/api/home", {}, headers, b"", NOW)
     assert "password-here" not in caplog.text
+    assert "secret-jwt-value-here" not in caplog.text
     assert "password-here" not in json.dumps(
         [dict(row) for row in store.rows("state")], default=str
     )

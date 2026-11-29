@@ -1,71 +1,93 @@
-"""Web login: one password, then a signed cookie (SPEC section 12)."""
+"""Web authentication: Clerk RS256 JWT verification plus internal HMAC session cookies."""
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import hmac
-import secrets
+import textwrap
 from datetime import datetime, timedelta
 from typing import Any
 
+import jwt
+
 COOKIE_DAYS = 30
 COOKIE_NAME = "falousi_session"
-MAX_FAILURES = 5
-LOCK_MINUTES = 15
-LOCK_ROW = "login-lock"
-SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**15, 8, 1
-SCRYPT_MEMORY = 64 * 1024 * 1024
+CLERK_COOKIE_NAME = "__session"
 
 
-def _scrypt(password: str, salt: bytes, n: int, r: int, p: int) -> bytes:
-    return hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, maxmem=SCRYPT_MEMORY)
+def normalize_pem_key(raw_key: str) -> str:
+    """Normalize a PEM or raw base64 RSA public key string."""
+    cleaned = str(raw_key or "").strip().replace("\\n", "\n")
+    if not cleaned:
+        return ""
+    if "-----BEGIN" in cleaned:
+        return cleaned
+    wrapped = "\n".join(textwrap.wrap("".join(cleaned.split()), 64))
+    return f"-----BEGIN PUBLIC KEY-----\n{wrapped}\n-----END PUBLIC KEY-----"
 
 
-def hash_password(password: str) -> str:
-    """Hash a password with random salt using scrypt."""
-    salt = secrets.token_bytes(16)
-    digest = _scrypt(password, salt, SCRYPT_N, SCRYPT_R, SCRYPT_P)
-    encoded = [base64.b64encode(part).decode() for part in (salt, digest)]
-    return "$".join(["scrypt", str(SCRYPT_N), str(SCRYPT_R), str(SCRYPT_P), *encoded])
+def extract_clerk_token(headers: dict[str, Any]) -> str:
+    """Read Bearer token from `Authorization` header or fallback `__session` cookie."""
+    auth_header = str(headers.get("authorization") or headers.get("Authorization") or "").strip()
+    if auth_header.lower().startswith("bearer "):
+        return auth_header[7:].strip()
+    cookie_header = str(headers.get("cookie") or headers.get("Cookie") or "")
+    for part in cookie_header.split(";"):
+        name, _, value = part.strip().partition("=")
+        if name == CLERK_COOKIE_NAME and value:
+            return value.strip()
+    return ""
 
 
-def password_matches(password: str, stored: str) -> bool:
-    """False for anything malformed, including an empty stored setting."""
-    try:
-        name, n, r, p, salt, digest = stored.split("$")
-        if name != "scrypt" or not password:
-            return False
-        expected = base64.b64decode(digest)
-        derived = _scrypt(password, base64.b64decode(salt), int(n), int(r), int(p))
-        return hmac.compare_digest(derived, expected)
-    except (AttributeError, ValueError):
+def _claim_email(payload: dict[str, Any]) -> str:
+    for key in ("email", "email_address", "primary_email_address"):
+        val = payload.get(key)
+        if isinstance(val, str) and "@" in val:
+            return val.strip().lower()
+    return ""
+
+
+def _claims_valid_for_request(payload: dict[str, Any], now: datetime, expected_azp: str) -> bool:
+    now_ts = now.timestamp()
+    exp = payload.get("exp")
+    nbf = payload.get("nbf")
+    if not isinstance(exp, int | float) or exp <= now_ts:
         return False
+    if isinstance(nbf, int | float) and nbf > now_ts + 30:
+        return False
+    azp = str(payload.get("azp") or "").rstrip("/")
+    return not (expected_azp and azp and azp != expected_azp.rstrip("/"))
 
 
-def is_locked(store: Any, now: datetime) -> bool:
-    """True while a temporary brute-force lockout is active."""
-    row = store.get("state", LOCK_ROW)
-    return bool(row and row.get("locked_until")) and (
-        datetime.fromisoformat(row["locked_until"]) > now
-    )
-
-
-def record_failure(store: Any, now: datetime) -> None:
-    """Increment failure count and lock login for LOCK_MINUTES after MAX_FAILURES."""
-    row = store.get("state", LOCK_ROW) or {}
-    expired = row.get("locked_until") and datetime.fromisoformat(row["locked_until"]) <= now
-    failures = 1 if expired else row.get("failures", 0) + 1
-    locked_until = (
-        (now + timedelta(minutes=LOCK_MINUTES)).isoformat() if failures >= MAX_FAILURES else ""
-    )
-    store.merge("state", LOCK_ROW, {"failures": failures, "locked_until": locked_until})
-
-
-def clear_failures(store: Any) -> None:
-    """Clear tracked login failures upon successful authentication."""
-    if store.get("state", LOCK_ROW):
-        store.delete("state", LOCK_ROW)
+def verify_clerk_jwt(
+    token: str,
+    public_key: str,
+    now: datetime,
+    *,
+    expected_azp: str = "",
+) -> dict[str, str] | None:
+    """Statelessly verify a Clerk RS256 JWT against `public_key` at `now`."""
+    pem = normalize_pem_key(public_key)
+    if not token or not pem:
+        return None
+    try:
+        payload = jwt.decode(
+            token,
+            pem,
+            algorithms=["RS256"],
+            options={
+                "verify_aud": False,
+                "verify_exp": False,
+                "verify_nbf": False,
+                "require": ["sub", "exp"],
+            },
+        )
+    except (jwt.PyJWTError, ValueError, TypeError):
+        return None
+    if not _claims_valid_for_request(payload, now, expected_azp):
+        return None
+    sub = str(payload.get("sub") or "").strip()
+    return {"clerk_id": sub, "email": _claim_email(payload)} if sub else None
 
 
 def _signature(secret: str, expires: int) -> str:
@@ -73,7 +95,7 @@ def _signature(secret: str, expires: int) -> str:
 
 
 def session_cookie(secret: str, now: datetime) -> str:
-    """Mint a signed HttpOnly SameSite=Strict session cookie."""
+    """Mint a signed HttpOnly SameSite=Strict internal owner session cookie (smoke/tests)."""
     expires = int((now + timedelta(days=COOKIE_DAYS)).timestamp())
     value = f"{expires}.{_signature(secret, expires)}"
     return (
@@ -83,7 +105,7 @@ def session_cookie(secret: str, now: datetime) -> str:
 
 
 def session_is_valid(secret: str, cookie_header: str | None, now: datetime) -> bool:
-    """Verify session cookie HMAC and expiration timestamp."""
+    """Verify internal owner session cookie HMAC and expiration timestamp."""
     if not secret:
         return False
     for part in (cookie_header or "").split(";"):

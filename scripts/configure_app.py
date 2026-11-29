@@ -50,7 +50,14 @@ SECRETS = {
 }
 OPTIONAL_SECRETS = {
     "inbound-sms-secret": "INBOUND_SMS_SECRET",
+    "clerk-secret-key": "CLERK_SECRET_KEY",
 }
+OPTIONAL_COPIED = (
+    "TELEGRAM_BOT_USERNAME",
+    "SUPER_ADMIN_EMAIL",
+    "CLERK_PUBLISHABLE_KEY",
+    "CLERK_JWT_KEY",
+)
 COPIED = (
     "ALLOWED_CHAT_ID",
     "FOUNDRY_BASE_URL",
@@ -81,10 +88,9 @@ def app_settings():
             settings[name] = (
                 f"@Microsoft.KeyVault(SecretUri=https://{vault}.vault.azure.net/secrets/{secret}/)"
             )
-    # Set by scripts/set_web_password.py. Until then this reference matches no password, so nobody can sign in.
-    settings["WEB_PASSWORD_HASH"] = (
-        f"@Microsoft.KeyVault(SecretUri=https://{vault}.vault.azure.net/secrets/web-password-hash/)"
-    )
+    for name in OPTIONAL_COPIED:
+        if os.environ.get(name):
+            settings[name] = os.environ[name]
     settings["TABLES_ACCOUNT_URL"] = f"https://{storage}.table.core.windows.net"
     settings["AzureWebJobsStorage__accountName"] = storage
     settings["WEB_BASE_URL"] = f"https://{fn}.azurewebsites.net"
