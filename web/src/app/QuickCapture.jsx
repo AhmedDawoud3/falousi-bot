@@ -1,50 +1,42 @@
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, emitEntryRemoved, sendAudio, sendImage } from "../api/api.js";
 import { useLanguage } from "../i18n/index.jsx";
 import { IconClose } from "../ui/Icons.jsx";
 import { shortId } from "../ui/money.js";
 import { Button } from "../ui/ui.jsx";
-import { QuestionControls } from "./QuestionControls.jsx";
 import { QuickCaptureForm } from "./QuickCaptureForm.jsx";
-import { QuickCaptureReply } from "./QuickCaptureReply.jsx";
 import { announceSavedEntry } from "./saveFeedback.js";
-import { startWavRecording, supportsMicRecording } from "./wav.js";
+
+const QuestionControls = lazy(() =>
+  import("./QuestionControls.jsx").then((m) => ({ default: m.QuestionControls })),
+);
+const QuickCaptureReply = lazy(() =>
+  import("./QuickCaptureReply.jsx").then((m) => ({ default: m.QuickCaptureReply })),
+);
 
 const DRAFT_STORAGE_KEY = "falousi.captureDraft";
 
 function loadTextDraft() {
   try {
-    const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
-    if (!raw) return { id: shortId(), text: "" };
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.text === "string" && parsed.text.trim()) {
-      return { id: parsed.id || shortId(), text: parsed.text };
-    }
-    return { id: shortId(), text: "" };
-  } catch {
-    return { id: shortId(), text: "" };
-  }
+    const parsed = JSON.parse(localStorage.getItem(DRAFT_STORAGE_KEY) || "null");
+    if (parsed?.text?.trim()) return { id: parsed.id || shortId(), text: parsed.text };
+  } catch {}
+  return { id: shortId(), text: "" };
 }
 
 function saveTextDraft(text, id) {
   try {
-    if (String(text || "").trim()) {
+    if (String(text || "").trim())
       localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({ id, text }));
-    } else {
-      localStorage.removeItem(DRAFT_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage unavailability or quota limits.
-  }
+    else localStorage.removeItem(DRAFT_STORAGE_KEY);
+  } catch {}
 }
 
 function clearTextDraft() {
   try {
     localStorage.removeItem(DRAFT_STORAGE_KEY);
-  } catch {
-    // Ignore storage cleanup errors.
-  }
+  } catch {}
 }
 
 export function QuickCapture({
@@ -70,7 +62,12 @@ export function QuickCapture({
   const recorderRef = useRef(null);
   const fileRef = useRef(null);
   const actionDraftRef = useRef({ text: "", id: "" });
-  const canMic = supportsMicRecording();
+  const canMic = Boolean(
+    typeof navigator !== "undefined" &&
+      navigator.mediaDevices?.getUserMedia &&
+      typeof window !== "undefined" &&
+      (window.AudioContext || window.webkitAudioContext),
+  );
 
   function updateText(nextText) {
     setDraft((prev) => {
@@ -185,9 +182,8 @@ export function QuickCapture({
     setFailedVoice(null);
     try {
       setRecSeconds(0);
-      const rec = await startWavRecording({
-        onTick: (s) => setRecSeconds(s),
-      });
+      const { startWavRecording } = await import("./wav.js");
+      const rec = await startWavRecording({ onTick: (s) => setRecSeconds(s) });
       recorderRef.current = rec;
       setRecording(true);
     } catch {
@@ -260,17 +256,19 @@ export function QuickCapture({
             <p className="text-sm mt-0.5 text-ink">{tr(pending)}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <QuestionControls
-              questionType={pendingType}
-              choices={pendingChoices}
-              questionInfo={{ has_pending: true }}
-              busy={busy}
-              missingAmount={missingAmount}
-              setMissingAmount={setMissingAmount}
-              onSubmitText={submitText}
-              onSubmitMissingAmount={submitMissingAmount}
-              onOpenForm={onOpenForm}
-            />
+            <Suspense fallback={null}>
+              <QuestionControls
+                questionType={pendingType}
+                choices={pendingChoices}
+                questionInfo={{ has_pending: true }}
+                busy={busy}
+                missingAmount={missingAmount}
+                setMissingAmount={setMissingAmount}
+                onSubmitText={submitText}
+                onSubmitMissingAmount={submitMissingAmount}
+                onOpenForm={onOpenForm}
+              />
+            </Suspense>
           </div>
         </div>
       )}
@@ -328,19 +326,21 @@ export function QuickCapture({
       </div>
 
       {replyBox && !suppressDuplicateReply && (
-        <QuickCaptureReply
-          replyBox={replyBox}
-          understood={understood}
-          busy={busy}
-          missingAmount={missingAmount}
-          setMissingAmount={setMissingAmount}
-          onSubmitText={submitText}
-          onSubmitMissingAmount={submitMissingAmount}
-          onOpenForm={onOpenForm}
-          onEditEntry={onEditEntry}
-          onUndo={handleUndo}
-          onDismiss={() => setReplyBox(null)}
-        />
+        <Suspense fallback={null}>
+          <QuickCaptureReply
+            replyBox={replyBox}
+            understood={understood}
+            busy={busy}
+            missingAmount={missingAmount}
+            setMissingAmount={setMissingAmount}
+            onSubmitText={submitText}
+            onSubmitMissingAmount={submitMissingAmount}
+            onOpenForm={onOpenForm}
+            onEditEntry={onEditEntry}
+            onUndo={handleUndo}
+            onDismiss={() => setReplyBox(null)}
+          />
+        </Suspense>
       )}
     </div>
   );

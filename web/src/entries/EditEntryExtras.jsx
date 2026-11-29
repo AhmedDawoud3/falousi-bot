@@ -16,6 +16,9 @@ export function EditEntryExtras({
   receiptTotalPt,
   receiptDraft,
   amount,
+  entryCategory,
+  catBusy,
+  onCategorizeLines,
   onReceiptChange,
   onAmountChange,
   ReceiptEditor,
@@ -60,6 +63,9 @@ export function EditEntryExtras({
                   value={receiptDraft}
                   onChange={onReceiptChange}
                   entryAmountPt={Math.round((Number(amount) || 0) * 100)}
+                  entryCategory={entryCategory}
+                  catBusy={catBusy}
+                  onCategorizeLines={onCategorizeLines}
                   onSyncAmount={(pt) => onAmountChange(fromEgpInput(pt))}
                   categories={categories}
                 />

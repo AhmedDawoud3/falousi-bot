@@ -10,6 +10,9 @@ export function ReceiptEditor({
   value,
   onChange,
   entryAmountPt = 0,
+  entryCategory = "",
+  catBusy = false,
+  onCategorizeLines,
   onSyncAmount,
   categories = [],
 }) {
@@ -38,16 +41,31 @@ export function ReceiptEditor({
       draft.discount,
   );
   const [extrasOpen, setExtrasOpen] = useState(hasExtras);
+  const [qtyOpen, setQtyOpen] = useState({});
 
   const computedTotalPt = useMemo(() => computeReceiptTotalPt(draft), [draft]);
   const hasPriced = useMemo(() => receiptHasPricedOrFees(draft), [draft]);
 
   const isSms = entry?.source === "sms";
+  const isScreenshot = entry?.source === "screenshot";
   const bankTotalPt = isSms ? entry.amount_pt : null;
   const mismatch =
-    !isSms && hasPriced && draft.statedTotalPt != null && computedTotalPt !== draft.statedTotalPt;
-  const bankMismatch = isSms && bankTotalPt != null && hasPriced && computedTotalPt !== bankTotalPt;
-  const amountMismatch = hasPriced && computedTotalPt > 0 && computedTotalPt !== entryAmountPt;
+    !isSms &&
+    hasPriced &&
+    draft.statedTotalPt != null &&
+    (isScreenshot
+      ? computedTotalPt !== draft.statedTotalPt
+      : computedTotalPt > draft.statedTotalPt);
+  const bankMismatch = isSms && bankTotalPt != null && hasPriced && computedTotalPt > bankTotalPt;
+  const exceedsEntry = entryAmountPt > 0 && hasPriced && computedTotalPt > entryAmountPt;
+  const remainderPt =
+    entryAmountPt > 0 && hasPriced && computedTotalPt < entryAmountPt
+      ? entryAmountPt - computedTotalPt
+      : 0;
+  const amountMismatch =
+    hasPriced &&
+    computedTotalPt > 0 &&
+    (isScreenshot ? computedTotalPt !== entryAmountPt : computedTotalPt > entryAmountPt);
 
   function patchDraft(patch) {
     onChange?.({ ...draft, ...patch });
@@ -58,14 +76,28 @@ export function ReceiptEditor({
     patchDraft({ lines: next });
   }
 
+  function updateLineAmount(idx, rawVal) {
+    const line = (draft.lines || [])[idx];
+    const amtPt = parseUnitPt(rawVal);
+    const qty = Math.max(0.01, Number(line?.qty) || 1);
+    const unitInput = amtPt == null ? "" : String(Math.round(amtPt / qty) / 100);
+    updateLine(idx, { amountInput: rawVal, unitInput });
+  }
+
+  function updateLineQtyOrUnit(idx, patch) {
+    const cur = (draft.lines || [])[idx] || {};
+    const merged = { ...cur, ...patch };
+    const unitPt = parseUnitPt(merged.unitInput);
+    const qty = Math.max(0, Number(merged.qty) || 0);
+    const amountInput = unitPt != null && qty > 0 ? String(Math.round(unitPt * qty) / 100) : "";
+    updateLine(idx, { ...patch, amountInput });
+  }
+
   function stepQty(idx, delta) {
-    const next = (draft.lines || []).map((line, i) => {
-      if (i !== idx) return line;
-      const cur = Number(line.qty) || 1;
-      const updated = Math.max(1, Math.round((cur + delta) * 100) / 100);
-      return { ...line, qty: String(updated) };
-    });
-    patchDraft({ lines: next });
+    const curLine = (draft.lines || [])[idx];
+    const cur = Number(curLine?.qty) || 1;
+    const updated = Math.max(1, Math.round((cur + delta) * 100) / 100);
+    updateLineQtyOrUnit(idx, { qty: String(updated) });
   }
 
   function addLine() {
@@ -78,7 +110,9 @@ export function ReceiptEditor({
         item_key: "",
         qty: "1",
         unitInput: "",
+        amountInput: "",
         category: "",
+        category_id: "",
       },
     ];
     patchDraft({ lines: next });
@@ -105,15 +139,21 @@ export function ReceiptEditor({
           {lines.map((line, idx) => {
             const unitPt = parseUnitPt(line.unitInput);
             const qty = Math.max(0, Number(line.qty) || 0);
-            const missingPrice = unitPt == null && Boolean(line.name?.trim());
             const computedLine = unitPt != null && qty > 0 ? Math.round(unitPt * qty) : null;
+            const amtVal =
+              line.amountInput !== undefined
+                ? line.amountInput
+                : computedLine != null
+                  ? String(computedLine / 100)
+                  : "";
+            const showQtyRow = qty !== 1 || Boolean(qtyOpen[line.id || idx]);
             return (
               <div
                 key={line.id || idx}
-                className="rounded-panel border border-border bg-ground/60 p-3 space-y-2.5"
+                className="rounded-panel border border-border bg-ground/60 p-3 space-y-2"
               >
                 <div className="flex flex-wrap sm:flex-nowrap items-start gap-2">
-                  <div className="flex-1 min-w-[160px] space-y-1">
+                  <div className="flex-1 min-w-[140px] space-y-1">
                     <Input
                       compact
                       data-receipt-line-name={idx === 0 ? "first" : undefined}
@@ -125,15 +165,43 @@ export function ReceiptEditor({
                       <div className="text-[11px] text-faint truncate px-1">{line.original}</div>
                     )}
                   </div>
-                  <div className="w-full sm:w-40 shrink-0">
+                  <div className="w-full sm:w-36 shrink-0">
                     <Input
                       compact
                       list="falousi-receipt-categories"
                       value={line.category}
-                      onChange={(e) => updateLine(idx, { category: e.target.value })}
+                      onChange={(e) =>
+                        updateLine(idx, { category: e.target.value, category_id: "" })
+                      }
                       placeholder={t.category}
                     />
                   </div>
+                  <div className="w-24 shrink-0">
+                    <Input
+                      compact
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={amtVal}
+                      onChange={(e) => updateLineAmount(idx, e.target.value)}
+                      placeholder={t.receiptUi.lineAmount}
+                      className="num"
+                      dir="ltr"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setQtyOpen((prev) => ({
+                        ...prev,
+                        [line.id || idx]: !prev[line.id || idx],
+                      }))
+                    }
+                    className="h-9 px-2 rounded-control border border-border bg-surface text-[11px] text-muted hover:text-ink shrink-0"
+                    title={t.receiptUi.qtyUnitToggle}
+                  >
+                    ×{qty || 1}
+                  </button>
                   <button
                     type="button"
                     onClick={() => removeLine(idx)}
@@ -144,57 +212,59 @@ export function ReceiptEditor({
                   </button>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1" dir="ltr">
-                    <button
-                      type="button"
-                      onClick={() => stepQty(idx, -1)}
-                      className="h-8 w-8 rounded-control border border-border bg-surface text-sm font-medium hover:bg-raised"
-                      aria-label="decrease qty"
-                    >
-                      −
-                    </button>
-                    <Input
-                      compact
-                      type="number"
-                      step="any"
-                      min="0.01"
-                      value={line.qty}
-                      onChange={(e) => updateLine(idx, { qty: e.target.value })}
-                      className="num text-center w-16"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => stepQty(idx, 1)}
-                      className="h-8 w-8 rounded-control border border-border bg-surface text-sm font-medium hover:bg-raised"
-                      aria-label="increase qty"
-                    >
-                      +
-                    </button>
-                  </div>
+                {showQtyRow && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-rule/50">
+                    <div className="flex items-center gap-1" dir="ltr">
+                      <button
+                        type="button"
+                        onClick={() => stepQty(idx, -1)}
+                        className="h-8 w-8 rounded-control border border-border bg-surface text-sm font-medium hover:bg-raised"
+                        aria-label="decrease qty"
+                      >
+                        −
+                      </button>
+                      <Input
+                        compact
+                        type="number"
+                        step="any"
+                        min="0.01"
+                        value={line.qty}
+                        onChange={(e) => updateLineQtyOrUnit(idx, { qty: e.target.value })}
+                        className="num text-center w-16"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => stepQty(idx, 1)}
+                        className="h-8 w-8 rounded-control border border-border bg-surface text-sm font-medium hover:bg-raised"
+                        aria-label="increase qty"
+                      >
+                        +
+                      </button>
+                    </div>
 
-                  <div className="flex items-center gap-2.5 flex-1 justify-end min-w-[170px]">
-                    <Input
-                      compact
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={line.unitInput}
-                      onChange={(e) => updateLine(idx, { unitInput: e.target.value })}
-                      placeholder={t.receiptUi.unitPrice}
-                      className="num w-28"
-                      dir="ltr"
-                    />
-                    <span
-                      className={`num text-xs min-w-[72px] text-end ${
-                        missingPrice ? "text-faint" : "text-ink font-medium"
-                      }`}
-                      dir="ltr"
-                    >
-                      {computedLine != null ? `${egp(computedLine)} ${t.egp}` : t.receiptUi.noPrice}
-                    </span>
+                    <div className="flex items-center gap-2.5 flex-1 justify-end min-w-[170px]">
+                      <Input
+                        compact
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={line.unitInput}
+                        onChange={(e) => updateLineQtyOrUnit(idx, { unitInput: e.target.value })}
+                        placeholder={t.receiptUi.unitPrice}
+                        className="num w-28"
+                        dir="ltr"
+                      />
+                      <span
+                        className="num text-xs min-w-[72px] text-end text-ink font-medium"
+                        dir="ltr"
+                      >
+                        {computedLine != null
+                          ? `${egp(computedLine)} ${t.egp}`
+                          : t.receiptUi.noPrice}
+                      </span>
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             );
           })}
@@ -202,10 +272,23 @@ export function ReceiptEditor({
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button type="button" size="xs" variant="secondary" onClick={addLine}>
-          <IconPlus className="w-3.5 h-3.5" />
-          <span>{t.receiptUi.addLine}</span>
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" size="xs" variant="secondary" onClick={addLine}>
+            <IconPlus className="w-3.5 h-3.5" />
+            <span>{t.receiptUi.addLine}</span>
+          </Button>
+          {lines.length > 0 && onCategorizeLines && (
+            <Button
+              type="button"
+              size="xs"
+              variant="secondary"
+              disabled={catBusy}
+              onClick={onCategorizeLines}
+            >
+              {catBusy ? "…" : t.receiptUi.categorizeLines}
+            </Button>
+          )}
+        </div>
 
         <button
           type="button"
@@ -291,10 +374,19 @@ export function ReceiptEditor({
               <span className="text-warning font-medium">
                 {t.receiptUi.bankMismatch(egp(computedTotalPt), egp(bankTotalPt))}
               </span>
+            ) : mismatch ? (
+              <span className="text-warning font-medium">
+                {t.receiptUi.receiptSaid(egp(draft.statedTotalPt))}
+              </span>
+            ) : exceedsEntry ? (
+              <span className="text-negative font-medium">
+                {t.receiptUi.exceedsTotal(egp(computedTotalPt - entryAmountPt))}
+              </span>
             ) : (
-              mismatch && (
-                <span className="text-warning font-medium">
-                  {t.receiptUi.receiptSaid(egp(draft.statedTotalPt))}
+              remainderPt > 0 && (
+                <span className="text-muted">
+                  {t.receiptUi.remainderTo(`${egp(remainderPt)} ${t.egp}`)}{" "}
+                  <span className="text-ink font-medium">{entryCategory || t.uncategorized}</span>
                 </span>
               )
             )}

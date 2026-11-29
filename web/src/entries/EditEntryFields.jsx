@@ -135,6 +135,7 @@ export function EditEntryFields({
             {[
               ["", t.merchantRulesUi.ruleNone],
               ["always", t.merchantRulesUi.ruleAlways],
+              ["mixed", t.merchantRulesUi.ruleMixed],
               ["amount", t.merchantRulesUi.ruleAmount],
             ].map(([val, label]) => (
               <button

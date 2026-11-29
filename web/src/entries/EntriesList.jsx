@@ -3,6 +3,7 @@ import { useLanguage } from "../i18n/index.jsx";
 import { IconCheck, IconTrash } from "../ui/Icons.jsx";
 import { egp, entryTime, kindTone } from "../ui/money.js";
 import { Badge, CategoryPath, MoneyValue, Panel } from "../ui/ui.jsx";
+import { entryCategorySlices } from "./entryCategories.js";
 
 export function EntriesList({
   groupedDays,
@@ -24,6 +25,7 @@ export function EntriesList({
   setEditingEntry,
   quickDelete,
   saveInlineCategory,
+  saveInlineSplit,
   suggestInlineCategory,
   InlineReceiptPreview,
   InlineCategoryPopover,
@@ -67,6 +69,9 @@ export function EntriesList({
                   ? ` → ${tr(accountMap[entry.to_account] || entry.to_account)}`
                   : "";
                 const canCategorize = ["free", "fixed", "goal", "refund"].includes(entry.kind);
+                const catInfo = canCategorize
+                  ? entryCategorySlices(entry)
+                  : { slices: [], hasSplit: false, hasUncategorized: false };
                 const isChecked = selectedSet.has(entry.id);
                 const isExpanded = Boolean(expandedIds[entry.id]);
                 const isEditingCat = catEditId === entry.id;
@@ -152,7 +157,37 @@ export function EntriesList({
                         </div>
 
                         <div className="text-xs text-faint flex flex-wrap items-center gap-x-2 gap-y-1">
-                          {entry.category ? (
+                          {catInfo.hasSplit ? (
+                            <button
+                              type="button"
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                if (!canCategorize) return;
+                                setCatEditId((cur) => (cur === entry.id ? "" : entry.id));
+                              }}
+                              className="inline-flex flex-wrap items-center gap-1 text-start"
+                            >
+                              {catInfo.slices.slice(0, 2).map((s) => (
+                                <span
+                                  key={s.category}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border border-border bg-ground hover:border-brand text-[11px] text-ink"
+                                >
+                                  <CategoryPath value={s.category} translate={tr} />
+                                  <span className="num text-faint" dir="ltr">
+                                    {egp(s.pt)}
+                                  </span>
+                                </span>
+                              ))}
+                              {catInfo.slices.length > 2 && (
+                                <Badge tone="neutral">+{catInfo.slices.length - 2}</Badge>
+                              )}
+                              {catInfo.hasUncategorized && (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[11px] border border-dashed border-brand/50 text-brand">
+                                  {t.uncategorized}
+                                </span>
+                              )}
+                            </button>
+                          ) : entry.category || catInfo.slices[0]?.category ? (
                             <button
                               type="button"
                               onClick={(ev) => {
@@ -163,7 +198,7 @@ export function EntriesList({
                               className="hover:text-brand text-start"
                             >
                               <CategoryPath
-                                value={entry.category}
+                                value={entry.category || catInfo.slices[0]?.category}
                                 translate={tr}
                                 className={enrichedIds[entry.id] ? "fade-in" : ""}
                               />
@@ -261,6 +296,9 @@ export function EntriesList({
                           tr={tr}
                           t={t}
                           onPick={(cat) => saveInlineCategory(entry, cat)}
+                          onSaveSplit={(fallbackCat, rec) =>
+                            saveInlineSplit(entry, fallbackCat, rec)
+                          }
                           onSuggest={() => suggestInlineCategory(entry)}
                           onClose={() => setCatEditId("")}
                         />

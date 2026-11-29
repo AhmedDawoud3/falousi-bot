@@ -1,3 +1,7 @@
+import { entryCategorySlices } from "./entryCategories.js";
+
+const CAT_KINDS = new Set(["free", "fixed", "goal", "refund"]);
+
 export function matchesSourceFilter(entry, sourceFilter) {
   if (sourceFilter === "all") return true;
   if (sourceFilter === "sms") return entry.source === "sms" || Boolean(entry.sms_matched);
@@ -8,7 +12,7 @@ export function matchesSourceFilter(entry, sourceFilter) {
 export function matchesQuickFilter(entry, quick) {
   if (quick === "all") return true;
   if (quick === "uncategorized") {
-    return ["free", "fixed", "goal", "refund"].includes(entry.kind) && !entry.category;
+    return CAT_KINDS.has(entry.kind) && entryCategorySlices(entry).hasUncategorized;
   }
   if (quick === "needs_review") {
     return Boolean(entry.category_needs_review);
@@ -31,16 +35,25 @@ export function filterEntries(
       return false;
     if (!matchesSourceFilter(e, sourceFilter)) return false;
     if (catFilter !== "all") {
+      const catInfo = entryCategorySlices(e);
       if (catFilter === "__none__") {
-        if (e.category) return false;
-      } else if (
-        e.category !== catFilter &&
-        !String(e.category || "").startsWith(`${catFilter} › `)
-      ) {
-        return false;
+        if (!catInfo.hasUncategorized) return false;
+      } else {
+        const hits = catInfo.slices.some(
+          (s) => s.category === catFilter || String(s.category || "").startsWith(`${catFilter} › `),
+        );
+        const topMatch =
+          e.category === catFilter || String(e.category || "").startsWith(`${catFilter} › `);
+        if (!hits && !topMatch) return false;
       }
     }
     if (q) {
+      const lineText = (e.receipt?.lines || []).flatMap((ln) => [
+        ln.name,
+        ln.original,
+        ln.category,
+        tr(ln.category),
+      ]);
       const hay = [
         e.note,
         tr(e.note),
@@ -51,6 +64,7 @@ export function filterEntries(
         accountMap[e.account],
         tr(accountMap[e.account]),
         ...(e.shares || []).map((s) => `${s.name} ${s.person}`),
+        ...lineText,
       ]
         .filter(Boolean)
         .join(" ")

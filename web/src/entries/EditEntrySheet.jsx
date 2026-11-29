@@ -181,6 +181,34 @@ export function EditEntrySheet({
     }
   }
 
+  async function categorizeReceiptLines() {
+    setCatBusy(true);
+    try {
+      const payload = buildReceiptPayload(receiptDraft, merchant, time, entry.receipt);
+      const res = await api(`entries/${encodeURIComponent(entry.id)}/categorize`, {
+        method: "POST",
+        body: { note: note.trim(), merchant: merchant.trim(), kind, receipt: payload },
+      });
+      if (Array.isArray(res?.lines)) {
+        const byId = new Map(res.lines.map((ln) => [ln.id, ln]));
+        handleReceiptChange({
+          ...receiptDraft,
+          lines: (receiptDraft.lines || []).map((ln) => {
+            const hit = byId.get(ln.id);
+            if (!hit?.category || ln.category?.trim()) return ln;
+            return { ...ln, category: hit.category, category_id: hit.category_id || "" };
+          }),
+        });
+      } else {
+        toast.message(t.categorizeNone);
+      }
+    } catch {
+      toast.error(t.chatUi.failed);
+    } finally {
+      setCatBusy(false);
+    }
+  }
+
   async function linkReimburse(cand) {
     setBusy(true);
     try {
@@ -255,7 +283,9 @@ export function EditEntrySheet({
         body,
       });
       if (res?.entry) emitEntrySaved(res.entry);
-      if (res?.mismatch_pt) {
+      const showMismatch =
+        res?.mismatch_pt > 0 || (entry?.source === "screenshot" && Boolean(res?.mismatch_pt));
+      if (showMismatch) {
         const recTotal = res.receipt_total_pt ?? receiptTotalPt;
         const entryPt = res.entry?.amount_pt ?? Math.round((Number(amount) || 0) * 100);
         toast.warning(
@@ -423,6 +453,9 @@ export function EditEntrySheet({
           receiptTotalPt={receiptTotalPt}
           receiptDraft={receiptDraft}
           amount={amount}
+          entryCategory={category}
+          catBusy={catBusy}
+          onCategorizeLines={categorizeReceiptLines}
           onReceiptChange={handleReceiptChange}
           onAmountChange={setAmount}
           ReceiptEditor={ReceiptEditor}

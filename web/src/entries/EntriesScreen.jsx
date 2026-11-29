@@ -15,6 +15,7 @@ import { Button, EmptyState, ErrorBlock, Panel, SkeletonRows } from "../ui/ui.js
 import { EntriesFilterBar } from "./EntriesFilterBar.jsx";
 import { EntriesHeader } from "./EntriesHeader.jsx";
 import { EntriesList } from "./EntriesList.jsx";
+import { entryCategorySlices } from "./entryCategories.js";
 import { filterEntries, summarizeEntries } from "./entryFilters.js";
 
 const EditEntrySheet = lazy(() =>
@@ -62,8 +63,11 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
 
   const uncategorizedCount = useMemo(
     () =>
-      entries.filter((e) => ["free", "fixed", "goal", "refund"].includes(e.kind) && !e.category)
-        .length,
+      entries.filter(
+        (e) =>
+          ["free", "fixed", "goal", "refund"].includes(e.kind) &&
+          entryCategorySlices(e).hasUncategorized,
+      ).length,
     [entries],
   );
   const needsReviewCount = useMemo(
@@ -135,6 +139,9 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
     const s = new Set(categories);
     for (const e of entries) {
       if (e.category) s.add(e.category);
+      for (const ln of e.receipt?.lines || []) {
+        if (ln.category) s.add(ln.category);
+      }
     }
     return Array.from(s).sort();
   }, [categories, entries]);
@@ -257,6 +264,20 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
       });
       if (res?.entry) emitEntrySaved(res.entry);
       setCatEditId("");
+    } catch {
+      toast.error(t.chatUi.failed);
+    }
+  }
+
+  async function saveInlineSplit(entry, fallbackCategory, receipt) {
+    try {
+      const res = await api(`entries/${encodeURIComponent(entry.id)}`, {
+        method: "PATCH",
+        body: { category: fallbackCategory, receipt },
+      });
+      if (res?.entry) emitEntrySaved(res.entry);
+      setCatEditId("");
+      showUndoToast(t.saved, res?.undo?.run_id);
     } catch {
       toast.error(t.chatUi.failed);
     }
@@ -458,6 +479,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
           setEditingEntry={setEditingEntry}
           quickDelete={quickDelete}
           saveInlineCategory={saveInlineCategory}
+          saveInlineSplit={saveInlineSplit}
           suggestInlineCategory={suggestInlineCategory}
           InlineReceiptPreview={InlineReceiptPreview}
           InlineCategoryPopover={InlineCategoryPopover}

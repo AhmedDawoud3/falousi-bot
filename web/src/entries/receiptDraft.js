@@ -16,6 +16,8 @@ export function toLineState(raw, idx) {
       : raw?.pt != null
         ? Math.round(Number(raw.pt) / qty)
         : null;
+  const linePt =
+    raw?.pt != null ? Number(raw.pt) : unitPt != null ? Math.round(unitPt * qty) : null;
   return {
     id: raw?.id || `l${idx + 1}`,
     name: raw?.name || raw?.item || "",
@@ -23,7 +25,9 @@ export function toLineState(raw, idx) {
     item_key: raw?.item_key || "",
     qty: String(qty),
     unitInput: unitPt == null ? "" : String(unitPt / 100),
+    amountInput: linePt == null ? "" : String(linePt / 100),
     category: raw?.category || "",
+    category_id: raw?.category_id || "",
   };
 }
 
@@ -87,7 +91,13 @@ export function computeReceiptTotalPt(draft) {
 
 export function buildReceiptPayload(draft, merchant = "", time = "", baseReceipt = null) {
   const cleanLines = (draft?.lines || [])
-    .filter((l) => l.name?.trim() || l.original?.trim() || parseUnitPt(l.unitInput) != null)
+    .filter(
+      (l) =>
+        l.name?.trim() ||
+        l.original?.trim() ||
+        l.category?.trim() ||
+        parseUnitPt(l.unitInput) != null,
+    )
     .map((line, i) => ({
       id: line.id || `l${i + 1}`,
       name: (line.name || "").trim(),
@@ -96,6 +106,7 @@ export function buildReceiptPayload(draft, merchant = "", time = "", baseReceipt
       qty: Number(line.qty) > 0 ? Number(line.qty) : 1,
       unit_pt: parseUnitPt(line.unitInput),
       category: (line.category || "").trim(),
+      category_id: (line.category_id || "").trim(),
     }));
   return {
     merchant: (merchant || "").trim(),

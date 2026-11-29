@@ -1,8 +1,13 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useLanguage } from "../i18n/index.jsx";
 import { IconCheck, IconClose, IconTrash } from "../ui/Icons.jsx";
 import { egp } from "../ui/money.js";
 import { Button, Input, Panel } from "../ui/ui.jsx";
+import { entryCategorySlices } from "./entryCategories.js";
+
+const InlineSplitEditor = lazy(() =>
+  import("./InlineSplitEditor.jsx").then((m) => ({ default: m.InlineSplitEditor })),
+);
 
 export function BulkActionBar({
   selectedCount,
@@ -101,9 +106,13 @@ export function InlineCategoryPopover({
   tr,
   t,
   onPick,
+  onSaveSplit,
   onSuggest,
   onClose,
 }) {
+  const [mode, setMode] = useState(() =>
+    entryCategorySlices(entry).hasSplit ? "split" : "single",
+  );
   const [val, setVal] = useState(entry?.category || "");
   const [busy, setBusy] = useState(false);
 
@@ -121,73 +130,107 @@ export function InlineCategoryPopover({
       className="mt-2 rounded-control border border-border bg-ground/80 p-2.5 space-y-2"
       onClick={(ev) => ev.stopPropagation()}
     >
-      <div className="flex items-center gap-1.5">
-        <Input
-          compact
-          autoFocus
-          list={`falousi-inline-cats-${entry.id}`}
-          value={val}
-          onChange={(e) => setVal(e.target.value)}
-          placeholder={t.category}
-          className="flex-1"
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              apply(val.trim());
-            } else if (e.key === "Escape") {
-              e.preventDefault();
-              onClose?.();
-            }
-          }}
-        />
-        <datalist id={`falousi-inline-cats-${entry.id}`}>
-          {categories.map((c) => (
-            <option key={c} value={c} />
-          ))}
-        </datalist>
-        <Button size="xs" variant="primary" disabled={busy} onClick={() => apply(val.trim())}>
-          <IconCheck className="w-3.5 h-3.5" />
-          <span>{t.entriesUi.apply}</span>
-        </Button>
-        <Button
-          size="xs"
-          variant="secondary"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            try {
-              const suggested = await onSuggest?.();
-              if (suggested) setVal(suggested);
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          {busy ? "…" : t.categorizeBtn}
-        </Button>
+      <div className="flex items-center justify-between gap-2">
+        <div className="inline-flex rounded-control border border-border bg-surface p-0.5 text-[11px]">
+          <button
+            type="button"
+            onClick={() => setMode("single")}
+            className={`px-2 py-0.5 rounded-[4px] ${mode === "single" ? "bg-raised text-ink font-medium" : "text-muted hover:text-ink"}`}
+          >
+            {t.entriesUi.singleBtn}
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode("split")}
+            className={`px-2 py-0.5 rounded-[4px] ${mode === "split" ? "bg-raised text-ink font-medium" : "text-muted hover:text-ink"}`}
+          >
+            {t.entriesUi.splitBtn}
+          </button>
+        </div>
         <button
           type="button"
           onClick={onClose}
           aria-label={t.cancel}
-          className="h-7 w-7 inline-flex items-center justify-center rounded-control text-faint hover:text-ink"
+          className="h-6 w-6 inline-flex items-center justify-center rounded-control text-faint hover:text-ink"
         >
           <IconClose className="w-3.5 h-3.5" />
         </button>
       </div>
-      {categories.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {categories.slice(0, 6).map((c) => (
-            <button
-              key={c}
-              type="button"
+
+      {mode === "split" ? (
+        <Suspense fallback={null}>
+          <InlineSplitEditor
+            entry={entry}
+            categories={categories}
+            tr={tr}
+            t={t}
+            onSaveSplit={onSaveSplit}
+            onClose={onClose}
+          />
+        </Suspense>
+      ) : (
+        <>
+          <div className="flex items-center gap-1.5">
+            <Input
+              compact
+              autoFocus
+              list={`falousi-inline-cats-${entry.id}`}
+              value={val}
+              onChange={(e) => setVal(e.target.value)}
+              placeholder={t.category}
+              className="flex-1"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  apply(val.trim());
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  onClose?.();
+                }
+              }}
+            />
+            <datalist id={`falousi-inline-cats-${entry.id}`}>
+              {categories.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+            <Button size="xs" variant="primary" disabled={busy} onClick={() => apply(val.trim())}>
+              <IconCheck className="w-3.5 h-3.5" />
+              <span>{t.entriesUi.apply}</span>
+            </Button>
+            <Button
+              size="xs"
+              variant="secondary"
               disabled={busy}
-              onClick={() => apply(c)}
-              className="px-2 py-0.5 rounded-full text-[11px] border border-border bg-surface hover:border-brand hover:text-brand text-muted transition-colors"
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  const suggested = await onSuggest?.();
+                  if (suggested) setVal(suggested);
+                } finally {
+                  setBusy(false);
+                }
+              }}
             >
-              {tr(c)}
-            </button>
-          ))}
-        </div>
+              {busy ? "…" : t.categorizeBtn}
+            </Button>
+          </div>
+          {categories.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {categories.slice(0, 6).map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => apply(c)}
+                  className="px-2 py-0.5 rounded-full text-[11px] border border-border bg-surface hover:border-brand hover:text-brand text-muted transition-colors"
+                >
+                  {tr(c)}
+                </button>
+              ))}
+            </div>
+          )}
+        </>
       )}
     </div>
   );

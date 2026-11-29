@@ -92,6 +92,7 @@ export function MerchantRulesPanel() {
               >
                 <option value="auto">{t.merchantRulesUi.modes.auto}</option>
                 <option value="fixed">{t.merchantRulesUi.modes.fixed}</option>
+                <option value="mixed">{t.merchantRulesUi.modes.mixed}</option>
                 <option value="variable">{t.merchantRulesUi.modes.variable}</option>
               </Select>
             </div>
