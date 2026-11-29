@@ -43,6 +43,7 @@ export function QuickCapture({
   pending = "",
   pendingChoices = [],
   pendingType = "",
+  friends = [],
   readsScreenshots = false,
   onOpenForm,
   onEditEntry,
@@ -278,6 +279,7 @@ export function QuickCapture({
           recording={recording}
           recSeconds={recSeconds}
           text={text}
+          friends={friends}
           onUpdateText={updateText}
           busy={busy}
           busyMode={busyMode}

@@ -68,6 +68,9 @@ az storage table create --account-name $ST --name allocations --auth-mode login
 az storage table create --account-name $ST --name lessons --auth-mode login
 # deterministic categorization rules v2 (docs/DECISIONS.md, 2026-11-28)
 az storage table create --account-name $ST --name catrules --auth-mode login
+# multi-user accounts and bidirectional friends graph (docs/DECISIONS.md, 2026-11-29)
+az storage table create --account-name $ST --name users --auth-mode login
+az storage table create --account-name $ST --name friends --auth-mode login
 az storage container-rm create --storage-account $ST -g $RG --name traces --public-access off
 ```
 Table names cannot contain underscores, so map `agent_runs` to `agentruns`, and so on, in code.

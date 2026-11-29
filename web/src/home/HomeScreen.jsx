@@ -259,6 +259,7 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
         pending={data.pending || ""}
         pendingChoices={data.pending_choices || []}
         pendingType={data.pending_type || ""}
+        friends={data.friends || []}
         readsScreenshots={Boolean(data.reads_screenshots)}
         onOpenForm={onOpenNewEntry}
         onEditEntry={(entry, field) => {
@@ -439,6 +440,7 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
               ),
             )}
             people={data.people || []}
+            friends={data.friends || []}
             goals={data.goals || []}
             onClose={() => {
               setEditingEntry(null);

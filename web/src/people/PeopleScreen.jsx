@@ -15,10 +15,12 @@ import {
   Panel,
   SkeletonRows,
 } from "../ui/ui.jsx";
+import { FriendsPanel } from "./FriendsPanel.jsx";
 
 export function PeopleScreen() {
   const { t, tr } = useLanguage();
   const [people, setPeople] = useState([]);
+  const [friends, setFriends] = useState([]);
   const [summary, setSummary] = useState({ owed_to_me_pt: 0, i_owe_pt: 0, net_pt: 0 });
   const [formulaByKey, setFormulaByKey] = useState({});
   const [loading, setLoading] = useState(true);
@@ -31,6 +33,7 @@ export function PeopleScreen() {
       const res = await api("people");
       const list = res?.people || [];
       setPeople(list);
+      setFriends(res?.friends || []);
       setSummary(res?.summary || { owed_to_me_pt: 0, i_owe_pt: 0, net_pt: 0 });
       setFormulaByKey(res?.formula || {});
     } catch {
@@ -51,6 +54,21 @@ export function PeopleScreen() {
       await api(`people/${encodeURIComponent(key)}/settle`, {
         method: "POST",
         body: { action },
+      });
+      load();
+    } catch {
+      toast.error(t.chatUi.failed);
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  async function linkFriend(key, friendId) {
+    setBusyKey(key);
+    try {
+      await api(`people/${encodeURIComponent(key)}/link`, {
+        method: "POST",
+        body: { friend_id: friendId || "" },
       });
       load();
     } catch {
@@ -130,11 +148,16 @@ export function PeopleScreen() {
                 className="p-4 sm:px-5 flex flex-wrap items-center justify-between gap-4"
               >
                 <div className="min-w-0 space-y-1">
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <span className="text-[15px] font-semibold text-ink">
                       {tr(person.name || person.key)}
                     </span>
                     <Badge tone={tone}>{statusText}</Badge>
+                    {person.friend_handle && (
+                      <Badge tone="brand">
+                        <span dir="ltr">@{person.friend_handle}</span>
+                      </Badge>
+                    )}
                     <HelpPopover
                       title={tr(person.name || person.key)}
                       body={t.personFormulaExplain({
@@ -148,6 +171,28 @@ export function PeopleScreen() {
                   <p className="text-xs text-faint">
                     {bal > 0 ? t.forgiveHint : bal < 0 ? t.keepHint : t.settled}
                   </p>
+                  {friends.length > 0 && (
+                    <div className="pt-1">
+                      <select
+                        aria-label={t.friendsUi.linkFriend}
+                        value={person.friend_user_id || ""}
+                        disabled={busyKey === person.key}
+                        onChange={(e) => linkFriend(person.key, e.target.value)}
+                        className="h-7 px-2 rounded-control border border-control bg-surface text-xs text-ink"
+                      >
+                        <option value="">
+                          {person.friend_user_id
+                            ? t.friendsUi.unlinkFriend
+                            : t.friendsUi.linkFriend}
+                        </option>
+                        {friends.map((fr) => (
+                          <option key={fr.friend_id} value={fr.friend_id}>
+                            {fr.display_name || fr.handle} (@{fr.handle})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3 shrink-0">
@@ -185,6 +230,8 @@ export function PeopleScreen() {
           })}
         </Panel>
       )}
+
+      <FriendsPanel onChanged={load} />
     </div>
   );
 }

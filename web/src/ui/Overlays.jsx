@@ -304,5 +304,45 @@ export function ProposalDetails({ proposal }) {
     );
   }
 
+  if (type === "friend_split") {
+    const payer = payload.from_handle ? `@${payload.from_handle}` : payload.from_name || "—";
+    return (
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs bg-raised/70 border border-rule rounded-control p-2.5">
+        <div>
+          <span className="text-faint block">{t.friendsUi.paidByLabel}</span>
+          <span className="text-ink font-medium">
+            {payload.from_name ? `${payload.from_name} (${payer})` : payer}
+          </span>
+          {payload.date && (
+            <span className="block text-faint num mt-0.5" dir="ltr">
+              {payload.date}
+            </span>
+          )}
+        </div>
+        <div>
+          <span className="text-faint block">{t.friendsUi.totalBill}</span>
+          <MoneyValue pt={payload.total_pt || 0} className="text-ink font-medium" />
+        </div>
+        <div>
+          <span className="text-faint block">{t.friendsUi.yourShare}</span>
+          <MoneyValue pt={payload.share_pt || 0} className="text-brand font-semibold" />
+        </div>
+      </div>
+    );
+  }
+
+  if (type === "friend_request") {
+    return (
+      <div className="text-xs bg-raised/70 border border-rule rounded-control p-2.5 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-ink font-medium">{payload.from_display_name || "—"}</span>
+        {payload.from_handle && (
+          <Badge tone="brand">
+            <span dir="ltr">@{payload.from_handle}</span>
+          </Badge>
+        )}
+      </div>
+    );
+  }
+
   return null;
 }

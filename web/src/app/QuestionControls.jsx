@@ -13,7 +13,7 @@ export function QuestionControls({
   onOpenForm,
 }) {
   const { lang, t } = useLanguage();
-  if (questionType === "merchant" || choices.length > 0) {
+  if (questionType === "merchant" || questionType === "friend" || choices.length > 0) {
     return (
       <>
         {choices.map((choice) => (

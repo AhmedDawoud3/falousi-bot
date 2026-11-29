@@ -328,6 +328,11 @@ Login, Multi-User Isolation & Super Admin:
 - Multi-user Telegram: invited users bind their Telegram chat via a 10-minute single-use deep link (`POST /api/me/telegram-link` -> `/start link_<token>`). Unlinked chats return an empty `200`.
 - Privacy-first telemetry & dual AI caps: non-admin requests run in `redacted` trace mode (durations, status, errors, model tokens/USD only — zero transcripts, amounts, notes, or media blobs). Every AI call counts against both `user.ai_cap_usd` and global `AI_MONTHLY_CAP_USD`.
 
+Friends, `@mentions` & Cross-User Splits:
+- Friends directory (`friends` table): bidirectional friendships (`fr:{user_id}`) and pending requests (`req:{to_user_id}`, `sent:{from_user_id}`), created via `POST /api/friends/request` (`@handle`) or `auto_friend_by` upon invite acceptance / `@handle` onboarding. Existing local `People` contacts can be linked/unlinked to a Friend (`POST /api/people/:key/link`).
+- Pure Friend matching & disambiguation (`falousi/domain/friends_match.py`, `falousi/core/friends_flow.py`): matches explicit `@handle`s, linked `People` rows, or normalized Arabic/English names across connected Friends; `> 1` matches trigger `action == "friend"` disambiguation (`قصدك ... ولا ...؟` + `pending_choices`); `0` matches fall back to a local `People` entry with no cross-user notification.
+- Split sync proposals: logging an expense split where `pt > 0` and `paid == false` for a connected Friend saves a `friend_split` proposal into that Friend's `proposals` partition and sends a Telegram confirmation push (`prop_yes`/`prop_no`). Approving applies an idempotent mirrored `paid_by` row (`amount_pt = 0`, `my_share_pt = share_pt`, `shares = [{person: payer_key, pt: -share_pt}]`); `friend_request` proposals work identically via Inbox or Telegram 1-tap Accept/Decline.
+
 Security:
 - Writes check `Origin`. Unauthenticated API calls get an empty 401; uninvited/suspended or non-admin calls to admin/trace/backup routes get 403.
 - `Content-Security-Policy` with `default-src 'self'` plus Clerk Frontend API/Turnstile origins, and `Referrer-Policy: same-origin`.

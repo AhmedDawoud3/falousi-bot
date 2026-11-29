@@ -230,6 +230,18 @@ export function mockApiResponse(mode, path, options = {}) {
   const body = options.body || {};
 
   if (method !== "GET") {
+    if (clean === "friends/request" && method === "POST") {
+      return { ok: true, proposal_id: "prop-fr-demo" };
+    }
+    if (clean.startsWith("friends/requests/") && method === "POST") {
+      return { ok: true };
+    }
+    if (clean.startsWith("friends/") && method === "DELETE") {
+      return { ok: true };
+    }
+    if (clean.startsWith("people/") && clean.endsWith("/link") && method === "POST") {
+      return { ok: true };
+    }
     if (clean === "reset" && method === "POST") {
       STATE[mode] = structuredClone(EMPTY);
       return { ok: true };
@@ -386,13 +398,33 @@ export function mockApiResponse(mode, path, options = {}) {
       ],
     };
   }
-  if (clean === "home") return dataset.home;
+  const mockFriends =
+    mode === "empty"
+      ? []
+      : [
+          {
+            user_id: "owner",
+            friend_id: "usr_demo1",
+            handle: "sara",
+            display_name: "سارة علي",
+            people_key: "ساره",
+          },
+          {
+            user_id: "owner",
+            friend_id: "usr_demo2",
+            handle: "omar_h",
+            display_name: "عمر حسن",
+            people_key: "",
+          },
+        ];
+  if (clean === "home") return { ...dataset.home, friends: mockFriends };
   if (clean === "entries") return { month: "2026-11", entries: dataset.home.recent };
   if (clean === "planner") return dataset.planner;
   if (clean === "dashboard") return buildMockDashboard(dataset, path);
   if (clean === "backup") return { mode, exported_at: new Date().toISOString(), data: dataset };
   if (clean === "investments") return dataset.investments;
-  if (clean === "people") return dataset.people;
+  if (clean === "people") return { ...dataset.people, friends: mockFriends };
+  if (clean === "friends") return { friends: mockFriends, incoming: [], outgoing: [] };
   if (clean === "inbox") return dataset.inbox;
   if (clean === "settings") return dataset.settings;
   if (clean === "learned") return dataset.learned;

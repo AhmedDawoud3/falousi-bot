@@ -27,6 +27,7 @@ export function EditEntrySheet({
   categories = [],
   merchants = [],
   people = [],
+  friends = [],
   goals = [],
   onClose,
   onSaved,
@@ -436,6 +437,7 @@ export function EditEntrySheet({
             setOthers={setShares}
             parsedAmount={Number(amount) || 0}
             people={people}
+            friends={friends}
             datalistId="falousi-edit-people-suggestions"
             t={t}
           />

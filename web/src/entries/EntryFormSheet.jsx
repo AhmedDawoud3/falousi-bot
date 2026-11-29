@@ -15,6 +15,7 @@ export function EntryFormSheet({
   categories = [],
   goals = [],
   people = [],
+  friends = [],
   onSaved,
 }) {
   const { t, tr } = useLanguage();
@@ -271,6 +272,7 @@ export function EntryFormSheet({
                 setOthers={setOthers}
                 parsedAmount={parsedAmount}
                 people={people}
+                friends={friends}
                 datalistId="falousi-people-suggestions"
                 t={t}
               />

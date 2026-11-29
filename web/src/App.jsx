@@ -118,6 +118,7 @@ export function App() {
     categories: [],
     goals: [],
     people: [],
+    friends: [],
   });
 
   const navigate = useCallback(
@@ -161,6 +162,7 @@ export function App() {
       categories: home.categories || [],
       goals: home.goals || [],
       people: home.people || [],
+      friends: home.friends || [],
     });
   }, []);
 
@@ -288,6 +290,7 @@ export function App() {
             categories={refData.categories}
             goals={refData.goals}
             people={refData.people}
+            friends={refData.friends}
             onSaved={() => setNewEntryOpen(false)}
           />
         </Suspense>

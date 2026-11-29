@@ -1,11 +1,15 @@
+import { useMemo, useState } from "react";
 import { useLanguage } from "../i18n/index.jsx";
 import { IconCamera, IconMic, IconPlus, IconSend } from "../ui/Icons.jsx";
 import { Button } from "../ui/ui.jsx";
+
+const MENTION_MATCH_RE = /(?:^|\s)@([a-zA-Z0-9_\u0600-\u06FF]*)$/;
 
 export function QuickCaptureForm({
   recording,
   recSeconds,
   text,
+  friends = [],
   onUpdateText,
   busy,
   busyMode,
@@ -19,10 +23,57 @@ export function QuickCaptureForm({
   onOpenForm,
 }) {
   const { t } = useLanguage();
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const [mentionDismissedFor, setMentionDismissedFor] = useState("");
+
+  const mentionMatch = useMemo(() => {
+    if (!friends.length || recording) return null;
+    const m = String(text || "").match(MENTION_MATCH_RE);
+    if (!m) return null;
+    const query = m[1].toLowerCase();
+    const list = friends
+      .filter((f) => {
+        const handle = String(f.handle || "").toLowerCase();
+        const name = String(f.display_name || "").toLowerCase();
+        return !query || handle.includes(query) || name.includes(query);
+      })
+      .slice(0, 5);
+    return list.length > 0 ? { token: m[1], start: text.length - m[1].length - 1, list } : null;
+  }, [friends, recording, text]);
+
+  const showMentions = Boolean(mentionMatch && mentionDismissedFor !== text);
+  const activeIdx = showMentions ? Math.min(mentionIdx, mentionMatch.list.length - 1) : 0;
+
+  function applyMention(friend) {
+    if (!mentionMatch || !friend?.handle) return;
+    const next = `${text.slice(0, mentionMatch.start)}@${friend.handle} `;
+    setMentionDismissedFor("");
+    setMentionIdx(0);
+    onUpdateText(next);
+  }
+
+  function handleKeyDown(e) {
+    if (!showMentions) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setMentionIdx((prev) => (prev + 1) % mentionMatch.list.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setMentionIdx((prev) => (prev - 1 + mentionMatch.list.length) % mentionMatch.list.length);
+    } else if (e.key === "Tab" || e.key === "Enter") {
+      e.preventDefault();
+      applyMention(mentionMatch.list[activeIdx]);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      setMentionDismissedFor(text);
+    }
+  }
+
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
+        if (showMentions) return;
         onSubmitText(text, { fromInput: true });
       }}
       className="flex flex-wrap md:flex-nowrap items-center gap-2"
@@ -36,25 +87,63 @@ export function QuickCaptureForm({
           <span className="num text-xs font-semibold">{recSeconds}s</span>
         </div>
       ) : (
-        <input
-          type="text"
-          value={text}
-          onChange={(e) => onUpdateText(e.target.value)}
-          onPaste={(e) => {
-            if (!readsScreenshots) return;
-            const file = Array.from(e.clipboardData?.files || []).find((f) =>
-              f.type.startsWith("image/"),
-            );
-            if (file) {
-              e.preventDefault();
-              onImageFile(file);
-            }
-          }}
-          placeholder={t.quickPlaceholder}
-          enterKeyHint="send"
-          disabled={busy}
-          className="flex-1 min-w-0 w-full md:w-auto h-10 px-3 rounded-control bg-ground border border-transparent focus:border-brand focus:bg-surface focus:outline-none text-sm text-ink placeholder:text-faint"
-        />
+        <div className="relative flex-1 min-w-0 w-full md:w-auto">
+          <input
+            type="text"
+            value={text}
+            onChange={(e) => {
+              setMentionDismissedFor("");
+              setMentionIdx(0);
+              onUpdateText(e.target.value);
+            }}
+            onKeyDown={handleKeyDown}
+            onPaste={(e) => {
+              if (!readsScreenshots) return;
+              const file = Array.from(e.clipboardData?.files || []).find((f) =>
+                f.type.startsWith("image/"),
+              );
+              if (file) {
+                e.preventDefault();
+                onImageFile(file);
+              }
+            }}
+            placeholder={t.quickPlaceholder}
+            enterKeyHint="send"
+            disabled={busy}
+            className="w-full h-10 px-3 rounded-control bg-ground border border-transparent focus:border-brand focus:bg-surface focus:outline-none text-sm text-ink placeholder:text-faint"
+          />
+          {showMentions && (
+            <div
+              role="listbox"
+              aria-label={t.friendsUi.title}
+              className="absolute start-0 end-0 top-11 z-40 rounded-panel border border-border bg-surface py-1"
+              style={{ boxShadow: "var(--shadow-float)" }}
+            >
+              {mentionMatch.list.map((fr, idx) => (
+                <button
+                  key={fr.friend_id || fr.handle}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === activeIdx}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applyMention(fr);
+                  }}
+                  className={`w-full px-3 py-1.5 flex items-center justify-between gap-2 text-start text-sm ${
+                    idx === activeIdx ? "bg-raised text-ink" : "text-muted hover:bg-raised/60"
+                  }`}
+                >
+                  <span className="font-medium text-ink truncate">
+                    {fr.display_name || fr.handle}
+                  </span>
+                  <span className="text-xs font-mono text-brand shrink-0" dir="ltr">
+                    @{fr.handle}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       )}
 
       <div className="flex items-center gap-1.5 w-full md:w-auto justify-end shrink-0">

@@ -11,11 +11,23 @@ export function ShareListEditor({
   setOthers,
   parsedAmount,
   people = [],
+  friends = [],
   datalistId,
   t,
 }) {
   const othersTotal = others.reduce((acc, o) => acc + (Number(o.amount) || 0), 0);
   const myShare = paidBy === "other" ? parsedAmount : Math.max(0, parsedAmount - othersTotal);
+
+  function pickFriendChip(handle) {
+    const mention = `@${handle}`;
+    setOthers((prev) => {
+      const emptyIdx = prev.findIndex((row) => !String(row.person || "").trim());
+      if (emptyIdx >= 0) {
+        return prev.map((row, idx) => (idx === emptyIdx ? { ...row, person: mention } : row));
+      }
+      return [...prev, { person: mention, amount: "", paid: false }];
+    });
+  }
 
   return (
     <div className="pt-2 border-t border-rule space-y-3">
@@ -115,8 +127,28 @@ export function ShareListEditor({
             <IconPlus className="w-3.5 h-3.5" />
             <span>{t.addPerson}</span>
           </Button>
-          {people.length > 0 && datalistId && (
+          {friends.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              {friends.map((fr) => (
+                <button
+                  key={fr.friend_id || fr.handle}
+                  type="button"
+                  onClick={() => pickFriendChip(fr.handle)}
+                  className="px-2 py-0.5 rounded-chip border border-border bg-surface hover:border-brand text-xs text-ink"
+                  dir="ltr"
+                >
+                  @{fr.handle}
+                </button>
+              ))}
+            </div>
+          )}
+          {(people.length > 0 || friends.length > 0) && datalistId && (
             <datalist id={datalistId}>
+              {friends.map((fr) => (
+                <option key={`fr-${fr.handle}`} value={`@${fr.handle}`}>
+                  {fr.display_name || fr.handle}
+                </option>
+              ))}
               {people.map((p) => (
                 <option key={p.key || p.name} value={p.name || p.key} />
               ))}
