@@ -77,15 +77,23 @@ class SmsIngestFlowMixin(_CoreBase):
         row = self.store.get("proposals", key)
         if not row or row.get("status") != "open":
             return messages.PROPOSAL_GONE
-        proposals.apply(self, row["type"], json.loads(row["payload"]), now)
+        payload = json.loads(row["payload"])
+        proposals.apply(self, row["type"], payload, now)
         self.store.merge("proposals", key, {"status": "approved"})
+        if row["type"] == "friend_request":
+            return messages.FRIEND_REQUEST_APPROVED
+        if row["type"] == "friend_split":
+            return messages.FRIEND_SPLIT_SAVED.format(share=fmt(int(payload.get("share_pt") or 0)))
         return messages.PROPOSAL_APPROVED
 
     def reject_proposal(self, key: str) -> str:
         row = self.store.get("proposals", key)
         if not row or row.get("status") != "open":
             return messages.PROPOSAL_GONE
+        proposals.on_reject(self, row["type"], json.loads(row["payload"]), datetime.now(dates.TZ))
         self.store.merge("proposals", key, {"status": "rejected"})
+        if row["type"] == "friend_request":
+            return messages.FRIEND_REQUEST_REJECTED
         return messages.PROPOSAL_REJECTED
 
     def commit_confirmed_sms(self, payload: dict[str, Any], now: datetime) -> dict[str, Any] | None:

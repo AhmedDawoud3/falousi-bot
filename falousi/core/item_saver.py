@@ -241,27 +241,29 @@ class ItemSaverMixin(_CoreBase):
             amount = item["amount_pt"]
             if item["kind"] in ("to_person", "from_person"):
                 sign = 1 if item["kind"] == "to_person" else -1
+                pkey = self._person(
+                    item["person"],
+                    item.get("person_friend_id", ""),
+                    item.get("person_friend_handle", ""),
+                )
                 emit(
-                    item,
-                    item["kind"],
-                    amount,
-                    0,
-                    [{"person": self._person(item["person"]), "pt": sign * amount}],
-                    src=item,
+                    item, item["kind"], amount, 0, [{"person": pkey, "pt": sign * amount}], src=item
                 )
             elif item.get("paid_by"):
-                emit(
-                    item,
-                    item["kind"],
-                    0,
-                    amount,
-                    [{"person": self._person(item["paid_by"]), "pt": -amount}],
-                    src=item,
+                pkey = self._person(
+                    item["paid_by"],
+                    item.get("paid_by_friend_id", ""),
+                    item.get("paid_by_friend_handle", ""),
                 )
+                emit(item, item["kind"], 0, amount, [{"person": pkey, "pt": -amount}], src=item)
             else:
                 shares: list[dict[str, Any]] = []
                 for other in item.get("others") or []:
-                    key = self._person(other["person"])
+                    key = self._person(
+                        other["person"],
+                        other.get("friend_user_id", ""),
+                        other.get("friend_handle", ""),
+                    )
                     if other["paid"]:
                         missing = max(0, other["pt"] - max(0, -balances.get(key, 0)))
                         if missing:
@@ -341,4 +343,5 @@ class ItemSaverMixin(_CoreBase):
         if saved_out is not None:
             saved_out.extend(stored_rows)
         self._collect_save_hooks(entry, rows, stored_rows, now)
+        self._emit_friend_splits(stored_rows, row_items, now)
         return rows, balances if people else None

@@ -81,6 +81,7 @@ class AuthRoutesMixin(_ApiHost):
             if code == "handle_taken":
                 return _json({"error": "handle_taken"}, 409)
             raise Invalid(code) from err
+        self._maybe_auto_friend(updated, now)
         return _json(user_view(updated, self.store, now))
 
     def create_my_telegram_link(self, *, now: datetime, **_: Any) -> Response:

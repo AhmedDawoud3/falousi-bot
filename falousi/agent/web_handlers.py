@@ -13,6 +13,7 @@ from falousi import usage
 from falousi.agent import followups, proposals, threads
 from falousi.agent.state import RECENT_RUNS
 from falousi.api import Invalid, _empty, _json, _text
+from falousi.domain import dates
 
 
 def _body_json(body: bytes | None) -> dict[str, Any]:
@@ -208,9 +209,14 @@ class AgentWebMixin:
         self.store.merge("proposals", key, {"status": "approved"})
         return _json({"ok": True})
 
-    def web_reject(self, key: str, **_: Any) -> Any:
-        if not self.store.get("proposals", key):
+    def web_reject(self, key: str, *, now: datetime | None = None, **_: Any) -> Any:
+        row = self.store.get("proposals", key)
+        if not row:
             return _empty(404)
+        if row.get("status") == "open":
+            proposals.on_reject(
+                self.core, row["type"], json.loads(row["payload"]), now or datetime.now(dates.TZ)
+            )
         self.store.merge("proposals", key, {"status": "rejected"})
         return _json({"ok": True})
 

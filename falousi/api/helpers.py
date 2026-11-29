@@ -164,6 +164,8 @@ class _ApiHost:
     inbound_sms_secret: str
     root_store: Any
     users: Any
+    friends: Any
+    notify_user: Any
     clerk_client: Any
     clerk_jwt_key: str
     clerk_publishable_key: str

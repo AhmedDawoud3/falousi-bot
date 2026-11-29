@@ -22,6 +22,7 @@ from falousi.api.entries_routes import EntriesRoutesMixin
 from falousi.api.entry_bulk_routes import EntryBulkRoutesMixin
 from falousi.api.entry_edit_routes import EntryEditRoutesMixin
 from falousi.api.entry_receipt_routes import EntryReceiptRoutesMixin
+from falousi.api.friends_routes import FriendsRoutesMixin
 from falousi.api.helpers import (
     _DEFAULT_DIST,
     CATEGORY_KINDS,
@@ -100,6 +101,7 @@ class WebApi(
     PlannerRoutesMixin,
     DashboardRoutesMixin,
     InvestmentsRoutesMixin,
+    FriendsRoutesMixin,
     AgentRoutesMixin,
     SettingsRoutesMixin,
 ):
@@ -129,6 +131,8 @@ class WebApi(
         allowed_chat_id: int | None = None,
         bot_username: str = "",
         users: Any = None,
+        friends: Any = None,
+        notify_user: Any = None,
         clerk_client: Any = None,
         user_runtime: Any = None,
         core_factory: Any = None,
@@ -146,6 +150,8 @@ class WebApi(
             allowed_chat_id=allowed_chat_id,
             bot_username=bot_username,
             users=users,
+            friends=friends,
+            notify_user=notify_user,
             clerk_client=clerk_client,
             user_runtime=user_runtime,
             core_factory=core_factory,

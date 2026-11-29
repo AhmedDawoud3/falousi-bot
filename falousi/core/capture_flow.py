@@ -17,7 +17,7 @@ from falousi.core.shared import (
     _pending_what,
     _question,
 )
-from falousi.domain import dates, messages, policy, prices
+from falousi.domain import dates, friends_match, messages, policy, prices
 from falousi.domain.money import to_pt
 
 
@@ -37,15 +37,26 @@ class CaptureFlowMixin(_CoreBase):
         lead, pending = self._live_pending(now)
         if pending:
             word = policy.confirmation_word(text)
-            if pending.get("action") == "merchant":
+            if pending.get("action") in ("merchant", "friend"):
                 if word == "no":
                     self.store.delete("state", "pending")
                     return messages.join(
                         lead, messages.CANCELLED.format(what=_pending_what(pending))
                     )
-                chosen = self._pick_merchant_choice(text, pending)
-                if chosen:
-                    return messages.join(lead, self._resolve_merchant_choice(pending, chosen, now))
+                if pending["action"] == "merchant":
+                    chosen = self._pick_merchant_choice(text, pending)
+                    if chosen:
+                        return messages.join(
+                            lead, self._resolve_merchant_choice(pending, chosen, now)
+                        )
+                else:
+                    chosen = friends_match.pick_friend_choice(
+                        text, pending.get("friend_choices") or []
+                    )
+                    if chosen:
+                        return messages.join(
+                            lead, self._resolve_friend_choice(pending, chosen, now)
+                        )
             elif word:
                 if (
                     word == "yes"
@@ -272,6 +283,9 @@ class CaptureFlowMixin(_CoreBase):
             entry["merchant_spoken"] = spoken
             entry["needs_confirm"] = needs_confirm
             return self._ask(entry, now)
+        asked = self._maybe_ask_friend(entry, parsed.intent, needs_confirm, now)
+        if asked:
+            return asked
         if needs_confirm:
             return self._ask(entry, now)
         return self._commit(entry, now)

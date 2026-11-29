@@ -73,6 +73,8 @@ class RequestScopeMixin(_ApiHost):
         allowed_chat_id: int | None,
         bot_username: str,
         users: Any,
+        friends: Any,
+        notify_user: Any,
         clerk_client: Any,
         user_runtime: Any,
         core_factory: Any,
@@ -90,6 +92,8 @@ class RequestScopeMixin(_ApiHost):
         self.allowed_chat_id = allowed_chat_id
         self.bot_username = bot_username
         self.users = users
+        self.friends = friends
+        self.notify_user = notify_user
         self.clerk_client = clerk_client
         self._user_runtime = user_runtime
         self._core_factory = core_factory
@@ -165,6 +169,11 @@ class RequestScopeMixin(_ApiHost):
     def notify(self, value: Any) -> None:
         self._default_notify = value
 
+    def _maybe_auto_friend(self, user: dict[str, Any] | None, now: datetime) -> None:
+        inviter = (user or {}).get("auto_friend_by") or ""
+        if user and inviter and self.friends and self.users:
+            self.friends.connect_friends(inviter, user["id"], self.users, now)
+
     def _resolve_clerk_user(self, claims: dict[str, str], now: datetime) -> dict[str, Any] | None:
         user = self.users.by_clerk_id(claims["clerk_id"])
         if user is not None:
@@ -172,13 +181,15 @@ class RequestScopeMixin(_ApiHost):
         email = claims["email"] or (
             self.clerk_client.get_user_email(claims["clerk_id"]) if self.clerk_client else ""
         )
-        return self.users.resolve_clerk_login(
+        resolved = self.users.resolve_clerk_login(
             claims["clerk_id"],
             email,
             now,
             super_admin_email=self.super_admin_email,
             allowed_chat_id=self.allowed_chat_id,
         )
+        self._maybe_auto_friend(resolved, now)
+        return resolved
 
     def _authenticate(
         self, headers: dict[str, Any], now: datetime

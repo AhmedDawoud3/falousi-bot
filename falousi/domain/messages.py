@@ -217,6 +217,15 @@ def join(*parts: str) -> str:
 
 
 ASK_MERCHANT = "قصدك {first} ولا {second}؟"
+ASK_FRIEND = "قصدك {first} ولا {second}؟"
+ASK_FRIEND_MANY = "قصدك مين؟\n{choices}"
+FRIEND_SPLIT_PROMPT = "«{payer}» سجل {total} ج ({note}) — نصيبك {share} ج. أضيفها على حسابك؟"
+FRIEND_REQUEST_PROMPT = (
+    "«{name}» (@{handle}) عايز يضيفك في قايمة الأصدقاء على فلوسي عشان تقسموا المصاريف. تقبل؟"
+)
+FRIEND_REQUEST_APPROVED = "بقيتوا أصدقاء على فلوسي!"
+FRIEND_REQUEST_REJECTED = "اترفض طلب الصداقة."
+FRIEND_SPLIT_SAVED = "تمام، ضفت نصيبك ({share} ج) على حسابك."
 SAVED_MERCHANT = "سجلت {amount} – {merchant}.\nفاضل {remaining} ج من {budget} ج."
 SAVED_MERCHANT_ESTIMATED = "سجلت حوالي {amount} – {merchant}.\nفاضل {remaining} ج من {budget} ج."
 SAVED_ESTIMATED = "تمام. حوالي {what}.\nفاضل {remaining} ج من {budget} ج."

@@ -172,6 +172,7 @@ class HomeRoutesMixin(_ApiHost):
                     {row["name"] for row in self.store.rows("merchants") if row.get("name")}
                 ),
                 "people": [{"key": key, "name": name} for key, name in names.items()],
+                "friends": self._my_friends(),
                 "reads_screenshots": bool(self.read_screenshot),
                 "bank_snapshot": self._bank_snapshot(account_views, liquid_pt),
                 "insight": (self.store.get("state", "insight") or {}).get("text", "")

@@ -63,9 +63,14 @@ class AgentRoutesMixin(_ApiHost):
         self.store.merge("proposals", key, {"status": "approved"})
         return _json({"ok": True})
 
-    def _fallback_reject(self, key: str, **_: Any) -> Response:
-        if not self.store.get("proposals", key):
+    def _fallback_reject(self, key: str, *, now: datetime | None = None, **_: Any) -> Response:
+        row = self.store.get("proposals", key)
+        if not row:
             return _empty(404)
+        if row.get("status") == "open":
+            proposals.on_reject(
+                self.core, row["type"], json.loads(row["payload"]), now or datetime.now(dates.TZ)
+            )
         self.store.merge("proposals", key, {"status": "rejected"})
         return _json({"ok": True})
 

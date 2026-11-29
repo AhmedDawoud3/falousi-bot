@@ -263,6 +263,7 @@ class SettingsRoutesMixin(_ApiHost):
             {
                 "summary": breakdown["summary"],
                 "formula": breakdown["people"],
+                "friends": self._my_friends(),
                 "people": [
                     {
                         "key": row["RowKey"],
@@ -271,6 +272,14 @@ class SettingsRoutesMixin(_ApiHost):
                         .get(row["RowKey"], {})
                         .get("balance_pt", 0),
                     }
+                    | (
+                        {
+                            "friend_user_id": row["friend_user_id"],
+                            "friend_handle": row.get("friend_handle", ""),
+                        }
+                        if row.get("friend_user_id")
+                        else {}
+                    )
                     for row in self.store.rows("people")
                 ],
             }

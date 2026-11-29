@@ -270,6 +270,20 @@ def _apply_cat_rule_suggest(core: Any, payload: dict[str, Any], now: datetime) -
     )
 
 
+def _apply_friend_split(core: Any, payload: dict[str, Any], now: datetime) -> None:
+    core.apply_friend_split(payload, now)
+
+
+def _apply_friend_request(core: Any, payload: dict[str, Any], now: datetime) -> None:
+    core.decide_friend_request(str(payload.get("from_user_id") or ""), True, now)
+
+
+def on_reject(core: Any, kind: str, payload: dict[str, Any], now: datetime) -> None:
+    """Clean up cross-user state when a proposal is rejected."""
+    if kind == "friend_request":
+        core.decide_friend_request(str(payload.get("from_user_id") or ""), False, now)
+
+
 CHECKS: dict[str, Callable[[Any, Any], dict[str, Any]]] = {
     "allocation": _check_allocation,
     "mode": _check_mode,
@@ -294,4 +308,6 @@ APPLY: dict[str, Callable[[Any, dict[str, Any], datetime], None]] = {
     "sms_reimburse": _apply_sms_reimburse,
     "cat_split": _apply_cat_split,
     "cat_rule_suggest": _apply_cat_rule_suggest,
+    "friend_split": _apply_friend_split,
+    "friend_request": _apply_friend_request,
 }

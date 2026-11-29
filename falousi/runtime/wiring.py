@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from falousi import api, trace
     from falousi.agent import Agent
     from falousi.core import Core
+    from falousi.storage.friends import FriendDirectory
     from falousi.storage.users import UserDirectory
     from falousi.telegram import Telegram
 
@@ -44,6 +45,7 @@ class Deps:
     traces: trace.Sink
     read_sms: object
     users: UserDirectory | None = None
+    friends: FriendDirectory | None = None
     _build_user: Callable[[str], UserRuntime] | None = None
     _runtimes: dict[str, UserRuntime] = field(default_factory=dict)
 
@@ -72,6 +74,77 @@ class Deps:
         )
 
 
+def _user_chat_id(uid: str, owner_chat_id: int, users: UserDirectory | None) -> int | None:
+    if uid == "owner":
+        return owner_chat_id
+    if users is None:
+        return None
+    raw_tg = (users.get(uid) or {}).get("telegram_chat_id") or ""
+    return int(raw_tg) if str(raw_tg).lstrip("-").isdigit() else None
+
+
+def _friend_hooks(
+    uid: str,
+    users: UserDirectory | None,
+    friends: FriendDirectory | None,
+    root_store: Any,
+    notify_user: Callable[..., None],
+) -> tuple[
+    Callable[[], list[dict[str, Any]]],
+    Callable[[dict[str, Any], Any], None],
+    Callable[[str, bool, Any], None],
+]:
+    from falousi import proposals
+    from falousi.domain import messages
+    from falousi.domain.money import fmt
+
+    def provider() -> list[dict[str, Any]]:
+        return friends.list_friends(uid, users=users) if friends else []
+
+    def on_split(split: dict[str, Any], now: Any) -> None:
+        to_uid = str(split.get("to_user_id") or "")
+        if not friends or not users or not to_uid or not friends.is_friend(uid, to_uid):
+            return
+        sender = users.get(uid) or {}
+        from_handle = str(sender.get("handle") or "")
+        from_name = str(sender.get("display_name") or "").strip() or (
+            f"@{from_handle}" if from_handle else uid
+        )
+        payer_label = f"@{from_handle}" if from_handle else from_name
+        note = str(split.get("note") or split.get("merchant") or "مصروف")
+        reason = messages.FRIEND_SPLIT_PROMPT.format(
+            payer=payer_label,
+            total=fmt(int(split["total_pt"])),
+            note=note,
+            share=fmt(int(split["share_pt"])),
+        )
+        payload = {
+            "from_user_id": uid,
+            "from_handle": from_handle,
+            "from_name": from_name,
+            "source_row_key": str(split.get("source_row_key") or ""),
+            "date": str(split.get("date") or ""),
+            "time": str(split.get("time") or ""),
+            "total_pt": int(split["total_pt"]),
+            "share_pt": int(split["share_pt"]),
+            "note": str(split.get("note") or ""),
+            "merchant": str(split.get("merchant") or ""),
+            "category": str(split.get("category") or ""),
+        }
+        pid = proposals.save(root_store.for_user(to_uid), "friend_split", payload, reason, "", now)
+        notify_user(to_uid, reason, reply_markup=messages.proposal_buttons(pid))
+
+    def on_request_decision(from_uid: str, approved: bool, now: Any) -> None:
+        if not friends or not users:
+            return
+        if approved:
+            friends.accept_request(uid, from_uid, users, now)
+        else:
+            friends.reject_request(uid, from_uid)
+
+    return provider, on_split, on_request_decision
+
+
 def build_deps(http: Any) -> Deps:
     """Wire Store, UserDirectory, Trace Sink, Core, Agent, Telegram, and WebApi onto `http`."""
     from falousi import api, trace
@@ -81,6 +154,7 @@ def build_deps(http: Any) -> Deps:
     from falousi.llm.factory import FoundryConfig, build_lazy_client
     from falousi.runtime.model_steps import build_core_steps, build_reader_steps
     from falousi.storage import store as store_mod
+    from falousi.storage.friends import FriendDirectory
     from falousi.storage.users import UserDirectory
     from falousi.telegram import Telegram
 
@@ -94,7 +168,9 @@ def build_deps(http: Any) -> Deps:
         store.create_tables()
         traces.create()
 
-    users = UserDirectory(store.service) if getattr(store, "service", None) is not None else None
+    has_service = getattr(store, "service", None) is not None
+    users = UserDirectory(store.service) if has_service else None
+    friends = FriendDirectory(store.service) if has_service else None
     settings = Settings.from_env()
     chat_id = int(os.environ["ALLOWED_CHAT_ID"])
     telegram = Telegram(os.environ["TELEGRAM_BOT_TOKEN"], http)
@@ -103,35 +179,30 @@ def build_deps(http: Any) -> Deps:
     max_messages = int(os.environ.get("AGENT_MAX_MESSAGES_PER_DAY", "3"))
     reasoning_effort = os.environ.get("AGENT_REASONING_EFFORT", "medium")
 
+    def notify_user(target_uid: str, text: str, reply_markup: Any = None) -> None:
+        dest = _user_chat_id(target_uid, chat_id, users)
+        if dest is None:
+            return
+        telegram.call(
+            "sendMessage",
+            chat_id=dest,
+            text=text,
+            **({"reply_markup": reply_markup} if reply_markup else {}),
+        )
+
     def make_user_runtime(uid: str) -> UserRuntime:
         u_store = store if uid == "owner" else store.for_user(uid)
         u_steps = build_core_steps(http, cfg, foundry, u_store)
 
-        def target_chat_id() -> int | None:
-            if uid == "owner":
-                return chat_id
-            if users is None:
-                return None
-            prof = users.get(uid)
-            raw_tg = (prof or {}).get("telegram_chat_id") or ""
-            return int(raw_tg) if str(raw_tg).lstrip("-").isdigit() else None
-
         def send_text(text: str, reply_markup: Any = None) -> None:
-            dest = target_chat_id()
-            if dest is None:
-                return
-            telegram.call(
-                "sendMessage",
-                chat_id=dest,
-                text=text,
-                **({"reply_markup": reply_markup} if reply_markup else {}),
-            )
+            notify_user(uid, text, reply_markup=reply_markup)
 
         def send_doc(filename: str, data: bytes) -> None:
-            dest = target_chat_id()
+            dest = _user_chat_id(uid, chat_id, users)
             if dest is not None:
                 telegram.send_document(dest, filename, data)
 
+        fr_provider, on_split, on_req_dec = _friend_hooks(uid, users, friends, store, notify_user)
         u_core = Core(
             u_store,
             u_steps["parse"],
@@ -150,6 +221,9 @@ def build_deps(http: Any) -> Deps:
             categorize_decision=u_steps["categorize_decision"],
             categorize_lines_v2=u_steps["categorize_lines_v2"],
             plan_category_command=u_steps["plan_category_command"],
+            friends_provider=fr_provider,
+            on_friend_split=on_split,
+            on_friend_request_decision=on_req_dec,
         )
         u_readers = build_reader_steps(cfg, foundry, u_store, u_core, u_steps["counted"])
         u_agent = None
@@ -218,6 +292,8 @@ def build_deps(http: Any) -> Deps:
         allowed_chat_id=chat_id,
         bot_username=os.environ.get("TELEGRAM_BOT_USERNAME", ""),
         users=users,
+        friends=friends,
+        notify_user=notify_user,
         clerk_client=clerk_client,
         user_runtime=get_runtime,
     )
@@ -233,6 +309,7 @@ def build_deps(http: Any) -> Deps:
         chat_id=chat_id,
         webhook_secret=os.environ["TELEGRAM_WEBHOOK_SECRET"],
         users=users,
+        friends=friends,
         _build_user=get_runtime,
         _runtimes=runtimes,
     )

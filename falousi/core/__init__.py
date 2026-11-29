@@ -9,6 +9,7 @@ from falousi.core.budget_flow import BudgetFlowMixin
 from falousi.core.capture_flow import CaptureFlowMixin
 from falousi.core.categories_flow import CategoriesFlowMixin
 from falousi.core.enrichment_flow import EnrichmentFlowMixin
+from falousi.core.friends_flow import FriendsFlowMixin
 from falousi.core.item_replies import ItemRepliesMixin
 from falousi.core.item_saver import ItemSaverMixin
 from falousi.core.ledger_flow import LedgerFlowMixin
@@ -69,6 +70,7 @@ class Core(
     PoolFlowMixin,
     AccountsBackupFlowMixin,
     CategoriesFlowMixin,
+    FriendsFlowMixin,
     MerchantsFlowMixin,
     EnrichmentFlowMixin,
 ):
@@ -93,6 +95,9 @@ class Core(
         categorize_decision: Any = None,
         plan_category_command: Any = None,
         categorize_lines_v2: Any = None,
+        friends_provider: Any = None,
+        on_friend_split: Any = None,
+        on_friend_request_decision: Any = None,
     ) -> None:
         self.store = store
         self.parse = parse
@@ -110,6 +115,9 @@ class Core(
         self._categorize_decision = categorize_decision
         self._plan_category_command = plan_category_command
         self._categorize_lines_v2 = categorize_lines_v2
+        self._friends_provider = friends_provider
+        self._on_friend_split = on_friend_split
+        self._on_friend_request_decision = on_friend_request_decision
         self._pending_restore = None
         self._learned = None
         if seed:

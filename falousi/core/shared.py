@@ -223,6 +223,13 @@ def _question(entry: dict[str, Any]) -> str:
         choices = entry.get("merchant_choices") or []
         if len(choices) >= 2:
             return messages.ASK_MERCHANT.format(first=choices[0]["name"], second=choices[1]["name"])
+    if entry["action"] == "friend":
+        choices = entry.get("friend_choices") or []
+        if len(choices) == 2:
+            return messages.ASK_FRIEND.format(first=choices[0]["label"], second=choices[1]["label"])
+        if len(choices) > 2:
+            lines = "\n".join(f"{i}. {c['label']}" for i, c in enumerate(choices, 1))
+            return messages.ASK_FRIEND_MANY.format(choices=lines)
     items = entry.get("items", [])
     if entry["action"] == "screenshot":
         lines = "\n".join(
@@ -307,6 +314,9 @@ class _CoreBase:
     _match_sms_candidate: Any
     _categorize_decision: Any
     _plan_category_command: Any
+    _friends_provider: Any
+    _on_friend_split: Any
+    _on_friend_request_decision: Any
     _pending_restore: Any
     _learned: Any
 

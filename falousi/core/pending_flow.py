@@ -62,15 +62,15 @@ class PendingFlowMixin(_CoreBase):
         return _question(entry)
 
     def pending_choices(self, now: datetime) -> list[str]:
-        """Return candidate choices when the active pending prompt is an ambiguous merchant."""
+        """Return candidate choices when active pending is an ambiguous merchant or friend."""
         entry = self._pending()
-        if (
-            not entry
-            or datetime.fromisoformat(entry["expires_at"]) <= now
-            or entry.get("action") != "merchant"
-        ):
+        if not entry or datetime.fromisoformat(entry["expires_at"]) <= now:
             return []
-        return [c["name"] for c in (entry.get("merchant_choices") or []) if c.get("name")]
+        if entry.get("action") == "merchant":
+            return [c["name"] for c in (entry.get("merchant_choices") or []) if c.get("name")]
+        if entry.get("action") == "friend":
+            return [c["label"] for c in (entry.get("friend_choices") or []) if c.get("label")]
+        return []
 
     def pending_question_meta(
         self, now: datetime, reply: str = "", text: str = ""
@@ -78,12 +78,13 @@ class PendingFlowMixin(_CoreBase):
         """Return structured metadata for an active pending prompt or NO_AMOUNT reply."""
         entry = self._pending()
         if entry and datetime.fromisoformat(entry["expires_at"]) > now:
-            if entry.get("action") == "merchant":
+            action = entry.get("action")
+            if action in ("merchant", "friend"):
+                raw = entry.get(f"{action}_choices") or []
+                key = "name" if action == "merchant" else "label"
                 return {
-                    "type": "merchant",
-                    "choices": [
-                        c["name"] for c in (entry.get("merchant_choices") or []) if c.get("name")
-                    ],
+                    "type": action,
+                    "choices": [c[key] for c in raw if c.get(key)],
                     "has_pending": True,
                 }
             items = entry.get("items") or []
@@ -122,7 +123,7 @@ class PendingFlowMixin(_CoreBase):
         lead, live = self._live_pending(now)
         if not live:
             return lead
-        if live.get("action") == "merchant" or (
+        if live.get("action") in ("merchant", "friend") or (
             live.get("action") not in ("trade", "screenshot")
             and any(item.get("amount_pt") is None for item in live.get("items", []))
         ):

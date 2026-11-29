@@ -81,6 +81,7 @@ class LedgerFlowMixin(_CoreBase):
         time: str = "",
     ) -> dict[str, Any]:
         """Form entries are typed, so they save immediately without confirmation."""
+        self._resolve_items_friends([item], allow_ambiguous=False)
         entry = {
             "action": item["kind"] if item["kind"] in ("income", "transfer") else "add",
             "items": [item],

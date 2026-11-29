@@ -18,6 +18,7 @@ from azure.core.exceptions import (
 from azure.data.tables import TableServiceClient, UpdateMode
 
 from falousi import trace
+from falousi.storage.friends import FRIENDS_TABLE
 from falousi.storage.tables import (
     BATCH,
     CACHED_TABLES,
@@ -137,8 +138,8 @@ class Store:
             self._table_cache.pop(table, None)
 
     def create_tables(self) -> None:
-        """Create all ledger and user tables locally when using Azurite."""
-        for name in (*PARTITIONS, USERS_TABLE):
+        """Create all ledger, user, and friends tables locally when using Azurite."""
+        for name in (*PARTITIONS, USERS_TABLE, FRIENDS_TABLE):
             self.service.create_table_if_not_exists(name)
 
     def _noticed(self, table: str, row: str, after: dict[str, Any] | None) -> None:

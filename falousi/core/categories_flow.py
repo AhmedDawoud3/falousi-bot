@@ -21,8 +21,10 @@ from falousi.domain import policy
 class CategoriesFlowMixin(_CoreBase):
     """Manage category taxonomy, stats, tidy proposals, and owner lessons."""
 
-    def _person(self, name: str) -> str:
-        """People are keyed by normalized name."""
+    def _person(self, name: str, friend_user_id: str = "", friend_handle: str = "") -> str:
+        """People are keyed by normalized name (or existing linked Friend row)."""
+        if friend_user_id:
+            return self._person_for_friend(name, friend_user_id, friend_handle)
         key = policy.normalize(name) or name
         if not self.store.get("people", key):
             self.store.merge("people", key, {"name": name})
@@ -238,11 +240,20 @@ class CategoriesFlowMixin(_CoreBase):
         )
 
     def _labels(self, text: str = "") -> dict[str, Any]:
+        people = [row["name"] for row in self.store.rows("people")]
+        seen = {p.lower() for p in people}
+        for friend in self._friends_list():
+            handle = str(friend.get("handle") or "").strip()
+            if handle:
+                mention = f"@{handle}"
+                if mention.lower() not in seen:
+                    people.append(mention)
+                    seen.add(mention.lower())
         return {
             "categories": self.category_tree(),
             "goals": [row["name"] for row in self.store.rows("goals", "status eq 'active'")],
             "accounts": [row["name"] for row in self.read_accounts()],
-            "people": [row["name"] for row in self.store.rows("people")],
+            "people": people,
             "examples": self.examples(text),
         }
 

@@ -179,9 +179,8 @@ class SpokenReceiptFlowMixin(_CoreBase):
             entry["merchant_spoken"] = raw_merchant
             entry["needs_confirm"] = needs_confirm
             return self._ask(entry, now)
-        if needs_confirm:
-            return self._ask(entry, now)
-        return self._commit(entry, now)
+        asked = self._maybe_ask_friend(entry, parsed.intent, needs_confirm, now)
+        return asked or (self._ask(entry, now) if needs_confirm else self._commit(entry, now))
 
     @staticmethod
     def _choice_dicts(cands: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -344,7 +343,4 @@ class SpokenReceiptFlowMixin(_CoreBase):
             or had_est
             or _involves_people(items)
         )
-        if needs_confirm:
-            return self._ask(pending, now)
-        self.store.delete("state", "pending")
-        return self._commit(pending, now)
+        return self._finish_pending_or_commit(pending, needs_confirm, now)
