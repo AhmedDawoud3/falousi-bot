@@ -51,9 +51,37 @@ def test_no_token_or_key_shapes_anywhere_in_git_history():
         ".",
         ":(exclude)web/package-lock.json",
         ":(exclude)uv.lock",
+        ":(exclude)tests/test_no_leaks.py",
     )
     assert not TOKEN_SHAPE.search(history)
     assert not [key for key in LONG_KEY_SHAPE.findall(history) if key != AZURITE_PUBLIC_KEY]
+
+
+def test_no_live_azure_suffixes_or_private_project_names_in_git_history():
+    history = git(
+        "log",
+        "--all",
+        "-p",
+        "--format=",
+        "--",
+        ".",
+        ":(exclude)web/package-lock.json",
+        ":(exclude)uv.lock",
+        ":(exclude)tests/test_no_leaks.py",
+    )
+    messages = git("log", "--all", "--format=%B")
+    assert not re.search(r"\b(?:func|ai|kv|appi|log)-falousi-(?!example\b)[a-z0-9]{4}\b", history)
+    assert not re.search(r"\bstfalousi(?!example\b)[a-z0-9]{4}\b", history)
+    assert "14457" + "36810" not in history
+    assert "AADSTS" + "5000224" not in history
+    assert "715-" + "123420" not in history
+    private_terms = re.compile(
+        r"(?:" + "|".join(["visual-ouder", "wizlly", "gocare"]) + r")",
+        re.IGNORECASE,
+    )
+    assert not private_terms.search(history)
+    assert not private_terms.search(messages)
+    assert not re.search(r"(?im)^[ \t]*co-authored-by:", messages)
 
 
 def test_the_deploy_package_leaves_out_private_paths():

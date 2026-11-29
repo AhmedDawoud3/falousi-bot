@@ -11,10 +11,36 @@ import httpx
 from azure.identity import AzureCliCredential
 from common import load_settings, run
 
-RESOURCE_GROUP = "rg-falousi"
-VAULT = "kv-falousi-<suffix>"
-FUNCTION_APP = "func-falousi-<suffix>"
-STORAGE = "stfalousi<suffix>"
+
+def _require_env(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise SystemExit(f"Missing required setting: {name}")
+    return value
+
+
+def resource_group() -> str:
+    return os.environ.get("AZURE_RESOURCE_GROUP", "").strip() or "rg-falousi"
+
+
+def vault_name() -> str:
+    return _require_env("AZURE_KEYVAULT_NAME")
+
+
+def function_app_name() -> str:
+    return _require_env("AZURE_FUNCTIONAPP_NAME")
+
+
+def storage_account() -> str:
+    account = os.environ.get("AZURE_STORAGE_ACCOUNT", "").strip()
+    if account:
+        return account
+    url = os.environ.get("TABLES_ACCOUNT_URL", "").strip()
+    if url.startswith("https://") and ".table." in url:
+        return url.removeprefix("https://").split(".table.", 1)[0]
+    raise SystemExit("Missing required setting: AZURE_STORAGE_ACCOUNT")
+
+
 SECRETS = {
     "telegram-bot-token": "TELEGRAM_BOT_TOKEN",
     "telegram-webhook-secret": "TELEGRAM_WEBHOOK_SECRET",
@@ -42,23 +68,26 @@ COPIED = (
 
 
 def app_settings():
+    vault = vault_name()
+    storage = storage_account()
+    fn = function_app_name()
     settings = {name: os.environ[name] for name in COPIED}
     for secret, name in SECRETS.items():
         settings[name] = (
-            f"@Microsoft.KeyVault(SecretUri=https://{VAULT}.vault.azure.net/secrets/{secret}/)"
+            f"@Microsoft.KeyVault(SecretUri=https://{vault}.vault.azure.net/secrets/{secret}/)"
         )
     for secret, name in OPTIONAL_SECRETS.items():
         if os.environ.get(name):
             settings[name] = (
-                f"@Microsoft.KeyVault(SecretUri=https://{VAULT}.vault.azure.net/secrets/{secret}/)"
+                f"@Microsoft.KeyVault(SecretUri=https://{vault}.vault.azure.net/secrets/{secret}/)"
             )
     # Set by scripts/set_web_password.py. Until then this reference matches no password, so nobody can sign in.
     settings["WEB_PASSWORD_HASH"] = (
-        f"@Microsoft.KeyVault(SecretUri=https://{VAULT}.vault.azure.net/secrets/web-password-hash/)"
+        f"@Microsoft.KeyVault(SecretUri=https://{vault}.vault.azure.net/secrets/web-password-hash/)"
     )
-    settings["TABLES_ACCOUNT_URL"] = f"https://{STORAGE}.table.core.windows.net"
-    settings["AzureWebJobsStorage__accountName"] = STORAGE
-    settings["WEB_BASE_URL"] = f"https://{FUNCTION_APP}.azurewebsites.net"
+    settings["TABLES_ACCOUNT_URL"] = f"https://{storage}.table.core.windows.net"
+    settings["AzureWebJobsStorage__accountName"] = storage
+    settings["WEB_BASE_URL"] = f"https://{fn}.azurewebsites.net"
     settings["ANALYSIS_DEPLOYMENT"] = os.environ["PARSE_DEPLOYMENT"]
     if os.environ.get("AGENT_REASONING_EFFORT"):
         settings["AGENT_REASONING_EFFORT"] = os.environ[
@@ -75,8 +104,9 @@ def vault_token(credential):
 
 
 def put_secret(http, token, name, value):
+    vault = vault_name()
     response = http.put(
-        f"https://{VAULT}.vault.azure.net/secrets/{name}",
+        f"https://{vault}.vault.azure.net/secrets/{name}",
         params={"api-version": "7.4"},
         headers={"Authorization": f"Bearer {token}"},
         json={"value": value},
@@ -86,9 +116,11 @@ def put_secret(http, token, name, value):
 
 def write_app_settings(http, credential, subscription, settings):
     """Merge into the app's current settings. The app reaches its own storage through its managed identity."""
+    rg = resource_group()
+    fn = function_app_name()
     site = (
-        f"https://management.azure.com/subscriptions/{subscription}/resourceGroups/{RESOURCE_GROUP}"
-        f"/providers/Microsoft.Web/sites/{FUNCTION_APP}/config/appsettings"
+        f"https://management.azure.com/subscriptions/{subscription}/resourceGroups/{rg}"
+        f"/providers/Microsoft.Web/sites/{fn}/config/appsettings"
     )
     headers = {
         "Authorization": f"Bearer {credential.get_token('https://management.azure.com/.default').token}"
@@ -106,7 +138,13 @@ def write_app_settings(http, credential, subscription, settings):
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
-    load_settings(*SECRETS.values(), *COPIED)
+    load_settings(
+        "AZURE_KEYVAULT_NAME",
+        "AZURE_FUNCTIONAPP_NAME",
+        "AZURE_STORAGE_ACCOUNT",
+        *SECRETS.values(),
+        *COPIED,
+    )
     credential = AzureCliCredential()
     http = httpx.Client(timeout=60)
     token = vault_token(credential)

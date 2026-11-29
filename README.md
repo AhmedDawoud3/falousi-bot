@@ -43,7 +43,7 @@ uv run ruff check .
 Print the sample conversation with `PYTHONIOENCODING=utf-8 uv run pytest tests/agent/test_session.py::test_gate_g2_conversation -s`.
 
 ## Deploy
-Every push to `main` on GitHub runs the tests and, if they pass, deploys (`.github/workflows/deploy.yml`). It signs in to Azure with a short-lived GitHub token, so no password or key is stored in GitHub. The deploy identity lives in `rg-falousi` and can only change the Function App.
+Every push to `main` on GitHub runs the tests and, if they pass, deploys (`.github/workflows/deploy.yml`). It signs in to Azure with a short-lived GitHub OIDC token using GitHub Secrets (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`, `AZURE_FUNCTIONAPP_NAME`), so no password, key, or live URL is exposed in the repository or public logs. The deploy identity lives in `rg-falousi` and can only change the Function App.
 
 To deploy by hand instead:
 

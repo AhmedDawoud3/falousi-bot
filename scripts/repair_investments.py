@@ -3,7 +3,7 @@
 import os
 
 from common import load_settings, run
-from configure_app import STORAGE
+from configure_app import storage_account
 
 from falousi.storage.store import connect
 
@@ -36,7 +36,7 @@ def repair_investments(store):
 
 def main():
     load_settings()
-    os.environ["TABLES_ACCOUNT_URL"] = f"https://{STORAGE}.table.core.windows.net"
+    os.environ["TABLES_ACCOUNT_URL"] = f"https://{storage_account()}.table.core.windows.net"
     os.environ.pop("TABLES_CONNECTION", None)
     counts = repair_investments(connect())
     for name, value in counts.items():

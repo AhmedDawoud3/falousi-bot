@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 
 import httpx
 from common import ROOT, load_settings, run
-from configure_app import STORAGE
+from configure_app import storage_account
 
 from falousi.api.auth import session_cookie
 from falousi.storage.store import connect
@@ -34,7 +34,7 @@ def main():
     secret = os.environ["TELEGRAM_WEBHOOK_SECRET"]
     http = httpx.Client(timeout=120)
     telegram = Telegram()
-    os.environ["TABLES_ACCOUNT_URL"] = f"https://{STORAGE}.table.core.windows.net"
+    os.environ["TABLES_ACCOUNT_URL"] = f"https://{storage_account()}.table.core.windows.net"
     os.environ.pop("TABLES_CONNECTION", None)  # the deployed app's storage, not local Azurite
     store = connect()
     next_id = int(time.time())

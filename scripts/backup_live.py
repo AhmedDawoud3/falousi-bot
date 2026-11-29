@@ -5,7 +5,7 @@ import os
 from datetime import UTC, datetime
 
 from common import ROOT, load_settings, run
-from configure_app import STORAGE
+from configure_app import storage_account
 
 from falousi.storage import export
 from falousi.storage.store import connect
@@ -13,7 +13,7 @@ from falousi.storage.store import connect
 
 def main():
     load_settings()
-    os.environ["TABLES_ACCOUNT_URL"] = f"https://{STORAGE}.table.core.windows.net"
+    os.environ["TABLES_ACCOUNT_URL"] = f"https://{storage_account()}.table.core.windows.net"
     os.environ.pop("TABLES_CONNECTION", None)
     store = connect()
     data = export.dump(store)

@@ -40,7 +40,7 @@ def remember_session_secret(value):
 
 
 def main():
-    load_settings()
+    load_settings("AZURE_KEYVAULT_NAME", "AZURE_FUNCTIONAPP_NAME")
     password = ask_for_password()
     credential = AzureCliCredential()
     http = httpx.Client(timeout=60)
