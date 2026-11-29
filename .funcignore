@@ -19,6 +19,7 @@ web/src
 CLAUDE.md
 README.md
 SPEC.md
+LICENSE
 pyproject.toml
 uv.lock
 falousi/__pycache__
