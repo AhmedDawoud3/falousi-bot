@@ -160,7 +160,10 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
   const flatSpans = useMemo(() => (detail?.root ? flattenSpans(detail.root) : []), [detail]);
 
   const graphSpan = useMemo(
-    () => flatSpans.find((s) => s.span?.kind === "graph" && s.span?.fields?.graph)?.span || null,
+    () =>
+      flatSpans.find(
+        (s) => Array.isArray(s.span?.fields?.graph?.nodes) && s.span.fields.graph.nodes.length > 0,
+      )?.span || null,
     [flatSpans],
   );
 

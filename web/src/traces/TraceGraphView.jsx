@@ -3,7 +3,7 @@ import { Background, Controls, MarkerType, ReactFlow } from "@xyflow/react";
 import { useMemo } from "react";
 import { useLanguage } from "../i18n/index.jsx";
 
-const NODE_POSITIONS = {
+const CATEGORIZE_NODE_POSITIONS = {
   __start__: { x: 250, y: 20 },
   extract_context: { x: 230, y: 110 },
   match_rules: { x: 230, y: 205 },
@@ -13,6 +13,14 @@ const NODE_POSITIONS = {
   queue_review: { x: 60, y: 635 },
   commit: { x: 400, y: 525 },
   __end__: { x: 250, y: 730 },
+};
+
+const AGENT_NODE_POSITIONS = {
+  __start__: { x: 220, y: 20 },
+  call_model: { x: 200, y: 120 },
+  execute_tools: { x: 40, y: 240 },
+  finalize: { x: 350, y: 240 },
+  __end__: { x: 370, y: 350 },
 };
 
 function findNodeSpanId(flatSpans, nodeId) {
@@ -46,13 +54,18 @@ export function TraceGraphView({ graphSpan, flatSpans = [], selectedPath = "", o
     return "";
   }, [flatSpans, selectedPath]);
 
+  const positions = useMemo(() => {
+    const ids = new Set((graphData.nodes || []).map((n) => n.id));
+    return ids.has("call_model") ? AGENT_NODE_POSITIONS : CATEGORIZE_NODE_POSITIONS;
+  }, [graphData.nodes]);
+
   const nodes = useMemo(
     () =>
       (graphData.nodes || []).map((n, idx) => {
         const executed = execSet.has(n.id);
         const hasError = errorNodes.has(n.id);
         const isActive = activeNodeId === n.id;
-        const pos = NODE_POSITIONS[n.id] || { x: 220 + (idx % 3) * 180, y: 120 + idx * 90 };
+        const pos = positions[n.id] || { x: 220 + (idx % 3) * 180, y: 120 + idx * 90 };
         const spanPath = findNodeSpanId(flatSpans, n.id);
         return {
           id: n.id,
@@ -84,7 +97,7 @@ export function TraceGraphView({ graphSpan, flatSpans = [], selectedPath = "", o
           },
         };
       }),
-    [graphData.nodes, execSet, errorNodes, activeNodeId, flatSpans],
+    [graphData.nodes, positions, execSet, errorNodes, activeNodeId, flatSpans],
   );
 
   const edges = useMemo(() => {
@@ -98,7 +111,9 @@ export function TraceGraphView({ graphSpan, flatSpans = [], selectedPath = "", o
     }
     return (graphData.edges || []).map((e, idx) => {
       const hit = traversedPairs.has(`${e.source}->${e.target}`);
-      const isRetry = e.source === "verify_guardrails" && e.target === "decide_action";
+      const isRetry =
+        (e.source === "verify_guardrails" && e.target === "decide_action") ||
+        (e.source === "execute_tools" && e.target === "call_model");
       return {
         id: `${e.source}-${e.target}-${idx}`,
         source: e.source,
