@@ -7,6 +7,7 @@ import { TraceDashboards } from "./TraceDashboards.jsx";
 import { TraceDetailHeader } from "./TraceDetailHeader.jsx";
 import { TraceEvalSheets } from "./TraceEvalSheets.jsx";
 import { TraceListView } from "./TraceListView.jsx";
+import { TraceReplayPanel } from "./TraceReplayPanel.jsx";
 import { TraceSpanPanel } from "./TraceSpanPanel.jsx";
 import { collectMediaRefs, findEmailPayload, flattenSpans } from "./traceFormatters.js";
 
@@ -53,6 +54,11 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
   const [casesOpen, setCasesOpen] = useState(false);
   const [cases, setCases] = useState([]);
   const [casesLoading, setCasesLoading] = useState(false);
+
+  const [replayOpen, setReplayOpen] = useState(false);
+  const [replayData, setReplayData] = useState(null);
+  const [replayLoading, setReplayLoading] = useState(false);
+  const [replayError, setReplayError] = useState("");
 
   const buildQuery = useCallback(
     (after = "") => {
@@ -107,6 +113,9 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
       setConfirmDelete(false);
       setFlagOpen(false);
       setFlagNote("");
+      setReplayOpen(false);
+      setReplayData(null);
+      setReplayError("");
       try {
         const res = await api(`traces/${id}`);
         setDetail(res);
@@ -278,6 +287,21 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
     }
   };
 
+  const handleReplay = useCallback(async () => {
+    const id = detail?.trace?.id;
+    if (!id) return;
+    setReplayOpen(true);
+    setReplayLoading(true);
+    setReplayError("");
+    try {
+      setReplayData(await api(`traces/${id}/replay`, { method: "POST" }));
+    } catch (err) {
+      setReplayError(err.message || t.loadFailed);
+    } finally {
+      setReplayLoading(false);
+    }
+  }, [detail?.trace?.id, t.loadFailed]);
+
   const hasFilters = Boolean(q || source || status || flag || fromDay || toDay);
 
   return (
@@ -318,6 +342,9 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
             detailLoading={detailLoading}
             detailError={detailError}
             openDetail={openDetail}
+            onOpenTrace={openDetail}
+            onReplay={handleReplay}
+            replaying={replayLoading}
             flagOpen={flagOpen}
             setFlagOpen={setFlagOpen}
             busyAction={busyAction}
@@ -328,6 +355,17 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
             setFlagNote={setFlagNote}
             handleFlagSubmit={handleFlagSubmit}
           />
+          {!detailLoading && !detailError && detail?.trace && replayOpen && (
+            <TraceReplayPanel
+              traceId={detail.trace.id}
+              replay={replayData}
+              loading={replayLoading}
+              error={replayError}
+              onRunReplay={handleReplay}
+              onClose={() => setReplayOpen(false)}
+              TraceGraphView={TraceGraphView}
+            />
+          )}
           {!detailLoading && !detailError && detail?.trace && detail.root && (
             <TraceSpanPanel
               detail={detail}
@@ -337,6 +375,7 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
               setSpanViewMode={setSpanViewMode}
               activeSpanEntry={activeSpanEntry}
               setSelectedSpanPath={setSelectedSpanPath}
+              onOpenTrace={openDetail}
               readable={readable}
               setReadable={setReadable}
               activeMediaRefs={activeMediaRefs}
@@ -357,7 +396,8 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
           setFlag={setFlag}
           fromDay={fromDay}
           setFromDay={setFromDay}
-          setToDay={setToDay}
+          toDay={toDay}
+          onToDayChange={setToDay}
           hasFilters={hasFilters}
           loading={loading}
           error={error}

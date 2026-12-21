@@ -12,6 +12,7 @@ export function TraceSpanPanel({
   setSpanViewMode,
   activeSpanEntry,
   setSelectedSpanPath,
+  onOpenTrace,
   readable,
   setReadable,
   activeMediaRefs,
@@ -19,14 +20,15 @@ export function TraceSpanPanel({
   TraceGraphView,
 }) {
   const { t } = useLanguage();
+  const canShowGraph = flatSpans.length > 0;
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-      {/* Span Tree or LangGraph Graph View */}
+      {/* Span Tree or Universal Execution DAG */}
       <Panel className="lg:col-span-5" padding="p-3">
         <PanelHeader
           title={`${flatSpans.length} ${t.tracesUi.steps}`}
           action={
-            graphSpan && (
+            canShowGraph && (
               <Segmented
                 value={spanViewMode}
                 onChange={setSpanViewMode}
@@ -39,13 +41,16 @@ export function TraceSpanPanel({
           }
           className="px-2 mb-2"
         />
-        {graphSpan && spanViewMode === "graph" ? (
+        {canShowGraph && spanViewMode === "graph" ? (
           <Suspense fallback={<SkeletonRows rows={4} />}>
             <TraceGraphView
               graphSpan={graphSpan}
               flatSpans={flatSpans}
               selectedPath={activeSpanEntry?.path || ""}
               onSelectSpanPath={setSelectedSpanPath}
+              onOpenTrace={onOpenTrace}
+              traceStatus={detail?.trace?.status || "ok"}
+              childrenTraces={detail?.children || detail?.trace?.children || []}
             />
           </Suspense>
         ) : (
