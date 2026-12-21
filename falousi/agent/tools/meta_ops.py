@@ -3,18 +3,55 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
 from falousi.agent import followups, proposals
-from falousi.domain import dates, policy
+from falousi.categories import taxonomy
+from falousi.domain import dates, merchant_identity, policy
 from falousi.domain.money import fmt, to_pt
+from falousi.memory.rules import TIME_WINDOWS, new_memory_id
 from falousi.storage.store import transaction_row
 
 ASK_FIRST = "Ask the owner first: say exactly what you will change, and change it after they agree."
 MAX_UNASKED_CHANGES = 3
+MEMORIES_LIMIT = 50
+_WINDOW_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$")
+
+
+def _first_text(*values: Any) -> str:
+    for val in values:
+        text = str(val or "").strip()
+        if text:
+            return text[:80]
+    return ""
+
+
+def _memory_item(row: dict[str, Any]) -> dict[str, Any]:
+    strs = (
+        "label",
+        "merchant_id",
+        "raw_payee_pattern",
+        "keyword",
+        "time_window",
+        "day_type",
+        "set_note",
+        "set_merchant_name",
+        "set_category_name",
+        "set_kind",
+    )
+    return {
+        "id": row["RowKey"],
+        "enabled": bool(row.get("enabled", True)),
+        "priority": int(row.get("priority") or 0),
+        "hits": int(row.get("hits") or 0),
+        "min_amount_pt": row.get("min_amount_pt"),
+        "max_amount_pt": row.get("max_amount_pt"),
+        **{k: str(row.get(k) or "") for k in strs},
+    }
 
 
 class Guard:
@@ -204,6 +241,121 @@ class MetaOpsMixin:
         self.store.delete("agentnotes", args.id)
         self.audit.record(run_id, "agentnotes", args.id, "note", dict(before), None, now)
         return {"ok": True}
+
+    def _tool_ListMemories(self, _args: Any, _run: str, _now: datetime) -> dict[str, Any]:
+        rows = sorted(
+            self.store.rows("memories"),
+            key=lambda r: (
+                -int(r.get("priority") or 0),
+                -int(r.get("hits") or 0),
+                str(r.get("label") or ""),
+            ),
+        )
+        return {"memories": [_memory_item(r) for r in rows[:MEMORIES_LIMIT]]}
+
+    def _resolve_rule_targets(self, args: Any) -> dict[str, str]:
+        keys = (
+            "merchant_id",
+            "set_merchant_id",
+            "set_merchant_name",
+            "set_category_id",
+            "set_category_name",
+        )
+        out = dict.fromkeys(keys, "")
+        if args.merchant:
+            hit = self.core.resolve_merchant(args.merchant, allow_llm=False)
+            out["merchant_id"] = _first_text(hit.get("merchant_id"), hit.get("key"))
+        if args.set_merchant:
+            hit = self.core.resolve_merchant(args.set_merchant, allow_llm=False)
+            row = hit.get("row")
+            out["set_merchant_id"] = _first_text(hit.get("merchant_id"))
+            display = merchant_identity.merchant_display_name(row) if row else ""
+            out["set_merchant_name"] = _first_text(display, args.set_merchant)
+        if args.set_category:
+            node = taxonomy.resolve_node(taxonomy.load_nodes(self.store), args.set_category)
+            out["set_category_id"] = str(node["id"]) if node else ""
+            out["set_category_name"] = _first_text(node["canonical"] if node else args.set_category)
+        return out
+
+    def _resolve_rule_amounts(self, args: Any) -> tuple[int | None, int | None, str | None]:
+        if args.amount_egp is not None:
+            pt = to_pt(args.amount_egp)
+            return pt, pt, None
+        min_pt = to_pt(args.min_amount_egp) if args.min_amount_egp is not None else None
+        max_pt = to_pt(args.max_amount_egp) if args.max_amount_egp is not None else None
+        if min_pt is not None and max_pt is not None and min_pt > max_pt:
+            return None, None, "min_amount_egp must not exceed max_amount_egp."
+        return min_pt, max_pt, None
+
+    def _build_remember_fields(self, args: Any, now: datetime) -> tuple[dict[str, Any], str | None]:
+        min_pt, max_pt, err = self._resolve_rule_amounts(args)
+        if err:
+            return {}, err
+        window = _first_text(args.time_window).lower()
+        if window and window not in TIME_WINDOWS and not _WINDOW_RE.fullmatch(window):
+            return {}, "Invalid time_window."
+        targets = self._resolve_rule_targets(args)
+        conds = {
+            "merchant_id": targets["merchant_id"],
+            "raw_payee_pattern": _first_text(args.raw_payee_pattern),
+            "keyword": _first_text(args.keyword),
+            "time_window": window,
+            "day_type": _first_text(args.day_type).lower(),
+        }
+        acts = {
+            "set_note": _first_text(args.set_note),
+            "set_merchant_id": targets["set_merchant_id"],
+            "set_merchant_name": targets["set_merchant_name"],
+            "set_category_id": targets["set_category_id"],
+            "set_category_name": targets["set_category_name"],
+            "set_kind": _first_text(args.set_kind),
+        }
+        if not any((*conds.values(), min_pt is not None, max_pt is not None)):
+            return {}, "Provide at least one condition."
+        if not any(acts.values()):
+            return {}, "Provide at least one action."
+        label = _first_text(
+            args.label,
+            acts["set_merchant_name"],
+            acts["set_note"],
+            conds["raw_payee_pattern"],
+            args.merchant,
+            conds["keyword"],
+        )
+        raw = (
+            conds
+            | acts
+            | {
+                "label": label,
+                "origin": "agent",
+                "enabled": True,
+                "priority": 0,
+                "hits": 0,
+                "created_utc": now.isoformat(),
+                "min_amount_pt": min_pt,
+                "max_amount_pt": max_pt,
+            }
+        )
+        return {k: v for k, v in raw.items() if v is not None}, None
+
+    def _tool_RememberRule(self, args: Any, run_id: str, now: datetime) -> dict[str, Any]:
+        fields, err = self._build_remember_fields(args, now)
+        if err:
+            return {"error": err}
+        rule_id = new_memory_id()
+        self.store.merge("memories", rule_id, fields)
+        self.audit.record(run_id, "memories", rule_id, "memory", None, fields, now)
+        self._guard(run_id).done()
+        return {"ok": True, "id": rule_id, "label": fields["label"]}
+
+    def _tool_ForgetMemory(self, args: Any, run_id: str, now: datetime) -> dict[str, Any]:
+        before = self.store.get("memories", args.id)
+        if not before:
+            return {"error": "No such memory rule."}
+        self.store.delete("memories", args.id)
+        self.audit.record(run_id, "memories", args.id, "memory", dict(before), None, now)
+        self._guard(run_id).done()
+        return {"ok": True, "id": args.id}
 
     def _tool_FollowUps(self, _args: Any, _run: str, _now: datetime) -> dict[str, Any]:
         return {"waiting": [followups.view(row) for row in followups.waiting(self.store)]}

@@ -584,6 +584,8 @@ def test_chat_logs_an_entry_it_is_asked_to(setup):
     assert offered == {tool.__name__ for tool in READ_TOOLS} | {
         "WriteNote",
         "DeleteNote",
+        "RememberRule",
+        "ForgetMemory",
         "CreateProposal",
         "AddTransaction",
         "EditTransaction",

@@ -36,6 +36,38 @@ class ListMerchants(BaseModel):
     """List known canonical merchants with bilingual names, aliases, spend rules, and counts."""
 
 
+class ListMemories(BaseModel):
+    """List saved memory rules sorted by priority, hits, and label."""
+
+
+class RememberRule(BaseModel):
+    """Save a deterministic memory rule for future matching transactions."""
+
+    label: str = Field(default="", max_length=80)
+    merchant: str | None = Field(default=None, max_length=80)
+    raw_payee_pattern: str | None = Field(default=None, max_length=80)
+    keyword: str | None = Field(default=None, max_length=80)
+    amount_egp: float | None = Field(default=None, gt=0, le=100_000)
+    min_amount_egp: float | None = Field(default=None, ge=0, le=100_000)
+    max_amount_egp: float | None = Field(default=None, ge=0, le=100_000)
+    time_window: str | None = Field(
+        default=None,
+        max_length=20,
+        description="morning|afternoon|evening|night or HH:MM-HH:MM",
+    )
+    day_type: Literal["weekday", "weekend"] | None = None
+    set_note: str | None = Field(default=None, max_length=80)
+    set_merchant: str | None = Field(default=None, max_length=80)
+    set_category: str | None = Field(default=None, max_length=policy.CATEGORY_MAX)
+    set_kind: Literal["free", "fixed", "goal", "to_person", "from_person"] | None = None
+
+
+class ForgetMemory(BaseModel):
+    """Delete one saved memory rule by id."""
+
+    id: str = Field(pattern=r"^[\w-]{1,40}$")
+
+
 class Categories(BaseModel):
     """The category tree with this month's totals and limits."""
 
@@ -261,6 +293,7 @@ ACCESS: dict[str, tuple[type[BaseModel], ...]] = {
         QueryTransactions,
         SpendingBy,
         ListMerchants,
+        ListMemories,
         Categories,
         GoalsAndPlan,
         IncomePaths,
@@ -282,7 +315,7 @@ ACCESS: dict[str, tuple[type[BaseModel], ...]] = {
         SplitBill,
         SplitEntryCategories,
     ),
-    "notes": (WriteNote, DeleteNote),
+    "notes": (WriteNote, DeleteNote, RememberRule, ForgetMemory),
     "message": (SendMessage,),
     "propose": (CreateProposal,),
     "followups": (FollowUp, CancelFollowUp),
