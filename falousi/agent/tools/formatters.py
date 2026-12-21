@@ -63,6 +63,29 @@ def _category_view(node: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _top_merchant_view(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "name_en": row["name_en"],
+        "name_ar": row["name_ar"],
+        "total": fmt(row["total_pt"]),
+        "count": row["count"],
+    }
+
+
+def _merchant_summary(row: dict[str, Any]) -> dict[str, Any]:
+    fields = ("name", "name_en", "name_ar", "store_type", "category", "last_date")
+    data: dict[str, Any] = {f: str(row.get(f) or "") for f in fields}
+    return {
+        "id": str(row.get("RowKey") or ""),
+        **data,
+        "aliases": policy.merchant_aliases(row),
+        "rule_mode": str(row.get("rule_mode") or "auto"),
+        "count": int(row.get("count") or 0),
+    }
+
+
 def format_entry(row: dict[str, Any], names: dict[str, str]) -> dict[str, Any]:
     """Serialize one transaction row for read-only agent tool output."""
     base = {
@@ -80,4 +103,7 @@ def format_entry(row: dict[str, Any], names: dict[str, str]) -> dict[str, Any]:
             for share in policy.shares_of(row)
         },
     }
+    for key in ("merchant", "merchant_id"):
+        if row.get(key):
+            base[key] = row[key]
     return base | ({"receipt": _receipt_view(row["receipt"])} if row.get("receipt") else {})

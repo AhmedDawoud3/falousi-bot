@@ -115,6 +115,25 @@ class WriteOpsMixin(MetaOpsMixin):
                     fields[key] = ""
         return None
 
+    def _merchant_fields(self, raw: str | None) -> dict[str, str]:
+        merchant = (raw or "").strip()[:80]
+        if not merchant:
+            return {"merchant": "", "merchant_key": "", "merchant_id": ""}
+        resolved = self.core.resolve_merchant(merchant, allow_llm=False)
+        matched = resolved.get("row")
+        if matched is not None:
+            mk = str(matched["RowKey"])
+            return {
+                "merchant": str(matched.get("name") or merchant)[:80],
+                "merchant_key": mk,
+                "merchant_id": mk,
+            }
+        return {
+            "merchant": merchant,
+            "merchant_key": str(resolved.get("key") or policy.merchant_key(merchant)),
+            "merchant_id": "",
+        }
+
     def _edit_fields(
         self,
         row: dict[str, Any],
@@ -135,6 +154,8 @@ class WriteOpsMixin(MetaOpsMixin):
             fields["account"] = resolved_acc
         if args.note is not None:
             fields["note"] = args.note
+        if args.merchant is not None:
+            fields |= self._merchant_fields(args.merchant)
         err = self._apply_edit_kind_and_amount(row, args, fields, run_id, now)
         if err:
             return None, err
@@ -161,7 +182,8 @@ class WriteOpsMixin(MetaOpsMixin):
             if args.kind == "income"
             else self.core.category(args.category, self._writer(run_id, now))
         )
-        fields = {"PartitionKey": "t"} | transaction_row(
+        merchant_fields = self._merchant_fields(args.merchant) if args.merchant else {}
+        row = transaction_row(
             now,
             uuid4().hex[:8],
             date=entry_date,
@@ -176,6 +198,7 @@ class WriteOpsMixin(MetaOpsMixin):
             message_id=run_id,
             agent_run_id=run_id,
         )
+        fields = {"PartitionKey": "t"} | row | merchant_fields
         key = fields["RowKey"]
         self.store.add_transactions([{k: v for k, v in fields.items() if k != "PartitionKey"}])
         self.audit.record(run_id, "transactions", key, "add", None, fields, now)

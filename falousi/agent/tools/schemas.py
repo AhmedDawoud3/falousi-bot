@@ -22,13 +22,18 @@ class QueryTransactions(BaseModel):
     category: str | None = Field(description="A category path; entries anywhere under it match")
     note_contains: str | None
     kind: str | None
+    merchant: str | None = Field(default=None, description="Merchant name, canonical id, or alias")
 
 
 class SpendingBy(BaseModel):
     """Total of the owner's share of free spending for a month, grouped."""
 
-    group: Literal["category", "note"]
+    group: Literal["category", "note", "merchant"]
     month: str | None = Field(description="YYYY-MM, or null for the current month")
+
+
+class ListMerchants(BaseModel):
+    """List known canonical merchants with bilingual names, aliases, spend rules, and counts."""
 
 
 class Categories(BaseModel):
@@ -113,6 +118,7 @@ class AddTransaction(BaseModel):
     )
     date: str | None = Field(default=None, description="YYYY-MM-DD, or null for today")
     account: str | None = Field(default=None, description="Account name or id, or null for default")
+    merchant: str | None = Field(default=None, max_length=80)
     reason: str
 
 
@@ -128,6 +134,7 @@ class EditTransaction(BaseModel):
     account: str | None = Field(
         default=None, description="Account name or id, or null to keep unchanged"
     )
+    merchant: str | None = Field(default=None, max_length=80)
     reason: str
 
 
@@ -253,6 +260,7 @@ ACCESS: dict[str, tuple[type[BaseModel], ...]] = {
         MonthSummary,
         QueryTransactions,
         SpendingBy,
+        ListMerchants,
         Categories,
         GoalsAndPlan,
         IncomePaths,

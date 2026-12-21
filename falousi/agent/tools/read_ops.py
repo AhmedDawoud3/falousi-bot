@@ -7,11 +7,59 @@ from datetime import datetime
 from typing import Any
 
 from falousi import planner
-from falousi.agent.tools.formatters import _category_view, _receipt_view, _shown, format_entry
-from falousi.domain import dates, investments, policy
+from falousi.agent.tools.formatters import (
+    _category_view,
+    _merchant_summary,
+    _receipt_view,
+    _shown,
+    _top_merchant_view,
+    format_entry,
+)
+from falousi.domain import dates, investments, merchant_identity, policy
 from falousi.domain.money import fmt, to_pt
 
 QUERY_LIMIT = 200
+MERCHANTS_LIMIT = 100
+
+
+def _canon_merchant_id(row: dict[str, Any], alias_index: dict[str, dict[str, Any]]) -> str:
+    name = str(row.get("merchant") or "").strip()
+    cands = (
+        str(row.get("merchant_id") or "").strip(),
+        str(row.get("merchant_key") or "").strip(),
+        policy.merchant_key(name) if name else "",
+    )
+    for cand in cands:
+        hit = alias_index.get(cand) if cand else None
+        if hit is not None:
+            return str(hit.get("RowKey") or "").strip()
+    return ""
+
+
+def _unindexed_merchant_match(row: dict[str, Any], raw: str, mkey: str, norm: str) -> bool:
+    if str(row.get("merchant_id") or "").strip() == raw:
+        return True
+    name = str(row.get("merchant") or "")
+    row_mk = str(row.get("merchant_key") or "").strip()
+    if mkey and mkey in (row_mk, policy.merchant_key(name)):
+        return True
+    return bool(norm and norm == policy.normalize(name))
+
+
+def _filter_by_merchant(
+    rows: list[dict[str, Any]], query: str, merchants: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    raw = query.strip()
+    if not raw:
+        return rows
+    alias_index = merchant_identity.build_alias_index(merchants)
+    mkey = policy.merchant_key(raw)
+    target = alias_index.get(raw) or (alias_index.get(mkey) if mkey else None)
+    if target is not None:
+        target_id = str(target.get("RowKey") or "").strip()
+        return [r for r in rows if _canon_merchant_id(r, alias_index) == target_id]
+    norm = policy.normalize(raw)
+    return [r for r in rows if _unindexed_merchant_match(r, raw, mkey, norm)]
 
 
 class ReadOpsMixin:
@@ -85,12 +133,7 @@ class ReadOpsMixin:
             }
         return summary
 
-    def _tool_QueryTransactions(self, args: Any, _run: str, _now: datetime) -> dict[str, Any]:
-        rows = (
-            self.store.rows("transactions", "deleted eq false")
-            if not args.month
-            else self.core.month_rows(args.month)
-        )
+    def _apply_query_filters(self, rows: list[dict[str, Any]], args: Any) -> list[dict[str, Any]]:
         if args.category:
             key = self._input_key(args.category)
             rows = [r for r in rows if planner.row_in_category(r, key)]
@@ -99,6 +142,17 @@ class ReadOpsMixin:
             rows = [r for r in rows if needle in policy.normalize(r.get("note", ""))]
         if args.kind:
             rows = [r for r in rows if r["kind"] == args.kind]
+        if args.merchant:
+            rows = _filter_by_merchant(rows, args.merchant, self.core.catalog_merchants())
+        return rows
+
+    def _tool_QueryTransactions(self, args: Any, _run: str, _now: datetime) -> dict[str, Any]:
+        rows = (
+            self.store.rows("transactions", "deleted eq false")
+            if not args.month
+            else self.core.month_rows(args.month)
+        )
+        rows = self._apply_query_filters(rows, args)
         self._guard(_run).seen(rows)
         names = self._names()
         out: dict[str, Any] = {
@@ -122,12 +176,25 @@ class ReadOpsMixin:
                     for row in planner.top_notes(free)
                 ]
             }
+        if args.group == "merchant":
+            ranked = planner.top_merchants(free, self.core.catalog_merchants())
+            return {"groups": [_top_merchant_view(row) for row in ranked]}
         return {
             "groups": [
                 self._category_view(row)
                 for row in planner.by_category(free, self.store.rows("categories"))
             ]
         }
+
+    def _tool_ListMerchants(self, _args: Any, _run: str, _now: datetime) -> dict[str, Any]:
+        active = [
+            m for m in self.core.catalog_merchants() if not str(m.get("merged_into") or "").strip()
+        ]
+        ranked = sorted(
+            active,
+            key=lambda row: (-int(row.get("count") or 0), str(row.get("name") or "")),
+        )
+        return {"merchants": [_merchant_summary(row) for row in ranked[:MERCHANTS_LIMIT]]}
 
     def _tool_Categories(self, _args: Any, _run: str, now: datetime) -> dict[str, Any]:
         tree = planner.by_category(
