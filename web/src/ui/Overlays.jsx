@@ -1,5 +1,6 @@
 import clsx from "clsx";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useLanguage } from "../i18n/index.jsx";
 import { IconClose } from "./Icons.jsx";
 import { egpNumber, formatNumber } from "./money.js";
@@ -73,10 +74,10 @@ export function Sheet({
         ? "sm:max-w-md"
         : "sm:max-w-lg";
 
-  return (
+  const sheetNode = (
     <div
       className={clsx(
-        "fixed inset-0 z-50 flex bg-black/55",
+        "fixed inset-0 z-50 mt-0 flex bg-black/55",
         isDrawer
           ? "items-end sm:items-stretch sm:justify-end p-0"
           : "items-end sm:items-center justify-center p-0 sm:p-4",
@@ -111,7 +112,7 @@ export function Sheet({
             <IconClose />
           </button>
         </div>
-        <div className="p-5 overflow-y-auto scroll-contain flex-1">{children}</div>
+        <div className="p-5 overflow-y-auto scroll-contain min-h-0 flex-1">{children}</div>
         {footer && (
           <div
             className={clsx(
@@ -125,6 +126,8 @@ export function Sheet({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(sheetNode, document.body) : sheetNode;
 }
 
 /**

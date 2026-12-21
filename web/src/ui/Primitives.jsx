@@ -174,11 +174,11 @@ export function Button({
 }
 
 const CONTROL_BASE =
-  "w-full rounded-control border border-control bg-surface text-ink placeholder:text-faint transition-colors focus:outline-none focus:border-brand disabled:opacity-50";
+  "block w-full shrink-0 rounded-control border border-control bg-surface text-ink placeholder:text-faint transition-colors focus:outline-none focus:border-brand disabled:opacity-50";
 
 export function Field({ label, hint, error, className = "", children }) {
   return (
-    <div className={clsx("space-y-1.5", className)}>
+    <div className={clsx("flex flex-col gap-1.5", className)}>
       {label && (
         <label className="block text-[13px] font-medium text-muted leading-snug">{label}</label>
       )}
@@ -194,7 +194,9 @@ export function Input({ className = "", compact = false, ...rest }) {
     <input
       className={clsx(
         CONTROL_BASE,
-        compact ? "h-8 px-2.5 text-[13px]" : "h-10 px-3 text-sm",
+        compact
+          ? "h-8 min-h-8 px-2.5 py-1 text-[13px] leading-tight"
+          : "h-10 min-h-10 px-3 py-1.5 text-sm leading-normal",
         className,
       )}
       {...rest}
@@ -207,7 +209,9 @@ export function Select({ className = "", compact = false, children, ...rest }) {
     <select
       className={clsx(
         CONTROL_BASE,
-        compact ? "h-8 px-2.5 text-[13px]" : "h-10 px-3 text-sm",
+        compact
+          ? "h-8 min-h-8 px-2.5 py-1 text-[13px] leading-tight"
+          : "h-10 min-h-10 px-3 py-1.5 text-sm leading-normal",
         className,
       )}
       {...rest}
