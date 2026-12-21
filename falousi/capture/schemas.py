@@ -229,6 +229,21 @@ class BudgetSplitSuggestion(BaseModel):
 class MerchantAliasMatch(BaseModel):
     merchant_key: str
     confidence: Literal["high", "low"]
+    name_en: str = ""
+    name_ar: str = ""
+
+
+class MerchantDupCluster(BaseModel):
+    target_key: str
+    source_keys: list[str]
+    name_en: str = ""
+    name_ar: str = ""
+    reason: str = ""
+    confidence: Literal["high", "medium", "low"]
+
+
+class MerchantDedupResult(BaseModel):
+    clusters: list[MerchantDupCluster]
 
 
 class SmsMatchDecision(BaseModel):
@@ -252,6 +267,8 @@ __all__ = [
     "Item",
     "LineCategory",
     "MerchantAliasMatch",
+    "MerchantDedupResult",
+    "MerchantDupCluster",
     "Other",
     "ParseResult",
     "ReadHolding",

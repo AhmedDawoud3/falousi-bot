@@ -6,6 +6,7 @@ import json
 import os
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from itertools import islice
 from typing import Any
 
@@ -75,6 +76,8 @@ def _catalog_entry(row: dict[str, Any]) -> dict[str, Any] | None:
     return {
         "RowKey": key,
         "name": name,
+        "name_en": str(row.get("name_en") or "").strip(),
+        "name_ar": str(row.get("name_ar") or "").strip(),
         "aliases": str(row.get("aliases") or "[]"),
         "store_type": str(row.get("store_type") or ""),
     }
@@ -151,8 +154,13 @@ class Store:
                 before["trace"], "corrected", {"row": row, "before": dict(before), "after": after}
             )
 
-    def _sync_shared_merchant(self, row: str, fields: dict[str, Any]) -> None:
-        if not any(fields.get(k) for k in ("name", "aliases", "store_type")):
+    def _sync_shared_merchant(
+        self, row: str, fields: dict[str, Any], *, replace_aliases: bool = False
+    ) -> None:
+        sync_keys = ("name", "name_en", "name_ar", "aliases", "store_type")
+        if not any(fields.get(k) for k in sync_keys) and not (
+            replace_aliases and "aliases" in fields
+        ):
             return
         try:
             cur = dict(self.tables["merchants"].get_entity(SHARED_MERCHANTS_PK, row))
@@ -161,17 +169,29 @@ class Store:
         name = str(fields.get("name") or cur.get("name") or "").strip()
         if not name:
             return
+        aliases = (
+            _merge_alias_json(None, fields["aliases"])
+            if replace_aliases and "aliases" in fields
+            else _merge_alias_json(cur.get("aliases"), fields.get("aliases"))
+        )
         shared = {
             "PartitionKey": SHARED_MERCHANTS_PK,
             "RowKey": row,
             "name": name,
-            "aliases": _merge_alias_json(cur.get("aliases"), fields.get("aliases")),
+            "name_en": str(fields.get("name_en") or cur.get("name_en") or "").strip(),
+            "name_ar": str(fields.get("name_ar") or cur.get("name_ar") or "").strip(),
+            "aliases": aliases,
             "store_type": str(fields.get("store_type") or cur.get("store_type") or ""),
         }
         self.tables["merchants"].upsert_entity(shared)
 
+    def delete_shared_merchant(self, row: str) -> None:
+        """Delete a row from the shared merchant catalog if present."""
+        with suppress(ResourceNotFoundError):
+            self.tables["merchants"].delete_entity(SHARED_MERCHANTS_PK, row)
+
     def shared_merchants(self) -> list[dict[str, Any]]:
-        """Read shared canonical merchant facts (`name`, `aliases`, `store_type` only)."""
+        """Read shared merchant facts (`name`, `name_en`, `name_ar`, `aliases`, `store_type`)."""
         by_key: dict[str, dict[str, Any]] = {}
         for pk in ("m", SHARED_MERCHANTS_PK):
             for raw in self.tables["merchants"].query_entities(f"PartitionKey eq '{pk}'"):
@@ -195,7 +215,9 @@ class Store:
             self.service.create_table_if_not_exists(table)
             return fn()
 
-    def merge(self, table: str, row: str, fields: dict[str, Any]) -> None:
+    def merge(
+        self, table: str, row: str, fields: dict[str, Any], *, replace_aliases: bool = False
+    ) -> None:
         trace.write(table, row, "merge", fields)
         self._noticed(table, row, fields)
         pk = self.partition_key(table)
@@ -204,10 +226,12 @@ class Store:
             lambda: self.tables[table].upsert_entity({"PartitionKey": pk, "RowKey": row} | fields),
         )
         if table == "merchants":
-            self._sync_shared_merchant(row, fields)
+            self._sync_shared_merchant(row, fields, replace_aliases=replace_aliases)
         self.bust_cache(table)
 
-    def put(self, table: str, row: str, fields: dict[str, Any]) -> None:
+    def put(
+        self, table: str, row: str, fields: dict[str, Any], *, replace_aliases: bool = False
+    ) -> None:
         trace.write(table, row, "put", fields)
         pk = self.partition_key(table)
         self._with_table(
@@ -217,7 +241,7 @@ class Store:
             ),
         )
         if table == "merchants":
-            self._sync_shared_merchant(row, fields)
+            self._sync_shared_merchant(row, fields, replace_aliases=replace_aliases)
         self.bust_cache(table)
 
     def change(

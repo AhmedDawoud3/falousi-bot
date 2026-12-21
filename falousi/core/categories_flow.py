@@ -18,6 +18,28 @@ from falousi.core.shared import (
 from falousi.domain import policy
 
 
+def _format_merchant_label(row: dict[str, Any]) -> str:
+    en = str(row.get("name_en") or "").strip()
+    ar = str(row.get("name_ar") or "").strip()
+    if en and ar and en.lower() != ar.lower():
+        return f"{en} / {ar}"
+    return en or ar or str(row.get("name") or "").strip()
+
+
+def _known_merchant_labels(merchants: list[dict[str, Any]], limit: int = 60) -> list[str]:
+    rows = [m for m in merchants if isinstance(m, dict)]
+    rows.sort(key=lambda m: str(m.get("last_date") or ""), reverse=True)
+    rows.sort(key=lambda m: int(m.get("count") or 0), reverse=True)
+    labels: list[str] = []
+    for row in rows:
+        label = _format_merchant_label(row)
+        if label and label not in labels:
+            labels.append(label)
+        if len(labels) >= limit:
+            break
+    return labels
+
+
 class CategoriesFlowMixin(_CoreBase):
     """Manage category taxonomy, stats, tidy proposals, and owner lessons."""
 
@@ -255,6 +277,7 @@ class CategoriesFlowMixin(_CoreBase):
             "accounts": [row["name"] for row in self.read_accounts()],
             "people": people,
             "examples": self.examples(text),
+            "known_merchants": _known_merchant_labels(self.catalog_merchants()),
         }
 
     def _learned_data(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:

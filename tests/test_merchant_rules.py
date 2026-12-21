@@ -142,7 +142,9 @@ def test_merchants_api_and_entry_rule_learning(store):
     assert updated["ok"] is True
 
     listing = web.get("merchants")
-    deal = next(m for m in listing["merchants"] if m["key"] == "dealapp")
+    deal = next(m for m in listing["merchants"] if "dealapp" in m["aliases"])
+    deal_key = deal["key"]
+    assert policy.is_canonical_id(deal_key)
     assert deal["rule_mode"] == "variable"
     assert len(deal["amount_rules"]) == 1
     assert deal["amount_rules"][0]["pt"] == 8600
@@ -150,7 +152,7 @@ def test_merchants_api_and_entry_rule_learning(store):
 
     # Patch merchant rule_mode and defaults via Settings API.
     patched = web.post(
-        "merchants/dealapp",
+        f"merchants/{deal_key}",
         {
             "rule_mode": "fixed",
             "default_kind": "free",
@@ -163,8 +165,8 @@ def test_merchants_api_and_entry_rule_learning(store):
     assert patched["merchant"]["rule_mode"] == "fixed"
 
     # Delete amount rule by index.
-    resp = web.call("DELETE", "/api/merchants/dealapp/amount-rules/0")
+    resp = web.call("DELETE", f"/api/merchants/{deal_key}/amount-rules/0")
     assert resp.status == 200
     after = web.get("merchants")
-    deal_after = next(m for m in after["merchants"] if m["key"] == "dealapp")
+    deal_after = next(m for m in after["merchants"] if m["key"] == deal_key)
     assert deal_after["amount_rules"] == []

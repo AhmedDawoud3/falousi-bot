@@ -509,8 +509,8 @@ def test_prices_learn_only_printed_or_owner_and_backfill_idempotent(store):
     assert first_counts["prices"] >= 1 and second_counts["prices"] >= 1
     p_row = next(r for r in store.rows("prices") if r["item_key"] == "لبن")
     assert p_row["count"] == 1
-    m_row = store.get("merchants", policy.merchant_key("مترو/المعادي"))
-    assert m_row is not None and m_row["count"] == 1
+    m_row, amb = policy.match_merchant_v2("مترو/المعادي", store.rows("merchants"))
+    assert m_row is not None and not amb and m_row["count"] == 1
 
     dumped = json.loads(gzip.decompress(export.dump(store)).decode())
     assert "prices" in dumped["tables"]

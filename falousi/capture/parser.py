@@ -87,6 +87,7 @@ def parse_text(
     accounts: Sequence[str] = (),
     people: Sequence[str] = (),
     examples: Sequence[str] = (),
+    known_merchants: Sequence[str] = (),
     reasoning_effort: str = "low",
     on_usage: Callable[[Any], None] | None = None,
 ) -> ParseResult:
@@ -99,6 +100,7 @@ def parse_text(
         accounts=", ".join(accounts) or "(none)",
         people=", ".join(people) or "(none)",
         examples=_examples_block(examples),
+        known_merchants=", ".join(known_merchants) or "(none)",
     )
     options: dict[str, Any] = {"reasoning_effort": reasoning_effort} if reasoning_effort else {}
     return parse_structured(

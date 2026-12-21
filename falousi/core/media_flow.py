@@ -139,6 +139,7 @@ class MediaFlowMixin(_CoreBase):
             if m_key:
                 fields["merchant"] = canonical_merchant
                 fields["merchant_key"] = m_key
+                fields["merchant_id"] = matched_merchant["RowKey"] if matched_merchant else ""
             if rt:
                 fields["time"] = rt
             if category:
@@ -165,6 +166,7 @@ class MediaFlowMixin(_CoreBase):
             if merchant and merchant != messages.SCREENSHOT_NOTE
             else "",
             merchant_key=m_key,
+            merchant_id=matched_merchant["RowKey"] if matched_merchant else "",
             merchant_detail=merchant_detail,
             merchant_spoken=merchant,
             merchant_matched=bool(matched_merchant),
@@ -247,11 +249,15 @@ class MediaFlowMixin(_CoreBase):
         if matched_m and m_kind in ("free", "fixed") and kind == "free":
             kind = m_kind
         note_text = m_note[:80] if (matched_m and m_note) else fields["note"]
+        raw_note = (
+            fields["note"] if (matched_m and m_note and m_note[:80] != fields["note"]) else ""
+        )
         item_cat = "" if kind == "refund" else (cat or fields["category"])
         item = policy.new_item(
             amount,
             note_text,
             kind,
+            raw_note=raw_note,
             category=item_cat,
             category_source="rule" if matched_m and cat else "",
             merchant=matched_m["name"] if matched_m else sms_merchant,
@@ -260,6 +266,7 @@ class MediaFlowMixin(_CoreBase):
                 if matched_m
                 else (policy.merchant_key(sms_merchant) if sms_merchant else "")
             ),
+            merchant_id=matched_m["RowKey"] if matched_m else "",
             merchant_detail=(
                 (
                     matched_m.get("store_type")

@@ -289,6 +289,8 @@ class FriendsFlowMixin(_CoreBase):
             friend_handle=str(payload.get("from_handle") or ""),
         )
         merchant = str(payload.get("merchant") or "")[:80]
+        resolved_m = self.resolve_merchant(merchant, allow_llm=False) if merchant else {}
+        matched_m = resolved_m.get("row")
         doc = transaction_row(
             now,
             uuid4().hex[:8],
@@ -299,8 +301,13 @@ class FriendsFlowMixin(_CoreBase):
             shares=json.dumps([{"person": payer_key, "pt": -share_pt}], ensure_ascii=False),
             kind="free",
             note=str(payload.get("note") or payer_name)[:80],
-            merchant=merchant,
-            merchant_key=policy.merchant_key(merchant) if merchant else "",
+            merchant=matched_m["name"] if matched_m else merchant,
+            merchant_key=(
+                matched_m["RowKey"]
+                if matched_m
+                else (policy.merchant_key(merchant) if merchant else "")
+            ),
+            merchant_id=matched_m["RowKey"] if matched_m else "",
             source="friend_split",
             channel="web",
             account=self.default_account(),

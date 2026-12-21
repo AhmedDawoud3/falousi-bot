@@ -217,6 +217,16 @@ def build_core_steps(
             known,
         )
 
+    def dedup_merchants(known: list[dict[str, Any]]) -> Any:
+        from falousi.capture.estimators import dedup_merchants as dedup_fn
+
+        return _capped_match_step(
+            "dedup_merchants",
+            dedup_fn,
+            {"candidates": len(known)},
+            known,
+        )
+
     def match_sms_candidate(incoming: dict[str, Any], candidates: list[dict[str, Any]]) -> Any:
         from falousi.capture import parser as parser_mod
 
@@ -242,6 +252,7 @@ def build_core_steps(
         "listen": listen,
         "guess": guess,
         "match_merchant_alias": match_merchant_alias,
+        "dedup_merchants": dedup_merchants,
         "match_sms_candidate": match_sms_candidate,
     }
 

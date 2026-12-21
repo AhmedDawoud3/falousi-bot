@@ -15,6 +15,7 @@ from falousi.core.item_saver import ItemSaverMixin
 from falousi.core.ledger_flow import LedgerFlowMixin
 from falousi.core.media_flow import MediaFlowMixin
 from falousi.core.merchants_flow import MerchantsFlowMixin
+from falousi.core.merchants_merge import MerchantsMergeMixin
 from falousi.core.pending_flow import PendingFlowMixin
 from falousi.core.pool_flow import PoolFlowMixin
 from falousi.core.reimburse_flow import ReimburseFlowMixin
@@ -72,6 +73,7 @@ class Core(
     CategoriesFlowMixin,
     FriendsFlowMixin,
     MerchantsFlowMixin,
+    MerchantsMergeMixin,
     EnrichmentFlowMixin,
 ):
     """Application use-cases composed from pure domain policy and storage."""
@@ -91,6 +93,7 @@ class Core(
         tidy_categories: Any = None,
         estimate_price: Any = None,
         match_merchant_alias: Any = None,
+        dedup_merchants: Any = None,
         match_sms_candidate: Any = None,
         categorize_decision: Any = None,
         plan_category_command: Any = None,
@@ -111,6 +114,7 @@ class Core(
         self._tidy_categories = tidy_categories
         self._estimate_price = estimate_price
         self._match_merchant_alias = match_merchant_alias
+        self._dedup_merchants = dedup_merchants
         self._match_sms_candidate = match_sms_candidate
         self._categorize_decision = categorize_decision
         self._plan_category_command = plan_category_command

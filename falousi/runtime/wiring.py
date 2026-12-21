@@ -217,6 +217,7 @@ def build_deps(http: Any) -> Deps:
             tidy_categories=u_steps["tidy_categories"],
             estimate_price=u_steps["estimate_price"],
             match_merchant_alias=u_steps["match_merchant_alias"],
+            dedup_merchants=u_steps["dedup_merchants"],
             match_sms_candidate=u_steps["match_sms_candidate"],
             categorize_decision=u_steps["categorize_decision"],
             categorize_lines_v2=u_steps["categorize_lines_v2"],

@@ -1,3 +1,5 @@
 prompt: |
-  Match a raw merchant or payment descriptor (which may be transliterated English, truncated, or prefixed by a payment processor) to one of the known Egyptian merchants below.
-  Return exact merchant_key and confidence='high' ONLY if clearly the same merchant; otherwise return merchant_key='' and confidence='low'.
+  Match a raw merchant or payment descriptor (Arabic, English, transliterated, truncated, or prefixed by a payment processor) against the known merchants in <known_merchants>.
+  {% include 'partials/data_boundary.jinja2' %}
+  Return exact merchant_key, clean canonical brand names name_en (English) and name_ar (Arabic), and confidence='high' ONLY if clearly the same real-world business.
+  Otherwise return merchant_key='', name_en='', name_ar='', and confidence='low'.

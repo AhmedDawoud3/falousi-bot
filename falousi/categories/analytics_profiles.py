@@ -17,8 +17,9 @@ from falousi.categories.analytics_slices import (
     _row_category_slices,
 )
 from falousi.categories.analytics_views import _month_cat_totals
-from falousi.domain import policy
+from falousi.domain.merchant_identity import build_alias_index
 from falousi.domain.money import delta_pct as _delta_pct
+from falousi.planner.breakdowns import resolve_merchant_meta
 
 
 def _percentile(sorted_vals: Sequence[int], pct: float) -> int:
@@ -230,7 +231,8 @@ def category_weekday_heatmap(
 def _collect_merchant_grid(
     period_rows: Sequence[dict[str, Any]],
     nodes: dict[str, dict[str, Any]],
-    m_names: dict[str, str],
+    alias_index: dict[str, dict[str, Any]],
+    m_meta: dict[str, dict[str, str]],
     top_cat_ids: set[str],
     basis: str,
 ) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
@@ -238,10 +240,11 @@ def _collect_merchant_grid(
     grid: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for row in period_rows:
         raw_m = str(row.get("merchant") or "").strip()
-        mk = str(row.get("merchant_key") or (policy.merchant_key(raw_m) if raw_m else "")).strip()
-        if not mk:
+        resolved = resolve_merchant_meta(row, raw_m, alias_index)
+        if resolved is None:
             continue
-        m_names.setdefault(mk, raw_m or mk)
+        mk, display, name_en, name_ar = resolved
+        m_meta.setdefault(mk, {"label": display, "name_en": name_en, "name_ar": name_ar})
         for cid, pt in _row_category_slices(row, nodes, basis):
             m_totals[mk] += pt
             if cid in top_cat_ids:
@@ -278,12 +281,23 @@ def category_merchant_heatmap(
 ) -> dict[str, Any]:
     cur_pt, _, _ = _aggregate_by_node(period_rows, nodes, basis)
     top_cat_ids = [cid for cid, _ in sorted(cur_pt.items(), key=lambda p: (-p[1], p[0]))[:top_cats]]
-    m_names = {m["RowKey"]: m.get("name") or m["RowKey"] for m in merchants if m.get("RowKey")}
-    m_totals, grid = _collect_merchant_grid(period_rows, nodes, m_names, set(top_cat_ids), basis)
+    alias_index = build_alias_index(list(merchants))
+    m_meta: dict[str, dict[str, str]] = {}
+    m_totals, grid = _collect_merchant_grid(
+        period_rows, nodes, alias_index, m_meta, set(top_cat_ids), basis
+    )
     top_m = [mk for mk, _ in sorted(m_totals.items(), key=lambda p: (-p[1], p[0]))[:top_merchants]]
     rows_out, max_val = _heatmap_rows(top_cat_ids, top_m, grid, nodes)
     return {
-        "columns": [{"key": mk, "label": m_names.get(mk, mk)} for mk in top_m],
+        "columns": [
+            {
+                "key": mk,
+                "label": m_meta[mk]["label"],
+                "name_en": m_meta[mk]["name_en"],
+                "name_ar": m_meta[mk]["name_ar"],
+            }
+            for mk in top_m
+        ],
         "rows": rows_out,
         "max_pt": max_val,
     }

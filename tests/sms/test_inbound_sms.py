@@ -667,7 +667,7 @@ def test_parser_closed_helpers_cover_alias_match_and_budget():
         },
         on_usage=usages.append,
     )
-    assert m_res == {"merchant_key": "alnour", "confidence": "high"}
+    assert m_res == {"merchant_key": "alnour", "confidence": "high", "name_en": "", "name_ar": ""}
     assert s_res == {"match_id": "m1", "confidence": "high"}
     assert b_res["free_egp"] == 100
     assert len(usages) == 3 and len(seen) == 3

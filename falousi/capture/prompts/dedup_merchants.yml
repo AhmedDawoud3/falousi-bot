@@ -1,0 +1,12 @@
+prompt: |
+  Group duplicate merchants in <known_merchants> that refer to the exact same real-world business across Arabic/English scripts, transliterations, spelling variants/typos, branch suffixes, or payment gateway prefixes (e.g., FAWRY*, PAYMOB*, GEIDEA*, MPGS*, INSTAPAY*, POS).
+  {% include 'partials/data_boundary.jinja2' %}
+  - For each duplicate group, return `{target_key, source_keys, name_en, name_ar, reason, confidence}`:
+    - `target_key`: exact key of the best canonical merchant row (preferring higher count and cleaner brand name).
+    - `source_keys`: list of other exact keys to merge into `target_key` (never include `target_key`).
+    - `name_en`: clean canonical English brand name (or '' if unknown).
+    - `name_ar`: clean canonical Arabic brand name (or '' if unknown).
+    - `reason`: short reason explaining why they are the same business.
+    - `confidence`: `'high'`, `'medium'`, or `'low'`.
+  - Group ONLY clearly identical businesses. Do not merge distinct businesses that merely share a category or generic word.
+  - Return an empty `clusters` list when no duplicates exist.

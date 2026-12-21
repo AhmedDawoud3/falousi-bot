@@ -15,7 +15,6 @@ from falousi.core.shared import (
 )
 from falousi.domain import messages, policy, prices
 from falousi.domain.money import to_pt
-from falousi.storage.store import PARTITIONS
 
 
 class SpokenReceiptFlowMixin(_CoreBase):
@@ -196,41 +195,8 @@ class SpokenReceiptFlowMixin(_CoreBase):
         ]
 
     def _match_merchant(self, spoken: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
-        if not spoken or "merchants" not in PARTITIONS:
-            return None, []
-        merchants = self.catalog_merchants()
-        row, ambiguous = policy.match_merchant(spoken, merchants)
-        if ambiguous:
-            cands = [cand for _, cand in policy.merchant_candidates(spoken, merchants)[:2]]
-            return None, cands
-        if row is None and merchants and self._match_merchant_alias:
-            compact = [
-                {
-                    "key": m["RowKey"],
-                    "name": m.get("name", ""),
-                    "store_type": m.get("store_type", ""),
-                }
-                for m in merchants[:40]
-            ]
-            guess = self._match_merchant_alias(spoken, compact)
-            if (
-                isinstance(guess, dict)
-                and guess.get("confidence") == "high"
-                and guess.get("merchant_key")
-            ):
-                hit = next((m for m in merchants if m["RowKey"] == guess["merchant_key"]), None)
-                if hit:
-                    aliases = policy.merchant_aliases(hit)
-                    vk = policy.merchant_key(spoken)
-                    if vk and vk not in aliases:
-                        aliases.append(vk)
-                        self.store.merge(
-                            "merchants",
-                            hit["RowKey"],
-                            {"aliases": json.dumps(aliases, ensure_ascii=False)},
-                        )
-                    return hit, []
-        return row, []
+        resolved = self.resolve_merchant(spoken, allow_llm=True)
+        return resolved["row"], resolved["candidates"]
 
     @staticmethod
     def _apply_merchant_to_item(
@@ -241,6 +207,7 @@ class SpokenReceiptFlowMixin(_CoreBase):
     ) -> None:
         item["merchant"] = match["name"]
         item["merchant_key"] = match["RowKey"]
+        item["merchant_id"] = match["RowKey"]
         item["merchant_detail"] = (
             match.get("store_type") or (match.get("category") or "").split(policy.CATEGORY_SEP)[-1]
         )

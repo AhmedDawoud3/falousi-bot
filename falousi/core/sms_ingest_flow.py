@@ -132,11 +132,13 @@ class SmsIngestFlowMixin(_CoreBase):
         if matched_m and m_kind in ("free", "fixed") and kind == "free":
             kind = m_kind
         note_text = m_note[:80] if (matched_m and m_note) else (sms_desc or fields["note"])
+        raw_note = sms_desc if (matched_m and m_note and m_note[:80] != sms_desc) else ""
         item_cat = "" if kind == "refund" else (cat or fields["category"])
         item = policy.new_item(
             amount,
             note_text,
             kind,
+            raw_note=raw_note,
             category=item_cat,
             category_source="rule" if matched_m and cat else "",
             merchant=matched_m["name"] if matched_m else sms_merchant or sms_desc,
@@ -145,6 +147,7 @@ class SmsIngestFlowMixin(_CoreBase):
                 if matched_m
                 else (policy.merchant_key(sms_desc) if sms_desc else "")
             ),
+            merchant_id=matched_m["RowKey"] if matched_m else "",
             merchant_detail=(matched_m.get("store_type") or "") if matched_m else "",
             merchant_spoken=sms_desc,
             merchant_matched=bool(matched_m),

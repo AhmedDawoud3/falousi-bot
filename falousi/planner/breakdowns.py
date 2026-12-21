@@ -6,6 +6,7 @@ from collections import defaultdict
 from decimal import Decimal
 from typing import Any
 
+from falousi.domain.merchant_identity import build_alias_index
 from falousi.domain.policy import (
     CATEGORY_SEP,
     category_key,
@@ -190,6 +191,36 @@ def top_items(
     return sorted(groups.values(), key=lambda g: (-g["total_pt"], -g["count"], g["key"]))[:limit]
 
 
+def resolve_merchant_meta(
+    row: dict[str, Any],
+    raw_name: str,
+    alias_index: dict[str, dict[str, Any]],
+) -> tuple[str, str, str, str] | None:
+    """Resolve a row's canonical `(id, display, name_en, name_ar)` via `alias_index`."""
+    raw_id = str(row.get("merchant_id") or "").strip()
+    raw_mk = str(row.get("merchant_key") or "").strip()
+    fallback_mk = merchant_key(raw_name) if raw_name else ""
+    lookup = raw_id or raw_mk or fallback_mk
+    if not lookup and not raw_name:
+        return None
+    canon = next(
+        (
+            alias_index[cand]
+            for cand in (raw_id, raw_mk, fallback_mk)
+            if cand and cand in alias_index
+        ),
+        None,
+    )
+    if canon is None:
+        key = lookup or normalize(raw_name) or raw_name
+        return key, raw_name or key, "", ""
+    canon_id = str(canon.get("RowKey") or lookup or raw_name).strip()
+    name_en = str(canon.get("name_en") or "").strip()
+    name_ar = str(canon.get("name_ar") or "").strip()
+    display = str(canon.get("name") or "").strip() or name_en or name_ar or raw_name or canon_id
+    return canon_id, display, name_en, name_ar
+
+
 def top_merchants(
     rows: list[dict[str, Any]],
     merchants: tuple[dict[str, Any], ...] | list[dict[str, Any]] = (),
@@ -198,19 +229,27 @@ def top_merchants(
     sort: str = "amount",
 ) -> list[dict[str, Any]]:
     """Rank merchants in period rows by spend or visit count."""
-    canonical = {m["RowKey"]: m.get("name") or "" for m in merchants if m.get("RowKey")}
+    alias_index = build_alias_index(list(merchants))
     groups: dict[str, dict[str, Any]] = {}
     for row in rows:
         rec = _parse_receipt_json(row)
         raw_name = str(row.get("merchant") or (rec.get("merchant") if rec else "") or "").strip()
-        mk = str(
-            row.get("merchant_key") or (merchant_key(raw_name) if raw_name else "") or ""
-        ).strip()
-        if not mk and not raw_name:
+        resolved = resolve_merchant_meta(row, raw_name, alias_index)
+        if resolved is None:
             continue
-        key = mk or normalize(raw_name) or raw_name
-        display = canonical.get(mk) or raw_name or mk
-        bucket = groups.setdefault(key, {"key": key, "name": display, "total_pt": 0, "count": 0})
+        canon_id, display, name_en, name_ar = resolved
+        bucket = groups.setdefault(
+            canon_id,
+            {
+                "id": canon_id,
+                "key": canon_id,
+                "name": display,
+                "name_en": name_en,
+                "name_ar": name_ar,
+                "total_pt": 0,
+                "count": 0,
+            },
+        )
         bucket["total_pt"] += _row_value(row, basis)
         bucket["count"] += 1
     if sort == "count":

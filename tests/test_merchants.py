@@ -187,9 +187,11 @@ def test_unknown_merchant_creates_new_row_and_backup_covers_merchants(store):
     )
     bot.core.handle_screenshot(r, "telegram", "u1", NOW)
     key = policy.merchant_key("جورميه مصر")
-    row = store.get("merchants", key)
-    assert row is not None
+    row, amb = policy.match_merchant_v2("جورميه مصر", store.rows("merchants"))
+    assert row is not None and amb is False
+    assert policy.is_canonical_id(row["RowKey"])
     assert row["name"] == "جورميه مصر"
+    assert row["name_ar"] == "جورميه مصر"
     assert row["store_type"] == "بقالة"
     assert row["category"] == "أكل › بقالة"
     assert row["count"] == 1
@@ -197,4 +199,4 @@ def test_unknown_merchant_creates_new_row_and_backup_covers_merchants(store):
 
     # Export covers merchants
     dumped = json.loads(gzip.decompress(export.dump(store)).decode())
-    assert key in {m["RowKey"] for m in dumped["tables"]["merchants"]}
+    assert row["RowKey"] in {m["RowKey"] for m in dumped["tables"]["merchants"]}

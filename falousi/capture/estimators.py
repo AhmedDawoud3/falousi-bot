@@ -10,6 +10,7 @@ from typing import Any
 from falousi.capture.schemas import (
     BudgetSplitSuggestion,
     MerchantAliasMatch,
+    MerchantDedupResult,
     SmsMatchDecision,
     UnitPriceEstimate,
 )
@@ -119,6 +120,27 @@ def suggest_budget_split(
     )
 
 
+def _merchant_count(item: Any) -> int:
+    if not isinstance(item, dict):
+        return 0
+    try:
+        return int(item.get("count") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _sort_merchants(known_merchants: Sequence[Any], limit: int | None = 60) -> list[Any]:
+    """Sort merchant dicts by (-count, -last_date) when present, optionally capped at `limit`."""
+    items = list(known_merchants)
+    if any(isinstance(m, dict) and ("count" in m or "last_date" in m) for m in items):
+        items.sort(
+            key=lambda m: str(m.get("last_date") or "") if isinstance(m, dict) else "",
+            reverse=True,
+        )
+        items.sort(key=_merchant_count, reverse=True)
+    return items[:limit] if limit is not None else items
+
+
 def match_merchant_alias(
     client: Any,
     deployment: str,
@@ -129,13 +151,40 @@ def match_merchant_alias(
     """Match a raw merchant/payment string to a known Egyptian merchant row key."""
     if not spoken or not known_merchants:
         return None
-    payload = {"spoken": str(spoken)[:80], "known": list(known_merchants[:40])}
+    top = _sort_merchants(known_merchants, limit=60)
+    known_json = json.dumps(top, ensure_ascii=False)
+    user_payload = (
+        f"Spoken: {str(spoken)[:80]}\n<known_merchants>\n{known_json}\n</known_merchants>"
+    )
     return _parse_closed_dict(
         client,
         deployment,
         "match_merchant",
-        payload,
+        user_payload,
         MerchantAliasMatch,
+        on_usage=on_usage,
+    )
+
+
+def dedup_merchants(
+    client: Any,
+    deployment: str,
+    known_merchants: Sequence[Any],
+    on_usage: Callable[[Any], None] | None = None,
+) -> dict[str, Any] | None:
+    """Group duplicate merchants across scripts, transliterations, typos, and gateway prefixes."""
+    if len(known_merchants) < 2:
+        return None
+    ordered = _sort_merchants(known_merchants, limit=None)
+    known_json = json.dumps(ordered, ensure_ascii=False)
+    user_payload = f"<known_merchants>\n{known_json}\n</known_merchants>"
+    return _parse_closed_dict(
+        client,
+        deployment,
+        "dedup_merchants",
+        user_payload,
+        MerchantDedupResult,
+        timeout=30,
         on_usage=on_usage,
     )
 

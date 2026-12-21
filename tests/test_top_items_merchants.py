@@ -4,7 +4,7 @@ import json
 
 from test_web import Client
 
-from falousi import planner
+from falousi import cat_analytics, planner
 from falousi.domain import dates, policy
 from falousi.storage.store import TRANSACTION_DEFAULTS, time_key
 
@@ -258,3 +258,41 @@ def test_dashboard_returns_top_items_merchants_and_entries_filter_drilldown(stor
 
     by_merchant = client.get("entries", query={"month": "2026-10", "merchant": "دلتا ماركت"})
     assert [e["id"] for e in by_merchant["entries"]] == [tx1["RowKey"]]
+
+
+def test_top_merchants_collapses_bilingual_aliases_and_merged_rows():
+    merchants = [
+        {
+            "RowKey": "mer_a1b2c3d4",
+            "name": "Amazon",
+            "name_en": "Amazon",
+            "name_ar": "امازون",
+            "aliases": '["amazon", "امازون"]',
+        },
+        {
+            "RowKey": "امازون",
+            "name": "امازون",
+            "merged_into": "mer_a1b2c3d4",
+        },
+    ]
+    rows = [
+        _tx(1, "2026-10-02", 15000, merchant="امازون", merchant_key="امازون"),
+        _tx(2, "2026-10-05", 25000, merchant="Amazon", merchant_key="amazon"),
+        _tx(3, "2026-10-08", 10000, merchant="", merchant_key="") | {"merchant_id": "mer_a1b2c3d4"},
+    ]
+    top = planner.top_merchants(rows, merchants=merchants, limit=5, sort="amount")
+    assert len(top) == 1
+    assert top[0] == {
+        "id": "mer_a1b2c3d4",
+        "key": "mer_a1b2c3d4",
+        "name": "Amazon",
+        "name_en": "Amazon",
+        "name_ar": "امازون",
+        "total_pt": 50000,
+        "count": 3,
+    }
+    heatmap = cat_analytics.category_merchant_heatmap(rows, {}, merchants=merchants, basis="mine")
+    assert heatmap["columns"] == [
+        {"key": "mer_a1b2c3d4", "label": "Amazon", "name_en": "Amazon", "name_ar": "امازون"}
+    ]
+    assert heatmap["max_pt"] == 50000
