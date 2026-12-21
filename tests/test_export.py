@@ -8,7 +8,7 @@ from helpers import add, result
 
 from falousi.storage import export
 
-COLUMNS = "id,date,time_cairo,amount_egp,note,raw_text,source,kind,category,account,estimated,my_share_egp,people"
+COLUMNS = "id,date,time_cairo,amount_egp,note,raw_text,source,kind,category,account,estimated,my_share_egp,people,merchant"
 
 
 def read_csv(document):
@@ -34,6 +34,7 @@ def test_export_has_bom_columns_and_arabic(bot):
         "cash",
         "False",
         "50.00",
+        "",
         "",
     ]
 

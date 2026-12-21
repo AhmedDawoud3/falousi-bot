@@ -1,8 +1,7 @@
-"""Category batch rebuild, custom category rules, learned lessons, and merchant CRUD routes."""
+"""Category batch rebuild, custom category rules, and learned lessons routes."""
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from typing import Any
 from urllib.parse import unquote
@@ -18,15 +17,13 @@ from falousi.api.helpers import (
     _empty,
     _json,
     _month,
-    _text,
     entry_view,
 )
-from falousi.domain import policy
 from falousi.storage import store as store_mod
 
 
 class CatRulesRoutesMixin(_ApiHost):
-    """Manage batch category rebuilds, custom catrules, learned lessons, and merchants."""
+    """Manage batch category rebuilds, custom catrules, and learned lessons."""
 
     def rebuild_categories(self, *, body: bytes, now: datetime, **_: Any) -> Response:
         from falousi import categorizer
@@ -177,79 +174,3 @@ class CatRulesRoutesMixin(_ApiHost):
     def delete_lesson(self, key: str, **_: Any) -> Response:
         self.core.forget_lesson(unquote(key))
         return _json({"ok": True})
-
-    @staticmethod
-    def _merchant_view(row: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "key": row["RowKey"],
-            "name": row.get("name") or row["RowKey"],
-            "store_type": row.get("store_type", ""),
-            "category": row.get("category", ""),
-            "rule_mode": row.get("rule_mode") or "auto",
-            "default_kind": row.get("default_kind", ""),
-            "default_note": row.get("default_note", ""),
-            "aliases": policy.merchant_aliases(row),
-            "amount_rules": policy.merchant_amount_rules(row),
-            "count": int(row.get("count") or 0),
-            "last_date": row.get("last_date", ""),
-        }
-
-    def merchants_list(self, **_: Any) -> Response:
-        rows = sorted(
-            self.store.rows("merchants"),
-            key=lambda r: (-(int(r.get("count") or 0)), r.get("name", "")),
-        )
-        return _json({"merchants": [self._merchant_view(r) for r in rows]})
-
-    def _build_merchant_patch(self, data: dict[str, Any]) -> dict[str, Any]:
-        patch: dict[str, Any] = {}
-        if "rule_mode" in data:
-            mode = str(data["rule_mode"] or "auto")
-            if mode not in policy.MERCHANT_RULE_MODES:
-                raise Invalid("rule_mode")
-            patch["rule_mode"] = mode
-        if "category" in data:
-            cat = _text(data["category"] or "", "category", policy.CATEGORY_MAX)
-            patch["category"] = self.core.category(cat) if cat else ""
-        if "default_kind" in data:
-            dk = str(data["default_kind"] or "")
-            if dk and dk not in ("free", "fixed"):
-                raise Invalid("default_kind")
-            patch["default_kind"] = dk
-        if "default_note" in data:
-            patch["default_note"] = _text(data["default_note"] or "", "default_note", 80)
-        if "name" in data:
-            patch["name"] = _text(data["name"], "name", 80, True)
-        if "aliases" in data and isinstance(data["aliases"], list):
-            keys = list(
-                dict.fromkeys(
-                    ak for ak in (policy.merchant_key(str(a)) for a in data["aliases"]) if ak
-                )
-            )
-            patch["aliases"] = json.dumps(keys, ensure_ascii=False)
-        return patch
-
-    def patch_merchant(self, raw_key: str, *, body: bytes, **_: Any) -> Response:
-        key = unquote(raw_key)
-        if not self.store.get("merchants", key):
-            return _empty(404)
-        patch = self._build_merchant_patch(self._body(body))
-        if patch:
-            self.store.merge("merchants", key, patch)
-        return _json(
-            {"ok": True, "merchant": self._merchant_view(self.store.get("merchants", key))}
-        )
-
-    def delete_merchant_rule(self, raw_key: str, idx_str: str, **_: Any) -> Response:
-        key = unquote(raw_key)
-        row = self.store.get("merchants", key)
-        if not row:
-            return _empty(404)
-        idx = int(idx_str)
-        rules = policy.merchant_amount_rules(row)
-        if idx < 0 or idx >= len(rules):
-            return _empty(404)
-        rules.pop(idx)
-        self.store.merge("merchants", key, {"amount_rules": json.dumps(rules, ensure_ascii=False)})
-        updated = self.store.get("merchants", key)
-        return _json({"ok": True, "merchant": self._merchant_view(updated)})

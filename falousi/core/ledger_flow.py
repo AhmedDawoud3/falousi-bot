@@ -11,6 +11,7 @@ from typing import Any
 from uuid import uuid4
 
 from falousi.core.shared import (
+    SPENDING_KINDS,
     _CoreBase,
     _new_enrich,
     _new_income,
@@ -18,7 +19,7 @@ from falousi.core.shared import (
     _saved_rows,
     _trade_fields,
 )
-from falousi.domain import dates, messages
+from falousi.domain import dates, messages, policy
 from falousi.storage.store import time_key, transaction_row
 
 
@@ -150,6 +151,27 @@ class LedgerFlowMixin(_CoreBase):
             row["duplicate"] = is_near or bool(row["raw_text"] and row["raw_text"] in texts)
         return rows
 
+    def resolve_merchant_fields(
+        self, raw_merchant: str, *, allow_llm: bool = False
+    ) -> dict[str, str]:
+        """Resolve raw text into canonical `{merchant, merchant_key, merchant_id}` fields."""
+        raw = raw_merchant.strip()[:80]
+        if not raw:
+            return {"merchant": "", "merchant_key": "", "merchant_id": ""}
+        resolved = self.resolve_merchant(raw, allow_llm=allow_llm)
+        match = resolved.get("row")
+        if match is not None:
+            return {
+                "merchant": str(match.get("name") or raw),
+                "merchant_key": str(resolved["key"]),
+                "merchant_id": str(resolved["merchant_id"]),
+            }
+        return {
+            "merchant": raw,
+            "merchant_key": str(resolved.get("key") or policy.merchant_key(raw)),
+            "merchant_id": "",
+        }
+
     def save_import(
         self,
         rows: list[dict[str, Any]],
@@ -164,32 +186,48 @@ class LedgerFlowMixin(_CoreBase):
             now = datetime.fromisoformat(earlier[0]["created_utc"])
         categories: dict[str, str] = {}
         saved: list[dict[str, Any]] = []
+        to_record: list[tuple[dict[str, Any], str]] = []
         for index, row in enumerate(rows):
             short_id = hashlib.sha256(f"{batch_id}-{index}".encode()).hexdigest()[:8]
             label = row["category"]
             if label not in categories:
                 categories[label] = self.category(label)
-            saved.append(
-                transaction_row(
-                    now,
-                    short_id,
-                    index,
-                    date=row["date"],
-                    amount_pt=row["amount_pt"],
-                    my_share_pt=row["amount_pt"],
-                    kind=row["kind"],
-                    category=categories[label],
-                    note=row["note"],
-                    raw_text=row["raw_text"],
-                    source=source,
-                    channel="web",
-                    account=row["account"],
-                    to_account=row["to_account"],
-                    message_id=batch_id,
-                    import_id=batch_id,
-                )
+            raw_merchant = str(row.get("merchant") or "")
+            m_fields = self.resolve_merchant_fields(raw_merchant, allow_llm=False)
+            tx = transaction_row(
+                now,
+                short_id,
+                index,
+                date=row["date"],
+                amount_pt=row["amount_pt"],
+                my_share_pt=row["amount_pt"],
+                kind=row["kind"],
+                category=categories[label],
+                note=row["note"],
+                raw_text=row["raw_text"],
+                source=source,
+                channel="web",
+                account=row["account"],
+                to_account=row["to_account"],
+                message_id=batch_id,
+                import_id=batch_id,
+                **m_fields,
             )
+            saved.append(tx)
+            if raw_merchant and tx["kind"] in SPENDING_KINDS:
+                to_record.append((tx, raw_merchant))
         self.store.add_transactions(saved, overwrite=True)
+        for tx, raw_merchant in to_record:
+            self.record_merchant(
+                {"merchant": tx["merchant"]},
+                tx["date"],
+                category=tx["category"],
+                spoken=raw_merchant,
+                row_key=tx["RowKey"],
+                amount_pt=tx["amount_pt"],
+                kind=tx["kind"],
+                note=tx["note"],
+            )
         return {"import_id": batch_id, "saved": len(saved)}
 
     def imports(self) -> list[dict[str, Any]]:

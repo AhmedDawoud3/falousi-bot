@@ -69,6 +69,7 @@ from falousi.api.helpers import (
 from falousi.api.home_routes import HomeRoutesMixin
 from falousi.api.import_routes import ImportRoutesMixin
 from falousi.api.investments_routes import InvestmentsRoutesMixin
+from falousi.api.merchants_routes import MerchantsRoutesMixin
 from falousi.api.planner_routes import PlannerRoutesMixin
 from falousi.api.request_scope import (
     SUPER_ADMIN_ROUTE,
@@ -98,6 +99,7 @@ class WebApi(
     ImportRoutesMixin,
     CategoriesRoutesMixin,
     CatRulesRoutesMixin,
+    MerchantsRoutesMixin,
     PlannerRoutesMixin,
     DashboardRoutesMixin,
     InvestmentsRoutesMixin,

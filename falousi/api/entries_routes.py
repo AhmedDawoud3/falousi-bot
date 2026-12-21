@@ -23,8 +23,53 @@ from falousi.api.helpers import (
     _time,
     entry_view,
 )
-from falousi.domain import dates, policy
+from falousi.domain import dates, merchant_identity, policy
 from falousi.storage import store as store_mod
+
+
+def _merchant_row_keys(row: dict[str, Any]) -> set[str]:
+    candidates = [
+        row.get("RowKey") or "",
+        policy.merchant_key(row.get("name") or ""),
+        policy.merchant_key(row.get("name_en") or ""),
+        policy.merchant_key(row.get("name_ar") or ""),
+        *(policy.merchant_key(alias) or alias for alias in policy.merchant_aliases(row)),
+    ]
+    return {str(k) for k in candidates if k}
+
+
+def _raw_row_merchant(row: dict[str, Any]) -> str:
+    direct = str(row.get("merchant") or "")
+    if direct:
+        return direct
+    rec = _parse_receipt(row.get("receipt"))
+    return str(rec.get("merchant") or "") if rec else ""
+
+
+def _row_matches_merchant(
+    row: dict[str, Any], accepted: set[str], target_id: str, raw: str
+) -> bool:
+    rmid = str(row.get("merchant_id") or "").strip()
+    if target_id and rmid == target_id:
+        return True
+    rm = _raw_row_merchant(row)
+    if not accepted:
+        return rm == raw
+    cands = (rmid, str(row.get("merchant_key") or "").strip(), policy.merchant_key(rm))
+    return any(cand in accepted for cand in cands if cand)
+
+
+def _expand_canon_keys(
+    all_merchants: list[dict[str, Any]],
+    index: dict[str, dict[str, Any]],
+    canon: dict[str, Any],
+) -> set[str]:
+    keys = {str(canon.get("RowKey") or "")}
+    for row in all_merchants:
+        if index.get(str(row.get("RowKey") or "")) is canon:
+            keys.update(_merchant_row_keys(row))
+    keys.discard("")
+    return keys
 
 
 class EntriesRoutesMixin(_ApiHost):
@@ -87,25 +132,38 @@ class EntriesRoutesMixin(_ApiHost):
                 filtered.append(row)
         return filtered
 
+    def _accepted_merchant_keys(self, merchant: str) -> tuple[set[str], str, str]:
+        raw = merchant.strip()
+        mk = policy.merchant_key(raw)
+        accepted = {k for k in (raw, mk) if k}
+        if "merchants" not in store_mod.PARTITIONS:
+            return accepted, "", raw
+        all_merchants = self.store.rows("merchants")
+        index = merchant_identity.build_alias_index(all_merchants)
+        canon = index.get(raw) or (index.get(mk) if mk else None)
+        if canon is None:
+            return accepted, "", raw
+        target_id = str(canon.get("RowKey") or "")
+        accepted.update(_expand_canon_keys(all_merchants, index, canon))
+        return accepted, target_id, raw
+
     def _filter_by_merchant(
         self, rows: list[dict[str, Any]], merchant: str
     ) -> list[dict[str, Any]]:
-        mk = policy.merchant_key(merchant)
-        accepted = {mk} if mk else set()
-        if "merchants" in store_mod.PARTITIONS:
-            for m in self.store.rows("merchants"):
-                keys = {m["RowKey"], policy.merchant_key(m.get("name") or "")}
-                keys.update(policy.merchant_key(a) or a for a in policy.merchant_aliases(m))
-                if mk and mk in keys:
-                    accepted.update(k for k in keys if k)
-        filtered: list[dict[str, Any]] = []
-        for row in rows:
-            rec = _parse_receipt(row.get("receipt"))
-            rm = str(row.get("merchant") or (rec.get("merchant") if rec else "") or "")
-            rmk = row.get("merchant_key") or (policy.merchant_key(rm) if rm else "")
-            if (rmk and rmk in accepted) or (not accepted and rm == merchant):
-                filtered.append(row)
-        return filtered
+        accepted, target_id, raw = self._accepted_merchant_keys(merchant)
+        return [row for row in rows if _row_matches_merchant(row, accepted, target_id, raw)]
+
+    def _resolve_add_merchant(self, merchant_in: str, merchant_id_in: str) -> dict[str, str]:
+        if merchant_id_in:
+            by_id = self.core.resolve_merchant(merchant_id_in, allow_llm=False)
+            if by_id.get("row") is not None:
+                fields = self.core.resolve_merchant_fields(merchant_id_in, allow_llm=False)
+                return fields | {"merchant_spoken": merchant_in or merchant_id_in}
+        if not merchant_in:
+            return {}
+        return self.core.resolve_merchant_fields(merchant_in, allow_llm=False) | {
+            "merchant_spoken": merchant_in
+        }
 
     def entries(self, *, query: dict[str, Any], now: datetime, **_: Any) -> Response:
         month = query.get("month") or dates.current_month(now)
@@ -204,6 +262,8 @@ class EntriesRoutesMixin(_ApiHost):
         if kind in ("to_person", "from_person") and not person:
             raise Invalid("person")
         cat_input = _text(data.get("category", ""), "category", policy.CATEGORY_MAX)
+        merchant_in = _text(data.get("merchant", ""), "merchant", 80)
+        merchant_id_in = _text(data.get("merchant_id", ""), "merchant_id", 80)
         item = {
             "amount_pt": amount,
             "note": _text(data.get("note", ""), "note"),
@@ -215,7 +275,7 @@ class EntriesRoutesMixin(_ApiHost):
             "person": person,
             "paid_by": _text(data.get("paid_by", ""), "paid_by", 40),
             "others": others,
-        }
+        } | self._resolve_add_merchant(merchant_in, merchant_id_in)
         self.core._config()
         entry_date = _date(data.get("date") or dates.local_date(now))
         entry_time = _time(data.get("time") or dates.local_time(now.isoformat()))

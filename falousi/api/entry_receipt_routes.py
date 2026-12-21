@@ -29,6 +29,9 @@ from falousi.storage import store as store_mod
 class EntryReceiptRoutesMixin(_ApiHost):
     """Handle receipt patching, shared bill validation helpers, and reimbursements."""
 
+    def _resolve_manual_merchant(self, raw_merchant: str) -> dict[str, str]:
+        return self.core.resolve_merchant_fields(raw_merchant, allow_llm=True)
+
     def _resolve_person_key(self, data: dict[str, Any], row: dict[str, Any]) -> str:
         if data.get("person"):
             return self.core._person(_text(data["person"], "person", 40, True))
@@ -251,10 +254,11 @@ class EntryReceiptRoutesMixin(_ApiHost):
             if corrected is None:
                 raise Invalid("others")
             fields = corrected
-        fields["receipt"] = json.dumps(v2, ensure_ascii=False)
         if patch.merchant:
-            fields["merchant"] = patch.merchant
-            fields["merchant_key"] = policy.merchant_key(patch.merchant)
+            resolved = self._resolve_manual_merchant(patch.merchant)
+            fields |= resolved
+            v2["merchant"] = resolved["merchant"]
+        fields["receipt"] = json.dumps(v2, ensure_ascii=False)
         if patch.time:
             fields["time"] = patch.time
         run_id = store_mod.time_key(dates.epoch_ms(now), uuid4().hex[:8])
@@ -268,6 +272,7 @@ class EntryReceiptRoutesMixin(_ApiHost):
             v2,
             row["date"],
             row.get("category", ""),
+            spoken=patch.merchant,
             row_key=row_key,
             category_source=row.get("category_source", ""),
         )

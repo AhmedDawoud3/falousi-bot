@@ -148,6 +148,11 @@ class ImportRoutesMixin(_ApiHost):
             "amount_pt": amount,
             "kind": kind,
             "note": _text(data.get("note", ""), "note"),
+            "merchant": (
+                _text(data.get("merchant", ""), "merchant", 80)
+                if kind in ("free", "refund")
+                else ""
+            ),
             "category": (
                 _text(data.get("category", ""), "category", policy.CATEGORY_MAX)
                 if kind in ("free", "refund")

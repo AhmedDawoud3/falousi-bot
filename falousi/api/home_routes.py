@@ -16,7 +16,24 @@ from falousi.api.helpers import (
     _json,
     entry_view,
 )
-from falousi.domain import dates
+from falousi.domain import dates, merchant_identity, policy
+
+
+def _merchant_items(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    active = sorted(
+        (r for r in rows if not r.get("merged_into") and r.get("name")),
+        key=lambda r: (-(int(r.get("count") or 0)), str(r.get("name") or "")),
+    )
+    return [
+        {
+            "id": str(row["RowKey"]),
+            "name": (norm := merchant_identity.ensure_bilingual_fields(row))["name"],
+            "name_en": norm["name_en"],
+            "name_ar": norm["name_ar"],
+            "aliases": policy.merchant_aliases(row),
+        }
+        for row in active
+    ]
 
 
 class HomeRoutesMixin(_ApiHost):
@@ -135,6 +152,8 @@ class HomeRoutesMixin(_ApiHost):
         ]
         investments_pt = sum(acc["value_pt"] for acc in valued_inv) if valued_inv else None
         investments_at_cost = bool(valued_inv) and any(acc.get("at_cost") for acc in valued_inv)
+        merchant_rows = self.store.rows("merchants")
+        merchant_items = _merchant_items(merchant_rows)
         return _json(
             {
                 "mode": "income" if month.start else "monthly",
@@ -168,9 +187,8 @@ class HomeRoutesMixin(_ApiHost):
                 "investments_at_cost": investments_at_cost,
                 "net_worth_pt": money["total_pt"],
                 "categories": sorted(row["canonical"] for row in self.store.rows("categories")),
-                "merchants": sorted(
-                    {row["name"] for row in self.store.rows("merchants") if row.get("name")}
-                ),
+                "merchants": sorted({item["name"] for item in merchant_items}),
+                "merchant_items": merchant_items,
                 "people": [{"key": key, "name": name} for key, name in names.items()],
                 "friends": self._my_friends(),
                 "reads_screenshots": bool(self.read_screenshot),

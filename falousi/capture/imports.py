@@ -127,6 +127,7 @@ def empty_mapping() -> ColumnMapping:
         note=None,
         category=[],
         account=None,
+        merchant=None,
     )
 
 
@@ -139,6 +140,7 @@ def check_mapping(mapping: ColumnMapping, width: int) -> ColumnMapping:
         mapping.type,
         mapping.note,
         mapping.account,
+        mapping.merchant,
     ]
     if any(index is not None and not 0 <= index < width for index in [*single, *mapping.category]):
         raise ValueError("column")
@@ -238,6 +240,11 @@ def _mapped(
         "amount_pt": pt,
         "kind": kind,
         "note": cells[mapping.note].strip()[:80] if mapping.note is not None else "",
+        "merchant": (
+            cells[mapping.merchant].strip()[:80]
+            if (mapping.merchant is not None and kind == "free")
+            else ""
+        ),
         "category": policy.CATEGORY_SEP.join(policy.category_parts(category))
         if kind == "free"
         else "",
@@ -286,12 +293,17 @@ def read_sms_pile(
             continue
         misread = not policy.amounts_match_digits(text, [amount]) or not policy.digit_amounts(text)
         category = policy.CATEGORY_SEP.join(policy.category_parts(fields["category"]))
+        raw_merchant = str(
+            getattr(result, "merchant", None) or getattr(result, "payee", None) or ""
+        ).strip()[:80]
+        merchant = raw_merchant if fields["kind"] in ("free", "refund") else ""
         rows.append(
             fields
             | {
                 "line": index + 1,
                 "date": stated.isoformat(),
                 "category": category,
+                "merchant": merchant,
                 "raw_text": text,
                 "check": misread or result.confidence == "low",
             }

@@ -154,8 +154,7 @@ class EntryEditRoutesMixin(_ApiHost):
         built_v2 = None
         if "merchant" in data:
             m = _text(data["merchant"], "merchant")
-            fields["merchant"] = m
-            fields["merchant_key"] = policy.merchant_key(m) if m else ""
+            fields |= self._resolve_manual_merchant(m)
         if "receipt" in data:
             raw_rec = data["receipt"]
             if raw_rec is None:
@@ -169,10 +168,11 @@ class EntryEditRoutesMixin(_ApiHost):
                 if "time" in fields:
                     rec_in["time"] = fields["time"]
                 built_v2, _, _, _ = self._build_receipt_v2(row, rec_in)
-                fields["receipt"] = json.dumps(built_v2, ensure_ascii=False)
                 if built_v2.get("merchant") and "merchant" not in fields:
-                    fields["merchant"] = built_v2["merchant"]
-                    fields["merchant_key"] = policy.merchant_key(built_v2["merchant"])
+                    resolved = self._resolve_manual_merchant(built_v2["merchant"])
+                    fields |= resolved
+                    built_v2["merchant"] = resolved["merchant"]
+                fields["receipt"] = json.dumps(built_v2, ensure_ascii=False)
             else:
                 raise Invalid("receipt")
         elif "merchant" in fields and row.get("receipt"):

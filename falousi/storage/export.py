@@ -67,6 +67,7 @@ COLUMNS = (
     "estimated",
     "my_share_egp",
     "people",
+    "merchant",
 )
 
 

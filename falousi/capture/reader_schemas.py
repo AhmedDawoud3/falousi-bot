@@ -215,3 +215,4 @@ class ColumnMapping(BaseModel):
     note: int | None
     category: list[int]
     account: int | None
+    merchant: int | None = None
