@@ -27,3 +27,4 @@ tests/samples/
 .impeccable/
 .coverage-out/
 .coverage
+.metrics/
