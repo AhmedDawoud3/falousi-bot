@@ -195,3 +195,27 @@ def test_all_agent_yaml_prompts_render():
     assert "tx1" in chat_txt and "Telegram" in chat_txt
     for name in ("guess_unlogged", "title_thread", "summarize_chat"):
         assert llm_prompts.render_prompt(agent_prompts, name)
+
+
+def test_all_memory_yaml_prompts_render():
+    mem_prompts = ROOT / "memory" / "prompts"
+    assert {p.stem for p in mem_prompts.glob("*.yml")} == {"suggest_entry"}
+    plain = llm_prompts.render_prompt(
+        mem_prompts,
+        "suggest_entry",
+        entry_json="{}",
+        similar_entries_json="[]",
+        examples="(none)",
+        violations=[],
+    )
+    assert "<entry>" in plain and "<critique_feedback>\n" not in plain
+    with_critique = llm_prompts.render_prompt(
+        mem_prompts,
+        "suggest_entry",
+        entry_json="{}",
+        similar_entries_json="[]",
+        examples="(none)",
+        violations=["do not overwrite owner note"],
+    )
+    assert "<critique_feedback>\n" in with_critique
+    assert "do not overwrite owner note" in with_critique
