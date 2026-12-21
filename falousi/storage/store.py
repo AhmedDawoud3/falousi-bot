@@ -37,6 +37,8 @@ from falousi.storage.tables import (
 )
 from falousi.storage.users import USERS_TABLE
 
+OPTIONAL_TABLES = frozenset({"catrules", "memories"})
+
 __all__ = [
     "BATCH",
     "CACHED_TABLES",
@@ -210,7 +212,7 @@ class Store:
         try:
             return fn()
         except ResourceNotFoundError:
-            if table != "catrules":
+            if table not in OPTIONAL_TABLES:
                 raise
             self.service.create_table_if_not_exists(table)
             return fn()
@@ -283,7 +285,7 @@ class Store:
         try:
             self.tables[table].delete_entity(self.partition_key(table), row)
         except ResourceNotFoundError:
-            if table != "catrules":
+            if table not in OPTIONAL_TABLES:
                 raise
         self.bust_cache(table)
 
@@ -297,7 +299,7 @@ class Store:
         try:
             result = list(self.tables[table].query_entities(self._filter(table, where)))
         except ResourceNotFoundError:
-            if table != "catrules":
+            if table not in OPTIONAL_TABLES:
                 raise
             result = []
         finally:
@@ -333,7 +335,7 @@ class Store:
                 for row in self.tables[table].query_entities(query, select=["RowKey"])
             )
         except ResourceNotFoundError:
-            if table != "catrules":
+            if table not in OPTIONAL_TABLES:
                 raise
             return False
         finally:

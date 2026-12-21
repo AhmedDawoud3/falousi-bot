@@ -48,12 +48,13 @@ PARTITIONS = {
     "merchants": "m",
     "prices": "px",
     "catrules": "cr",
+    "memories": "mem",
 }
 SHARED_MERCHANTS_PK = "mc"
 BATCH = 100
 TABLE_CACHE_SECONDS = 600
 CACHED_TABLES = frozenset(
-    {"accounts", "categories", "merchants", "prices", "valuations", "catrules"}
+    {"accounts", "categories", "merchants", "prices", "valuations", "catrules", "memories"}
 )
 
 
@@ -99,6 +100,13 @@ TRANSACTION_DEFAULTS: dict[str, Any] = {
     "sms_ref": "",
     "reimbursed_by": "",
     "reimbursed_of": "",
+    "memory_rule_id": "",
+    "memory_source": "",
+    "memory_reason": "",
+    "memory_fields": "",
+    "memory_confidence": 0.0,
+    "memory_suggestion": "",
+    "enrich_trace": "",
 }
 
 
