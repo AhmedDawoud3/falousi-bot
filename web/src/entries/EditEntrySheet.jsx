@@ -1,6 +1,7 @@
 import { lazy, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, emitEntryRemoved, emitEntrySaved, openTrace } from "../api/api.js";
+import { useCurrentUser } from "../auth/AuthContext.jsx";
 import { useLanguage } from "../i18n/index.jsx";
 import { IconTrash } from "../ui/Icons.jsx";
 import { egp, entrySavedAt, entryWhen, fromEgpInput } from "../ui/money.js";
@@ -33,10 +34,14 @@ export function EditEntrySheet({
   onSaved,
 }) {
   const { t } = useLanguage();
+  const { currentUser } = useCurrentUser();
+  const isSuperAdmin = !currentUser || currentUser.role === "super_admin";
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [merchant, setMerchant] = useState("");
+  const [merchantId, setMerchantId] = useState("");
   const [category, setCategory] = useState("");
+  const [categoryId, setCategoryId] = useState("");
   const [kind, setKind] = useState("free");
   const [goalId, setGoalId] = useState("");
   const [account, setAccount] = useState("");
@@ -54,7 +59,9 @@ export function EditEntrySheet({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [catBusy, setCatBusy] = useState(false);
-  const [merchantRule, setMerchantRule] = useState("");
+  const [suggestBusy, setSuggestBusy] = useState(false);
+  const [liveSuggestion, setLiveSuggestion] = useState(null);
+  const [suggestionDismissed, setSuggestionDismissed] = useState(false);
   const [reimburseCands, setReimburseCands] = useState([]);
   const loadedIdRef = useRef("");
   const formRef = useRef(null);
@@ -76,7 +83,9 @@ export function EditEntrySheet({
     setAmount(fromEgpInput(isPaidByOther ? entry.my_share_pt : entry.amount_pt));
     setNote(entry.note || "");
     setMerchant(entry.merchant || entry.receipt?.merchant || "");
+    setMerchantId(entry.merchant_id || "");
     setCategory(entry.category || "");
+    setCategoryId(entry.category_id || "");
     const eKind = entry.kind || "free";
     const eAcc = entry.account || accounts[0]?.id || "";
     setKind(eKind);
@@ -115,7 +124,9 @@ export function EditEntrySheet({
     setSmsTextOpen(false);
     setConfirmDelete(false);
     setCatBusy(false);
-    setMerchantRule("");
+    setSuggestBusy(false);
+    setLiveSuggestion(null);
+    setSuggestionDismissed(false);
     setReimburseCands([]);
   }, [entry, accounts, focusField]);
 
@@ -157,6 +168,91 @@ export function EditEntrySheet({
   if (!entry) return null;
 
   const canSpendMeta = ["free", "fixed", "goal", "refund"].includes(kind);
+  const activeSuggestion = suggestionDismissed
+    ? null
+    : liveSuggestion ||
+      (entry.memory_suggestion && Object.keys(entry.memory_suggestion).length
+        ? entry.memory_suggestion
+        : null);
+
+  function hasSuggestionAction(sug) {
+    if (!sug || typeof sug !== "object") return false;
+    return Boolean(
+      sug.note ||
+        sug.merchant_id ||
+        sug.merchant ||
+        sug.merchant_name ||
+        sug.merchant_name_en ||
+        sug.merchant_name_ar ||
+        sug.category_id ||
+        sug.category ||
+        sug.category_name ||
+        sug.kind,
+    );
+  }
+
+  async function suggestMemory() {
+    setSuggestBusy(true);
+    try {
+      const res = await api(`entries/${encodeURIComponent(entry.id)}/suggest`, { method: "POST" });
+      const sug = res?.result?.suggestion || res?.suggestion || null;
+      if (hasSuggestionAction(sug)) {
+        setLiveSuggestion(sug);
+        setSuggestionDismissed(false);
+      } else {
+        toast.message(t.rememberUi.suggestionNone);
+      }
+    } catch {
+      toast.error(t.chatUi.failed);
+    } finally {
+      setSuggestBusy(false);
+    }
+  }
+
+  async function applySuggestion(rememberAsRule) {
+    if (!activeSuggestion) return;
+    setSuggestBusy(true);
+    try {
+      const res = await api(`entries/${encodeURIComponent(entry.id)}/apply-suggestion`, {
+        method: "POST",
+        body: { suggestion: activeSuggestion, remember_as_rule: Boolean(rememberAsRule) },
+      });
+      const updated = res?.entry;
+      if (updated) {
+        emitEntrySaved(updated);
+        setNote(updated.note || "");
+        setMerchant(updated.merchant || "");
+        setMerchantId(updated.merchant_id || "");
+        setCategory(updated.category || "");
+        setCategoryId(updated.category_id || "");
+        if (updated.kind) setKind(updated.kind);
+      }
+      setLiveSuggestion(null);
+      setSuggestionDismissed(true);
+      const rLabel = res?.memory_rule?.label;
+      toast.success(rLabel ? t.rememberUi.appliedRemembered(rLabel) : t.rememberUi.applied, {
+        duration: 4500,
+        action: res?.run_id
+          ? {
+              label: t.undo,
+              onClick: async () => {
+                try {
+                  await api(`runs/${encodeURIComponent(res.run_id)}/undo`, { method: "POST" });
+                  onSaved?.();
+                } catch {
+                  toast.error(t.chatUi.failed);
+                }
+              },
+            }
+          : undefined,
+      });
+      onSaved?.(updated);
+    } catch {
+      toast.error(t.chatUi.failed);
+    } finally {
+      setSuggestBusy(false);
+    }
+  }
 
   function handleReceiptChange(nextDraft) {
     setReceiptDraft(nextDraft);
@@ -265,12 +361,12 @@ export function EditEntrySheet({
         amount: Number(amount) || 0,
         note: note.trim(),
         category: canSpendMeta ? category.trim() : "",
+        ...(canSpendMeta && categoryId ? { category_id: categoryId } : {}),
         kind,
         account,
         date,
         ...(time ? { time } : {}),
         ...(canSpendMeta ? { merchant: merchant.trim() } : {}),
-        ...(canSpendMeta && merchantRule && merchant.trim() ? { merchant_rule: merchantRule } : {}),
         ...(kind === "goal" ? { goal_id: goalId } : {}),
         ...(kind === "transfer" ? { to_account: toAccount } : {}),
         ...(kind === "to_person" || kind === "from_person" ? { person: person.trim() } : {}),
@@ -284,6 +380,7 @@ export function EditEntrySheet({
         body,
       });
       if (res?.entry) emitEntrySaved(res.entry);
+      if (res?.memory_saved?.summary) toast.success(res.memory_saved.summary);
       const showMismatch =
         res?.mismatch_pt > 0 || (entry?.source === "screenshot" && Boolean(res?.mismatch_pt));
       if (showMismatch) {
@@ -378,17 +475,33 @@ export function EditEntrySheet({
           )}
           {entry.estimated && <Badge tone="warning">{t.estimated}</Badge>}
           {entry.import_id && <Badge tone="neutral">{t.importUi.imported_badge}</Badge>}
-          {entry.trace && (
-            <button
-              type="button"
-              onClick={() => {
-                onClose?.();
-                openTrace(entry.trace);
-              }}
-              className="text-xs text-brand hover:underline ms-auto"
-            >
-              {t.tracesUi.open} ↗
-            </button>
+          {isSuperAdmin && (entry.trace || entry.enrich_trace) && (
+            <div className="flex items-center gap-2.5 ms-auto text-xs">
+              {entry.trace && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose?.();
+                    openTrace(entry.trace);
+                  }}
+                  className="text-brand hover:underline"
+                >
+                  {t.rememberUi.traceCapture} ↗
+                </button>
+              )}
+              {entry.enrich_trace && entry.enrich_trace !== entry.trace && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose?.();
+                    openTrace(entry.enrich_trace);
+                  }}
+                  className="text-brand hover:underline"
+                >
+                  {t.rememberUi.traceEnrich} ↗
+                </button>
+              )}
+            </div>
           )}
         </div>
 
@@ -402,14 +515,25 @@ export function EditEntrySheet({
           setNote={setNote}
           merchant={merchant}
           setMerchant={setMerchant}
+          merchantId={merchantId}
+          setMerchantId={setMerchantId}
           category={category}
           setCategory={setCategory}
+          categoryId={categoryId}
+          setCategoryId={setCategoryId}
           merchants={merchants}
           categories={categories}
           catBusy={catBusy}
           onSuggestCategory={suggestCategory}
-          merchantRule={merchantRule}
-          setMerchantRule={setMerchantRule}
+          suggestBusy={suggestBusy}
+          onSuggestMemory={suggestMemory}
+          suggestion={activeSuggestion}
+          onAcceptSuggestion={applySuggestion}
+          onDismissSuggestion={() => {
+            setLiveSuggestion(null);
+            setSuggestionDismissed(true);
+          }}
+          onRuleSaved={() => onSaved?.()}
           goalId={goalId}
           setGoalId={setGoalId}
           goals={goals}

@@ -1,24 +1,50 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "../api/api.js";
 import { announceSavedEntry } from "../app/saveFeedback.js";
 import { useLanguage } from "../i18n/index.jsx";
+import { Combobox } from "../ui/Combobox.jsx";
 import { isoTimeCairo, isoTodayCairo, shortId } from "../ui/money.js";
 import { Button, Field, Input, Select, Sheet } from "../ui/ui.jsx";
+import { toCategoryOptions, toMerchantOptions } from "./EditEntryFields.jsx";
 import { KINDS } from "./EntrySheet.jsx";
 import { ShareListEditor } from "./SharesFields.jsx";
+
+function previewSummary(match, tr, t) {
+  const acts = match?.actions || {};
+  const parts = [
+    acts.note || "",
+    acts.category_name ? tr(acts.category_name) : "",
+    acts.merchant_name || "",
+    acts.kind ? t.kinds[acts.kind] || acts.kind : "",
+  ].filter(Boolean);
+  return parts.join(" · ");
+}
+
+function previewHasChange(match, cur) {
+  const a = match?.actions || {};
+  return Boolean(
+    (a.note && a.note !== cur.note.trim()) ||
+      (a.merchant_name && a.merchant_name !== cur.merchant.trim()) ||
+      (a.merchant_id && a.merchant_id !== cur.merchantId) ||
+      (a.category_name && a.category_name !== cur.category.trim()) ||
+      (a.kind && a.kind !== cur.kind),
+  );
+}
 
 export function EntryFormSheet({
   open,
   onClose,
   accounts = [],
   categories = [],
+  merchants = [],
   goals = [],
   people = [],
   friends = [],
   onSaved,
 }) {
-  const { t, tr } = useLanguage();
+  const { t, tr, lang } = useLanguage();
+  const r = t.rememberUi;
   const defaultAccount = useMemo(
     () => accounts.find((a) => a.is_default)?.id || accounts[0]?.id || "cash",
     [accounts],
@@ -27,6 +53,9 @@ export function EntryFormSheet({
   const [kind, setKind] = useState("free");
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
+  const [merchant, setMerchant] = useState("");
+  const [merchantId, setMerchantId] = useState("");
+  const [loadedMerchants, setLoadedMerchants] = useState([]);
   const [category, setCategory] = useState("");
   const [goalId, setGoalId] = useState("");
   const [person, setPerson] = useState("");
@@ -39,12 +68,16 @@ export function EntryFormSheet({
   const [others, setOthers] = useState([]);
   const [showMore, setShowMore] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [previewMatch, setPreviewMatch] = useState(null);
+  const lastQueryRef = useRef("");
 
   useEffect(() => {
     if (!open) return;
     setKind("free");
     setAmount("");
     setNote("");
+    setMerchant("");
+    setMerchantId("");
     setCategory("");
     setGoalId(goals[0]?.id || "");
     setPerson("");
@@ -56,9 +89,76 @@ export function EntryFormSheet({
     setPaidBy("me");
     setOthers([]);
     setShowMore(false);
+    setPreviewMatch(null);
+    lastQueryRef.current = "";
   }, [open, defaultAccount, goals, accounts]);
 
+  useEffect(() => {
+    if (!open || merchants.length > 0 || loadedMerchants.length > 0) return;
+    let active = true;
+    api("merchants")
+      .then((res) => {
+        if (active && Array.isArray(res?.merchants)) setLoadedMerchants(res.merchants);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [open, merchants.length, loadedMerchants.length]);
+
   const parsedAmount = Number(amount) || 0;
+  const effMerchants = merchants.length > 0 ? merchants : loadedMerchants;
+  const merchantOptions = useMemo(
+    () => toMerchantOptions(effMerchants, lang),
+    [effMerchants, lang],
+  );
+  const categoryOptions = useMemo(() => toCategoryOptions(categories, tr), [categories, tr]);
+
+  useEffect(() => {
+    if (!open) return;
+    const m = merchant.trim();
+    const n = note.trim();
+    if (!m && !n && parsedAmount <= 0) {
+      setPreviewMatch(null);
+      return;
+    }
+    const payload = {
+      merchant: m,
+      ...(merchantId ? { merchant_id: merchantId } : {}),
+      note: n,
+      amount: parsedAmount,
+      time,
+      date,
+      account,
+    };
+    const key = JSON.stringify(payload);
+    if (key === lastQueryRef.current) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      lastQueryRef.current = key;
+      api("memories/preview", { method: "POST", body: payload })
+        .then((res) => {
+          if (active) setPreviewMatch(res?.match || null);
+        })
+        .catch(() => {
+          if (active) setPreviewMatch(null);
+        });
+    }, 350);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [open, merchant, merchantId, note, parsedAmount, time, date, account]);
+
+  function applyPreview() {
+    const acts = previewMatch?.actions || {};
+    if (acts.note) setNote(acts.note);
+    if (acts.merchant_name) setMerchant(acts.merchant_name);
+    if (acts.merchant_id) setMerchantId(acts.merchant_id);
+    if (acts.category_name) setCategory(acts.category_name);
+    if (acts.kind) setKind(acts.kind);
+    setPreviewMatch(null);
+  }
 
   async function submit(e) {
     e.preventDefault();
@@ -72,6 +172,8 @@ export function EntryFormSheet({
           kind,
           amount: parsedAmount,
           note: note.trim(),
+          merchant: merchant.trim(),
+          ...(merchantId ? { merchant_id: merchantId } : {}),
           category: kind === "free" || kind === "refund" ? category.trim() : "",
           goal_id: kind === "goal" ? goalId : "",
           person: kind === "to_person" || kind === "from_person" ? person.trim() : "",
@@ -97,9 +199,7 @@ export function EntryFormSheet({
           to_account: kind === "transfer" ? toAccount : "",
         },
       });
-      if (res?.entry) {
-        announceSavedEntry(res, t, tr);
-      }
+      if (res?.entry) announceSavedEntry(res, t, tr);
       onSaved?.(res);
       onClose?.();
     } catch {
@@ -108,6 +208,10 @@ export function EntryFormSheet({
       setBusy(false);
     }
   }
+
+  const showPreview =
+    previewMatch && previewHasChange(previewMatch, { note, merchant, merchantId, category, kind });
+  const previewText = showPreview ? previewSummary(previewMatch, tr, t) : "";
 
   return (
     <Sheet
@@ -135,14 +239,30 @@ export function EntryFormSheet({
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             placeholder="0.00"
-            className="num"
+            className="num min-h-10"
             autoFocus
           />
         </Field>
 
         <Field label={t.note}>
-          <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={t.note} />
+          <Input
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder={t.note}
+            className="min-h-10"
+          />
         </Field>
+
+        {showPreview && previewText && (
+          <button
+            type="button"
+            onClick={applyPreview}
+            className="inline-flex max-w-full items-center gap-2 rounded-full border border-brand/30 bg-brand/5 px-3 py-1.5 text-xs text-ink hover:bg-brand/10 transition-colors"
+          >
+            <bdi className="truncate">{r.previewLabel(previewText)}</bdi>
+            <span className="shrink-0 font-medium text-brand">{r.apply}</span>
+          </button>
+        )}
 
         <div className="pt-1">
           <button
@@ -158,9 +278,28 @@ export function EntryFormSheet({
 
         {showMore && (
           <div className="space-y-4 pt-2 border-t border-rule">
+            <Field label={t.receiptUi.merchant}>
+              <Combobox
+                value={merchant}
+                onChange={(val, opt) => {
+                  setMerchant(val);
+                  setMerchantId(opt?.id || "");
+                }}
+                options={merchantOptions}
+                placeholder={r.merchantPlaceholder}
+                createLabel={r.createOption}
+                emptyText={r.noMatches}
+                clearable
+              />
+            </Field>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <Field label={t.account}>
-                <Select value={account} onChange={(e) => setAccount(e.target.value)}>
+                <Select
+                  value={account}
+                  onChange={(e) => setAccount(e.target.value)}
+                  className="min-h-10"
+                >
                   {accounts
                     .filter((a) => !a.archived)
                     .map((a) => (
@@ -172,7 +311,7 @@ export function EntryFormSheet({
               </Field>
 
               <Field label={t.kind}>
-                <Select value={kind} onChange={(e) => setKind(e.target.value)}>
+                <Select value={kind} onChange={(e) => setKind(e.target.value)} className="min-h-10">
                   {KINDS.map((k) => (
                     <option key={k} value={k}>
                       {t.kinds[k]}
@@ -188,7 +327,7 @@ export function EntryFormSheet({
                   type="date"
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
-                  className="num"
+                  className="num min-h-10"
                   dir="ltr"
                 />
               </Field>
@@ -197,7 +336,7 @@ export function EntryFormSheet({
                   type="time"
                   value={time}
                   onChange={(e) => setTime(e.target.value)}
-                  className="num"
+                  className="num min-h-10"
                   dir="ltr"
                 />
               </Field>
@@ -205,23 +344,25 @@ export function EntryFormSheet({
 
             {(kind === "free" || kind === "refund") && (
               <Field label={t.category}>
-                <Input
-                  list="falousi-category-suggestions"
+                <Combobox
                   value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  placeholder={t.uncategorized}
+                  onChange={(val) => setCategory(val)}
+                  options={categoryOptions}
+                  placeholder={r.categoryPlaceholder}
+                  createLabel={r.createOption}
+                  emptyText={r.noMatches}
+                  clearable
                 />
-                <datalist id="falousi-category-suggestions">
-                  {categories.map((c) => (
-                    <option key={c} value={c} />
-                  ))}
-                </datalist>
               </Field>
             )}
 
             {kind === "goal" && (
               <Field label={t.goals}>
-                <Select value={goalId} onChange={(e) => setGoalId(e.target.value)}>
+                <Select
+                  value={goalId}
+                  onChange={(e) => setGoalId(e.target.value)}
+                  className="min-h-10"
+                >
                   <option value="">{t.none || "—"}</option>
                   {goals.map((g) => (
                     <option key={g.id} value={g.id}>
@@ -234,7 +375,11 @@ export function EntryFormSheet({
 
             {kind === "transfer" && (
               <Field label={t.toAccount}>
-                <Select value={toAccount} onChange={(e) => setToAccount(e.target.value)}>
+                <Select
+                  value={toAccount}
+                  onChange={(e) => setToAccount(e.target.value)}
+                  className="min-h-10"
+                >
                   {accounts
                     .filter((a) => !a.archived && a.id !== account)
                     .map((a) => (
@@ -253,6 +398,7 @@ export function EntryFormSheet({
                   value={person}
                   onChange={(e) => setPerson(e.target.value)}
                   placeholder={t.personName}
+                  className="min-h-10"
                 />
                 <datalist id="falousi-people-suggestions">
                   {people.map((p) => (
