@@ -228,14 +228,19 @@ def test_shared_merchant_and_price_catalog_shares_facts_without_leaking_personal
     unit_pt, src = prices.lookup(sara_store, "لبن جهينة")
     assert unit_pt == 4500
     assert src in ("any_merchant", "merchant_history")
-    assert any(m["RowKey"] == "سعودي" for m in sara_core.catalog_merchants())
+    from falousi.domain import policy
+
+    assert any(
+        policy.is_canonical_id(m["RowKey"]) and "سعودي" in m.get("aliases", "")
+        for m in sara_core.catalog_merchants()
+    )
 
     # Sara's private merchant rules table starts empty (none of Owner's rules/notes/categories leak!)
     assert sara_store.rows("merchants") == []
 
     # Yet shared store catalog gives Sara canonical store_type & aliases without leaking rules
     shared = sara_store.shared_merchants()
-    seoudi = next((m for m in shared if m["RowKey"] == "سعودي"), None)
+    seoudi = next((m for m in shared if "سعودي" in m.get("aliases", "")), None)
     assert seoudi is not None
     assert seoudi["store_type"] == "supermarket"
     assert "مقاضي البيت" not in str(seoudi)

@@ -73,7 +73,7 @@ def _validate_merge_body(data: dict[str, Any]) -> tuple[list[str], str]:
         raise Invalid("source_ids")
     if not isinstance(target_id, str) or not target_id.strip():
         raise Invalid("target_id")
-    return [item.strip() for item in raw_sources], target_id.strip()
+    return [str(item).strip() for item in raw_sources], target_id.strip()
 
 
 def _text_patch_fields(data: dict[str, Any]) -> dict[str, Any]:
