@@ -9,9 +9,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from falousi import usage
+from falousi import trace, usage
 from falousi.categories import taxonomy
-from falousi.categories.nodes.prepare import record_node_span
 from falousi.categories.schemas import CategorizeDecision
 from falousi.categories.state import CategorizeState
 from falousi.domain import policy
@@ -82,31 +81,39 @@ def decide_action(state: CategorizeState) -> dict[str, Any]:
     ctx = state["ctx"]
     core, now = ctx["core"], ctx["now"]
     exec_log = [*state.get("execution", []), "decide_action"]
-    if usage.over_cap(core.store, now):
-        decision = {"action": "uncertain", "confidence": 0.0, "reason": "AI monthly cap reached"}
-        record_node_span("decide_action", {"capped": True}, decision)
-        return {"decision": decision, "execution": exec_log}
-    payload: dict[str, Any] = {
-        "entry": state["entry_features"],
-        "allowed_root_id": state.get("allowed_root_id") or "",
-        "evidence": state.get("evidence") or {},
-        "violations": state.get("violations") or [],
-    }
-    raw = _invoke_decision_llm(core, payload, ctx) or {
-        "action": "uncertain",
-        "confidence": 0.0,
-        "reason": "no model output",
-    }
-    try:
-        validated = CategorizeDecision.model_validate(raw).model_dump()
-    except Exception:
-        validated = {"action": "uncertain", "confidence": 0.0, "reason": "invalid decision schema"}
-    record_node_span(
-        "decide_action",
-        {"violations": payload["violations"], "retry": state.get("retries", 0)},
-        validated,
-    )
-    return {"decision": validated, "execution": exec_log}
+    violations = state.get("violations") or []
+    retry = state.get("retries", 0)
+    with trace.graph_node("decide_action", {"violations": violations, "retry": retry}) as sp:
+        if usage.over_cap(core.store, now):
+            decision = {
+                "action": "uncertain",
+                "confidence": 0.0,
+                "reason": "AI monthly cap reached",
+            }
+            sp.fields["capped"] = True
+            sp.output = decision
+            return {"decision": decision, "execution": exec_log}
+        payload: dict[str, Any] = {
+            "entry": state["entry_features"],
+            "allowed_root_id": state.get("allowed_root_id") or "",
+            "evidence": state.get("evidence") or {},
+            "violations": violations,
+        }
+        raw = _invoke_decision_llm(core, payload, ctx) or {
+            "action": "uncertain",
+            "confidence": 0.0,
+            "reason": "no model output",
+        }
+        try:
+            validated = CategorizeDecision.model_validate(raw).model_dump()
+        except Exception:
+            validated = {
+                "action": "uncertain",
+                "confidence": 0.0,
+                "reason": "invalid decision schema",
+            }
+        sp.output = validated
+        return {"decision": validated, "execution": exec_log}
 
 
 def llm_decide_category(

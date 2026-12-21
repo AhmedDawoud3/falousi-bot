@@ -148,12 +148,20 @@ class Store:
             self.service.create_table_if_not_exists(name)
 
     def _noticed(self, table: str, row: str, after: dict[str, Any] | None) -> None:
-        if table != "transactions" or not trace.current_id():
+        if table != "transactions" or not trace.current_id() or trace.is_system_write():
             return
         before = self.get(table, row)
         if before and before.get("trace"):
             trace.mark(
-                before["trace"], "corrected", {"row": row, "before": dict(before), "after": after}
+                before["trace"],
+                "corrected",
+                {
+                    "row": row,
+                    "action": "delete" if after is None else "edit",
+                    "by": trace.current_id(),
+                    "before": dict(before),
+                    "after": after,
+                },
             )
 
     def _sync_shared_merchant(

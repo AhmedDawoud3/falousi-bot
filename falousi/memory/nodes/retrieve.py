@@ -94,13 +94,10 @@ def retrieve_similar(state: MemoryState) -> dict[str, Any]:
     """Fetch top similar non-deleted past entries and matching owner lessons."""
     ctx = state["ctx"]
     signals = state.get("signals") or {}
-    similar = _find_similar(ctx.get("transactions") or (), signals)
-    examples = list(ctx.get("examples") or ())
-    evidence = {"similar_entries": similar, "examples": examples}
     exec_log = [*state.get("execution", []), "retrieve_similar"]
-    trace.record_graph_node_span(
-        "retrieve_similar",
-        {"row_key": signals.get("row_key", "")},
-        {"similar": len(similar), "examples": len(examples)},
-    )
+    with trace.graph_node("retrieve_similar", {"row_key": signals.get("row_key", "")}) as sp:
+        similar = _find_similar(ctx.get("transactions") or (), signals)
+        examples = list(ctx.get("examples") or ())
+        evidence = {"similar_entries": similar, "examples": examples}
+        sp.output = {"similar": len(similar), "examples": len(examples)}
     return {"evidence": evidence, "execution": exec_log}

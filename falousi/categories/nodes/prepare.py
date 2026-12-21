@@ -44,18 +44,20 @@ def _text_similarity(a: str, b: str) -> float:
 def extract_context(state: CategorizeState) -> dict[str, Any]:
     row = state["row"]
     core = state["ctx"]["core"]
-    items = core._receipt_item_names(row)[:10] if hasattr(core, "_receipt_item_names") else []
-    features: dict[str, Any] = {
-        "row_key": row.get("RowKey", ""),
-        "note": (row.get("note") or "").strip(),
-        "merchant": (row.get("merchant") or "").strip(),
-        "merchant_key": row.get("merchant_key") or policy.merchant_key(row.get("merchant") or ""),
-        "kind": row.get("kind", "free"),
-        "amount_pt": int(row.get("amount_pt") or 0),
-        "items": items,
-    }
     exec_log = [*state.get("execution", []), "extract_context"]
-    record_node_span("extract_context", {"row_key": features["row_key"]}, features)
+    with trace.graph_node("extract_context", {"row_key": row.get("RowKey", "")}) as sp:
+        items = core._receipt_item_names(row)[:10] if hasattr(core, "_receipt_item_names") else []
+        features: dict[str, Any] = {
+            "row_key": row.get("RowKey", ""),
+            "note": (row.get("note") or "").strip(),
+            "merchant": (row.get("merchant") or "").strip(),
+            "merchant_key": row.get("merchant_key")
+            or policy.merchant_key(row.get("merchant") or ""),
+            "kind": row.get("kind", "free"),
+            "amount_pt": int(row.get("amount_pt") or 0),
+            "items": items,
+        }
+        sp.output = features
     return {"entry_features": features, "execution": exec_log, "retries": 0, "violations": []}
 
 
@@ -149,25 +151,24 @@ def retrieve_evidence(state: CategorizeState) -> dict[str, Any]:
     ctx = state["ctx"]
     nodes, txs, feat = ctx["nodes"], ctx["transactions"], state["entry_features"]
     allowed_root = state.get("allowed_root_id") or ""
-    counts = Counter(tx.get("category_id") for tx in txs if tx.get("category_id"))
     query = f"{feat['note']} {feat['merchant']} {' '.join(feat['items'])}".strip()
-    evidence = {
-        "tree": _candidate_tree_nodes(nodes, allowed_root, counts),
-        "allowed_root": node_summary(nodes[allowed_root], counts)
-        if allowed_root in nodes
-        else None,
-        "pinned_nodes": [node_summary(n, counts) for n in nodes.values() if n.get("pinned")],
-        "similar_entries": _similar_entries_for_query(txs, feat),
-        "leaf_siblings": _sibling_samples(nodes, txs, query, allowed_root),
-    }
     exec_log = [*state.get("execution", []), "retrieve_evidence"]
-    record_node_span(
-        "retrieve_evidence",
-        {"query": query, "allowed_root_id": allowed_root},
-        {
+    with trace.graph_node(
+        "retrieve_evidence", {"query": query, "allowed_root_id": allowed_root}
+    ) as sp:
+        counts = Counter(tx.get("category_id") for tx in txs if tx.get("category_id"))
+        evidence = {
+            "tree": _candidate_tree_nodes(nodes, allowed_root, counts),
+            "allowed_root": node_summary(nodes[allowed_root], counts)
+            if allowed_root in nodes
+            else None,
+            "pinned_nodes": [node_summary(n, counts) for n in nodes.values() if n.get("pinned")],
+            "similar_entries": _similar_entries_for_query(txs, feat),
+            "leaf_siblings": _sibling_samples(nodes, txs, query, allowed_root),
+        }
+        sp.output = {
             "tree_nodes": len(evidence["tree"]),
             "similar": len(evidence["similar_entries"]),
             "sibling_buckets": len(evidence["leaf_siblings"]),
-        },
-    )
+        }
     return {"evidence": evidence, "execution": exec_log}

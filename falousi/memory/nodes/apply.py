@@ -236,15 +236,19 @@ def _persist(ctx: dict[str, Any], row: dict[str, Any], outcome: dict[str, Any]) 
 def apply_or_propose(state: MemoryState) -> dict[str, Any]:
     """Commit auto-applied rule/AI fields or store a non-destructive suggestion chip."""
     ctx, row = state["ctx"], state["row"]
-    outcome = _select_outcome(state)
-    _persist(ctx, row, outcome)
     exec_log = [*state.get("execution", []), "apply_or_propose"]
-    result = outcome | {"execution": exec_log}
-    if state.get("error"):
-        result["error"] = state["error"]
-    trace.record_graph_node_span(
+    with trace.graph_node(
         "apply_or_propose",
         {"dry_run": bool(ctx.get("dry_run")), "verdict": state.get("verdict", "")},
-        {"applied": result["applied"], "source": result["source"], "fields": result["fields"]},
-    )
+    ) as sp:
+        outcome = _select_outcome(state)
+        _persist(ctx, row, outcome)
+        result = outcome | {"execution": exec_log}
+        if state.get("error"):
+            result["error"] = state["error"]
+        sp.output = {
+            "applied": result["applied"],
+            "source": result["source"],
+            "fields": result["fields"],
+        }
     return {"result": result, "execution": exec_log}

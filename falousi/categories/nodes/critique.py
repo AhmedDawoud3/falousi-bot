@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from falousi import trace
 from falousi.categories import taxonomy
-from falousi.categories.nodes.prepare import record_node_span
 from falousi.categories.state import MAX_VERIFY_RETRIES, CategorizeState
 
 
@@ -98,23 +98,27 @@ def verify_guardrails(state: CategorizeState) -> dict[str, Any]:
     action = decision.get("action") or "uncertain"
     allowed_root = state.get("allowed_root_id") or ""
     retries = int(state.get("retries") or 0)
-    violations: list[str] = []
-    oversized = False
-    if action == "assign_existing":
-        violations = _check_assign_action(decision, ctx["nodes"], allowed_root)
-    elif action == "create_category":
-        violations = _check_create_action(decision, ctx["nodes"], allowed_root)
-    elif action == "split_leaf":
-        violations, oversized = _check_split_action(decision, ctx["nodes"], allowed_root, ctx)
-    verdict = _compute_verdict(
-        action, decision, violations, oversized, retries, ctx["guardrails"]["confidence_threshold"]
-    )
     exec_log = [*state.get("execution", []), "verify_guardrails"]
-    record_node_span(
-        "verify_guardrails",
-        {"action": action, "confidence": decision.get("confidence", 0)},
-        {"verdict": verdict, "violations": violations, "oversized": oversized},
-    )
+    with trace.graph_node(
+        "verify_guardrails", {"action": action, "confidence": decision.get("confidence", 0)}
+    ) as sp:
+        violations: list[str] = []
+        oversized = False
+        if action == "assign_existing":
+            violations = _check_assign_action(decision, ctx["nodes"], allowed_root)
+        elif action == "create_category":
+            violations = _check_create_action(decision, ctx["nodes"], allowed_root)
+        elif action == "split_leaf":
+            violations, oversized = _check_split_action(decision, ctx["nodes"], allowed_root, ctx)
+        verdict = _compute_verdict(
+            action,
+            decision,
+            violations,
+            oversized,
+            retries,
+            ctx["guardrails"]["confidence_threshold"],
+        )
+        sp.output = {"verdict": verdict, "violations": violations, "oversized": oversized}
     return {
         "violations": violations,
         "verdict": verdict,

@@ -95,22 +95,22 @@ def verify_suggestion(state: MemoryState) -> dict[str, Any]:
     suggestion = dict(state.get("suggestion") or {})
     force_ai = bool(ctx.get("force_ai"))
     retries = int(state.get("retries") or 0)
-    violations, sanitized = _check_and_sanitize(
-        suggestion,
-        signals,
-        list(ctx.get("merchants") or []),
-        dict(ctx.get("nodes") or {}),
-        force_ai,
-    )
-    verdict, next_retries, final_sugg = _decide_verdict(
-        violations, retries, suggestion, sanitized, signals, force_ai
-    )
     exec_log = [*state.get("execution", []), "verify_suggestion"]
-    trace.record_graph_node_span(
+    with trace.graph_node(
         "verify_suggestion",
         {"confidence": suggestion.get("confidence", 0.0), "retries": retries},
-        {"verdict": verdict, "violations": violations},
-    )
+    ) as sp:
+        violations, sanitized = _check_and_sanitize(
+            suggestion,
+            signals,
+            list(ctx.get("merchants") or []),
+            dict(ctx.get("nodes") or {}),
+            force_ai,
+        )
+        verdict, next_retries, final_sugg = _decide_verdict(
+            violations, retries, suggestion, sanitized, signals, force_ai
+        )
+        sp.output = {"verdict": verdict, "violations": violations}
     return {
         "suggestion": final_sugg,
         "violations": violations,

@@ -89,26 +89,29 @@ def suggest_fields(state: MemoryState) -> dict[str, Any]:
     ctx = state["ctx"]
     core, now = ctx["core"], ctx["now"]
     exec_log = [*state.get("execution", []), "suggest_fields"]
-    if usage.over_cap(core.store, now):
-        sugg = _empty_suggestion("AI monthly cap reached")
-        trace.record_graph_node_span("suggest_fields", {"capped": True}, sugg)
-        return {"suggestion": sugg, "error": "ai_cap_reached", "execution": exec_log}
-    fn = ctx.get("suggest_memory") or getattr(core, "_suggest_memory", None)
-    if not callable(fn):
-        sugg = _empty_suggestion("no memory suggester configured")
-        trace.record_graph_node_span("suggest_fields", {"configured": False}, sugg)
-        return {"suggestion": sugg, "execution": exec_log}
-    payload = _build_payload(state)
-    suggestion, error = _call_suggester(fn, payload)
-    trace.record_graph_node_span(
-        "suggest_fields",
-        {"violations": payload["violations"], "retry": state.get("retries", 0)},
-        suggestion,
-    )
-    out: dict[str, Any] = {"suggestion": suggestion, "execution": exec_log}
-    if error:
-        out["error"] = error
-    return out
+    violations = state.get("violations") or []
+    retry = state.get("retries", 0)
+    with trace.graph_node("suggest_fields", {"violations": violations, "retry": retry}) as sp:
+        if usage.over_cap(core.store, now):
+            sugg = _empty_suggestion("AI monthly cap reached")
+            sp.fields["capped"] = True
+            sp.output = sugg
+            return {"suggestion": sugg, "error": "ai_cap_reached", "execution": exec_log}
+        fn = ctx.get("suggest_memory") or getattr(core, "_suggest_memory", None)
+        if not callable(fn):
+            sugg = _empty_suggestion("no memory suggester configured")
+            sp.fields["configured"] = False
+            sp.output = sugg
+            return {"suggestion": sugg, "execution": exec_log}
+        payload = _build_payload(state)
+        suggestion, error = _call_suggester(fn, payload)
+        if error:
+            sp.error = error
+        sp.output = suggestion
+        out: dict[str, Any] = {"suggestion": suggestion, "execution": exec_log}
+        if error:
+            out["error"] = error
+        return out
 
 
 def llm_suggest_memory(

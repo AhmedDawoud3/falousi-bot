@@ -195,7 +195,7 @@ def test_an_agent_run_shows_each_tool_call_with_its_arguments_result_and_cost(st
     rows, blobs = saved(traces)
     run = tree(blobs, rows[0])["children"][0]
     assert (run["name"], run["kind"], run["output"]) == ("agent daily", "agent", "خلصت")
-    tool = next(span for span in run["children"] if span["kind"] == "tool")
+    tool = next(span for span in flatten(run) if span["kind"] == "tool")
     assert tool["name"] == "AddTransaction"
     assert json.loads(tool["input"])["amount"] == 120
     assert "error" not in tool["output"]
@@ -235,7 +235,7 @@ def test_cost_adds_up_on_the_step_and_the_trace(traces):
 def test_a_step_with_no_call_and_no_write_is_not_saved(traces):
     with (
         trace.request(traces, "web", "POST /api/translate"),
-        trace.step("translate", "model") as step,
+        trace.step("translate", "step") as step,
     ):
         step.output = {"قهوة": "Coffee"}  # answered from the cache
     assert saved(traces) == ([], {})

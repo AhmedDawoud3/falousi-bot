@@ -74,45 +74,45 @@ def call_model(state: AgentGraphState) -> dict[str, Any]:
     ctx = state["ctx"]
     agent, now = ctx["agent"], ctx["now"]
     exec_log = [*state.get("execution", []), "call_model"]
-    if stop_status := _precheck_stop_reason(state):
-        trace.record_graph_node_span(
-            "call_model", {"step": state.get("steps", 0)}, {"status": stop_status}
-        )
-        return {"status": stop_status, "pending_calls": [], "execution": exec_log}
+    step_num = state.get("steps", 0)
+    with trace.graph_node("call_model", {"step": step_num}) as sp:
+        if stop_status := _precheck_stop_reason(state):
+            sp.output = {"status": stop_status}
+            return {"status": stop_status, "pending_calls": [], "execution": exec_log}
 
-    deadline = state.get("deadline")
-    left = (deadline - time.monotonic()) if deadline else MODEL_TIMEOUT_SECONDS
-    try:
-        response = _create_response(
-            agent,
-            openai,
-            state["instructions"],
-            state["history"],
-            state["schemas"],
-            min(MODEL_TIMEOUT_SECONDS, left),
-        )
-    except openai.OpenAIError as error:
-        log.error("agent run failed: %s", type(error).__name__)
-        trace.record_graph_node_span(
-            "call_model", {"step": state.get("steps", 0)}, {"status": "failed"}
-        )
-        return {"status": "failed", "pending_calls": [], "execution": exec_log}
+        deadline = state.get("deadline")
+        left = (deadline - time.monotonic()) if deadline else MODEL_TIMEOUT_SECONDS
+        try:
+            response = _create_response(
+                agent,
+                openai,
+                state["instructions"],
+                state["history"],
+                state["schemas"],
+                min(MODEL_TIMEOUT_SECONDS, left),
+            )
+        except openai.OpenAIError as error:
+            log.error("agent run failed: %s", type(error).__name__)
+            sp.error = type(error).__name__
+            sp.output = {"status": "failed"}
+            return {"status": "failed", "pending_calls": [], "execution": exec_log}
 
-    usage.record(agent.store, now, agent.deployment, response.usage)
-    calls = [item for item in response.output if item.type == "function_call"]
-    if not calls:
-        final_text = (response.output_text or "").strip()
-        trace.record_graph_node_span(
-            "call_model", {"step": state.get("steps", 0)}, {"status": "done"}
-        )
-        return {"status": "done", "final": final_text, "pending_calls": [], "execution": exec_log}
+        usage.record(agent.store, now, agent.deployment, response.usage)
+        calls = [item for item in response.output if item.type == "function_call"]
+        if not calls:
+            final_text = (response.output_text or "").strip()
+            sp.output = {"status": "done"}
+            return {
+                "status": "done",
+                "final": final_text,
+                "pending_calls": [],
+                "execution": exec_log,
+            }
 
-    trace.record_graph_node_span(
-        "call_model", {"step": state.get("steps", 0)}, {"tool_calls": len(calls)}
-    )
-    return {
-        "history": [*state["history"], *response.output],
-        "pending_calls": calls,
-        "status": "running",
-        "execution": exec_log,
-    }
+        sp.output = {"tool_calls": len(calls)}
+        return {
+            "history": [*state["history"], *response.output],
+            "pending_calls": calls,
+            "status": "running",
+            "execution": exec_log,
+        }

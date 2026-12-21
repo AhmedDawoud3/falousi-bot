@@ -333,15 +333,16 @@ class EnrichmentFlowMixin(_CoreBase):
 
     def enrich_entry(self, row_key: str, now: datetime) -> dict[str, Any]:
         """Background enrichment: fill missing AI fields once without overwriting owner choices."""
-        row = self.store.get("transactions", row_key)
-        if not row or row.get("deleted"):
-            return {"updated": False, "row": row_key}
-        row, fields = self._enrich_memory(row, row_key, now)
-        fields.extend(self._enrich_category(row, row_key, now))
-        fields.extend(self._enrich_receipt(row, row_key, now))
-        if fields:
-            trace_id = trace.current_id()
-            if trace_id:
-                self.store.merge("transactions", row_key, {"enrich_trace": trace_id})
-                fields.append("enrich_trace")
-        return {"updated": bool(fields), "row": row_key, "fields": sorted(set(fields))}
+        with trace.system_writes():
+            row = self.store.get("transactions", row_key)
+            if not row or row.get("deleted"):
+                return {"updated": False, "row": row_key}
+            row, fields = self._enrich_memory(row, row_key, now)
+            fields.extend(self._enrich_category(row, row_key, now))
+            fields.extend(self._enrich_receipt(row, row_key, now))
+            if fields:
+                trace_id = trace.current_id()
+                if trace_id:
+                    self.store.merge("transactions", row_key, {"enrich_trace": trace_id})
+                    fields.append("enrich_trace")
+            return {"updated": bool(fields), "row": row_key, "fields": sorted(set(fields))}

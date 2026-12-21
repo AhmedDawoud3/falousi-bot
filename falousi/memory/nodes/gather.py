@@ -91,10 +91,12 @@ def _build_signals(row: dict[str, Any], merchants: list[dict[str, Any]]) -> dict
 
 def gather_signals(state: MemoryState) -> dict[str, Any]:
     """Extract normalized note, merchant candidates, timing, and ownership signals."""
-    merchants = state.get("ctx", {}).get("merchants") or []
-    signals = _build_signals(state["row"], merchants)
+    row = state["row"]
     exec_log = [*state.get("execution", []), "gather_signals"]
-    trace.record_graph_node_span("gather_signals", {"row_key": signals["row_key"]}, signals)
+    with trace.graph_node("gather_signals", {"row_key": _s(row, "RowKey")}) as sp:
+        merchants = state.get("ctx", {}).get("merchants") or []
+        signals = _build_signals(row, merchants)
+        sp.output = signals
     return {
         "signals": signals,
         "execution": exec_log,

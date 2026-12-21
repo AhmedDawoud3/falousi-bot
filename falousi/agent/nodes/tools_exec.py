@@ -55,17 +55,17 @@ def execute_tools(state: AgentGraphState) -> dict[str, Any]:
     history = list(state["history"])
     steps = int(state.get("steps") or 0)
     calls = state.get("pending_calls") or []
-    for call in calls:
-        steps += 1
-        result = _traced_call(agent, by_name, call, run_id, now, guard)
-        history.append(
-            {
-                "type": "function_call_output",
-                "call_id": call.call_id,
-                "output": json.dumps(result, ensure_ascii=False),
-            }
-        )
     exec_log = [*state.get("execution", []), "execute_tools"]
-    with trace.step("execute_tools", "graph_node", input={"count": len(calls)}) as sp:
+    with trace.graph_node("execute_tools", {"count": len(calls)}) as sp:
+        for call in calls:
+            steps += 1
+            result = _traced_call(agent, by_name, call, run_id, now, guard)
+            history.append(
+                {
+                    "type": "function_call_output",
+                    "call_id": call.call_id,
+                    "output": json.dumps(result, ensure_ascii=False),
+                }
+            )
         sp.output = {"steps": steps}
     return {"history": history, "pending_calls": [], "steps": steps, "execution": exec_log}

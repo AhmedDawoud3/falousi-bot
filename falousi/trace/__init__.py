@@ -33,8 +33,11 @@ from falousi.trace.sink import Sink, connect
 from falousi.trace.stats import _walk, body, graph_topology, headers, percentile, stats
 
 log = logging.getLogger(__name__)
+_COST_KINDS = frozenset({"graph_node", "graph", "agent"})
 _trace: ContextVar[Trace | None] = ContextVar("trace", default=None)
 _span: ContextVar[Span | None] = ContextVar("span", default=None)
+_cost_ancestors: ContextVar[tuple[Span, ...]] = ContextVar("trace_cost_ancestors", default=())
+_system_write: ContextVar[bool] = ContextVar("trace_system_write", default=False)
 
 
 @contextmanager
@@ -104,6 +107,7 @@ def step(name: str, kind: str = "step", input: Any = None, **fields: Any) -> Gen
         return
     parent.children.append(span)
     token = _span.set(span)
+    anc_token = _cost_ancestors.set((*_cost_ancestors.get(), span)) if kind in _COST_KINDS else None
     try:
         yield span
     except BaseException as error:
@@ -111,6 +115,8 @@ def step(name: str, kind: str = "step", input: Any = None, **fields: Any) -> Gen
         raise
     finally:
         span.ms = traced.now_ms() - span.start
+        if anc_token is not None:
+            _cost_ancestors.reset(anc_token)
         _span.reset(token)
 
 
@@ -124,15 +130,77 @@ def write(table: str, row: str, action: str, fields: dict[str, Any] | None = Non
     parent.children.append(span)
 
 
+@contextmanager
+def capture(name: str = "capture", source: str = "internal") -> Generator[Trace]:
+    """Capture spans in memory without persisting to any sink (for replay/dry-run)."""
+    traced = Trace(source, name, "")
+    tokens = _trace.set(traced), _span.set(traced.root), _cost_ancestors.set(())
+    try:
+        yield traced
+    finally:
+        traced.root.ms = traced.now_ms()
+        _cost_ancestors.reset(tokens[2])
+        _span.reset(tokens[1])
+        _trace.reset(tokens[0])
+
+
+@contextmanager
+def system_writes() -> Generator[None]:
+    """Suppress 'corrected' trace marks for automated background/system writes."""
+    token = _system_write.set(True)
+    try:
+        yield
+    finally:
+        _system_write.reset(token)
+
+
+def is_system_write() -> bool:
+    """True when running inside a `trace.system_writes()` scope."""
+    return _system_write.get()
+
+
+@contextmanager
+def graph_node(name: str, input_data: Any = None) -> Generator[Span]:
+    """Timed LangGraph node span that nests child spans and accumulates LLM cost."""
+    with step(name, "graph_node", input=input_data) as span:
+        yield span
+
+
+def decision(
+    name: str,
+    input_data: Any = None,
+    output_data: Any = None,
+    *,
+    matched: bool = False,
+    **fields: Any,
+) -> None:
+    """Record a lightweight deterministic decision span into the active trace."""
+    traced, parent = _trace.get(), _span.get()
+    if traced is None or parent is None:
+        return
+    span = Span(name, "decision", {"matched": matched, **fields}, traced.now_ms())
+    span.input = input_data
+    span.output = output_data
+    span.ms = 0
+    parent.children.append(span)
+
+
+def _add_cost(target: Span, deployment: str, tokens_in: int, tokens_out: int, usd: float) -> None:
+    for key, value in (("tokens_in", tokens_in), ("tokens_out", tokens_out), ("usd", usd)):
+        target.fields[key] = target.fields.get(key, 0) + value
+    target.fields["model"] = deployment
+
+
 def cost(deployment: str, tokens_in: int, tokens_out: int, usd: float) -> None:
     traced, span = _trace.get(), _span.get()
     if traced is None or span is None:
         return
     traced.usd += usd
     traced.models.add(deployment)
-    for key, value in (("tokens_in", tokens_in), ("tokens_out", tokens_out), ("usd", usd)):
-        span.fields[key] = span.fields.get(key, 0) + value
-    span.fields["model"] = deployment
+    _add_cost(span, deployment, tokens_in, tokens_out, usd)
+    for ancestor in _cost_ancestors.get():
+        if ancestor is not span:
+            _add_cost(ancestor, deployment, tokens_in, tokens_out, usd)
 
 
 def flag(name: str) -> None:
@@ -229,8 +297,8 @@ def _http_step(response: Any) -> None:
 
 
 def record_graph_node_span(name: str, input_data: Any, output_data: Any) -> None:
-    """Record one LangGraph step span into the active trace."""
-    with step(name, "graph_node", input=input_data) as sp:
+    """Deprecated compat shim: record one LangGraph step span into the active trace."""
+    with graph_node(name, input_data) as sp:
         sp.output = output_data
 
 
@@ -258,13 +326,17 @@ __all__ = [
     "_http_step",
     "_walk",
     "body",
+    "capture",
     "connect",
     "cost",
     "current_id",
+    "decision",
     "drop",
     "flag",
+    "graph_node",
     "graph_topology",
     "headers",
+    "is_system_write",
     "label",
     "mark",
     "outsider",
@@ -275,6 +347,7 @@ __all__ = [
     "searchable",
     "stats",
     "step",
+    "system_writes",
     "watch",
     "write",
 ]
