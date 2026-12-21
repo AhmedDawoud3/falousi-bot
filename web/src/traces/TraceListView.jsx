@@ -13,6 +13,8 @@ import {
 import {
   flagTone,
   formatUtc,
+  sourceLabel,
+  sourceTone,
   statusTone,
   TRACE_FLAGS,
   TRACE_SOURCES,
@@ -30,6 +32,8 @@ export function TraceListView({
   setFlag,
   fromDay,
   setFromDay,
+  toDay,
+  onToDayChange,
   setToDay,
   hasFilters,
   loading,
@@ -40,11 +44,13 @@ export function TraceListView({
   nextCursor,
   loadingMore,
 }) {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const handleToDay = onToDayChange || setToDay;
+
   return (
     <>
       <Panel padding="p-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3">
           <div className="lg:col-span-2">
             <Input
               compact
@@ -57,7 +63,7 @@ export function TraceListView({
             <option value="">{t.tracesUi.source}</option>
             {TRACE_SOURCES.map((s) => (
               <option key={s} value={s}>
-                {s}
+                {sourceLabel(s, lang)}
               </option>
             ))}
           </Select>
@@ -77,13 +83,20 @@ export function TraceListView({
               </option>
             ))}
           </Select>
+          <Input
+            compact
+            type="date"
+            value={fromDay}
+            onChange={(e) => setFromDay(e.target.value)}
+            aria-label={t.tracesUi.from}
+          />
           <div className="flex items-center gap-2">
             <Input
               compact
               type="date"
-              value={fromDay}
-              onChange={(e) => setFromDay(e.target.value)}
-              aria-label={t.tracesUi.from}
+              value={toDay || ""}
+              onChange={(e) => handleToDay?.(e.target.value)}
+              aria-label={t.tracesUi.to}
             />
             {hasFilters && (
               <Button
@@ -95,7 +108,7 @@ export function TraceListView({
                   setStatus("");
                   setFlag("");
                   setFromDay("");
-                  setToDay("");
+                  handleToDay?.("");
                 }}
               >
                 {t.tracesUi.clearFilters}
@@ -126,7 +139,7 @@ export function TraceListView({
                 >
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge tone="neutral">{item.source}</Badge>
+                      <Badge tone={sourceTone(item.source)}>{sourceLabel(item.source, lang)}</Badge>
                       <Badge tone={statusTone(item.status)}>
                         {t.tracesUi.status[item.status] || item.status}
                       </Badge>

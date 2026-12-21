@@ -1,7 +1,139 @@
 import { useLanguage } from "../i18n/index.jsx";
 import { formatNumber } from "../ui/money.js";
 import { Badge, Button, ErrorBlock, Field, Input, Panel, SkeletonRows } from "../ui/ui.jsx";
-import { flagTone, formatUtc, statusTone } from "./traceFormatters.js";
+import {
+  flagTone,
+  formatUtc,
+  normalizeCorrection,
+  sourceLabel,
+  sourceTone,
+  statusTone,
+  traceText,
+} from "./traceFormatters.js";
+
+function chipMeta(item) {
+  if (typeof item === "string") return { id: item, label: item, source: "", status: "" };
+  const id = item?.id || "";
+  return {
+    id,
+    label: item?.name || item?.label || id,
+    source: item?.source || "",
+    status: item?.status || "",
+  };
+}
+
+function TraceLineage({ detail, onOpenTrace, lang }) {
+  const txt = traceText(lang);
+  const parentId =
+    detail.trace?.parent || detail.parent_summary?.id || detail.trace?.parent_summary?.id || "";
+  const parentSummary = detail.parent_summary || detail.trace?.parent_summary;
+  const parentMeta = parentSummary
+    ? chipMeta({ id: parentId, ...parentSummary })
+    : chipMeta(parentId);
+  const children = (detail.children || detail.trace?.children || [])
+    .map(chipMeta)
+    .filter((c) => c.id);
+
+  if (!parentMeta.id && children.length === 0) return null;
+  return (
+    <div className="mt-3 pt-3 border-t border-rule flex flex-wrap items-center gap-2 text-xs">
+      {parentMeta.id && (
+        <div className="inline-flex items-center gap-1.5 flex-wrap">
+          <span className="text-faint">{txt.parentTrace}:</span>
+          <button
+            type="button"
+            onClick={() => onOpenTrace(parentMeta.id)}
+            className="inline-flex items-center gap-1.5 rounded-control border border-border bg-ground hover:bg-raised px-2 py-1 text-ink transition-colors"
+          >
+            {parentMeta.source && (
+              <Badge tone={sourceTone(parentMeta.source)}>
+                {sourceLabel(parentMeta.source, lang)}
+              </Badge>
+            )}
+            <bdi className="font-medium truncate max-w-[180px]">{parentMeta.label}</bdi>
+            <span className="text-faint num" dir="ltr">
+              {parentMeta.id.slice(-8)}
+            </span>
+          </button>
+        </div>
+      )}
+      {children.length > 0 && (
+        <div className="inline-flex items-center gap-1.5 flex-wrap">
+          <span className="text-faint">{txt.childTraces}:</span>
+          {children.map((child) => (
+            <button
+              key={child.id}
+              type="button"
+              onClick={() => onOpenTrace(child.id)}
+              className="inline-flex items-center gap-1.5 rounded-control border border-border bg-ground hover:bg-raised px-2 py-1 text-ink transition-colors"
+            >
+              {child.source && (
+                <Badge tone={sourceTone(child.source)}>{sourceLabel(child.source, lang)}</Badge>
+              )}
+              {child.status === "error" && (
+                <span className="w-1.5 h-1.5 rounded-full bg-negative" />
+              )}
+              <bdi className="font-medium truncate max-w-[160px]">{child.label}</bdi>
+              <span className="text-faint num" dir="ltr">
+                {child.id.slice(-8)}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TraceCorrections({ corrections, onOpenTrace, t }) {
+  if (!corrections || corrections.length === 0) return null;
+  return (
+    <div className="mt-4 pt-3 border-t border-rule space-y-2">
+      <div className="text-xs font-medium text-muted">{t.tracesUi.corrections}</div>
+      <div className="space-y-1.5">
+        {corrections.map((raw, idx) => {
+          const c = normalizeCorrection(raw);
+          const label =
+            c.action === "delete"
+              ? t.tracesUi.removed
+              : c.action === "undo_run"
+                ? t.tracesUi.runUndone
+                : t.tracesUi.edited;
+          return (
+            <div
+              key={`${c.by || "c"}-${c.row || idx}-${idx}`}
+              className="text-xs bg-ground rounded-control px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+            >
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <Badge tone={c.action === "delete" ? "negative" : "brand"}>{label}</Badge>
+                {c.row && (
+                  <bdi className="text-muted num truncate max-w-[200px]" dir="ltr">
+                    {c.row}
+                  </bdi>
+                )}
+                {c.detail && (
+                  <span className="text-ink truncate max-w-[320px]" dir="auto">
+                    {c.detail}
+                  </span>
+                )}
+              </div>
+              {c.by && (
+                <button
+                  type="button"
+                  onClick={() => onOpenTrace(c.by)}
+                  className="text-brand-ink hover:underline num shrink-0"
+                  dir="ltr"
+                >
+                  {t.tracesUi.byTrace}: {c.by}
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 export function TraceDetailHeader({
   selectedId,
@@ -13,6 +145,9 @@ export function TraceDetailHeader({
   detailLoading,
   detailError,
   openDetail,
+  onOpenTrace,
+  onReplay,
+  replaying = false,
   flagOpen,
   setFlagOpen,
   busyAction,
@@ -23,7 +158,10 @@ export function TraceDetailHeader({
   setFlagNote,
   handleFlagSubmit,
 }) {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const txt = traceText(lang);
+  const jumpToTrace = onOpenTrace || openDetail;
+
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -41,6 +179,11 @@ export function TraceDetailHeader({
 
         {detail?.trace && (
           <div className="flex flex-wrap items-center gap-2">
+            {onReplay && detail.trace.status !== "outsider" && (
+              <Button size="sm" variant="secondary" disabled={replaying} onClick={onReplay}>
+                {replaying ? txt.replaying : txt.replayBtn}
+              </Button>
+            )}
             <Button size="sm" variant="secondary" onClick={() => setFlagOpen((v) => !v)}>
               {t.tracesUi.flagIt}
             </Button>
@@ -113,7 +256,9 @@ export function TraceDetailHeader({
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1.5 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Badge tone="neutral">{detail.trace.source}</Badge>
+                  <Badge tone={sourceTone(detail.trace.source)}>
+                    {sourceLabel(detail.trace.source, lang)}
+                  </Badge>
                   <Badge tone={statusTone(detail.trace.status)}>
                     {t.tracesUi.status[detail.trace.status] || detail.trace.status}
                   </Badge>
@@ -167,38 +312,12 @@ export function TraceDetailHeader({
               </div>
             )}
 
-            {(detail.trace.corrections || []).length > 0 && (
-              <div className="mt-4 pt-3 border-t border-rule space-y-2">
-                <div className="text-xs font-medium text-muted">{t.tracesUi.corrections}</div>
-                <div className="space-y-1.5">
-                  {detail.trace.corrections.map((c, idx) => (
-                    <div
-                      key={idx}
-                      className="text-xs bg-ground rounded-control px-3 py-2 flex flex-wrap items-center justify-between gap-2"
-                    >
-                      <span className="text-ink" dir="auto">
-                        {c.action === "delete"
-                          ? t.tracesUi.removed
-                          : c.action === "undo_run"
-                            ? t.tracesUi.runUndone
-                            : t.tracesUi.edited}
-                        {c.note ? ` — ${c.note}` : ""}
-                      </span>
-                      {c.trace && (
-                        <button
-                          type="button"
-                          onClick={() => openDetail(c.trace)}
-                          className="text-brand-ink hover:underline num"
-                          dir="ltr"
-                        >
-                          {t.tracesUi.byTrace}: {c.trace}
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+            <TraceLineage detail={detail} onOpenTrace={jumpToTrace} lang={lang} />
+            <TraceCorrections
+              corrections={detail.trace.corrections || []}
+              onOpenTrace={jumpToTrace}
+              t={t}
+            />
           </Panel>
         </>
       ) : null}
