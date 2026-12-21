@@ -23,6 +23,79 @@ from falousi.api.helpers import (
 )
 from falousi.domain import dates
 
+_REPLAY_FIELDS = (
+    "note",
+    "merchant",
+    "merchant_id",
+    "merchant_key",
+    "category",
+    "category_id",
+    "category_source",
+    "category_confidence",
+    "category_reason",
+    "kind",
+    "memory_rule_id",
+    "memory_source",
+)
+
+
+def _compact_trace(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["RowKey"],
+        "name": row.get("name", ""),
+        "source": row.get("source", ""),
+        "ms": row.get("ms", 0),
+        "usd": row.get("usd", 0.0),
+        "errors": row.get("errors", ""),
+        "created_utc": row.get("created_utc", ""),
+        "status": row.get("status", ""),
+    }
+
+
+def _find_replay_row_key(trace_row: dict[str, Any], payload: dict[str, Any]) -> str:
+    explicit = str(payload.get("row_key") or "").strip()
+    if explicit:
+        return explicit
+    try:
+        writes = json.loads(trace_row.get("writes") or "[]")
+    except ValueError:
+        writes = []
+    for item in writes if isinstance(writes, list) else ():
+        if isinstance(item, str) and item.startswith("transactions/"):
+            return item.split("/", 1)[1]
+    return ""
+
+
+def _replay_snapshot(row: dict[str, Any]) -> dict[str, Any]:
+    return {field: row.get(field, "") for field in _REPLAY_FIELDS}
+
+
+def _merge_cat_preview(row_after_mem: dict[str, Any], cat_res: dict[str, Any]) -> dict[str, Any]:
+    after = dict(row_after_mem)
+    if cat_res.get("category_id") or cat_res.get("category"):
+        after.update(
+            {
+                "category": cat_res.get("category") or after.get("category", ""),
+                "category_id": cat_res.get("category_id") or after.get("category_id", ""),
+                "category_source": cat_res.get("source") or after.get("category_source", ""),
+                "category_confidence": cat_res.get("confidence", 0.0),
+                "category_reason": cat_res.get("reason", ""),
+            }
+        )
+    return after
+
+
+def _replay_diff(before: dict[str, Any], after: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {"field": field, "before": before.get(field), "after": after.get(field)}
+        for field in _REPLAY_FIELDS
+        if before.get(field) != after.get(field)
+    ]
+
+
+def _extract_graph_span(children: list[dict[str, Any]], name: str) -> dict[str, Any] | None:
+    return next((span for span in children if span.get("name") == name), None)
+
 
 class AgentRoutesMixin(_ApiHost):
     """Handle fallback proposal routes and request traces / eval cases."""
@@ -105,11 +178,63 @@ class AgentRoutesMixin(_ApiHost):
         tid = self._trace_id(trace_id)
         row = self.traces.row(tid)
         root = None if row.get("status") == "outsider" else self.traces.tree(tid)["root"]
+        parent_summary = self._load_parent_summary(str(row.get("parent") or ""))
+        children = self.traces.children(tid) if hasattr(self.traces, "children") else []
         extra = {
             "writes": json.loads(row.get("writes") or "[]"),
             "corrections": json.loads(row.get("corrections") or "[]"),
+            "parent_summary": parent_summary,
+            "children": children,
         }
         return _json({"trace": trace_view(row) | extra, "root": root})
+
+    def _load_parent_summary(self, parent_id: str) -> dict[str, Any] | None:
+        if not parent_id or not trace.TRACE_ID.fullmatch(parent_id):
+            return None
+        try:
+            return _compact_trace(self.traces.row(parent_id))
+        except Exception:
+            return None
+
+    def replay_trace(self, trace_id: str, *, body: bytes, now: datetime, **_: Any) -> Response:
+        """Dry-run memory & categorization graphs against a trace's linked transaction."""
+        from falousi.categories.graph import run_categorize_graph
+        from falousi.memory.graph import run_memory_graph
+
+        tid = self._trace_id(trace_id)
+        trace_row = self.traces.row(tid)
+        payload = self._body(body) if body else {}
+        row_key = _find_replay_row_key(trace_row, payload)
+        if not row_key:
+            return _json({"error": "no transaction linked"}, 400)
+        tx = self.store.get("transactions", row_key)
+        if not tx:
+            return _json({"error": "entry not found"}, 404)
+        force_ai = bool(payload.get("force_ai"))
+        before = _replay_snapshot(tx)
+        with trace.capture("replay") as cap, trace.system_writes():
+            mem_res = run_memory_graph(
+                self.core, dict(tx), now=now, dry_run=True, force_ai=force_ai
+            )
+            row_after_mem = dict(tx) | dict(mem_res.get("changes") or {})
+            cat_res = run_categorize_graph(
+                self.core, row_after_mem, now=now, dry_run=True, force_ai=force_ai
+            )
+        after = _replay_snapshot(_merge_cat_preview(row_after_mem, cat_res))
+        cap_children = cap.document()["root"]["children"]
+        return _json(
+            {
+                "ok": True,
+                "entry_id": row_key,
+                "before": before,
+                "after": after,
+                "diff": _replay_diff(before, after),
+                "memory_result": mem_res,
+                "categorize_result": cat_res,
+                "memory_graph": _extract_graph_span(cap_children, "memory_graph"),
+                "categorize_graph": _extract_graph_span(cap_children, "categorize_graph"),
+            }
+        )
 
     def flag_trace(self, trace_id: str, *, body: bytes, **_: Any) -> Response:
         note = _text(self._body(body).get("note", ""), "note", 1000)

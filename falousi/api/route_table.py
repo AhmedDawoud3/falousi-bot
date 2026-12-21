@@ -94,6 +94,7 @@ def build_route_table(api: Any) -> list[tuple[str, dict[str, Any]]]:
         (r"valuations", {"POST": api.add_valuation}),
         (r"traces", {"GET": api.traces_page}),
         (r"traces/stats", {"GET": api.trace_stats}),
+        (r"traces/([\w-]+)/replay", {"POST": api.replay_trace}),
         (r"traces/([\w-]+)", {"GET": api.trace_detail, "DELETE": api.delete_trace}),
         (r"traces/([\w-]+)/media/(\d+)", {"GET": api.trace_media}),
         (
