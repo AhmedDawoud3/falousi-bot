@@ -1,3 +1,4 @@
+import { merchantName } from "../categories/merchantLabel.js";
 import { useLanguage } from "../i18n/index.jsx";
 import { egp, entryWhen, kindTone } from "../ui/money.js";
 import {
@@ -146,7 +147,7 @@ export function HomeRecentAndGoals({
   onNavigate,
   onOpenNewEntry,
 }) {
-  const { t, tr } = useLanguage();
+  const { lang, t, tr } = useLanguage();
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
       <Panel className="lg:col-span-7 flex flex-col">
@@ -168,6 +169,26 @@ export function HomeRecentAndGoals({
               const isInflow =
                 entry.kind === "income" || entry.kind === "from_person" || entry.kind === "refund";
               const myPt = entry.my_share_pt ?? entry.amount_pt;
+              const note = entry.note ? tr(entry.note) : "";
+              const hasMerchant = Boolean(
+                entry.merchant || entry.merchant_name_en || entry.merchant_name_ar,
+              );
+              const merchant = hasMerchant
+                ? merchantName(
+                    {
+                      name_en: entry.merchant_name_en,
+                      name_ar: entry.merchant_name_ar,
+                      name: entry.merchant,
+                    },
+                    lang,
+                  )
+                : "";
+              const primaryLabel = note || merchant || t.kinds[entry.kind] || entry.kind;
+              const showMerchantBadge =
+                merchant &&
+                note &&
+                merchant.toLowerCase() !== note.toLowerCase() &&
+                (entry.merchant || "").toLowerCase() !== note.toLowerCase();
               return (
                 <button
                   key={entry.id}
@@ -176,10 +197,15 @@ export function HomeRecentAndGoals({
                   className="w-full py-2.5 px-1 -mx-1 rounded-control hover:bg-raised/70 text-start flex items-center justify-between gap-3 transition-colors pressable"
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-sm font-medium text-ink truncate">
-                        {entry.note ? tr(entry.note) : t.kinds[entry.kind] || entry.kind}
+                        <bdi>{primaryLabel}</bdi>
                       </span>
+                      {showMerchantBadge && (
+                        <Badge tone="neutral">
+                          <bdi>{merchant}</bdi>
+                        </Badge>
+                      )}
                       {entry.kind !== "free" && (
                         <Badge tone={kindTone(entry.kind)}>{t.kinds[entry.kind]}</Badge>
                       )}

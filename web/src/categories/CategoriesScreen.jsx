@@ -14,6 +14,7 @@ const EditEntrySheet = lazy(() =>
 import { AnalyticsFilterBar, CategoriesHeader } from "./CategoriesHeader.jsx";
 import { CategoryModals, UndoActionButton } from "./CategoryModals.jsx";
 import { CategoryReviewSection, CategoryTreeSection } from "./CategoryTreeSections.jsx";
+import { MerchantsPanel } from "./MerchantsPanel.jsx";
 
 export function CategoriesScreen() {
   const { t } = useLanguage();
@@ -128,6 +129,29 @@ export function CategoriesScreen() {
       } else if (target.canonical || target.label) {
         qs.set("category", target.canonical || target.label);
       }
+      const res = await api(`entries?${qs.toString()}`);
+      setDrillEntries(res?.entries || []);
+    } catch {
+      toast.error(t.loadFailed);
+    } finally {
+      setDrillLoading(false);
+    }
+  }
+
+  async function openMerchantDrill(m) {
+    const merchantId = m?.id || m?.key;
+    if (!merchantId) return;
+    setDrillTarget({
+      id: merchantId,
+      name: m.name,
+      name_en: m.name_en,
+      name_ar: m.name_ar,
+      canonical_en: m.name_en || m.name || merchantId,
+      canonical: m.name_ar || m.name || merchantId,
+    });
+    setDrillLoading(true);
+    try {
+      const qs = new URLSearchParams({ month: "all", merchant: merchantId });
       const res = await api(`entries?${qs.toString()}`);
       setDrillEntries(res?.entries || []);
     } catch {
@@ -397,6 +421,10 @@ export function CategoriesScreen() {
           startEditNode={startEditNode}
           deleteNode={deleteNode}
         />
+      )}
+
+      {!loading && tab === "merchants" && (
+        <MerchantsPanel categories={categories} onDrillMerchant={openMerchantDrill} />
       )}
 
       {!loading && tab === "rules" && <CategoryRulesPanel categories={categories} showGuardrails />}

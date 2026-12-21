@@ -11,6 +11,7 @@ import {
   ParetoCard,
 } from "./CategoryStatsWidgets.jsx";
 import { CategoryTreemap } from "./CategoryTreemap.jsx";
+import { merchantName } from "./merchantLabel.js";
 import { VarianceBridgeChart } from "./VarianceBridgeChart.jsx";
 
 export function CategoryHeatmap({ heatmap, isWeekday = false }) {
@@ -30,13 +31,20 @@ export function CategoryHeatmap({ heatmap, isWeekday = false }) {
             </th>
             {cols.map((c) => {
               const key = typeof c === "string" ? c : c.key;
-              const label = typeof c === "string" ? (isWeekday ? c.toUpperCase() : c) : c.label;
+              const label =
+                typeof c === "string"
+                  ? isWeekday
+                    ? c.toUpperCase()
+                    : c
+                  : isWeekday
+                    ? c.label
+                    : merchantName(c, lang);
               return (
                 <th
                   key={key}
                   className="py-1.5 px-1.5 text-center font-medium truncate max-w-[78px]"
                 >
-                  {label}
+                  <bdi>{label}</bdi>
                 </th>
               );
             })}

@@ -62,6 +62,7 @@ export function CategoriesHeader({
         items={[
           { value: "analytics", label: t.categoriesUi.tabs.analytics },
           { value: "tree", label: `${t.categoriesUi.tabs.tree} (${categoriesCount})` },
+          { value: "merchants", label: t.categoriesUi.tabs.merchants },
           { value: "rules", label: t.categoriesUi.tabs.rules },
           {
             value: "review",

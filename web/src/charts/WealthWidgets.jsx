@@ -13,6 +13,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { merchantName } from "../categories/merchantLabel.js";
 import { useLanguage } from "../i18n/index.jsx";
 import { compactEgp, egp, egpNumber } from "../ui/money.js";
 import { Badge, EmptyState, MoneyValue, Panel, PanelHeader, ProgressBar } from "../ui/ui.jsx";
@@ -402,7 +403,7 @@ export function WeekdayWidget({ data, modes, onModeChange }) {
 }
 
 export function TopNotesWidget({ data, modes, onModeChange, onDrillDown }) {
-  const { t, tr } = useLanguage();
+  const { lang, t, tr } = useLanguage();
   const tab = modes.notesTab === "merchants" ? "merchants" : "items";
   const rows =
     tab === "merchants" ? data?.top_merchants || [] : data?.top_items || data?.top_notes || [];
@@ -445,8 +446,10 @@ export function TopNotesWidget({ data, modes, onModeChange, onDrillDown }) {
       {rows.length > 0 ? (
         <div className="divide-y divide-rule flex-1">
           {rows.map((item, idx) => {
-            const label = item.name || item.note || "-";
-            const key = item.key || label;
+            const rawLabel = item.name || item.note || "-";
+            const displayLabel =
+              tab === "merchants" ? merchantName(item, lang) || rawLabel : tr(rawLabel);
+            const key = item.id || item.key || rawLabel;
             return (
               <button
                 key={key || idx}
@@ -455,14 +458,16 @@ export function TopNotesWidget({ data, modes, onModeChange, onDrillDown }) {
                   onDrillDown?.({
                     type: tab === "merchants" ? "merchant" : "item",
                     key,
-                    label: tr(label),
+                    label: displayLabel,
                   })
                 }
                 className="w-full text-start py-2.5 px-1 -mx-1 rounded-control space-y-1.5 hover:bg-raised/60 transition-colors pressable cursor-pointer"
               >
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0 flex items-center gap-2">
-                    <span className="text-sm font-medium text-ink truncate">{tr(label)}</span>
+                    <span className="text-sm font-medium text-ink truncate">
+                      <bdi>{displayLabel}</bdi>
+                    </span>
                     <span className="text-xs text-faint num shrink-0">×{item.count}</span>
                   </div>
                   <MoneyValue

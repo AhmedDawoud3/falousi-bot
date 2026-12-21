@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { merchantName } from "../categories/merchantLabel.js";
 import { useLanguage } from "../i18n/index.jsx";
 import { IconCheck, IconTrash } from "../ui/Icons.jsx";
 import { egp, entryTime, kindTone } from "../ui/money.js";
@@ -30,7 +31,7 @@ export function EntriesList({
   InlineReceiptPreview,
   InlineCategoryPopover,
 }) {
-  const { t, tr } = useLanguage();
+  const { lang, t, tr } = useLanguage();
   return (
     <div className="space-y-4">
       {groupedDays.map((group) => {
@@ -61,9 +62,26 @@ export function EntriesList({
                 const myPt = entry.my_share_pt ?? entry.amount_pt;
                 const timeStr = entryTime(entry);
                 const receiptCount = entry.receipt?.lines?.length || 0;
-                const merchant = entry.merchant ? tr(entry.merchant) : "";
+                const hasMerchant = Boolean(
+                  entry.merchant || entry.merchant_name_en || entry.merchant_name_ar,
+                );
+                const merchant = hasMerchant
+                  ? merchantName(
+                      {
+                        name_en: entry.merchant_name_en,
+                        name_ar: entry.merchant_name_ar,
+                        name: entry.merchant,
+                      },
+                      lang,
+                    )
+                  : "";
                 const note = entry.note ? tr(entry.note) : "";
                 const primaryLabel = note || merchant || t.kinds[entry.kind] || entry.kind;
+                const showMerchantBadge =
+                  merchant &&
+                  note &&
+                  merchant.toLowerCase() !== note.toLowerCase() &&
+                  (entry.merchant || "").toLowerCase() !== note.toLowerCase();
                 const accountLabel = tr(accountMap[entry.account] || entry.account || "");
                 const toLabel = entry.to_account
                   ? ` → ${tr(accountMap[entry.to_account] || entry.to_account)}`
@@ -125,8 +143,10 @@ export function EntriesList({
                           <span className="text-sm font-medium text-ink truncate">
                             {primaryLabel}
                           </span>
-                          {merchant && note && merchant.toLowerCase() !== note.toLowerCase() && (
-                            <Badge tone="neutral">{merchant}</Badge>
+                          {showMerchantBadge && (
+                            <Badge tone="neutral">
+                              <bdi>{merchant}</bdi>
+                            </Badge>
                           )}
                           {entry.kind !== "free" && (
                             <Badge tone={kindTone(entry.kind)}>
