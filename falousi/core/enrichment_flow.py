@@ -7,7 +7,7 @@ from collections import Counter
 from datetime import datetime
 from typing import Any
 
-from falousi import catrules, taxonomy, usage
+from falousi import catrules, taxonomy, trace, usage
 from falousi.core.shared import (
     CATEGORIZABLE_KINDS,
     HABIT_ROWS,
@@ -156,7 +156,7 @@ class EnrichmentFlowMixin(_CoreBase):
             return ""
         effective_force = force_ai or _suggest_force_ai.get()
         effective_now = (_suggest_now.get() if now is None else now) or datetime.now(UTC)
-        if self._fit_category is None:
+        if self._categorize_decision is not None or self._fit_category is None:
             return self._suggest_v2(row, effective_now, effective_force)
         if not effective_force:
             merchant_key = row.get("merchant_key") or ""
@@ -265,40 +265,60 @@ class EnrichmentFlowMixin(_CoreBase):
                 changed = True
         return json.dumps(v2, ensure_ascii=False) if changed else ""
 
-    def enrich_entry(self, row_key: str, now: datetime) -> dict[str, Any]:
-        """Background enrichment: fill missing AI fields once without overwriting owner choices."""
-        row = self.store.get("transactions", row_key)
-        if not row or row.get("deleted"):
-            return {"updated": False, "row": row_key}
-        fields: list[str] = []
-        if (
-            row.get("category_source") not in ("owner", "rule")
-            and row.get("kind") in CATEGORIZABLE_KINDS
-            and not row.get("category")
-        ):
-            if self._fit_category is None and (self._categorize_decision or self._categorize):
-                from falousi import categorizer
+    def _should_run_memory_graph(self, row: dict[str, Any]) -> bool:
+        if row.get("deleted"):
+            return False
+        if getattr(self, "_suggest_memory", None) is not None:
+            return True
+        tables = getattr(self.store, "tables", None)
+        has_mem = "memories" in PARTITIONS and (tables is None or "memories" in tables)
+        if has_mem and self.store.rows("memories"):
+            return True
+        if not ("merchants" in PARTITIONS and (tables is None or "merchants" in tables)):
+            return False
+        from falousi.memory.migrate import legacy_merchant_memories
 
-                res = categorizer.run_categorize_graph(self, row, now=now)
-                if res.get("category_id"):
-                    fields.extend(["category", "category_id", "category_source"])
-                elif res.get("needs_review"):
-                    fields.append("category_needs_review")
-            else:
-                suggested = self._call_suggest_category(row, now)
-                if suggested:
-                    cat = self.category(suggested)
-                    self.store.merge(
-                        "transactions",
-                        row_key,
-                        {
-                            "category": cat,
-                            "category_id": self._category_id_of(cat),
-                            "category_source": "ai",
-                        },
-                    )
-                    fields.extend(["category", "category_source"])
-        if self._fit_category is None:
+        return bool(legacy_merchant_memories(self.store.rows("merchants")))
+
+    def _enrich_memory(
+        self, row: dict[str, Any], row_key: str, now: datetime
+    ) -> tuple[dict[str, Any], list[str]]:
+        if not self._should_run_memory_graph(row):
+            return row, []
+        from falousi.memory import run_memory_graph
+
+        res = run_memory_graph(self, row, now=now)
+        changed = list((res.get("changes") or {}).keys())
+        return (self.store.get("transactions", row_key) or row), changed
+
+    def _enrich_category(self, row: dict[str, Any], row_key: str, now: datetime) -> list[str]:
+        if (
+            row.get("category_source") in ("owner", "rule")
+            or row.get("kind") not in CATEGORIZABLE_KINDS
+            or row.get("category")
+        ):
+            return []
+        use_v2 = self._categorize_decision is not None or self._fit_category is None
+        if use_v2 and (self._categorize_decision or self._categorize):
+            from falousi import categorizer
+
+            res = categorizer.run_categorize_graph(self, row, now=now)
+            if res.get("category_id"):
+                return ["category", "category_id", "category_source"]
+            return ["category_needs_review"] if res.get("needs_review") else []
+        suggested = self._call_suggest_category(row, now)
+        if not suggested:
+            return []
+        cat = self.category(suggested)
+        self.store.merge(
+            "transactions",
+            row_key,
+            {"category": cat, "category_id": self._category_id_of(cat), "category_source": "ai"},
+        )
+        return ["category", "category_source"]
+
+    def _enrich_receipt(self, row: dict[str, Any], row_key: str, now: datetime) -> list[str]:
+        if self._categorize_lines_v2 is not None or self._fit_category is None:
             from falousi import categorizer
 
             receipt_json = categorizer.categorize_receipt_lines_v2(
@@ -306,7 +326,22 @@ class EnrichmentFlowMixin(_CoreBase):
             )
         else:
             receipt_json = self._enrich_receipt_lines(row, now)
-        if receipt_json:
-            self.store.merge("transactions", row_key, {"receipt": receipt_json})
-            fields.append("receipt")
+        if not receipt_json:
+            return []
+        self.store.merge("transactions", row_key, {"receipt": receipt_json})
+        return ["receipt"]
+
+    def enrich_entry(self, row_key: str, now: datetime) -> dict[str, Any]:
+        """Background enrichment: fill missing AI fields once without overwriting owner choices."""
+        row = self.store.get("transactions", row_key)
+        if not row or row.get("deleted"):
+            return {"updated": False, "row": row_key}
+        row, fields = self._enrich_memory(row, row_key, now)
+        fields.extend(self._enrich_category(row, row_key, now))
+        fields.extend(self._enrich_receipt(row, row_key, now))
+        if fields:
+            trace_id = trace.current_id()
+            if trace_id:
+                self.store.merge("transactions", row_key, {"enrich_trace": trace_id})
+                fields.append("enrich_trace")
         return {"updated": bool(fields), "row": row_key, "fields": sorted(set(fields))}

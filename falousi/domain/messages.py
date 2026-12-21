@@ -232,6 +232,18 @@ SAVED_ESTIMATED = "تمام. حوالي {what}.\nفاضل {remaining} ج من {b
 RECEIPT_MISMATCH = "(ملحوظة: مجموع الأسعار المكتوبة أكبر من الإجمالي المذكور.)"
 
 
+def memory_applied_line(note: str = "", category: str = "", reason: str = "") -> str:
+    """Concise Egyptian Arabic line shown when a saved memory/category rule enriched an entry."""
+    parts = [part.strip() for part in (note, category) if part and part.strip()]
+    clean_reason = (reason or "").strip()
+    if not parts and not clean_reason:
+        return ""
+    body = " · ".join(parts)
+    if body and clean_reason:
+        return f"ذكّرتني ({clean_reason}): {body}"
+    return f"ذكّرتني: {body or clean_reason}"
+
+
 def merchant_label(name: str, detail: str = "", note: str = "", spoken: str = "") -> str:
     """Display label for a matched merchant with optional type/category badge and distinct note."""
     base = f"{name} ({detail})" if detail else name

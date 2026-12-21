@@ -176,6 +176,25 @@ def build_core_steps(
             is_unknown=lambda out: not out,
         )
 
+    def suggest_memory(payload: dict[str, Any]) -> Any:
+        from falousi.memory import llm_suggest_memory
+
+        entry = payload.get("entry") or {}
+        trace.searchable(entry.get("note", ""))
+        return tracked_step(
+            "suggest_memory",
+            deployment,
+            {
+                "note": entry.get("note", ""),
+                "merchant": entry.get("merchant", ""),
+                "row_key": entry.get("row_key", ""),
+            },
+            lambda: llm_suggest_memory(
+                foundry(), deployment, payload, on_usage=counted(deployment)
+            ),
+            is_unknown=lambda out: not out,
+        )
+
     def listen(audio: bytes, content_type: str = "audio/ogg") -> str:
         from falousi.capture.transcribe import transcribe
 
@@ -249,6 +268,7 @@ def build_core_steps(
         "categorize_decision": categorize_decision,
         "categorize_lines_v2": categorize_lines_v2,
         "plan_category_command": plan_category_command,
+        "suggest_memory": suggest_memory,
         "listen": listen,
         "guess": guess,
         "match_merchant_alias": match_merchant_alias,

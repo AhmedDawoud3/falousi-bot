@@ -133,6 +133,9 @@ class MediaFlowMixin(_CoreBase):
         )
         category = resolved_cat or result.receipt_category or ""
         cat_src = "rule" if matched_merchant and resolved_cat else ""
+        rule_meta = self._merchant_rule_fields(
+            matched_merchant, cat_applied=bool(cat_src), note_applied=False, kind_applied=False
+        )
         if logged:
             row = logged[0]
             fields: dict[str, Any] = {"receipt": receipt, "note": note}
@@ -144,8 +147,7 @@ class MediaFlowMixin(_CoreBase):
                 fields["time"] = rt
             if category:
                 fields["category"] = self.category(category)
-                if cat_src:
-                    fields["category_source"] = cat_src
+                fields |= rule_meta
             self.store.merge("transactions", row["RowKey"], fields)
             self.record_merchant(
                 json.loads(receipt),
@@ -161,7 +163,6 @@ class MediaFlowMixin(_CoreBase):
             note,
             "free",
             category=category,
-            category_source=cat_src,
             merchant=canonical_merchant
             if merchant and merchant != messages.SCREENSHOT_NOTE
             else "",
@@ -170,6 +171,7 @@ class MediaFlowMixin(_CoreBase):
             merchant_detail=merchant_detail,
             merchant_spoken=merchant,
             merchant_matched=bool(matched_merchant),
+            **rule_meta,
         )
         entry = origin | {
             "action": "add",
@@ -246,6 +248,7 @@ class MediaFlowMixin(_CoreBase):
         cat, m_kind, m_note = (
             policy.resolve_merchant_defaults(matched_m, amount) if matched_m else ("", "", "")
         )
+        orig_kind = kind
         if matched_m and m_kind in ("free", "fixed") and kind == "free":
             kind = m_kind
         note_text = m_note[:80] if (matched_m and m_note) else fields["note"]
@@ -253,13 +256,23 @@ class MediaFlowMixin(_CoreBase):
             fields["note"] if (matched_m and m_note and m_note[:80] != fields["note"]) else ""
         )
         item_cat = "" if kind == "refund" else (cat or fields["category"])
+        rule_meta = self._merchant_rule_fields(
+            matched_m,
+            cat_applied=bool(matched_m and cat and kind != "refund"),
+            note_applied=bool(matched_m and m_note and m_note[:80] != fields["note"]),
+            kind_applied=bool(
+                matched_m
+                and m_kind in ("free", "fixed")
+                and orig_kind == "free"
+                and m_kind != orig_kind
+            ),
+        )
         item = policy.new_item(
             amount,
             note_text,
             kind,
             raw_note=raw_note,
             category=item_cat,
-            category_source="rule" if matched_m and cat else "",
             merchant=matched_m["name"] if matched_m else sms_merchant,
             merchant_key=(
                 matched_m["RowKey"]
@@ -277,6 +290,7 @@ class MediaFlowMixin(_CoreBase):
             ),
             merchant_spoken=sms_merchant,
             merchant_matched=bool(matched_m),
+            **rule_meta,
         )
         today = date.fromisoformat(dates.local_date(now))
         entry: dict[str, Any] = {

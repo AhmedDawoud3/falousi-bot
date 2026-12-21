@@ -222,6 +222,7 @@ def build_deps(http: Any) -> Deps:
             categorize_decision=u_steps["categorize_decision"],
             categorize_lines_v2=u_steps["categorize_lines_v2"],
             plan_category_command=u_steps["plan_category_command"],
+            suggest_memory=u_steps["suggest_memory"],
             friends_provider=fr_provider,
             on_friend_split=on_split,
             on_friend_request_decision=on_req_dec,

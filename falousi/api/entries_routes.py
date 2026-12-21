@@ -305,7 +305,7 @@ class EntriesRoutesMixin(_ApiHost):
         if not items and len(rows) > 1:
             items = [row.get("note", "") for row in rows if row.get("note")]
         account_id = view.get("account") or ""
-        return {
+        out: dict[str, Any] = {
             "amount_pt": view["amount_pt"],
             "merchant": view.get("merchant") or "",
             "items": items,
@@ -314,6 +314,20 @@ class EntriesRoutesMixin(_ApiHost):
             "account_name": accounts.get(account_id, account_id),
             "note": view.get("note") or "",
         }
+        for key in (
+            "category",
+            "category_source",
+            "category_rule_id",
+            "category_reason",
+            "memory_source",
+            "memory_rule_id",
+            "memory_reason",
+            "memory_fields",
+        ):
+            val = view.get(key)
+            if val:
+                out[key] = val
+        return out
 
     def _audit_saved(self, rows: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
         from falousi.storage.audit import Audit

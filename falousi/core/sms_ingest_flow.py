@@ -129,18 +129,30 @@ class SmsIngestFlowMixin(_CoreBase):
         cat, m_kind, m_note = (
             policy.resolve_merchant_defaults(matched_m, amount) if matched_m else ("", "", "")
         )
+        orig_kind = kind
         if matched_m and m_kind in ("free", "fixed") and kind == "free":
             kind = m_kind
-        note_text = m_note[:80] if (matched_m and m_note) else (sms_desc or fields["note"])
+        base_note = sms_desc or fields["note"]
+        note_text = m_note[:80] if (matched_m and m_note) else base_note
         raw_note = sms_desc if (matched_m and m_note and m_note[:80] != sms_desc) else ""
         item_cat = "" if kind == "refund" else (cat or fields["category"])
+        rule_meta = self._merchant_rule_fields(
+            matched_m,
+            cat_applied=bool(matched_m and cat and kind != "refund"),
+            note_applied=bool(matched_m and m_note and m_note[:80] != base_note),
+            kind_applied=bool(
+                matched_m
+                and m_kind in ("free", "fixed")
+                and orig_kind == "free"
+                and m_kind != orig_kind
+            ),
+        )
         item = policy.new_item(
             amount,
             note_text,
             kind,
             raw_note=raw_note,
             category=item_cat,
-            category_source="rule" if matched_m and cat else "",
             merchant=matched_m["name"] if matched_m else sms_merchant or sms_desc,
             merchant_key=(
                 matched_m["RowKey"]
@@ -151,6 +163,7 @@ class SmsIngestFlowMixin(_CoreBase):
             merchant_detail=(matched_m.get("store_type") or "") if matched_m else "",
             merchant_spoken=sms_desc,
             merchant_matched=bool(matched_m),
+            **rule_meta,
         )
         return {
             "action": "add" if kind in ("free", "refund", "fixed") else kind,
@@ -281,7 +294,9 @@ class SmsIngestFlowMixin(_CoreBase):
             what = messages.what(
                 saved_row["amount_pt"], saved_row.get("note") or saved_row.get("merchant") or ""
             )
-            self._notify_sms(notify, messages.SMS_LOGGED_NOTE.format(what=what), is_confirm=False)
+            notice = messages.SMS_LOGGED_NOTE.format(what=what)
+            mem_line = self._memory_reply_line(saved_row)
+            self._notify_sms(notify, messages.join(notice, mem_line), is_confirm=False)
         return {
             "ok": True,
             "status": "logged",

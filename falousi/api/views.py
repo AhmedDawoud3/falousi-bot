@@ -160,6 +160,26 @@ def _parse_receipt(raw: Any) -> dict[str, Any] | None:
         return None
 
 
+def _decode_json_list(raw: Any) -> list[Any]:
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else raw
+        return data if isinstance(data, list) else []
+    except ValueError:
+        return []
+
+
+def _decode_json_dict(raw: Any) -> dict[str, Any] | None:
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else raw
+        return data if isinstance(data, dict) else None
+    except ValueError:
+        return None
+
+
 def entry_view(row: dict[str, Any], names: dict[str, str] | None = None) -> dict[str, Any]:
     """Serialize a transaction row into its web API representation."""
     names = names or {}
@@ -180,6 +200,7 @@ def entry_view(row: dict[str, Any], names: dict[str, str] | None = None) -> dict
         "category_rule_id": row.get("category_rule_id", ""),
         "category_needs_review": bool(row.get("category_needs_review", False)),
         "note": row.get("note", ""),
+        "raw_note": row.get("raw_note", ""),
         "account": row.get("account", ""),
         "to_account": row.get("to_account", ""),
         "goal_id": row.get("goal_id", ""),
@@ -192,6 +213,13 @@ def entry_view(row: dict[str, Any], names: dict[str, str] | None = None) -> dict
         "sms_matched": bool(row.get("sms_matched")),
         "sms_text": row.get("raw_text", "") if row.get("source") == "sms" else "",
         "trace": row.get("trace", ""),
+        "enrich_trace": row.get("enrich_trace", ""),
+        "memory_rule_id": row.get("memory_rule_id", ""),
+        "memory_source": row.get("memory_source", ""),
+        "memory_reason": row.get("memory_reason", ""),
+        "memory_fields": _decode_json_list(row.get("memory_fields")),
+        "memory_confidence": float(row.get("memory_confidence") or 0.0),
+        "memory_suggestion": _decode_json_dict(row.get("memory_suggestion")),
         "shares": [
             {
                 "person": share["person"],
@@ -207,6 +235,7 @@ def entry_view(row: dict[str, Any], names: dict[str, str] | None = None) -> dict
     view["merchant_key"] = row.get("merchant_key") or (
         policy.merchant_key(merchant) if merchant else ""
     )
+    view["merchant_id"] = row.get("merchant_id", "")
     if receipt:
         view["receipt"] = receipt
     return view

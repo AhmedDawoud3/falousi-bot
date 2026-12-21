@@ -18,7 +18,7 @@ from falousi.core.shared import (
     _saved_rows,
 )
 from falousi.domain import dates, policy
-from falousi.storage.store import time_key
+from falousi.storage.store import PARTITIONS, time_key
 
 
 class ItemSaverMixin(_CoreBase):
@@ -43,6 +43,161 @@ class ItemSaverMixin(_CoreBase):
             }
         return updated
 
+    @staticmethod
+    def _merchant_rule_fields(
+        matched_m: dict[str, Any] | None,
+        *,
+        cat_applied: bool,
+        note_applied: bool,
+        kind_applied: bool,
+    ) -> dict[str, Any]:
+        if not matched_m:
+            return {}
+        applied = [
+            name
+            for name, ok in (
+                ("category", cat_applied),
+                ("kind", kind_applied),
+                ("note", note_applied),
+            )
+            if ok
+        ]
+        if not applied:
+            return {}
+        reason = "merchant + amount" if matched_m.get("rule_mode") == "variable" else "merchant"
+        out: dict[str, Any] = {
+            "memory_rule_id": f"merchant:{matched_m['RowKey']}",
+            "memory_source": "rule",
+            "memory_reason": reason,
+            "memory_fields": json.dumps(applied, ensure_ascii=False),
+            "memory_confidence": 1.0,
+        }
+        if cat_applied:
+            out |= {
+                "category_source": "rule",
+                "category_reason": reason,
+                "category_confidence": 1.0,
+            }
+        return out
+
+    def _has_store_table(self, name: str) -> bool:
+        if name not in PARTITIONS:
+            return False
+        tables = getattr(self.store, "tables", None)
+        return True if tables is None else name in tables
+
+    def _apply_mem_category(self, updated: dict[str, Any], kind: str, match: Any) -> bool:
+        if (
+            kind not in CATEGORIZABLE_KINDS
+            or updated.get("category")
+            or updated.get("category_source") == "owner"
+        ):
+            return False
+        cid = match.actions.get("category_id", "").strip()
+        cname = match.actions.get("category_name", "").strip()
+        if not (cid or cname):
+            return False
+        from falousi import taxonomy
+
+        nodes = taxonomy.load_nodes(self.store)
+        node = nodes.get(cid) if cid else taxonomy.resolve_node(nodes, cname)
+        if node:
+            cid, cname = str(node["id"]), cname or str(node.get("canonical") or "")
+        if not cname:
+            return False
+        updated |= {
+            "category": cname,
+            "category_id": cid,
+            "category_source": "rule",
+            "category_rule_id": match.rule_id,
+            "category_reason": match.reason,
+            "category_confidence": 1.0,
+        }
+        return True
+
+    def _apply_mem_merchant(
+        self, updated: dict[str, Any], match: Any, merchants: list[dict[str, Any]]
+    ) -> list[str]:
+        changed: list[str] = []
+        mid = match.actions.get("merchant_id", "").strip()
+        mname = match.actions.get("merchant_name", "").strip()
+        if mid and not updated.get("merchant_id"):
+            updated["merchant_id"] = mid
+            changed.append("merchant_id")
+            if not mname:
+                found = next((m for m in merchants if str(m.get("RowKey") or "") == mid), None)
+                mname = policy.merchant_display_name(found) if found else ""
+        if mname and not updated.get("merchant"):
+            updated["merchant"] = mname
+            updated["merchant_key"] = updated.get("merchant_key") or policy.merchant_key(mname)
+            changed.append("merchant")
+        return changed
+
+    @staticmethod
+    def _merge_mem_fields(existing: Any, added: list[str]) -> str:
+        try:
+            prev = json.loads(existing) if isinstance(existing, str) and existing else []
+        except ValueError:
+            prev = []
+        merged = sorted({*(prev if isinstance(prev, list) else []), *added})
+        return json.dumps(merged, ensure_ascii=False)
+
+    def _apply_memory_rule(
+        self,
+        item: dict[str, Any],
+        kind: str,
+        amount_pt: int,
+        base: dict[str, Any],
+        note: str | None,
+    ) -> tuple[dict[str, Any], str, str]:
+        eff_note = item["note"] if note is None else note
+        if note is not None:
+            return item, eff_note, kind
+        merchants = self.catalog_merchants() if self._has_store_table("merchants") else []
+        stored = self.store.rows("memories") if self._has_store_table("memories") else []
+        from falousi.memory import evaluate_memory_rules, merge_missing_legacy
+
+        rules = [*stored, *merge_missing_legacy(stored, merchants)]
+        probe = {
+            "merchant_id": item.get("merchant_id") or item.get("merchant_key") or "",
+            "merchant": item.get("merchant", ""),
+            "note": eff_note,
+            "raw_note": item.get("raw_note", ""),
+            "raw_text": base.get("raw_text", ""),
+            "amount_pt": amount_pt,
+            "time": base.get("time", ""),
+            "date": base.get("date", ""),
+            "account": base.get("account", ""),
+        }
+        match = evaluate_memory_rules(probe, rules, merchants)
+        if not match:
+            return item, eff_note, kind
+        updated = dict(item)
+        changed = self._apply_mem_merchant(updated, match, merchants)
+        new_note = match.actions.get("note", "").strip()
+        if new_note and (not eff_note.strip() or policy.is_raw_bank_label(eff_note)):
+            old_note = eff_note.strip()
+            if old_note and old_note != new_note and not str(updated.get("raw_note") or "").strip():
+                updated["raw_note"] = old_note
+            eff_note = new_note
+            changed.append("note")
+        new_kind = match.actions.get("kind", "").strip()
+        if kind == "free" and new_kind == "fixed":
+            kind = new_kind
+            changed.append("kind")
+        if self._apply_mem_category(updated, kind, match):
+            changed.append("category")
+        if not changed:
+            return updated, eff_note, kind
+        updated |= {
+            "memory_rule_id": match.rule_id,
+            "memory_source": "rule",
+            "memory_reason": match.reason,
+            "memory_fields": self._merge_mem_fields(updated.get("memory_fields"), changed),
+            "memory_confidence": 1.0,
+        }
+        return updated, eff_note, kind
+
     def _apply_exact_rule(self, item: dict[str, Any], kind: str) -> dict[str, Any]:
         if (
             kind not in CATEGORIZABLE_KINDS
@@ -59,6 +214,7 @@ class ItemSaverMixin(_CoreBase):
             "category_source": "rule",
             "category_confidence": 1.0,
             "category_rule_id": rm.rule_id,
+            "category_reason": rm.reason,
         }
 
     def _build_row_doc(
@@ -76,6 +232,7 @@ class ItemSaverMixin(_CoreBase):
         offset: int,
     ) -> dict[str, Any]:
         item = self._apply_refund_match(item, kind, entry["date"])
+        item, eff_note, kind = self._apply_memory_rule(item, kind, amount_pt, base, note)
         item = self._apply_exact_rule(item, kind)
         short_id = uuid4().hex[:8]
         rec_str = item.get("receipt") or single_receipt or ""
@@ -100,12 +257,18 @@ class ItemSaverMixin(_CoreBase):
                 item.get("category_confidence") or (1.0 if cat_src in ("owner", "rule") else 0.0)
             ),
             "category_rule_id": item.get("category_rule_id") or "",
+            "category_reason": item.get("category_reason") or "",
             "merchant": item.get("merchant", ""),
             "merchant_key": item.get("merchant_key", ""),
             "merchant_id": item.get("merchant_id") or item.get("merchant_key") or "",
             "estimated": bool(base["estimated"] or item.get("estimated")),
-            "note": item["note"] if note is None else note,
+            "note": eff_note,
             "raw_note": item.get("raw_note", ""),
+            "memory_rule_id": item.get("memory_rule_id") or "",
+            "memory_source": item.get("memory_source") or "",
+            "memory_reason": item.get("memory_reason") or "",
+            "memory_fields": item.get("memory_fields") or "",
+            "memory_confidence": float(item.get("memory_confidence") or 0.0),
             "to_account": entry["to_account"],
             "goal_id": item["goal_id"],
             "refund_of": item.get("refund_of", ""),

@@ -183,6 +183,17 @@ class EntryEditRoutesMixin(_ApiHost):
                 fields["receipt"] = json.dumps(built_v2, ensure_ascii=False)
         return built_v2
 
+    @staticmethod
+    def _merchant_rule_summary(
+        merchant: str, mode: str, amount_pt: int, category: str, note: str
+    ) -> str:
+        target = " · ".join(part for part in (category, note) if part) or merchant
+        if mode == "always":
+            return f"{merchant}: {target}"
+        if mode == "amount":
+            return f"{merchant} ({amount_pt / 100:g} EGP): {target}"
+        return f"{merchant} (mixed): {category}" if category else f"{merchant} (mixed)"
+
     def _sync_merchant_after_edit(
         self,
         data: dict[str, Any],
@@ -190,7 +201,7 @@ class EntryEditRoutesMixin(_ApiHost):
         fields: dict[str, Any],
         built_v2: dict[str, Any] | None,
         row_key: str,
-    ) -> None:
+    ) -> dict[str, str] | None:
         day = fields.get("date") or row["date"]
         cat = fields.get("category") if "category" in fields else row.get("category", "")
         eff_kind = fields.get("kind", row["kind"])
@@ -234,6 +245,14 @@ class EntryEditRoutesMixin(_ApiHost):
                 day=day,
                 row_key=row_key,
             )
+            return {
+                "merchant": eff_merchant,
+                "mode": rule_choice,
+                "summary": self._merchant_rule_summary(
+                    eff_merchant, rule_choice, eff_amt, str(cat or ""), eff_note
+                ),
+            }
+        return None
 
     def edit_entry(self, row_key: str, *, body: bytes, now: datetime, **_: Any) -> Response:
         from falousi.storage.audit import Audit
@@ -256,7 +275,7 @@ class EntryEditRoutesMixin(_ApiHost):
             eff_kind = fields.get("kind", row.get("kind", "free"))
             if categorizer.learn_receipt_lines(self.store, built_v2, eff_kind, now):
                 self.core._learned = None
-        self._sync_merchant_after_edit(data, row, fields, built_v2, row_key)
+        memory_saved = self._sync_merchant_after_edit(data, row, fields, built_v2, row_key)
         updated = self.store.get("transactions", row_key)
         view = entry_view(updated, self._names())
         rec = view.get("receipt")
@@ -280,4 +299,6 @@ class EntryEditRoutesMixin(_ApiHost):
         }
         if run_id:
             out["undo"] = {"run_id": run_id, "changes": 1}
+        if memory_saved:
+            out["memory_saved"] = memory_saved
         return _json(out)

@@ -189,6 +189,19 @@ class ItemRepliesMixin(_CoreBase):
             what=messages.what(first["amount_pt"], first["note"]), **amounts
         )
 
+    @staticmethod
+    def _memory_reply_line(row: dict[str, Any]) -> str:
+        mem_src = row.get("memory_source") or ""
+        cat_src = row.get("category_source") or ""
+        reason = str(row.get("memory_reason") or row.get("category_reason") or "").strip()
+        if mem_src == "rule" or (cat_src == "rule" and reason):
+            return messages.memory_applied_line(
+                str(row.get("note") or ""),
+                str(row.get("category") or ""),
+                reason,
+            )
+        return ""
+
     def _saved_reply(
         self,
         rows: list[dict[str, Any]],
@@ -224,4 +237,5 @@ class ItemRepliesMixin(_CoreBase):
             for cat in self._row_categories(row)
         ]
         alerts = self._alerts(month, counted, now) if counted else ""
-        return messages.join(main, mismatch_note, fixed, earlier, alerts)
+        mem_line = self._memory_reply_line(first)
+        return messages.join(main, mem_line, mismatch_note, fixed, earlier, alerts)
