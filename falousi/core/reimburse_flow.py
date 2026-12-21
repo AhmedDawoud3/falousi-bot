@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
-from falousi import proposals
+from falousi import proposals, trace
 from falousi.core.shared import _CoreBase
 from falousi.domain import dates, messages, policy
 from falousi.domain.money import fmt
@@ -61,7 +61,8 @@ class ReimburseFlowMixin(_CoreBase):
                 sms_fields["merchant"]
             )
         run_id = time_key(dates.epoch_ms(eff_now), uuid4().hex[:8])
-        Audit(self.store).write(run_id, "transactions", target_key, "merge", patch, eff_now)
+        with trace.system_writes():
+            Audit(self.store).write(run_id, "transactions", target_key, "merge", patch, eff_now)
         return self.store.get("transactions", target_key) or target
 
     def _pick_sms_candidate(
@@ -107,6 +108,13 @@ class ReimburseFlowMixin(_CoreBase):
             candidate_row, self._recent_live_rows(entry["date"], days=2)
         )
         chosen = self._pick_sms_candidate(candidate_row, cands)
+        trace.decision(
+            "sms_reverse_match",
+            {"amount_pt": candidate_row.get("amount_pt"), "date": entry["date"]},
+            {"matched_row": chosen["RowKey"]} if chosen else {"candidates": len(cands)},
+            matched=chosen is not None,
+            candidates=len(cands),
+        )
         if chosen is None:
             return None
         patch: dict[str, Any] = {"sms_matched": True}
@@ -128,7 +136,10 @@ class ReimburseFlowMixin(_CoreBase):
             patch["receipt"] = receipt_json
         eff_now = now or datetime.now(dates.TZ)
         run_id = time_key(dates.epoch_ms(eff_now), uuid4().hex[:8])
-        Audit(self.store).write(run_id, "transactions", chosen["RowKey"], "merge", patch, eff_now)
+        with trace.system_writes():
+            Audit(self.store).write(
+                run_id, "transactions", chosen["RowKey"], "merge", patch, eff_now
+            )
         return self.store.get("transactions", chosen["RowKey"])
 
     def link_reimbursement(
@@ -154,37 +165,38 @@ class ReimburseFlowMixin(_CoreBase):
         eff_now = now or datetime.now(dates.TZ)
         run_id = time_key(dates.epoch_ms(eff_now), uuid4().hex[:8])
         audit = Audit(self.store)
-        audit.write(
-            run_id,
-            "transactions",
-            expense_key,
-            "reimburse",
-            {
-                "my_share_pt": 0,
-                "shares": json.dumps(
-                    [{"person": person_key, "pt": exp["amount_pt"]}], ensure_ascii=False
-                ),
-                "reimbursed_by": transfer_key,
-            },
-            eff_now,
-        )
-        audit.write(
-            run_id,
-            "transactions",
-            transfer_key,
-            "reimburse",
-            {
-                "kind": "from_person",
-                "my_share_pt": 0,
-                "shares": json.dumps(
-                    [{"person": person_key, "pt": -trf["amount_pt"]}], ensure_ascii=False
-                ),
-                "reimbursed_of": expense_key,
-            },
-            eff_now,
-        )
-        for waiting in proposals.open_splits(self.store, transfer_key):
-            self.store.merge("proposals", waiting["RowKey"], {"status": "rejected"})
+        with trace.system_writes():
+            audit.write(
+                run_id,
+                "transactions",
+                expense_key,
+                "reimburse",
+                {
+                    "my_share_pt": 0,
+                    "shares": json.dumps(
+                        [{"person": person_key, "pt": exp["amount_pt"]}], ensure_ascii=False
+                    ),
+                    "reimbursed_by": transfer_key,
+                },
+                eff_now,
+            )
+            audit.write(
+                run_id,
+                "transactions",
+                transfer_key,
+                "reimburse",
+                {
+                    "kind": "from_person",
+                    "my_share_pt": 0,
+                    "shares": json.dumps(
+                        [{"person": person_key, "pt": -trf["amount_pt"]}], ensure_ascii=False
+                    ),
+                    "reimbursed_of": expense_key,
+                },
+                eff_now,
+            )
+            for waiting in proposals.open_splits(self.store, transfer_key):
+                self.store.merge("proposals", waiting["RowKey"], {"status": "rejected"})
         return (
             run_id,
             self.store.get("transactions", expense_key),
@@ -196,6 +208,13 @@ class ReimburseFlowMixin(_CoreBase):
     ) -> dict[str, Any] | None:
         recent = self._recent_live_rows(saved_row["date"], days=3)
         cands = policy.reimbursement_candidates(saved_row, recent)
+        trace.decision(
+            "reimbursement_check",
+            {"row_key": saved_row.get("RowKey", ""), "amount_pt": saved_row.get("amount_pt", 0)},
+            {"matched_row": cands[0]["row"]["RowKey"]} if cands else None,
+            matched=bool(cands),
+            candidates=len(cands),
+        )
         if not cands:
             return None
         other = cands[0]["row"]

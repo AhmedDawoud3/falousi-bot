@@ -7,6 +7,7 @@ from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+from falousi import trace
 from falousi.core.shared import (
     MAX_SPENDING_PT,
     SPENDING_KINDS,
@@ -57,6 +58,13 @@ class SpokenReceiptFlowMixin(_CoreBase):
                     display_name=name,
                     estimate=self._estimate_price,
                     unit=unit,
+                )
+                trace.decision(
+                    "spoken_line_price_lookup",
+                    {"name": name, "unit": unit, "merchant_key": merchant_key},
+                    {"unit_pt": unit_pt, "source": price_source},
+                    matched=unit_pt is not None,
+                    source=price_source,
                 )
                 pt = (
                     int(

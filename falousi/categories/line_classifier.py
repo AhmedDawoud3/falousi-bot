@@ -6,7 +6,7 @@ import json
 from datetime import datetime
 from typing import Any
 
-from falousi import usage
+from falousi import trace, usage
 from falousi.categories import line_rules, rules, taxonomy
 from falousi.categories.line_llm import (
     PROMPTS_DIR,
@@ -109,6 +109,16 @@ def _apply_line_rules(
             else line_rules.evaluate_line_rules(
                 ln, row, catrules_rows, lessons=lessons, nodes_by_id=nodes
             )
+        )
+        matched_rule = bool(hit and hit.scope in ("exact", "subtree"))
+        trace.decision(
+            "receipt_line_rule",
+            {"line_id": ln.get("id", ""), "name": ln.get("name") or ln.get("original") or ""},
+            {"scope": hit.scope, "rule_id": hit.rule_id, "target": hit.target_path}
+            if hit
+            else None,
+            matched=matched_rule,
+            force_ai=force_ai,
         )
         if hit and hit.scope == "exact" and hit.target_path:
             ln["category"] = hit.target_path

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from falousi import trace
 from falousi.core.shared import SPENDING_KINDS, _CoreBase
 from falousi.domain import merchant_identity, messages, policy, prices
 from falousi.storage.store import PARTITIONS
@@ -168,25 +169,38 @@ class MerchantsFlowMixin(_CoreBase):
         match, ambiguous = merchant_identity.match_merchant_v2(spoken, merchants)
         if ambiguous:
             cands = [cand for _, cand in policy.merchant_candidates(spoken, merchants)[:2]]
-            return {
+            result: dict[str, Any] = {
                 "row": None,
                 "candidates": cands,
                 "source": "ambiguous",
                 "merchant_id": "",
                 "key": "",
             }
-        if match is not None:
-            return _resolved_hit(match, "exact")
-        if allow_llm and (llm_hit := self._match_via_llm(spoken, merchants)):
-            return llm_hit
-        return {
-            "row": None,
-            "candidates": [],
-            "source": "new",
-            "merchant_id": "",
-            "key": policy.merchant_key(spoken),
-            "store_type": store_type,
-        }
+        elif match is not None:
+            result = _resolved_hit(match, "exact")
+        elif allow_llm and (llm_hit := self._match_via_llm(spoken, merchants)):
+            result = llm_hit
+        else:
+            result = {
+                "row": None,
+                "candidates": [],
+                "source": "new",
+                "merchant_id": "",
+                "key": policy.merchant_key(spoken),
+                "store_type": store_type,
+            }
+        trace.decision(
+            "resolve_merchant",
+            {"raw": spoken, "allow_llm": allow_llm, "catalog": len(merchants)},
+            {
+                "source": result["source"],
+                "merchant_id": result["merchant_id"],
+                "candidates": len(result["candidates"] or ()),
+            },
+            matched=result["row"] is not None,
+            source=result["source"],
+        )
+        return result
 
     def learn_prices(self, receipt: dict[str, Any], day: str, row_key: str = "") -> int:
         """Record real printed/owner line prices in the prices table."""

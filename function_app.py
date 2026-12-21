@@ -274,7 +274,12 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
         headers = {name.lower(): value for name, value in req.headers.items()}
         body = req.get_body()
         clean_path = path.strip("/")
-        trace_source = "sms" if clean_path == "api/inbound/sms" else "web"
+        if clean_path == "api/inbound/sms":
+            trace_source = "sms"
+        elif clean_path in ("api/inbound/thndr", "api/inbound/email"):
+            trace_source = "email"
+        else:
+            trace_source = "web"
         sent: dict[str, Any] = {
             "query": dict(req.params),
             "headers": trace.headers(headers),

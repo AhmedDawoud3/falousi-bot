@@ -180,7 +180,8 @@ class Trace:
         if self.dropped:
             return False
         return bool(self.outsider or self.marks) or any(
-            span.kind in ("http", "write") or span.error for span in self.spans()
+            span.kind in ("http", "write", "graph", "model", "decision") or span.error
+            for span in self.spans()
         )
 
     def step_stats(self) -> dict[str, list[Any]]:

@@ -32,27 +32,41 @@ def match_memories(state: MemoryState) -> dict[str, Any]:
     row = state["row"]
     signals = state.get("signals") or {}
     exec_log = [*state.get("execution", []), "match_memories"]
-    if ctx.get("force_ai"):
-        trace.record_graph_node_span("match_memories", {"force_ai": True}, {"rule_match": None})
-        return {"rule_match": None, "execution": exec_log}
-    merchants = list(ctx.get("merchants") or [])
-    rules = _rules_for_eval(ctx, merchants)
-    match = evaluate_memory_rules(row, rules, merchants)
-    rule_match: dict[str, Any] | None = None
-    if match is not None:
-        rule_match = {
-            "rule_id": match.rule_id,
-            "label": match.label,
-            "specificity": match.specificity,
-            "priority": match.priority,
-            "reason": match.reason,
-            "actions": dict(match.actions),
-            "matched_conditions": list(match.matched_conditions),
-            "full_hit": _is_full_hit(match, row, signals),
-        }
-    trace.record_graph_node_span(
-        "match_memories",
-        {"row_key": signals.get("row_key", ""), "rules": len(rules)},
-        rule_match,
-    )
-    return {"rule_match": rule_match, "execution": exec_log}
+    force_ai = bool(ctx.get("force_ai"))
+    with trace.graph_node(
+        "match_memories", {"row_key": signals.get("row_key", ""), "force_ai": force_ai}
+    ) as sp:
+        if force_ai:
+            trace.decision(
+                "memory_rule_match",
+                {"row_key": signals.get("row_key", ""), "force_ai": True},
+                None,
+                matched=False,
+                force_ai=True,
+            )
+            sp.output = {"rule_match": None}
+            return {"rule_match": None, "execution": exec_log}
+        merchants = list(ctx.get("merchants") or [])
+        rules = _rules_for_eval(ctx, merchants)
+        match = evaluate_memory_rules(row, rules, merchants)
+        rule_match: dict[str, Any] | None = None
+        if match is not None:
+            rule_match = {
+                "rule_id": match.rule_id,
+                "label": match.label,
+                "specificity": match.specificity,
+                "priority": match.priority,
+                "reason": match.reason,
+                "actions": dict(match.actions),
+                "matched_conditions": list(match.matched_conditions),
+                "full_hit": _is_full_hit(match, row, signals),
+            }
+        sp.fields["rules"] = len(rules)
+        trace.decision(
+            "memory_rule_match",
+            {"row_key": signals.get("row_key", ""), "rules": len(rules)},
+            rule_match,
+            matched=rule_match is not None,
+        )
+        sp.output = rule_match
+        return {"rule_match": rule_match, "execution": exec_log}

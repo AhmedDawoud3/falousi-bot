@@ -6,7 +6,7 @@ import json
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from falousi import planner
+from falousi import planner, trace
 from falousi.core.shared import (
     MAX_SPENDING_PT,
     SMS_KINDS,
@@ -136,6 +136,20 @@ class MediaFlowMixin(_CoreBase):
         rule_meta = self._merchant_rule_fields(
             matched_merchant, cat_applied=bool(cat_src), note_applied=False, kind_applied=False
         )
+        if matched_merchant and resolved_cat:
+            trace.decision(
+                "receipt_merchant_rule",
+                {"merchant": canonical_merchant, "amount_pt": total},
+                {"category": resolved_cat},
+                matched=True,
+                category=resolved_cat,
+            )
+        trace.decision(
+            "receipt_sms_attach",
+            {"amount_pt": total, "day": day},
+            {"sms_row": logged[0]["RowKey"]} if logged else None,
+            matched=bool(logged),
+        )
         if logged:
             row = logged[0]
             fields: dict[str, Any] = {"receipt": receipt, "note": note}
@@ -148,14 +162,17 @@ class MediaFlowMixin(_CoreBase):
             if category:
                 fields["category"] = self.category(category)
                 fields |= rule_meta
-            self.store.merge("transactions", row["RowKey"], fields)
-            self.record_merchant(
-                json.loads(receipt),
-                row["date"],
-                category=fields.get("category") or row.get("category") or "",
-                spoken=merchant,
-                category_source=fields.get("category_source") or row.get("category_source") or "",
-            )
+            with trace.system_writes():
+                self.store.merge("transactions", row["RowKey"], fields)
+                self.record_merchant(
+                    json.loads(receipt),
+                    row["date"],
+                    category=fields.get("category") or row.get("category") or "",
+                    spoken=merchant,
+                    category_source=fields.get("category_source")
+                    or row.get("category_source")
+                    or "",
+                )
             self._remember_receipt(row["RowKey"], now)
             return messages.RECEIPT_ATTACHED.format(what=messages.what(total, note))
         item = policy.new_item(

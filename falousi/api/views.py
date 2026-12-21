@@ -13,7 +13,7 @@ from falousi import trace
 from falousi.domain import dates, policy
 
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
-TRACE_SOURCES = ("telegram", "web", "email", "job")
+TRACE_SOURCES = ("telegram", "web", "email", "job", "sms")
 TRACE_STATUSES = ("ok", "error", "outsider")
 
 

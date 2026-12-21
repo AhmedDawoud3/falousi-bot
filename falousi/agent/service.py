@@ -122,10 +122,10 @@ class Agent(AgentJobsMixin, AgentWebMixin):
             reply = messages.AI_CAP
         else:
             if thread_id != threads.QUICK and not row.get("title"):
-                title = (
-                    title_thread(self.client, self.deployment, text, self._spent(now))
-                    or text[: threads.TITLE_CHARS]
-                )
+                with trace.step("title_thread", "model", input=text[:600]) as sp:
+                    generated = title_thread(self.client, self.deployment, text, self._spent(now))
+                    sp.output = generated
+                title = generated or text[: threads.TITLE_CHARS]
                 threads.update(self.store, thread_id, title=title)
             rows = threads.messages(self.store, thread_id)
             self._summarize(thread_id, rows, now)
@@ -195,9 +195,11 @@ class Agent(AgentJobsMixin, AgentWebMixin):
             ]
             fold = waiting[-SUMMARY_MESSAGES:]
             turns = [(item["role"], item["text"]) for item in reversed(fold)]
-            summary = summarize_chat(
-                self.client, self.deployment, row.get("summary", ""), turns, self._spent(now)
-            )
+            with trace.step("summarize_chat", "model", input={"turns": len(turns)}) as sp:
+                summary = summarize_chat(
+                    self.client, self.deployment, row.get("summary", ""), turns, self._spent(now)
+                )
+                sp.output = summary
             if not summary:
                 return
             threads.update(self.store, thread, summary=summary, through=fold[0]["RowKey"])

@@ -21,6 +21,7 @@ from falousi.trace.models import (
     PARTITION,
     SCAN_LIMIT,
     TABLE,
+    TRACE_ID,
     Trace,
 )
 from falousi.trace.stats import _walk
@@ -281,6 +282,25 @@ class Sink:
 
     def row(self, trace_id: str) -> dict[str, Any]:
         return self.table.get_entity(PARTITION, trace_id)
+
+    def children(self, trace_id: str) -> list[dict[str, Any]]:
+        """Return compact summaries for child traces linked via `parent eq trace_id`."""
+        if not TRACE_ID.fullmatch(trace_id or ""):
+            return []
+        query = f"PartitionKey eq '{PARTITION}' and parent eq '{trace_id}'"
+        return [
+            {
+                "id": row["RowKey"],
+                "name": row.get("name", ""),
+                "source": row.get("source", ""),
+                "ms": row.get("ms", 0),
+                "usd": row.get("usd", 0.0),
+                "errors": row.get("errors", ""),
+                "created_utc": row.get("created_utc", ""),
+                "status": row.get("status", ""),
+            }
+            for row in self.table.query_entities(query)
+        ]
 
     def tree(self, trace_id: str) -> dict[str, Any]:
         return json.loads(self.container.download_blob(f"{trace_id}/trace.json").readall())

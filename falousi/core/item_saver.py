@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
+from falousi import trace
 from falousi.core.shared import (
     CATEGORIZABLE_KINDS,
     SPENDING_KINDS,
@@ -170,6 +171,12 @@ class ItemSaverMixin(_CoreBase):
             "account": base.get("account", ""),
         }
         match = evaluate_memory_rules(probe, rules, merchants)
+        trace.decision(
+            "memory_rule_fast_path",
+            {"merchant": probe["merchant"], "note": eff_note, "rules": len(rules)},
+            {"rule_id": match.rule_id, "reason": match.reason} if match else None,
+            matched=match is not None,
+        )
         if not match:
             return item, eff_note, kind
         updated = dict(item)
@@ -206,6 +213,12 @@ class ItemSaverMixin(_CoreBase):
         ):
             return item
         rm = self._eval_exact_rule(item | {"kind": kind})
+        trace.decision(
+            "exact_category_rule",
+            {"merchant": item.get("merchant", ""), "note": item.get("note", ""), "kind": kind},
+            {"rule_id": rm.rule_id, "target": rm.target_path} if rm else None,
+            matched=rm is not None,
+        )
         if not rm:
             return item
         return item | {

@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from falousi import proposals
+from falousi import proposals, trace
 from falousi.core.shared import SPENDING_KINDS, _CoreBase
 from falousi.domain import dates, messages, policy
 from falousi.domain.money import fmt, to_pt
@@ -65,13 +65,22 @@ class SmsIngestFlowMixin(_CoreBase):
         self, sms_ref: str, raw_text: str, day_str: str
     ) -> dict[str, Any] | None:
         norm = policy.normalize(raw_text)
+        found: dict[str, Any] | None = None
         for row in self._recent_live_rows(day_str, days=7):
             if sms_ref and row.get("sms_ref") == sms_ref:
-                return row
+                found = row
+                break
             seen_text = row.get("sms_text") or row.get("raw_text") or ""
             if row.get("source") == "sms" and seen_text and policy.normalize(seen_text) == norm:
-                return row
-        return None
+                found = row
+                break
+        trace.decision(
+            "sms_dedup_check",
+            {"sms_ref": sms_ref, "day": day_str},
+            {"duplicate_row": found["RowKey"]} if found else None,
+            matched=found is not None,
+        )
+        return found
 
     def apply_proposal(self, key: str, now: datetime) -> str:
         row = self.store.get("proposals", key)
@@ -147,6 +156,18 @@ class SmsIngestFlowMixin(_CoreBase):
                 and m_kind != orig_kind
             ),
         )
+        if matched_m:
+            trace.decision(
+                "sms_merchant_rule",
+                {"merchant": matched_m.get("name", ""), "amount_pt": amount},
+                {
+                    "rule_id": rule_meta.get("memory_rule_id", ""),
+                    "fields": rule_meta.get("memory_fields", ""),
+                }
+                if rule_meta
+                else None,
+                matched=bool(rule_meta),
+            )
         item = policy.new_item(
             amount,
             note_text,
@@ -228,6 +249,13 @@ class SmsIngestFlowMixin(_CoreBase):
         }
         cands = policy.sms_match_candidates(probe, self._recent_live_rows(day, days=2))
         if not cands or item["kind"] not in SPENDING_KINDS:
+            trace.decision(
+                "sms_forward_match",
+                {"amount_pt": item["amount_pt"], "day": day},
+                {"candidates": len(cands)},
+                matched=False,
+                candidates=len(cands),
+            )
             return None
         sms_payload = {
             "amount_pt": item["amount_pt"],
@@ -240,8 +268,16 @@ class SmsIngestFlowMixin(_CoreBase):
             "time": sms_time,
         }
         chosen = self._pick_sms_candidate(probe, cands)
+        trace.decision(
+            "sms_forward_match",
+            {"amount_pt": item["amount_pt"], "day": day},
+            {"matched_row": chosen["RowKey"]} if chosen else {"candidates": len(cands)},
+            matched=chosen is not None,
+            candidates=len(cands),
+        )
         if chosen:
-            updated = self.merge_sms_match(chosen["RowKey"], sms_payload, now)
+            with trace.system_writes():
+                updated = self.merge_sms_match(chosen["RowKey"], sms_payload, now)
             what = messages.what(
                 updated["amount_pt"], updated.get("note") or updated.get("merchant") or ""
             )

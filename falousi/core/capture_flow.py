@@ -6,6 +6,7 @@ import json
 from datetime import datetime
 from typing import Any
 
+from falousi import trace
 from falousi.core.shared import (
     MAX_SPENDING_PT,
     PERSON_KINDS,
@@ -131,13 +132,31 @@ class CaptureFlowMixin(_CoreBase):
         est_cache: dict[tuple[Any, str], int | None],
     ) -> tuple[int | None, str]:
         """Three-tier price lookup: past transactions -> prices table -> AI estimate."""
-        pt = _history_fare_pt(item, recent_rows)
-        if pt and pt > 0:
-            return pt, "tx_history"
         note = (item.get("note") or "").strip()
         mk = item.get("merchant_key") or (
             policy.merchant_key(item.get("merchant") or "") if item.get("merchant") else ""
         )
+        pt, src = self._resolve_item_price(item, note, mk, recent_rows, est_cache)
+        trace.decision(
+            "price_lookup",
+            {"note": note, "merchant_key": mk},
+            {"amount_pt": pt, "source": src},
+            matched=bool(pt),
+            source=src,
+        )
+        return pt, src
+
+    def _resolve_item_price(
+        self,
+        item: dict[str, Any],
+        note: str,
+        mk: str,
+        recent_rows: list[dict[str, Any]],
+        est_cache: dict[tuple[Any, str], int | None],
+    ) -> tuple[int | None, str]:
+        pt = _history_fare_pt(item, recent_rows)
+        if pt and pt > 0:
+            return pt, "tx_history"
         ik = policy.table_key(policy.normalize(note))
         if ik or note:
             table_pt, _ = prices.lookup(
