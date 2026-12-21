@@ -32,6 +32,8 @@ export function ChartsToolbar({
   updateFilters,
   toggleKind,
   resetAllFilters,
+  flowOpen = false,
+  onToggleFlow,
 }) {
   const { t, tr } = useLanguage();
   return (
@@ -233,6 +235,21 @@ export function ChartsToolbar({
         >
           {t.chartsUi.comparePrev}
         </button>
+
+        {onToggleFlow && (
+          <button
+            type="button"
+            onClick={onToggleFlow}
+            className={clsx(
+              "h-8 px-2.5 rounded-control border text-xs font-medium whitespace-nowrap transition-colors pressable cursor-pointer",
+              flowOpen
+                ? "bg-brand-soft text-brand-ink border-brand/35"
+                : "bg-surface text-muted border-control hover:text-ink",
+            )}
+          >
+            {t.moneyFlowTitle}
+          </button>
+        )}
 
         {activeFilterCount > 0 && (
           <Button size="xs" variant="ghost" onClick={resetAllFilters} className="sm:hidden">

@@ -1,7 +1,9 @@
+import { openTrace } from "../api/api.js";
+import { useCurrentUser } from "../auth/AuthContext.jsx";
 import { useLanguage } from "../i18n/index.jsx";
 import { IconClose } from "../ui/Icons.jsx";
 import { egp } from "../ui/money.js";
-import { Button } from "../ui/ui.jsx";
+import { Badge, Button, CategoryPath } from "../ui/ui.jsx";
 import { QuestionControls } from "./QuestionControls.jsx";
 
 export function QuickCaptureReply({
@@ -18,6 +20,21 @@ export function QuickCaptureReply({
   onDismiss,
 }) {
   const { t, tr } = useLanguage();
+  const { currentUser } = useCurrentUser();
+  const isSuperAdmin = !currentUser || currentUser.role === "super_admin";
+  const appliedCategory = understood?.category || replyBox?.entry?.category || "";
+  const isRuleApplied =
+    understood?.memory_source === "rule" ||
+    understood?.category_source === "rule" ||
+    replyBox?.entry?.memory_source === "rule" ||
+    replyBox?.entry?.category_source === "rule";
+  const ruleReason =
+    understood?.memory_reason ||
+    understood?.category_reason ||
+    replyBox?.entry?.memory_reason ||
+    replyBox?.entry?.category_reason ||
+    "";
+  const traceId = replyBox?.entry?.trace || "";
   return (
     <div className="flex items-start justify-between gap-3 px-4 py-2.5 rounded-panel border border-border bg-surface text-sm">
       <div className="min-w-0 flex-1 space-y-2">
@@ -76,6 +93,31 @@ export function QuickCaptureReply({
                   className="inline-flex items-center h-7 px-2.5 rounded-control border border-rule bg-ground hover:bg-raised text-xs text-muted pressable"
                 >
                   {tr(understood.account_name || understood.account)}
+                </button>
+              )}
+              {appliedCategory && (
+                <button
+                  type="button"
+                  onClick={() => onEditEntry?.(replyBox.entry, "category")}
+                  className="inline-flex items-center h-7 px-2.5 rounded-control border border-rule bg-ground hover:bg-raised text-xs text-ink pressable"
+                >
+                  <CategoryPath value={appliedCategory} translate={tr} />
+                </button>
+              )}
+              {isRuleApplied && (
+                <Badge tone="brand">
+                  <bdi>
+                    {ruleReason ? `${t.rememberedBadge} · ${ruleReason}` : t.rememberedBadge}
+                  </bdi>
+                </Badge>
+              )}
+              {isSuperAdmin && traceId && (
+                <button
+                  type="button"
+                  onClick={() => openTrace(traceId)}
+                  className="text-xs text-brand hover:underline font-medium ms-1"
+                >
+                  {t.tracesUi.open} ↗
                 </button>
               )}
             </div>

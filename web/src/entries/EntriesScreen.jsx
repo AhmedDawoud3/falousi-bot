@@ -9,6 +9,7 @@ import {
   onEntryRemoved,
   onEntrySaved,
 } from "../api/api.js";
+import { merchantName } from "../categories/merchantLabel.js";
 import { useLanguage } from "../i18n/index.jsx";
 import { entryTime } from "../ui/money.js";
 import { Button, EmptyState, ErrorBlock, Panel, SkeletonRows } from "../ui/ui.jsx";
@@ -32,13 +33,14 @@ const InlineReceiptPreview = lazy(() =>
 );
 
 export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
-  const { t, tr } = useLanguage();
+  const { lang, t, tr } = useLanguage();
   const [month, setMonth] = useState("");
   const [monthsList, setMonthsList] = useState([]);
   const [entries, setEntries] = useState([]);
   const [dayTotals, setDayTotals] = useState({});
   const [accounts, setAccounts] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [merchantItems, setMerchantItems] = useState([]);
   const [people, setPeople] = useState([]);
   const [goals, setGoals] = useState([]);
   const [search, setSearch] = useState("");
@@ -46,6 +48,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
   const [kindFilter, setKindFilter] = useState("all");
   const [catFilter, setCatFilter] = useState("all");
   const [accountFilter, setAccountFilter] = useState("all");
+  const [merchantFilter, setMerchantFilter] = useState("all");
   const [sourceFilter, setSourceFilter] = useState("all");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -89,6 +92,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
       if (!month && entRes?.month) setMonth(entRes.month);
       if (homeRes?.accounts) setAccounts(homeRes.accounts);
       if (homeRes?.categories) setCategories(homeRes.categories);
+      if (homeRes?.merchant_items) setMerchantItems(homeRes.merchant_items);
       if (homeRes?.people) setPeople(homeRes.people);
       if (homeRes?.goals) setGoals(homeRes.goals);
       if (dashRes?.months) setMonthsList(dashRes.months);
@@ -146,20 +150,45 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
     return Array.from(s).sort();
   }, [categories, entries]);
 
-  const filtered = useMemo(
-    () =>
-      filterEntries(entries, {
-        quickFilter,
-        kindFilter,
-        accountFilter,
-        sourceFilter,
-        catFilter,
-        search,
-        accountMap,
-        tr,
-      }),
-    [
-      entries,
+  const merchantOptions = useMemo(() => {
+    const byKey = new Map();
+    const knownNames = new Set();
+    for (const m of merchantItems) {
+      if (!m) continue;
+      const id = String(m.id || m.key || "").trim();
+      const label = merchantName(m, lang);
+      if (!id && !label) continue;
+      const names = [m.name, m.name_en, m.name_ar, ...(m.aliases || [])]
+        .filter(Boolean)
+        .map((s) => String(s).toLowerCase());
+      for (const n of names) knownNames.add(n);
+      byKey.set(id || label.toLowerCase(), {
+        value: id || label.toLowerCase(),
+        label: label || id,
+        names: new Set(names),
+      });
+    }
+    for (const e of entries) {
+      const raw = String(e.receipt?.merchant || e.merchant || "").trim();
+      const id = String(e.merchant_id || "").trim();
+      const key = id || raw.toLowerCase();
+      if (!key || byKey.has(key) || (raw && !id && knownNames.has(raw.toLowerCase()))) continue;
+      const label =
+        merchantName(
+          { name: raw, name_en: e.merchant_name_en, name_ar: e.merchant_name_ar },
+          lang,
+        ) || id;
+      byKey.set(key, {
+        value: key,
+        label,
+        names: new Set([raw.toLowerCase()].filter(Boolean)),
+      });
+    }
+    return Array.from(byKey.values()).sort((a, b) => a.label.localeCompare(b.label));
+  }, [merchantItems, entries, lang]);
+
+  const filtered = useMemo(() => {
+    const base = filterEntries(entries, {
       quickFilter,
       kindFilter,
       accountFilter,
@@ -168,8 +197,30 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
       search,
       accountMap,
       tr,
-    ],
-  );
+    });
+    if (merchantFilter === "all") return base;
+    const selected = merchantOptions.find((m) => m.value === merchantFilter);
+    const names = selected?.names || new Set([merchantFilter.toLowerCase()]);
+    return base.filter((e) => {
+      if (e.merchant_id && e.merchant_id === merchantFilter) return true;
+      const raw = String(e.receipt?.merchant || e.merchant || "")
+        .trim()
+        .toLowerCase();
+      return Boolean(raw && names.has(raw));
+    });
+  }, [
+    entries,
+    quickFilter,
+    kindFilter,
+    accountFilter,
+    merchantFilter,
+    merchantOptions,
+    sourceFilter,
+    catFilter,
+    search,
+    accountMap,
+    tr,
+  ]);
 
   const summary = useMemo(() => summarizeEntries(filtered), [filtered]);
 
@@ -177,6 +228,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
     (kindFilter !== "all" ? 1 : 0) +
     (catFilter !== "all" ? 1 : 0) +
     (accountFilter !== "all" ? 1 : 0) +
+    (merchantFilter !== "all" ? 1 : 0) +
     (sourceFilter !== "all" ? 1 : 0);
   const hasFilters = Boolean(search || quickFilter !== "all" || advancedActiveCount > 0);
 
@@ -186,6 +238,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
     setKindFilter("all");
     setCatFilter("all");
     setAccountFilter("all");
+    setMerchantFilter("all");
     setSourceFilter("all");
   }
 
@@ -416,6 +469,9 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
         accountFilter={accountFilter}
         setAccountFilter={setAccountFilter}
         accounts={accounts}
+        merchantFilter={merchantFilter}
+        setMerchantFilter={setMerchantFilter}
+        merchantOptions={merchantOptions}
         sourceFilter={sourceFilter}
         setSourceFilter={setSourceFilter}
       />
@@ -493,7 +549,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
             focusField={editFocus}
             accounts={accounts}
             categories={allCategoryChoices}
-            merchants={merchantsList}
+            merchants={merchantItems.length > 0 ? merchantItems : merchantsList}
             people={people}
             goals={goals}
             onClose={() => {

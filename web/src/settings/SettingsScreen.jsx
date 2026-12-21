@@ -1,12 +1,6 @@
 import { lazy, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
-const MerchantRulesPanel = lazy(() =>
-  import("./MerchantRulesPanel.jsx").then((m) => ({ default: m.MerchantRulesPanel })),
-);
-const CategoryRulesPanel = lazy(() =>
-  import("../categories/CategoryRulesPanel.jsx").then((m) => ({ default: m.CategoryRulesPanel })),
-);
 const SettingsAccountCard = lazy(() =>
   import("./SettingsAccountCard.jsx").then((m) => ({ default: m.SettingsAccountCard })),
 );
@@ -427,8 +421,6 @@ export function SettingsScreen({ onNavigate }) {
         notes={notes}
         forgetLesson={forgetLesson}
         forgetNote={forgetNote}
-        CategoryRulesPanel={CategoryRulesPanel}
-        MerchantRulesPanel={MerchantRulesPanel}
         sendBackupNow={sendBackupNow}
         sendingBackup={sendingBackup}
         handleBackupClick={handleBackupClick}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { api, onDataChanged } from "../api/api.js";
+import { api, onDataChanged, openTrace } from "../api/api.js";
+import { useCurrentUser } from "../auth/AuthContext.jsx";
 import { useLanguage } from "../i18n/index.jsx";
 import { IconPlus, IconSend, IconTrash } from "../ui/Icons.jsx";
 import {
@@ -15,6 +16,8 @@ import {
 
 export function ChatScreen() {
   const { t, tr } = useLanguage();
+  const { currentUser } = useCurrentUser();
+  const isSuperAdmin = !currentUser || currentUser.role === "super_admin";
   const [threads, setThreads] = useState([]);
   const [threadId, setThreadId] = useState("quick");
   const [chatData, setChatData] = useState({ messages: [] });
@@ -303,21 +306,35 @@ export function ChatScreen() {
                       )}
                       <div>{m.text}</div>
 
-                      {!isUser && m.run_id && (m.changes || 0) > 0 && (
-                        <div className="mt-2 pt-2 border-t border-border/50 flex items-center justify-between gap-2 text-xs">
-                          {m.undone ? (
-                            <span className="text-faint">{t.undone}</span>
-                          ) : (
-                            <Button
-                              size="xs"
-                              variant="secondary"
-                              onClick={() => handleUndo(m.run_id)}
-                            >
-                              {t.undo}
-                            </Button>
-                          )}
-                        </div>
-                      )}
+                      {!isUser &&
+                        ((m.run_id && (m.changes || 0) > 0) || (isSuperAdmin && m.trace)) && (
+                          <div className="mt-2 pt-2 border-t border-border/50 flex items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-2">
+                              {m.run_id &&
+                                (m.changes || 0) > 0 &&
+                                (m.undone ? (
+                                  <span className="text-faint">{t.undone}</span>
+                                ) : (
+                                  <Button
+                                    size="xs"
+                                    variant="secondary"
+                                    onClick={() => handleUndo(m.run_id)}
+                                  >
+                                    {t.undo}
+                                  </Button>
+                                ))}
+                            </div>
+                            {isSuperAdmin && m.trace && (
+                              <button
+                                type="button"
+                                onClick={() => openTrace(m.trace)}
+                                className="text-brand hover:underline font-medium"
+                              >
+                                {t.tracesUi.open} ↗
+                              </button>
+                            )}
+                          </div>
+                        )}
                     </div>
 
                     {Array.isArray(m.proposals) &&

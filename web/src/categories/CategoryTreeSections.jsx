@@ -1,3 +1,5 @@
+import { openTrace } from "../api/api.js";
+import { useCurrentUser } from "../auth/AuthContext.jsx";
 import { catLabel, catPathLabel, useLanguage } from "../i18n/index.jsx";
 import { IconCheck, IconSearch, IconTrash } from "../ui/Icons.jsx";
 import { egp, kindTone } from "../ui/money.js";
@@ -189,6 +191,8 @@ export function CategoryReviewSection({
   handleProposal,
 }) {
   const { lang, t } = useLanguage();
+  const { currentUser } = useCurrentUser();
+  const isSuperAdmin = !currentUser || currentUser.role === "super_admin";
   return (
     <div className="space-y-4">
       <Panel>
@@ -219,6 +223,15 @@ export function CategoryReviewSection({
                   </div>
                   {entry.category_reason && (
                     <div className="text-xs text-muted">{entry.category_reason}</div>
+                  )}
+                  {isSuperAdmin && (entry.enrich_trace || entry.trace) && (
+                    <button
+                      type="button"
+                      onClick={() => openTrace(entry.enrich_trace || entry.trace)}
+                      className="text-xs text-brand hover:underline font-medium"
+                    >
+                      {t.tracesUi.open} ↗
+                    </button>
                   )}
                 </div>
 
@@ -275,6 +288,15 @@ export function CategoryReviewSection({
                       : t.categoriesUi.reviewUi.ruleSuggestion}
                   </Badge>
                   <div className="text-sm text-ink mt-1">{p.reason}</div>
+                  {isSuperAdmin && p.trace && (
+                    <button
+                      type="button"
+                      onClick={() => openTrace(p.trace)}
+                      className="text-xs text-brand hover:underline font-medium mt-0.5"
+                    >
+                      {t.tracesUi.open} ↗
+                    </button>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   <Button

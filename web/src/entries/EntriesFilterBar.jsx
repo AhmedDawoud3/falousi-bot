@@ -27,6 +27,9 @@ export function EntriesFilterBar({
   accountFilter,
   setAccountFilter,
   accounts,
+  merchantFilter,
+  setMerchantFilter,
+  merchantOptions = [],
   sourceFilter,
   setSourceFilter,
 }) {
@@ -111,7 +114,7 @@ export function EntriesFilterBar({
       </div>
 
       {(filtersOpen || advancedActiveCount > 0) && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2.5 border-t border-rule">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-2.5 border-t border-rule">
           <Select compact value={kindFilter} onChange={(e) => setKindFilter(e.target.value)}>
             <option value="all">{t.allKinds}</option>
             {Object.entries(t.kinds).map(([k, label]) => (
@@ -136,6 +139,19 @@ export function EntriesFilterBar({
             {accounts.map((a) => (
               <option key={a.id} value={a.id}>
                 {tr(a.name)}
+              </option>
+            ))}
+          </Select>
+
+          <Select
+            compact
+            value={merchantFilter}
+            onChange={(e) => setMerchantFilter(e.target.value)}
+          >
+            <option value="all">{t.allMerchants}</option>
+            {merchantOptions.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
               </option>
             ))}
           </Select>

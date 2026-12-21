@@ -18,9 +18,26 @@ export function announceSavedEntry(res, t, tr, { showToast = true } = {}) {
   const message = t.savedToast(amountText, label);
   const runId = res?.undo?.run_id;
 
+  const isRule =
+    res?.understood?.memory_source === "rule" ||
+    res?.understood?.category_source === "rule" ||
+    entry.memory_source === "rule" ||
+    entry.category_source === "rule";
+  const ruleReason =
+    res?.understood?.memory_reason ||
+    res?.understood?.category_reason ||
+    entry.memory_reason ||
+    entry.category_reason ||
+    "";
+
   if (showToast) {
     toast.success(message, {
       duration: runId ? 4500 : 2500,
+      description: isRule
+        ? ruleReason
+          ? `${t.rememberedBadge} · ${ruleReason}`
+          : t.rememberedBadge
+        : undefined,
       action: runId
         ? {
             label: t.undo,

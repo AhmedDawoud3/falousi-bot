@@ -1,9 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, onDataChanged } from "../api/api.js";
 import { useLanguage } from "../i18n/index.jsx";
 import { IconDownload, IconSliders } from "../ui/Icons.jsx";
 import { egp } from "../ui/money.js";
-import { Button, DividedStrip, ErrorBlock, PageHeader, Panel, SkeletonRows } from "../ui/ui.jsx";
+import {
+  Button,
+  DividedStrip,
+  ErrorBlock,
+  PageHeader,
+  Panel,
+  PanelHeader,
+  SkeletonRows,
+} from "../ui/ui.jsx";
 import {
   AccountsWidget,
   AnalyticsCustomizeSheet,
@@ -24,6 +32,12 @@ import {
   saveLocalChartPrefs,
 } from "./chartsPrefs.js";
 
+const MoneyFlowGraph = lazy(() =>
+  import("./MoneyFlowGraph.jsx").then((m) => ({ default: m.MoneyFlowGraph })),
+);
+
+const BUCKET_KIND = { free: "free", fixed: "fixed", goals: "goal" };
+
 export function ChartsScreen() {
   const { t } = useLanguage();
   const [prefs, setPrefs] = useState(() => loadLocalChartPrefs() || defaultChartPrefs());
@@ -33,6 +47,7 @@ export function ChartsScreen() {
   const [error, setError] = useState("");
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [flowOpen, setFlowOpen] = useState(false);
   const [drill, setDrill] = useState(null);
   const [editingEntry, setEditingEntry] = useState(null);
 
@@ -182,6 +197,20 @@ export function ChartsScreen() {
       prefs.filters.category,
       t.loadFailed,
     ],
+  );
+
+  const handleFlowDrill = useCallback(
+    (item) => {
+      if (!item?.id || !item?.type) return;
+      if (item.type === "bucket") {
+        const kindKey = BUCKET_KIND[item.id];
+        if (!kindKey) return;
+        openDrillDown({ type: "kind", key: kindKey, label: item.name });
+        return;
+      }
+      openDrillDown({ type: item.type, key: item.id, label: item.name });
+    },
+    [openDrillDown],
   );
 
   useEffect(() => {
@@ -405,9 +434,25 @@ export function ChartsScreen() {
         updateFilters={updateFilters}
         toggleKind={toggleKind}
         resetAllFilters={resetAllFilters}
+        flowOpen={flowOpen}
+        onToggleFlow={() => setFlowOpen((v) => !v)}
       />
 
       {kpiItems.length > 0 && <DividedStrip items={kpiItems} />}
+
+      {flowOpen && (
+        <Panel>
+          <PanelHeader title={t.moneyFlowTitle} />
+          <Suspense fallback={<SkeletonRows rows={4} />}>
+            <MoneyFlowGraph
+              dashboard={data}
+              categories={data.by_category || []}
+              onDrill={handleFlowDrill}
+              height={460}
+            />
+          </Suspense>
+        </Panel>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
         {prefs.widgets

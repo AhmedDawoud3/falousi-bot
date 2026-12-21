@@ -116,6 +116,7 @@ export function App() {
   const [refData, setRefData] = useState({
     accounts: [],
     categories: [],
+    merchants: [],
     goals: [],
     people: [],
     friends: [],
@@ -160,6 +161,7 @@ export function App() {
     setRefData({
       accounts: home.accounts || [],
       categories: home.categories || [],
+      merchants: home.merchant_items || [],
       goals: home.goals || [],
       people: home.people || [],
       friends: home.friends || [],
@@ -288,6 +290,7 @@ export function App() {
             onClose={() => setNewEntryOpen(false)}
             accounts={refData.accounts}
             categories={refData.categories}
+            merchants={refData.merchants}
             goals={refData.goals}
             people={refData.people}
             friends={refData.friends}

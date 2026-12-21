@@ -71,8 +71,13 @@ function isReadOnlyPost(endpoint, options = {}) {
     endpoint === "categories/tidy" ||
     endpoint === "categories/command/preview" ||
     endpoint === "catrules/test" ||
+    endpoint === "merchants/duplicates" ||
+    endpoint === "memories/preview" ||
+    endpoint === "memories/test" ||
     (endpoint === "categories/rebuild" && Boolean(options?.body?.dry_run)) ||
-    /^entries\/[^/]+\/categorize$/.test(endpoint)
+    /^entries\/[^/]+\/categorize$/.test(endpoint) ||
+    /^entries\/[^/]+\/suggest$/.test(endpoint) ||
+    /^traces\/[^/]+\/replay$/.test(endpoint)
   );
 }
 

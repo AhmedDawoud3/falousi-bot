@@ -1,10 +1,84 @@
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
+import { openTrace } from "../api/api.js";
+import { useCurrentUser } from "../auth/AuthContext.jsx";
 import { merchantName } from "../categories/merchantLabel.js";
 import { useLanguage } from "../i18n/index.jsx";
 import { IconCheck, IconTrash } from "../ui/Icons.jsx";
 import { egp, entryTime, kindTone } from "../ui/money.js";
 import { Badge, CategoryPath, MoneyValue, Panel } from "../ui/ui.jsx";
 import { entryCategorySlices } from "./entryCategories.js";
+
+function entryAttribution(entry) {
+  const isRule =
+    entry.memory_source === "rule" ||
+    entry.category_source === "rule" ||
+    Boolean(entry.memory_rule_id);
+  const hasSuggested = Boolean(
+    entry.memory_reason ||
+      entry.category_reason ||
+      ["ai", "llm", "memory"].includes(entry.category_source),
+  );
+  if (!isRule && !hasSuggested) return null;
+  const reasons = [entry.memory_reason, entry.category_reason]
+    .filter(Boolean)
+    .filter((v, i, a) => a.indexOf(v) === i);
+  const fields = Array.isArray(entry.memory_fields)
+    ? entry.memory_fields
+    : entry.memory_fields && typeof entry.memory_fields === "object"
+      ? Object.keys(entry.memory_fields)
+      : [];
+  return { isRule, reasons, fields, traceId: entry.enrich_trace || entry.trace || "" };
+}
+
+function WhyPopover({ info, isSuperAdmin, t, onClose }) {
+  return (
+    <div
+      onClick={(ev) => ev.stopPropagation()}
+      onKeyDown={(ev) => ev.stopPropagation()}
+      className="mt-2 rounded-control border border-border bg-ground px-3 py-2 text-xs space-y-1.5"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-semibold text-ink">
+          {info.isRule ? t.rememberedBadge : t.suggestedBadge} · {t.why}
+        </span>
+        <button type="button" onClick={onClose} className="text-faint hover:text-ink">
+          ×
+        </button>
+      </div>
+      {info.reasons.map((r) => (
+        <p key={r} className="text-muted leading-snug">
+          <bdi>{r}</bdi>
+        </p>
+      ))}
+      {info.fields.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {info.fields.map((f) => (
+            <span
+              key={f}
+              className="px-1.5 py-0.5 rounded border border-border bg-surface text-[10px] text-muted"
+            >
+              {f}
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-3 pt-0.5">
+        <a href="#categories" className="text-brand hover:underline font-medium">
+          {t.rememberUi.manageRules}
+        </a>
+        {isSuperAdmin && info.traceId && (
+          <button
+            type="button"
+            onClick={() => openTrace(info.traceId)}
+            className="text-brand hover:underline font-medium"
+          >
+            {t.tracesUi.open} ↗
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export function EntriesList({
   groupedDays,
@@ -32,6 +106,9 @@ export function EntriesList({
   InlineCategoryPopover,
 }) {
   const { lang, t, tr } = useLanguage();
+  const { currentUser } = useCurrentUser();
+  const isSuperAdmin = !currentUser || currentUser.role === "super_admin";
+  const [whyId, setWhyId] = useState("");
   return (
     <div className="space-y-4">
       {groupedDays.map((group) => {
@@ -94,6 +171,8 @@ export function EntriesList({
                 const isExpanded = Boolean(expandedIds[entry.id]);
                 const isEditingCat = catEditId === entry.id;
                 const isConfirmDel = confirmDeleteId === entry.id;
+                const attr = entryAttribution(entry);
+                const isWhyOpen = whyId === entry.id && Boolean(attr);
 
                 return (
                   <div key={entry.id} className="px-4 py-3 hover:bg-raised/40 transition-colors">
@@ -245,6 +324,22 @@ export function EntriesList({
                                 : ""}
                             </Badge>
                           )}
+                          {attr && (
+                            <button
+                              type="button"
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                setWhyId((cur) => (cur === entry.id ? "" : entry.id));
+                              }}
+                              className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[11px] font-medium border transition-colors ${
+                                attr.isRule
+                                  ? "border-brand/35 bg-brand-soft text-brand-ink"
+                                  : "border-border bg-ground text-muted hover:text-ink"
+                              }`}
+                            >
+                              {attr.isRule ? t.rememberedBadge : t.suggestedBadge}
+                            </button>
+                          )}
                           {accountLabel && (
                             <span>
                               {entry.category || canCategorize ? "· " : ""}
@@ -301,6 +396,15 @@ export function EntriesList({
                         )}
                       </div>
                     </div>
+
+                    {isWhyOpen && (
+                      <WhyPopover
+                        info={attr}
+                        isSuperAdmin={isSuperAdmin}
+                        t={t}
+                        onClose={() => setWhyId("")}
+                      />
+                    )}
 
                     {isExpanded && entry.receipt && (
                       <Suspense fallback={null}>
