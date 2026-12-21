@@ -1,6 +1,5 @@
-import { Suspense } from "react";
 import { useLanguage } from "../i18n/index.jsx";
-import { IconAlertTriangle, IconDownload, IconSend, IconTrash } from "../ui/Icons.jsx";
+import { IconAlertTriangle, IconDownload, IconSend, IconSliders, IconTrash } from "../ui/Icons.jsx";
 import { Button, Field, Input, Sheet, Textarea } from "../ui/ui.jsx";
 import { SettingsRow } from "./SettingsRow.jsx";
 
@@ -13,8 +12,6 @@ export function SettingsSystemRows({
   notes,
   forgetLesson,
   forgetNote,
-  CategoryRulesPanel,
-  MerchantRulesPanel,
   sendBackupNow,
   sendingBackup,
   handleBackupClick,
@@ -105,16 +102,22 @@ export function SettingsSystemRows({
         </div>
       </SettingsRow>
 
-      <SettingsRow title={t.categoriesUi.rulesUi.title} description={t.categoriesUi.rulesUi.desc}>
-        <Suspense fallback={<p className="text-xs text-faint">…</p>}>
-          <CategoryRulesPanel showGuardrails />
-        </Suspense>
-      </SettingsRow>
-
-      <SettingsRow title={t.merchantRulesUi.title} description={t.merchantRulesUi.desc}>
-        <Suspense fallback={<p className="text-xs text-faint">…</p>}>
-          <MerchantRulesPanel />
-        </Suspense>
+      <SettingsRow
+        title={t.memoryRulesUi.settingsShortcutTitle}
+        description={t.memoryRulesUi.settingsShortcutDesc}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-muted min-w-0 flex-1">
+            {t.memoryRulesUi.settingsShortcutDesc}
+          </p>
+          <a
+            href="#categories"
+            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-control border border-control bg-surface text-xs font-medium text-ink hover:bg-raised pressable shrink-0"
+          >
+            <IconSliders className="w-4 h-4 text-brand" />
+            <span>{t.memoryRulesUi.settingsShortcutBtn}</span>
+          </a>
+        </div>
       </SettingsRow>
 
       {isSuperAdmin && (

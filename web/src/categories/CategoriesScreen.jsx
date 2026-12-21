@@ -2,13 +2,22 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react
 import { toast } from "sonner";
 import { api, onDataChanged } from "../api/api.js";
 import { useLanguage } from "../i18n/index.jsx";
+import { IconCheck } from "../ui/Icons.jsx";
 import { fromEgpInput } from "../ui/money.js";
-import { ErrorBlock, SkeletonRows } from "../ui/ui.jsx";
+import { Button, ErrorBlock, Panel, PanelHeader, Segmented, SkeletonRows } from "../ui/ui.jsx";
 import { CategoryRulesPanel } from "./CategoryRulesPanel.jsx";
 import { CategoryAnalyticsGrid } from "./CategoryVisualizations.jsx";
+import { MemoryRulesPanel } from "./MemoryRulesPanel.jsx";
+import { MerchantEditSheet } from "./MerchantEditSheet.jsx";
 
 const EditEntrySheet = lazy(() =>
   import("../entries/EntrySheet.jsx").then((m) => ({ default: m.EditEntrySheet })),
+);
+const CategoryTreeGraph = lazy(() =>
+  import("./CategoryTreeGraph.jsx").then((m) => ({ default: m.CategoryTreeGraph })),
+);
+const RoutingGraphView = lazy(() =>
+  import("./RoutingGraphView.jsx").then((m) => ({ default: m.RoutingGraphView })),
 );
 
 import { AnalyticsFilterBar, CategoriesHeader } from "./CategoriesHeader.jsx";
@@ -17,8 +26,18 @@ import { CategoryReviewSection, CategoryTreeSection } from "./CategoryTreeSectio
 import { MerchantsPanel } from "./MerchantsPanel.jsx";
 
 export function CategoriesScreen() {
-  const { t } = useLanguage();
+  const { t, tr } = useLanguage();
   const [tab, setTab] = useState("analytics");
+  const [treeView, setTreeView] = useState("list");
+  const [rulesView, setRulesView] = useState("list");
+  const [rulesData, setRulesData] = useState({
+    merchants: [],
+    memories: [],
+    catrules: [],
+    lessons: [],
+  });
+  const [editMemoryRule, setEditMemoryRule] = useState(null);
+  const [editingMerchant, setEditingMerchant] = useState(null);
   const [categories, setCategories] = useState([]);
   const [analytics, setAnalytics] = useState(null);
   const [reviewData, setReviewData] = useState({ entries: [], proposals: [], categories: [] });
@@ -101,6 +120,44 @@ export function CategoriesScreen() {
     loadAll();
     return onDataChanged(loadAll);
   }, [loadAll]);
+
+  const loadRulesData = useCallback(async () => {
+    const [mRes, memRes, crRes, lRes] = await Promise.all([
+      api("merchants").catch(() => ({})),
+      api("memories").catch(() => ({})),
+      api("catrules").catch(() => ({})),
+      api("learned").catch(() => ({})),
+    ]);
+    setRulesData({
+      merchants: mRes?.merchants || [],
+      memories: memRes?.memories || [],
+      catrules: crRes?.rules || [],
+      lessons: lRes?.lessons || [],
+    });
+  }, []);
+
+  useEffect(() => {
+    if (tab !== "rules") return undefined;
+    loadRulesData();
+    return onDataChanged(loadRulesData);
+  }, [tab, loadRulesData]);
+
+  async function forgetLesson(key) {
+    setBusy(true);
+    try {
+      await api(`lessons/${encodeURIComponent(key)}`, { method: "DELETE" });
+      await loadRulesData();
+    } catch {
+      toast.error(t.chatUi.failed);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleGraphRuleSelect(rule) {
+    setRulesView("list");
+    if (rule && !rule.match_type) setEditMemoryRule(rule);
+  }
 
   function notifyUndo(msg, runId) {
     setLastUndo(runId || "");
@@ -407,27 +464,143 @@ export function CategoriesScreen() {
       )}
 
       {!loading && tab === "tree" && (
-        <CategoryTreeSection
-          command={command}
-          setCommand={setCommand}
-          busy={busy}
-          commandPreview={commandPreview}
-          setCommandPreview={setCommandPreview}
-          handleCommandPreview={handleCommandPreview}
-          handleCommandApply={handleCommandApply}
-          categories={categories}
-          openDrill={openDrill}
-          quickPinOrPromote={quickPinOrPromote}
-          startEditNode={startEditNode}
-          deleteNode={deleteNode}
-        />
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Segmented
+              value={treeView}
+              onChange={setTreeView}
+              items={[
+                { value: "list", label: t.memoryRulesUi.viewList },
+                { value: "graph", label: t.memoryRulesUi.viewGraph },
+              ]}
+            />
+            {treeView === "graph" && commandPreview && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="text-muted">
+                  {commandPreview.summary || t.memoryRulesUi.commandPreviewActive}
+                </span>
+                <Button
+                  size="xs"
+                  variant="primary"
+                  disabled={busy || !commandPreview.operations?.length}
+                  onClick={handleCommandApply}
+                >
+                  <IconCheck className="w-3.5 h-3.5" />
+                  <span>{t.categoriesUi.applyCommand}</span>
+                </Button>
+                <Button size="xs" variant="ghost" onClick={() => setCommandPreview(null)}>
+                  {t.cancel}
+                </Button>
+              </div>
+            )}
+          </div>
+          {treeView === "list" ? (
+            <CategoryTreeSection
+              command={command}
+              setCommand={setCommand}
+              busy={busy}
+              commandPreview={commandPreview}
+              setCommandPreview={setCommandPreview}
+              handleCommandPreview={handleCommandPreview}
+              handleCommandApply={handleCommandApply}
+              categories={categories}
+              openDrill={openDrill}
+              quickPinOrPromote={quickPinOrPromote}
+              startEditNode={startEditNode}
+              deleteNode={deleteNode}
+            />
+          ) : (
+            <Suspense fallback={<SkeletonRows rows={4} />}>
+              <CategoryTreeGraph
+                tree={categories}
+                commandPreview={commandPreview}
+                onSelectCategory={startEditNode}
+              />
+            </Suspense>
+          )}
+        </div>
       )}
 
       {!loading && tab === "merchants" && (
         <MerchantsPanel categories={categories} onDrillMerchant={openMerchantDrill} />
       )}
 
-      {!loading && tab === "rules" && <CategoryRulesPanel categories={categories} showGuardrails />}
+      {!loading && tab === "rules" && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <Segmented
+              value={rulesView}
+              onChange={setRulesView}
+              items={[
+                { value: "list", label: t.memoryRulesUi.viewList },
+                { value: "graph", label: t.memoryRulesUi.viewGraph },
+              ]}
+            />
+          </div>
+          {rulesView === "graph" ? (
+            <Suspense fallback={<SkeletonRows rows={4} />}>
+              <RoutingGraphView
+                merchants={rulesData.merchants}
+                memories={rulesData.memories}
+                catrules={rulesData.catrules}
+                categories={categories}
+                onSelectMerchant={setEditingMerchant}
+                onSelectRule={handleGraphRuleSelect}
+                onSelectCategory={startEditNode}
+              />
+            </Suspense>
+          ) : (
+            <div className="space-y-4">
+              <MemoryRulesPanel
+                categories={categories}
+                merchants={rulesData.merchants}
+                accounts={homeData.accounts}
+                memories={rulesData.memories}
+                onChanged={loadRulesData}
+                editRule={editMemoryRule}
+                onEditRuleCleared={() => setEditMemoryRule(null)}
+              />
+              <CategoryRulesPanel categories={categories} showGuardrails />
+              <Panel>
+                <PanelHeader
+                  title={t.memoryRulesUi.lessonsTitle}
+                  subtitle={`${rulesData.lessons.length}`}
+                />
+                {rulesData.lessons.length > 0 ? (
+                  <div className="divide-y divide-rule text-xs">
+                    {rulesData.lessons.map((les) => (
+                      <div key={les.key} className="py-2 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <span className="font-medium text-ink">
+                            <bdi>{tr(les.note || les.was)}</bdi>
+                          </span>
+                          <span className="text-faint mx-1.5">→</span>
+                          <span className="text-brand">
+                            <bdi>{tr(les.category || les.kind)}</bdi>
+                          </span>
+                          <span className="text-faint ms-2 num">
+                            ({les.count} {t.learnedTimes})
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => forgetLesson(les.key)}
+                          className="text-faint hover:text-negative shrink-0"
+                        >
+                          {t.forget}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-faint">{t.learnedEmpty}</p>
+                )}
+              </Panel>
+            </div>
+          )}
+        </div>
+      )}
 
       {!loading && tab === "review" && (
         <CategoryReviewSection
@@ -478,6 +651,14 @@ export function CategoriesScreen() {
         drillLoading={drillLoading}
         drillEntries={drillEntries}
         setEditingEntry={setEditingEntry}
+      />
+
+      <MerchantEditSheet
+        merchant={editingMerchant}
+        categories={categories}
+        onClose={() => setEditingMerchant(null)}
+        onDone={loadRulesData}
+        onNotifyUndo={notifyUndo}
       />
 
       <Suspense fallback={null}>
