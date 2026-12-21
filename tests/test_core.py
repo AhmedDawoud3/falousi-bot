@@ -102,6 +102,7 @@ def test_category_is_remembered_and_passed_to_the_parser(bot, store, monkeypatch
         "accounts": ["فلوس", "ثاندر"],
         "people": [],
         "examples": ["«قهوة» → category «قهوة», kind free (2 times)"],
+        "known_merchants": [],
     }
 
 

@@ -130,8 +130,8 @@ def test_refund_subtracts_charts_categories_items_and_merchants(store):
     items = {it["name"]: it for it in dash["top_items"]}
     assert items["جزمة"]["total_pt"] == 30_000
 
-    merchants = {m["key"]: m for m in dash["top_merchants"]}
-    assert merchants["amazon"]["total_pt"] == 30_000
+    merchants = {m["name"]: m for m in dash["top_merchants"]}
+    assert merchants["Amazon"]["total_pt"] == 30_000
 
     cash = next(a for a in dash["by_account"] if a["id"] == "cash")
     assert cash["spend_pt"] == 40_000
