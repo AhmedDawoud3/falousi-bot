@@ -9,6 +9,7 @@ from uuid import uuid4
 from falousi import planner
 from falousi.api.helpers import Invalid, Response, _ApiHost, _date, _empty, _json, _pt, _text
 from falousi.domain import dates, policy
+from falousi.storage.parallel import run_parallel
 
 
 class SettingsRoutesMixin(_ApiHost):
@@ -68,13 +69,25 @@ class SettingsRoutesMixin(_ApiHost):
         return views
 
     def settings(self, *, now: datetime, **_: Any) -> Response:
-        config = self.core._config(create=False)
+        month = dates.current_month(now)
+        loaded = run_parallel(
+            {
+                "config": lambda: self.store.get("state", "config"),
+                "rows_live": lambda: self.store.rows("transactions", "deleted eq false"),
+                "accounts": lambda: self.store.rows("accounts"),
+                "valuations": lambda: self.store.rows("valuations"),
+                "trades": lambda: self.store.rows("trades"),
+                "categories": lambda: self.store.rows("categories"),
+                "plan": lambda: self.store.get("plans", month),
+            }
+        )
+        config = loaded["config"] or {"monthly_budget_pt": self.core.settings.budget_default_pt}
         mode = config.get("budget_mode", "monthly")
+        rows_live = loaded["rows_live"]
+        trades = [row for row in loaded["trades"] if not row.get("deleted")]
         return _json(
             {
-                "budget_pt": None
-                if mode == "income"
-                else self.core.budget(dates.current_month(now)),
+                "budget_pt": None if mode == "income" else self.core.budget(month),
                 "budget_mode": mode,
                 "pool_start": config.get("pool_start", ""),
                 "pace_start": config.get("pace_start", ""),
@@ -84,8 +97,10 @@ class SettingsRoutesMixin(_ApiHost):
                 "cat_confidence_threshold": float(config.get("cat_confidence_threshold") or 0.70),
                 "cat_max_auto_split": int(config.get("cat_max_auto_split") or 15),
                 "cat_rule_suggest_min": int(config.get("cat_rule_suggest_min") or 3),
-                "accounts": self._account_views(),
-                "categories": self.core.category_stats(),
+                "accounts": self._account_views(
+                    rows=rows_live, valuations=loaded["valuations"], trades=trades
+                ),
+                "categories": self.core.category_stats(live_rows=rows_live),
             }
         )
 

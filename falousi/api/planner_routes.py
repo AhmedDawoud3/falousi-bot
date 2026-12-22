@@ -23,6 +23,35 @@ from falousi.api.helpers import (
     _text,
 )
 from falousi.domain import dates
+from falousi.storage.parallel import run_parallel
+
+
+def _group_open_splits(open_proposals: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in open_proposals:
+        if row.get("type") != "allocation":
+            continue
+        income_id = json.loads(row["payload"]).get("income_id")
+        if income_id:
+            grouped.setdefault(str(income_id), []).append(row)
+    return grouped
+
+
+def _prefill_from_loaded(
+    income_pt: int,
+    goal_ids: set[str],
+    last_split: dict[str, Any] | None,
+    current_plan: dict[str, Any],
+) -> dict[str, Any]:
+    if last_split:
+        split = {name: last_split[f"{name}_pt"] for name in planner.SPLIT_BUCKETS} | {
+            "goals": json.loads(last_split["goals"])
+        }
+        return planner.scaled_split(split, last_split["income_pt"], income_pt, goal_ids)
+    split = {name: current_plan.get(f"{name}_pt", 0) for name in planner.SPLIT_BUCKETS} | {
+        "goals": planner.allocations(current_plan)
+    }
+    return planner.scaled_split(split, current_plan.get("income_pt", 0), income_pt, goal_ids)
 
 
 class PlannerRoutesMixin(_ApiHost):
@@ -35,18 +64,42 @@ class PlannerRoutesMixin(_ApiHost):
             self.core.read_accounts(), rows, self.store.rows("valuations"), trades
         )
 
+    def _planner_preload(self) -> dict[str, Any]:
+        return run_parallel(
+            {
+                "rows_live": lambda: self.store.rows("transactions", "deleted eq false"),
+                "goals": lambda: self.store.rows("goals"),
+                "plans": lambda: self.store.rows("plans"),
+                "allocations": lambda: self.store.rows("allocations"),
+                "open_proposals": lambda: self.store.rows("proposals", "status eq 'open'"),
+                "trades": lambda: self.store.rows("trades"),
+                "valuations": lambda: self.store.rows("valuations"),
+                "paths": lambda: self.store.rows("paths"),
+                "config": lambda: self.store.get("state", "config"),
+                "accounts": lambda: self.store.rows("accounts"),
+            }
+        )
+
     def planner_view(self, *, query: dict[str, Any], now: datetime, **_: Any) -> Response:
         month = _month(query.get("month") or dates.current_month(now))
-        mode = self.core.mode()
+        loaded = self._planner_preload()
+        config = loaded["config"] or {"monthly_budget_pt": self.core.settings.budget_default_pt}
+        mode = config.get("budget_mode", "monthly")
         is_income = mode == "income"
-        if not is_income:
+        plans = loaded["plans"]
+        if not is_income and not any(row["RowKey"] == month for row in plans):
             self.core.budget(month)
-        plans = self.store.rows("plans")
+            plans = self.store.rows("plans")
         plan = next((row for row in plans if row["RowKey"] == month), {}) if not is_income else {}
-        splits = self.core.splits()
-        goals = [planner.goal_view(goal, plans, month, splits) for goal in self.store.rows("goals")]
+        rows_live = loaded["rows_live"]
+        splits = self.core.splits(live_rows=rows_live)
+        all_goals = loaded["goals"]
+        goals = [planner.goal_view(goal, plans, month, splits) for goal in all_goals]
         goals.sort(key=lambda goal: (goal["status"] != "active", goal["priority"]))
-        money = self._money()
+        trades = [row for row in loaded["trades"] if not row.get("deleted")]
+        money = planner.money_now(
+            self.core.read_accounts(), rows_live, loaded["valuations"], trades
+        )
         income = plan.get("income_pt", 0)
         spoken_for = plan.get("free_pt", 0) + plan.get("fixed_pt", 0)
         monthly_saving = 0 if is_income else income - spoken_for
@@ -54,8 +107,14 @@ class PlannerRoutesMixin(_ApiHost):
         today = now.astimezone(dates.TZ).date()
         paths = [
             planner.path_figures(path, money, monthly_saving, goals_left, today)
-            for path in self.store.rows("paths")
+            for path in loaded["paths"]
         ]
+        unsplit_rows = self.core.unsplit_income(now, live_rows=rows_live)
+        active_goal_ids = {goal["RowKey"] for goal in all_goals if goal.get("status") == "active"}
+        last_split = max(splits, key=lambda row: row["created_utc"], default=None)
+        current_month = dates.current_month(now)
+        current_plan = next((row for row in plans if row["RowKey"] == current_month), {})
+        open_splits_map = _group_open_splits(loaded["open_proposals"])
         return _json(
             {
                 "month": month,
@@ -75,7 +134,17 @@ class PlannerRoutesMixin(_ApiHost):
                 "monthly_saving_pt": monthly_saving,
                 "goals_left_pt": goals_left,
                 "budget_mode": mode,
-                "unsplit": [self._unsplit_view(row, now) for row in self.core.unsplit_income(now)],
+                "unsplit": [
+                    self._unsplit_view(
+                        row,
+                        now,
+                        open_splits=open_splits_map.get(row["RowKey"], []),
+                        goal_ids=active_goal_ids,
+                        last_split=last_split,
+                        current_plan=current_plan,
+                    )
+                    for row in unsplit_rows
+                ],
                 "splits": [
                     self._split_view(row)
                     for row in sorted(splits, key=lambda row: row["created_utc"], reverse=True)[
@@ -85,14 +154,30 @@ class PlannerRoutesMixin(_ApiHost):
             }
         )
 
-    def _unsplit_view(self, row: dict[str, Any], now: datetime) -> dict[str, Any]:
-        waiting = proposals.open_splits(self.store, row["RowKey"])
+    def _unsplit_view(
+        self,
+        row: dict[str, Any],
+        now: datetime,
+        *,
+        open_splits: list[dict[str, Any]] | None = None,
+        goal_ids: set[str] | None = None,
+        last_split: dict[str, Any] | None = None,
+        current_plan: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        waiting = (
+            proposals.open_splits(self.store, row["RowKey"]) if open_splits is None else open_splits
+        )
+        prefill = (
+            self.core.split_prefill(row["amount_pt"], now)
+            if goal_ids is None or current_plan is None
+            else _prefill_from_loaded(row["amount_pt"], goal_ids, last_split, current_plan)
+        )
         return {
             "id": row["RowKey"],
             "date": row["date"],
             "amount_pt": row["amount_pt"],
             "note": row.get("note", ""),
-            "prefill": self.core.split_prefill(row["amount_pt"], now),
+            "prefill": prefill,
             "proposal": waiting[0]["RowKey"] if waiting else None,
         }
 

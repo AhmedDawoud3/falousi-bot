@@ -14,6 +14,7 @@ from falousi.agent import followups, proposals, threads
 from falousi.agent.state import RECENT_RUNS
 from falousi.api import Invalid, _empty, _json, _text
 from falousi.domain import dates
+from falousi.storage.parallel import run_parallel
 
 
 def _body_json(body: bytes | None) -> dict[str, Any]:
@@ -50,9 +51,16 @@ class AgentWebMixin:
         row = threads.get(self.store, thread) or {}
         if thread != threads.QUICK and not row:
             return _empty(404)
-        rows = list(reversed(threads.messages(self.store, thread)[: _cfg("CHAT_SHOWN")]))
-        proposals_by_key = {item["RowKey"]: item for item in self.store.rows("proposals")}
-        still_done = {item["run_id"] for item in self.store.rows("audit", "undone eq false")}
+        loaded = run_parallel(
+            {
+                "messages": lambda: threads.messages(self.store, thread),
+                "proposals": lambda: self.store.rows("proposals"),
+                "audit": lambda: self.store.rows("audit", "undone eq false"),
+            }
+        )
+        rows = list(reversed(loaded["messages"][: _cfg("CHAT_SHOWN")]))
+        proposals_by_key = {item["RowKey"]: item for item in loaded["proposals"]}
+        still_done = {item["run_id"] for item in loaded["audit"]}
         through = row.get("through", "")
         shown = {"summarized_through": through} if any(i["RowKey"] == through for i in rows) else {}
         return _json(
@@ -150,15 +158,30 @@ class AgentWebMixin:
             (r"followups/([\w-]{1,40})", {"DELETE": self.web_cancel_followup}),
         ]
 
+    def _recent_runs(self) -> list[dict[str, Any]]:
+        if hasattr(self.store, "newest_rows"):
+            return self.store.newest_rows("agentruns", RECENT_RUNS)
+        return self.store.rows("agentruns")[:RECENT_RUNS]
+
     def web_inbox(self, *, now: datetime, **_: Any) -> Any:
-        audit = self.store.rows("audit")
+        loaded = run_parallel(
+            {
+                "audit": lambda: self.store.rows("audit"),
+                "runs": self._recent_runs,
+                "insight": lambda: self.store.get("state", "insight"),
+                "proposals": lambda: self.store.rows("proposals", "status eq 'open'"),
+                "notes": lambda: self.store.rows("agentnotes"),
+                "followups": lambda: followups.waiting(self.store),
+                "usage": lambda: self.store.get("state", usage._row(now)),
+            }
+        )
         changes: dict[str, int] = defaultdict(int)
         undone: dict[str, int] = defaultdict(int)
-        for row in audit:
+        for row in loaded["audit"]:
             changes[row["run_id"]] += 1
             undone[row["run_id"]] += 1 if row.get("undone") else 0
-        runs = self.store.rows("agentruns")[:RECENT_RUNS]
-        insight = self.store.get("state", "insight") or {}
+        runs = loaded["runs"]
+        insight = loaded["insight"] or {}
         return _json(
             {
                 "proposals": [
@@ -168,7 +191,7 @@ class AgentWebMixin:
                         "payload": json.loads(row["payload"]),
                         "reason": row["reason"],
                     }
-                    for row in self.store.rows("proposals", "status eq 'open'")
+                    for row in loaded["proposals"]
                 ],
                 "runs": [
                     {
@@ -185,11 +208,8 @@ class AgentWebMixin:
                     for row in runs
                 ],
                 "insight": insight.get("text", ""),
-                "notes": [
-                    {"id": row["RowKey"], "text": row["text"]}
-                    for row in self.store.rows("agentnotes")
-                ],
-                "followups": [followups.view(row) for row in followups.waiting(self.store)],
+                "notes": [{"id": row["RowKey"], "text": row["text"]} for row in loaded["notes"]],
+                "followups": [followups.view(row) for row in loaded["followups"]],
                 "usage": {
                     "usd": round(usage.month_usd(self.store, now), 2),
                     "cap": usage.cap_usd(),

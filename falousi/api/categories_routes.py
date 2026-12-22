@@ -24,6 +24,7 @@ from falousi.api.helpers import (
 )
 from falousi.domain import dates, policy
 from falousi.storage import store as store_mod
+from falousi.storage.parallel import run_parallel
 
 
 class CategoriesRoutesMixin(_ApiHost):
@@ -121,18 +122,23 @@ class CategoriesRoutesMixin(_ApiHost):
         return _json({"ok": True, "category": updated, "undo": {"run_id": run_id, "changes": 1}})
 
     def categories_tree(self, **_: Any) -> Response:
-        txs = self.store.rows("transactions", "deleted eq false")
+        loaded = run_parallel(
+            {
+                "txs": lambda: self.store.rows("transactions", "deleted eq false"),
+                "proposals": lambda: self.store.rows("proposals", "status eq 'open'"),
+                "categories": lambda: self.store.rows("categories"),
+            }
+        )
+        txs = loaded["txs"]
         needs_review_count = sum(
             1 for r in txs if r.get("kind") in CATEGORY_KINDS and r.get("category_needs_review")
         )
         open_props = [
-            p
-            for p in self.store.rows("proposals", "status eq 'open'")
-            if p.get("type") in ("cat_split", "cat_rule_suggest")
+            p for p in loaded["proposals"] if p.get("type") in ("cat_split", "cat_rule_suggest")
         ]
         return _json(
             {
-                "categories": self.core.category_stats(),
+                "categories": self.core.category_stats(live_rows=txs),
                 "needs_review_count": needs_review_count,
                 "open_proposals_count": len(open_props),
             }
@@ -219,15 +225,22 @@ class CategoriesRoutesMixin(_ApiHost):
     def categories_review(self, **_: Any) -> Response:
         from falousi import taxonomy
 
+        loaded = run_parallel(
+            {
+                "categories": lambda: self.store.rows("categories"),
+                "txs": lambda: self.store.rows("transactions", "deleted eq false"),
+                "proposals": lambda: self.store.rows("proposals", "status eq 'open'"),
+                "people": lambda: self.store.rows("people"),
+            }
+        )
         nodes = taxonomy.load_nodes(self.store)
         txs = [
             r
-            for r in self.store.rows("transactions", "deleted eq false")
+            for r in loaded["txs"]
             if r.get("kind") in CATEGORY_KINDS and r.get("category_needs_review")
         ]
-        entries = [
-            entry_view(r, self._names()) for r in sorted(txs, key=_entry_sort_key, reverse=True)
-        ]
+        names = {row["RowKey"]: row["name"] for row in loaded["people"]}
+        entries = [entry_view(r, names) for r in sorted(txs, key=_entry_sort_key, reverse=True)]
         open_props = [
             {
                 "id": p["RowKey"],
@@ -236,7 +249,7 @@ class CategoriesRoutesMixin(_ApiHost):
                 "reason": p["reason"],
                 "created_utc": p.get("created_utc", ""),
             }
-            for p in self.store.rows("proposals", "status eq 'open'")
+            for p in loaded["proposals"]
             if p.get("type") in ("cat_split", "cat_rule_suggest")
         ]
         return _json(

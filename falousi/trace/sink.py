@@ -14,6 +14,7 @@ from itertools import islice
 from typing import Any
 
 from falousi.domain import dates
+from falousi.storage.tables import record_storage_read
 from falousi.trace.models import (
     CASES,
     CONTAINER,
@@ -266,41 +267,68 @@ class Sink:
         ]
         found: list[dict[str, Any]] = []
         last = ""
-        entities = self.table.query_entities(" and ".join(clauses), results_per_page=200)
-        for scanned, row in enumerate(entities, 1):
-            last = row["RowKey"]
-            if keep is None or keep(row):
-                found.append(row)
-            if len(found) == limit or scanned == SCAN_LIMIT:
-                return found, last
-        return found, ""
+        started = time.perf_counter_ns()
+        try:
+            entities = self.table.query_entities(" and ".join(clauses), results_per_page=200)
+            for scanned, row in enumerate(entities, 1):
+                last = row["RowKey"]
+                if keep is None or keep(row):
+                    found.append(row)
+                if len(found) == limit or scanned == SCAN_LIMIT:
+                    return found, last
+            return found, ""
+        finally:
+            record_storage_read(time.perf_counter_ns() - started)
 
     def since(self, day: str) -> list[dict[str, Any]]:
-        return list(
-            self.table.query_entities(f"PartitionKey eq '{PARTITION}' and created_utc ge '{day}'")
-        )
+        bound = f"{10**13 - dates.day_start_ms(day) + 1:013d}"
+        started = time.perf_counter_ns()
+        try:
+            return list(
+                self.table.query_entities(f"PartitionKey eq '{PARTITION}' and RowKey lt '{bound}'")
+            )
+        finally:
+            record_storage_read(time.perf_counter_ns() - started)
 
     def row(self, trace_id: str) -> dict[str, Any]:
-        return self.table.get_entity(PARTITION, trace_id)
+        started = time.perf_counter_ns()
+        try:
+            return self.table.get_entity(PARTITION, trace_id)
+        finally:
+            record_storage_read(time.perf_counter_ns() - started)
 
-    def children(self, trace_id: str) -> list[dict[str, Any]]:
+    def children(self, trace_id: str, parent_created_utc: str = "") -> list[dict[str, Any]]:
         """Return compact summaries for child traces linked via `parent eq trace_id`."""
         if not TRACE_ID.fullmatch(trace_id or ""):
             return []
-        query = f"PartitionKey eq '{PARTITION}' and parent eq '{trace_id}'"
-        return [
-            {
-                "id": row["RowKey"],
-                "name": row.get("name", ""),
-                "source": row.get("source", ""),
-                "ms": row.get("ms", 0),
-                "usd": row.get("usd", 0.0),
-                "errors": row.get("errors", ""),
-                "created_utc": row.get("created_utc", ""),
-                "status": row.get("status", ""),
-            }
-            for row in self.table.query_entities(query)
-        ]
+        clauses = [f"PartitionKey eq '{PARTITION}'", f"parent eq '{trace_id}'"]
+        if parent_created_utc:
+            try:
+                parent_ms = dates.epoch_ms(datetime.fromisoformat(parent_created_utc))
+            except ValueError:
+                parent_ms = 0
+            if parent_ms > 0:
+                lo = f"{10**13 - (parent_ms + 30 * 60_000):013d}"
+                hi = f"{10**13 - (parent_ms - 5_000) + 1:013d}"
+                clauses.extend((f"RowKey ge '{lo}'", f"RowKey lt '{hi}'"))
+        query = " and ".join(clauses)
+        started = time.perf_counter_ns()
+        try:
+            return [
+                {
+                    "id": row["RowKey"],
+                    "name": row.get("name", ""),
+                    "source": row.get("source", ""),
+                    "ms": row.get("ms", 0),
+                    "usd": row.get("usd", 0.0),
+                    "errors": row.get("errors", ""),
+                    "created_utc": row.get("created_utc", ""),
+                    "status": row.get("status", ""),
+                }
+                for row in self.table.query_entities(query)
+            ]
+        finally:
+            record_storage_read(time.perf_counter_ns() - started)
 
     def tree(self, trace_id: str) -> dict[str, Any]:
         return json.loads(self.container.download_blob(f"{trace_id}/trace.json").readall())

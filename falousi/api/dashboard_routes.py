@@ -17,18 +17,54 @@ from falousi.api.helpers import (
 )
 from falousi.domain import dates, policy
 from falousi.storage import store as store_mod
+from falousi.storage.parallel import run_parallel
+
+_DASHBOARD_TABLES = (
+    "transactions",
+    "accounts",
+    "categories",
+    "merchants",
+    "valuations",
+    "trades",
+    "plans",
+    "allocations",
+    "catrules",
+    "proposals",
+    "state",
+)
 
 
 class DashboardRoutesMixin(DashboardHelpersMixin):
     """Build and cache dashboard financial analytics payloads."""
 
+    def _dashboard_version(self) -> Any:
+        if hasattr(self.store, "table_version"):
+            return self.store.table_version(*_DASHBOARD_TABLES)
+        return getattr(self.store, "_write_version", 0)
+
+    def _dashboard_preload(self) -> dict[str, Any]:
+        tasks: dict[str, Any] = {
+            "accounts": lambda: self.store.rows("accounts"),
+            "categories": lambda: self.store.rows("categories"),
+            "valuations": lambda: self.store.rows("valuations"),
+            "trades": lambda: self.store.rows("trades"),
+            "plans": lambda: self.store.rows("plans"),
+            "config": lambda: self.store.get("state", "config"),
+            "open_props": lambda: self.store.rows("proposals", "status eq 'open'"),
+        }
+        if "merchants" in store_mod.PARTITIONS:
+            tasks["merchants"] = lambda: self.store.rows("merchants")
+        if "catrules" in store_mod.PARTITIONS:
+            tasks["catrules"] = lambda: self.store.rows("catrules")
+        return run_parallel(tasks)
+
     def dashboard(self, *, query: dict[str, Any], now: datetime, **_: Any) -> Response:
         today = now.astimezone(dates.TZ).date()
         user_id = getattr(self.store, "user_id", "owner")
-        write_version = getattr(self.store, "_write_version", 0)
+        table_ver = self._dashboard_version()
         cache_key = (
             user_id,
-            write_version,
+            table_ver,
             today.isoformat(),
             tuple(sorted((k, str(v)) for k, v in (query or {}).items())),
         )
@@ -36,15 +72,15 @@ class DashboardRoutesMixin(DashboardHelpersMixin):
         if cached_body is not None:
             return Response(200, cached_body, content_type="application/json; charset=utf-8")
 
-        self.core._config(create=False)
         range_kind, key, window, kinds, basis, limit, sort = self._parse_dashboard_params(
             query, now
         )
+        loaded = self._dashboard_preload()
         accounts = self.core.read_accounts()
-        categories_rows = self.store.rows("categories")
-        valuations = self.store.rows("valuations")
-        trades = [row for row in self.store.rows("trades") if not row.get("deleted")]
-        plans = self.store.rows("plans")
+        categories_rows = loaded["categories"]
+        valuations = loaded["valuations"]
+        trades = [row for row in loaded["trades"] if not row.get("deleted")]
+        plans = loaded["plans"]
 
         account = _text(query.get("account", ""), "account", 40)
         if account and account not in {row["RowKey"] for row in accounts}:
@@ -66,7 +102,7 @@ class DashboardRoutesMixin(DashboardHelpersMixin):
 
         anchor = bounds["anchor_month"]
         dropdown_anchor = max(anchor, dates.current_month(now))
-        config = self.core._config(create=False)
+        config = loaded["config"] or {"monthly_budget_pt": self.core.settings.budget_default_pt}
         is_income = config.get("budget_mode") == "income"
         pool_start = config.get("pool_start", "") if is_income else ""
         budget = 0 if is_income else self.core.budget(anchor)
@@ -149,9 +185,9 @@ class DashboardRoutesMixin(DashboardHelpersMixin):
         from falousi import cat_analytics, taxonomy
 
         nodes_v2 = taxonomy.compute_paths(categories_rows)
-        merchants_rows = self.store.rows("merchants") if "merchants" in store_mod.PARTITIONS else ()
-        rules_rows = self.store.rows("catrules") if "catrules" in store_mod.PARTITIONS else ()
-        open_props = self.store.rows("proposals", "status eq 'open'")
+        merchants_rows = loaded.get("merchants", ())
+        rules_rows = loaded.get("catrules", ())
+        open_props = loaded["open_props"]
         cat_analytics_payload = cat_analytics.build_category_analytics(
             period_rows=period_spend,
             prev_rows=prev_spend,
@@ -241,7 +277,7 @@ class DashboardRoutesMixin(DashboardHelpersMixin):
                 "prefs": self._dashboard_prefs(),
             }
         )
-        if getattr(self.store, "_write_version", 0) == write_version:
+        if self._dashboard_version() == table_ver:
             if len(self._dashboard_cache) >= DASHBOARD_CACHE_MAX:
                 self._dashboard_cache.clear()
             self._dashboard_cache[cache_key] = response.body

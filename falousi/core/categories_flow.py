@@ -168,14 +168,17 @@ class CategoriesFlowMixin(_CoreBase):
                 )
         return len(moving)
 
-    def category_stats(self) -> list[dict[str, Any]]:
+    def category_stats(self, live_rows: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
         """Every category node with own and subtree counts and my-share spending totals."""
         from falousi.categories.analytics_slices import row_ids_by_node
 
         nodes = taxonomy.load_nodes(self.store)
+        source_rows = (
+            self.store.rows("transactions", "deleted eq false") if live_rows is None else live_rows
+        )
         cat_rows = [
             row
-            for row in self.store.rows("transactions", "deleted eq false")
+            for row in source_rows
             if row.get("kind") in CATEGORIZABLE_KINDS
             and (row.get("category") or row.get("category_id") or row.get("receipt"))
         ]

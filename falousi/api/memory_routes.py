@@ -30,6 +30,7 @@ from falousi.memory.rules import (
 )
 from falousi.storage import store as store_mod
 from falousi.storage.audit import Audit
+from falousi.storage.parallel import run_parallel
 
 _COND_STR = ("merchant_id", "raw_payee_pattern", "keyword", "account_id")
 _ACT_STR = (
@@ -261,10 +262,20 @@ class MemoryRoutesMixin(_ApiHost):
             return set()
         return {str(i) for i in items if i} if isinstance(items, list) else set()
 
-    def _rules_and_missing(self, merchants: list[dict[str, Any]]) -> tuple[list[Any], list[Any]]:
-        stored = self.store.rows("memories")
-        suppressed = [*stored, *({"RowKey": rid} for rid in self._tombstones())]
-        return stored, merge_missing_legacy(suppressed, merchants)
+    def _rules_and_missing(
+        self, merchants: list[dict[str, Any]] | None = None
+    ) -> tuple[list[Any], list[Any]]:
+        tasks: dict[str, Any] = {
+            "stored": lambda: self.store.rows("memories"),
+            "tombstones": self._tombstones,
+        }
+        if merchants is None:
+            tasks["merchants"] = lambda: self.store.rows("merchants")
+        loaded = run_parallel(tasks)
+        stored = loaded["stored"]
+        merchant_rows = loaded["merchants"] if merchants is None else merchants
+        suppressed = [*stored, *({"RowKey": rid} for rid in loaded["tombstones"])]
+        return stored, merge_missing_legacy(suppressed, merchant_rows)
 
     def _save_rule(
         self, clean: dict[str, Any], now: datetime, audit: Audit | None = None, run_id: str = ""
@@ -282,12 +293,15 @@ class MemoryRoutesMixin(_ApiHost):
         return _memory_view(self.store.get("memories", rule_id))
 
     def list_memories(self, *, now: datetime, **_: Any) -> Response:
-        stored, missing = self._rules_and_missing(self.store.rows("merchants"))
-        for rule in missing:
-            body = {k: v for k, v in rule.items() if k != "RowKey"}
-            self.store.merge(
-                "memories", str(rule["RowKey"]), body | {"created_utc": now.isoformat(), "hits": 0}
-            )
+        stored, missing = self._rules_and_missing()
+        if missing:
+            for rule in missing:
+                body = {k: v for k, v in rule.items() if k != "RowKey"}
+                self.store.merge(
+                    "memories",
+                    str(rule["RowKey"]),
+                    body | {"created_utc": now.isoformat(), "hits": 0},
+                )
         return _json(
             {"memories": [_memory_view(r) for r in sorted([*stored, *missing], key=_sort_key)]}
         )

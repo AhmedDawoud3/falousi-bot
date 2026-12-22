@@ -19,6 +19,7 @@ from falousi.categories.routing import route_after_rules, route_after_verify
 from falousi.categories.state import CategorizeState, guardrails_from_config
 from falousi.domain import dates
 from falousi.storage.audit import Audit
+from falousi.storage.parallel import run_parallel
 from falousi.storage.store import time_key
 
 
@@ -56,6 +57,32 @@ def _compile_graph() -> Any:
     return builder.compile()
 
 
+def _preload_categorize_context(core: Any) -> dict[str, Any]:
+    store = core.store
+    tasks: dict[str, Any] = {
+        "config": lambda: store.get("state", "config"),
+        "categories": lambda: store.rows("categories"),
+        "transactions": lambda: store.rows("transactions", "deleted eq false"),
+        "lessons": lambda: store.rows("lessons"),
+        "open_proposals": lambda: store.rows("proposals", "status eq 'open'"),
+    }
+    if "catrules" in store.tables:
+        tasks["rules"] = lambda: store.rows("catrules")
+    if "merchants" in store.tables:
+        tasks["merchants"] = lambda: store.rows("merchants")
+    loaded = run_parallel(tasks)
+    config = loaded["config"] or {"monthly_budget_pt": core.settings.budget_default_pt}
+    return {
+        "config": config,
+        "nodes": taxonomy.load_nodes(store),
+        "transactions": loaded["transactions"],
+        "rules": loaded.get("rules", []),
+        "merchants": loaded.get("merchants", []),
+        "lessons": loaded["lessons"],
+        "open_proposals": loaded["open_proposals"],
+    }
+
+
 def run_categorize_graph(
     core: Any,
     row: dict[str, Any],
@@ -65,17 +92,12 @@ def run_categorize_graph(
     force_ai: bool = False,
     audit: Audit | None = None,
     run_id: str | None = None,
+    preloaded: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute the LangGraph categorization pipeline for one row and emit trace metadata."""
     compiled = _compile_graph()
     topology = trace.graph_topology(compiled)
-    config = core._config(create=False)
-    nodes = taxonomy.load_nodes(core.store)
-    txs = core.store.rows("transactions", "deleted eq false")
-    rules = core.store.rows("catrules") if "catrules" in core.store.tables else []
-    merchants = core.store.rows("merchants") if "merchants" in core.store.tables else []
-    lessons = core.store.rows("lessons")
-    open_props = core.store.rows("proposals", "status eq 'open'")
+    data = preloaded if preloaded is not None else _preload_categorize_context(core)
     query = f"{row.get('note') or ''} {row.get('merchant') or ''}".strip()
     examples = [] if force_ai else core.examples(query, only_matching=True)
     ctx: dict[str, Any] = {
@@ -85,14 +107,14 @@ def run_categorize_graph(
         "force_ai": force_ai,
         "audit": audit,
         "run_id": run_id or time_key(dates.epoch_ms(now), uuid4().hex[:8]),
-        "nodes": nodes,
-        "transactions": txs,
-        "rules": rules,
-        "merchants": merchants,
-        "lessons": lessons,
-        "open_proposals": open_props,
+        "nodes": data["nodes"],
+        "transactions": data["transactions"],
+        "rules": data["rules"],
+        "merchants": data["merchants"],
+        "lessons": data["lessons"],
+        "open_proposals": data["open_proposals"],
         "examples": examples,
-        "guardrails": guardrails_from_config(config),
+        "guardrails": guardrails_from_config(data["config"]),
     }
     with trace.step(
         "categorize_graph",
@@ -120,6 +142,7 @@ def categorize_batch(
 
     run_id = time_key(dates.epoch_ms(now), uuid4().hex[:8])
     audit = Audit(core.store)
+    preloaded = _preload_categorize_context(core) if rows else None
     results: list[dict[str, Any]] = []
     changed = 0
     with trace.system_writes():
@@ -135,7 +158,15 @@ def categorize_batch(
                     force_ai=force_ai,
                     audit=audit,
                     run_id=run_id,
+                    preloaded=preloaded,
                 )
+                if not dry_run and preloaded is not None:
+                    if res.get("action") in ("create_category", "split_leaf"):
+                        preloaded["nodes"] = taxonomy.load_nodes(core.store)
+                    if res.get("proposal_id") or res.get("rule_suggestion_id"):
+                        preloaded["open_proposals"] = core.store.rows(
+                            "proposals", "status eq 'open'"
+                        )
                 if not res.get("needs_review") and (res.get("category_id") or res.get("category")):
                     row_changed = True
             lines_changed = 0

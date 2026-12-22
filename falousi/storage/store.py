@@ -368,7 +368,7 @@ class Store:
                     )
             except (ResourceExistsError, ResourceModifiedError):
                 continue
-            self.bust_cache(table)
+            self._after_write(table, row)
             trace.write(table, row, "merge", fields)
             return fields
 
@@ -473,20 +473,24 @@ class Store:
             self.tables["transactions"].submit_transaction(batch[start : start + BATCH])
         self.bust_cache("transactions")
 
-    def newest_transactions(self, count: int) -> list[dict[str, Any]]:
-        """Fetch at most `count` newest non-deleted transactions in this user's partition."""
+    def newest_rows(self, table: str, count: int, where: str | None = None) -> list[dict[str, Any]]:
+        """Fetch at most `count` newest rows in this user's partition (reverse-chrono RowKey)."""
         started = time.perf_counter_ns()
         try:
             return list(
                 islice(
-                    self.tables["transactions"].query_entities(
-                        self._filter("transactions", "deleted eq false"), results_per_page=count
+                    self.tables[table].query_entities(
+                        self._filter(table, where), results_per_page=count
                     ),
                     count,
                 )
             )
         finally:
             record_storage_read(time.perf_counter_ns() - started)
+
+    def newest_transactions(self, count: int) -> list[dict[str, Any]]:
+        """Fetch at most `count` newest non-deleted transactions in this user's partition."""
+        return self.newest_rows("transactions", count, "deleted eq false")
 
     def transactions_since(self, epoch_ms: int) -> list[dict[str, Any]]:
         """Fetch non-deleted transactions created at or after `epoch_ms`."""
