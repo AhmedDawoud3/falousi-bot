@@ -78,7 +78,7 @@ export function LanguageProvider({ children }) {
         document.documentElement.dataset.theme = theme;
       }
       const themeMetas = document.querySelectorAll('meta[name="theme-color"]');
-      const color = effective === "dark" ? "#0a0b0a" : "#f6f6f4";
+      const color = effective === "dark" ? "#0b0d0c" : "#f5f5f2";
       for (const m of themeMetas) m.setAttribute("content", color);
     };
     apply();
