@@ -52,7 +52,7 @@ def test_web_bundle_splits_lazy_screens_and_main_chunk_under_350kb():
         )
     assert "<Suspense" in app_src
     assert 'from "./home/HomeScreen.jsx"' in app_src
-    assert 'from "./entries/EntriesScreen.jsx"' in app_src
+    assert re.search(r"lazy\(\s*\(\)\s*=>\s*import\([^)]*EntriesScreen", app_src)
     assert 'from "recharts"' not in home_src
 
     dist_assets = ROOT / "web" / "dist" / "assets"
@@ -62,17 +62,22 @@ def test_web_bundle_splits_lazy_screens_and_main_chunk_under_350kb():
 
     chunk_names = [path.name for path in dist_assets.glob("*.js")]
     for expected in (
+        "EntriesScreen",
         "ChartsScreen",
         "PlannerScreen",
         "InvestmentsScreen",
         "TracesScreen",
         "ImportScreen",
         "ChatScreen",
-        "HomeBurnChart",
     ):
         assert any(name.startswith(f"{expected}-") for name in chunk_names), (
             f"missing lazy chunk for {expected}"
         )
+    index_html = (ROOT / "web" / "dist" / "index.html").read_text(encoding="utf-8")
+    assert "clerk-" not in index_html
+    assert "charts-vendor-" not in index_html
+    assert "xyflow-" not in index_html
+    assert 'src="/boot.js"' in index_html
 
 
 def test_static_assets_gzip_and_cache_control(store, tmp_path, monkeypatch):
@@ -196,10 +201,16 @@ def test_trace_save_timing_in_server_timing_and_slow_offload(trace_app, traces, 
     fast_timing = _parse_server_timing(fast_resp.headers.get("Server-Timing"))
     assert "trace" in fast_timing
     assert float(fast_timing["trace"]["dur"]) >= 0
+    assert fast_timing["trace"]["desc"] == "queued"
+    fast_jobs = [
+        json.loads(msg)["save_trace"] for msg in queued if json.loads(msg).get("save_trace")
+    ]
+    assert len(fast_jobs) == 1
+    function_app.answer_question.build().get_user_function()(
+        func.QueueMessage(body=json.dumps({"save_trace": fast_jobs[0]}).encode("utf-8"))
+    )
     assert sink.last_save_ms >= 0
-    assert not any("save_trace" in item for item in queued)
 
-    monkeypatch.setattr(sink, "last_save_ms", 250.0)
     sync_calls = []
     orig_save = sink.save
     monkeypatch.setattr(

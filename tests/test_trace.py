@@ -49,6 +49,17 @@ def flatten(span):
         yield from flatten(child)
 
 
+def _drain(queued):
+    handler = function_app.answer_question.build().get_user_function()
+    while queued:
+        msg = queued.pop(0)
+        payload = json.loads(msg)
+        if payload.get("save_trace"):
+            handler(
+                func.QueueMessage(body=json.dumps({"save_trace": payload["save_trace"]}).encode())
+            )
+
+
 def web(method, path, body=b"", cookie=True, content_type="application/json", params=None):
     headers = {"origin": "https://x", "content-type": content_type}
     if cookie:
@@ -61,9 +72,12 @@ def web(method, path, body=b"", cookie=True, content_type="application/json", pa
         route_params={"path": path},
         params=params or {},
     )
-    return function_app.web.build().get_user_function()(
-        request, SimpleNamespace(set=lambda _: None)
+    queued = []
+    answer = function_app.web.build().get_user_function()(
+        request, SimpleNamespace(set=queued.append)
     )
+    _drain(queued)
+    return answer
 
 
 def test_a_voice_note_is_one_tree_with_audio_transcript_parse_writes_and_reply(app, traces):
@@ -167,7 +181,7 @@ def test_a_failed_save_never_costs_the_reply(app, traces, monkeypatch, caplog):
     def broken(_):
         raise RuntimeError("قهوة 50")
 
-    monkeypatch.setattr(function_app.deps().traces, "save", broken)
+    monkeypatch.setattr(function_app.deps().traces, "write_prepared", broken)
     assert app.say("قهوة بخمسين").startswith("تمام. 50 ج")
     assert "trace save failed: RuntimeError" in caplog.text
     assert "قهوة" not in caplog.text
@@ -178,6 +192,7 @@ def test_a_failing_step_marks_the_trace_as_an_error(app, traces):
         app.deliver({"text": "رسالة مش في السكريبت"})
         == "حصلت مشكلة وأنا بسمع. جرّب تاني أو اكتب المبلغ."
     )
+    _drain(app.queued)
     rows, blobs = saved(traces)
     assert rows[0]["status"] == "error"
     assert "KeyError" in rows[0]["errors"]
@@ -311,6 +326,7 @@ def test_filters_by_text_source_status_flag_and_day(app, traces):
     app.say("قهوة بخمسين")
     app.deliver({"text": "رسالة مش في السكريبت"})
     app.deliver({"text": "x"}, secret="wrong")
+    _drain(app.queued)
     assert [row["name"] for row in listed(q="قهوة")] == ["voice"]
     assert {row["status"] for row in listed(status="error")} == {"error"}
     assert listed(status="error")[0]["flags"] == ["failed"]
