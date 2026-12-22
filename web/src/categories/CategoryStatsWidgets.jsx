@@ -19,7 +19,7 @@ import { AXIS_PROPS, ChartLegend, ChartTooltipBox, GRID_PROPS } from "../charts/
 import { catLabel, catPathLabel, useLanguage } from "../i18n/index.jsx";
 import { egp, formatNumber } from "../ui/money.js";
 import { Badge, EmptyState, Segmented } from "../ui/ui.jsx";
-import { CAT_PALETTE } from "./CategoryTreemap.jsx";
+import { CAT_OTHER_COLOR, CAT_PALETTE } from "./CategoryTreemap.jsx";
 
 export function CategoryTrendsChart({ trends, compact = false }) {
   const { lang, t } = useLanguage();
@@ -57,7 +57,7 @@ export function CategoryTrendsChart({ trends, compact = false }) {
         <ChartLegend
           items={series.slice(0, 6).map((s, idx) => ({
             label: `${catLabel(s, lang)}${s.share_drift_pct ? ` (${s.share_drift_pct > 0 ? "+" : ""}${s.share_drift_pct}%)` : ""}`,
-            color: s.id === "__other__" ? "#64748b" : CAT_PALETTE[idx % CAT_PALETTE.length],
+            color: s.id === "__other__" ? CAT_OTHER_COLOR : CAT_PALETTE[idx % CAT_PALETTE.length],
           }))}
         />
       </div>
@@ -106,7 +106,9 @@ export function CategoryTrendsChart({ trends, compact = false }) {
                   dataKey={s.id}
                   name={catLabel(s, lang)}
                   stackId="t"
-                  fill={s.id === "__other__" ? "#64748b" : CAT_PALETTE[idx % CAT_PALETTE.length]}
+                  fill={
+                    s.id === "__other__" ? CAT_OTHER_COLOR : CAT_PALETTE[idx % CAT_PALETTE.length]
+                  }
                 />
               ))}
             </BarChart>
@@ -358,7 +360,7 @@ export function ParetoCard({ pareto }) {
               type="monotone"
               dataKey="cumulative_pct"
               name="Cumulative %"
-              stroke="#d97706"
+              stroke="var(--chart-3)"
               strokeWidth={2}
             />
           </ComposedChart>

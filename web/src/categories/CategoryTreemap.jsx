@@ -4,16 +4,17 @@ import { egp } from "../ui/money.js";
 import { EmptyState } from "../ui/ui.jsx";
 
 export const CAT_PALETTE = [
-  "#0d6b62",
-  "#48c9b8",
-  "#2f855a",
-  "#d97706",
-  "#2563eb",
-  "#7c3aed",
-  "#db2777",
-  "#0891b2",
-  "#64748b",
+  "var(--cat-1)",
+  "var(--cat-2)",
+  "var(--cat-3)",
+  "var(--cat-4)",
+  "var(--cat-5)",
+  "var(--cat-6)",
+  "var(--cat-7)",
+  "var(--cat-8)",
 ];
+
+export const CAT_OTHER_COLOR = "var(--cat-other)";
 
 function squarifyLayout(items, width = 100, height = 100) {
   const positive = items.filter((d) => d.value > 0).sort((a, b) => b.value - a.value);
@@ -223,7 +224,7 @@ export function CategoryTreemap({
       >
         {rects.map((r) => {
           const anom = anomalyMap[r.id];
-          const color = r.isOther ? "#64748b" : CAT_PALETTE[r.colorIdx % CAT_PALETTE.length];
+          const color = r.isOther ? CAT_OTHER_COLOR : CAT_PALETTE[r.colorIdx % CAT_PALETTE.length];
           const canZoom = (r.children || []).length > 0 && !r.isOther && r.id !== zoomId;
           const showLabel = r.w > 13 && r.h > 13;
           const showSub = r.w > 18 && r.h > 22;
@@ -244,15 +245,17 @@ export function CategoryTreemap({
                 height: `${r.h}%`,
                 backgroundColor: color,
               }}
-              className="absolute p-2 text-start text-white border border-surface/70 hover:brightness-110 transition-all overflow-hidden flex flex-col justify-between"
+              className="absolute p-2 text-start text-on-cat border border-surface/70 hover:brightness-110 transition-all overflow-hidden flex flex-col justify-between"
             >
               <div className="flex items-start justify-between gap-1 min-w-0">
                 {showLabel && (
-                  <span className="text-xs font-semibold leading-tight truncate drop-shadow-sm">
+                  <span className="text-xs font-semibold leading-tight truncate">
                     {catLabel(r, lang)}
                   </span>
                 )}
-                {anom === "high" && <span className="w-2 h-2 rounded-full bg-red-300 shrink-0" />}
+                {anom === "high" && (
+                  <span className="w-2 h-2 rounded-full bg-negative ring-1 ring-surface shrink-0" />
+                )}
               </div>
               {showSub && (
                 <div className="text-xs opacity-90 num leading-tight">

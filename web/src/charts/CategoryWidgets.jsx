@@ -74,7 +74,7 @@ export function CategoriesWidget({
           value: egpNumber(c.total_pt || 0),
           pt: c.total_pt || 0,
           pct: totalSum > 0 ? Math.round(((c.total_pt || 0) / totalSum) * 100) : 0,
-          color: c.isOther ? "#64748b" : PIE_COLORS[idx % PIE_COLORS.length],
+          color: c.isOther ? "var(--cat-other)" : PIE_COLORS[idx % PIE_COLORS.length],
         }),
       ),
     [activeCategories, totalSum, tr, t.uncategorized, t.categoriesUi],

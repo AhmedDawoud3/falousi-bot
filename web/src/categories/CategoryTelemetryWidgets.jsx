@@ -66,9 +66,9 @@ export function CategoryHeatmap({ heatmap, isWeekday = false }) {
                       className="rounded px-1 py-1.5 text-xs"
                       style={{
                         backgroundColor: alpha
-                          ? `color-mix(in srgb, var(--brand) ${Math.round(alpha * 100)}%, transparent)`
+                          ? `color-mix(in oklch, var(--brand) ${Math.round(alpha * 100)}%, transparent)`
                           : "transparent",
-                        color: ratio > 0.55 ? "#fff" : "var(--ink)",
+                        color: ratio > 0.55 ? "var(--on-brand)" : "var(--ink)",
                       }}
                     >
                       {cell.pt > 0 ? formatNumber(Math.round(cell.pt / 100)) : "—"}
@@ -94,20 +94,25 @@ export function ModelTelemetryPanel({ telemetry }) {
       key: "rule",
       label: t.categoriesUi.analytics.ruleShare,
       val: mix.rule || 0,
-      color: "#0d6b62",
+      color: "var(--cat-1)",
     },
-    { key: "ai", label: t.categoriesUi.analytics.aiShare, val: mix.ai || 0, color: "#2563eb" },
+    {
+      key: "ai",
+      label: t.categoriesUi.analytics.aiShare,
+      val: mix.ai || 0,
+      color: "var(--cat-3)",
+    },
     {
       key: "owner",
       label: t.categoriesUi.analytics.ownerShare,
       val: mix.owner || 0,
-      color: "#d97706",
+      color: "var(--cat-2)",
     },
     {
       key: "uncategorized",
       label: t.categoriesUi.analytics.uncatShare,
       val: mix.uncategorized || 0,
-      color: "#64748b",
+      color: "var(--cat-other)",
     },
   ];
 

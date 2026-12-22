@@ -1,12 +1,14 @@
 import clsx from "clsx";
 
 export const PIE_COLORS = [
-  "var(--chart-1)",
-  "var(--chart-2)",
-  "var(--chart-3)",
-  "var(--brand)",
-  "var(--muted)",
-  "var(--faint)",
+  "var(--cat-1)",
+  "var(--cat-2)",
+  "var(--cat-3)",
+  "var(--cat-4)",
+  "var(--cat-5)",
+  "var(--cat-6)",
+  "var(--cat-7)",
+  "var(--cat-8)",
 ];
 
 export function ModePills({ items, value, onChange }) {
