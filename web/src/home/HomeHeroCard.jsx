@@ -128,7 +128,7 @@ export function HomeHeroCard({
 
       {!isEmptyPool && (
         <div className="border-t border-rule bg-raised/30 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x rtl:sm:divide-x-reverse divide-rule">
-          <div className="px-5 py-3 flex items-center justify-between sm:block sm:space-y-1">
+          <div className="px-5 py-3 flex items-center justify-between sm:flex-col sm:items-start sm:justify-start sm:gap-1">
             <div className="text-xs text-muted">
               {isIncomeMode ? t.incomeUi.pace : t.safePerDayShort}
             </div>
@@ -137,7 +137,7 @@ export function HomeHeroCard({
               className="text-sm sm:text-[15px] font-semibold text-ink whitespace-nowrap"
             />
           </div>
-          <div className="px-5 py-3 flex items-center justify-between sm:block sm:space-y-1">
+          <div className="px-5 py-3 flex items-center justify-between sm:flex-col sm:items-start sm:justify-start sm:gap-1">
             <div className="text-xs text-muted inline-flex items-center gap-1.5">
               <span>
                 {isIncomeMode ? t.incomeUi.lasts : guidance.run_out_date ? t.runOutOn : t.daysLeft}
@@ -151,18 +151,17 @@ export function HomeHeroCard({
                 />
               )}
             </div>
-            <div
-              className="num text-sm sm:text-[15px] font-semibold text-ink whitespace-nowrap"
-              dir="ltr"
-            >
-              {isIncomeMode
-                ? guidance.runway_days != null
-                  ? t.incomeUi.lastsDays(guidance.runway_days)
-                  : "—"
-                : guidance.run_out_date || `${guidance.days_left ?? 0}d`}
+            <div className="num text-sm sm:text-[15px] font-semibold text-ink whitespace-nowrap">
+              <bdi dir="ltr">
+                {isIncomeMode
+                  ? guidance.runway_days != null
+                    ? t.incomeUi.lastsDays(guidance.runway_days)
+                    : "—"
+                  : guidance.run_out_date || `${guidance.days_left ?? 0}d`}
+              </bdi>
             </div>
           </div>
-          <div className="px-5 py-3 flex items-center justify-between sm:block sm:space-y-1">
+          <div className="px-5 py-3 flex items-center justify-between sm:flex-col sm:items-start sm:justify-start sm:gap-1">
             <div className="text-xs text-muted">{t.totalLiquid}</div>
             <MoneyValue
               pt={totalLiquidPt}
