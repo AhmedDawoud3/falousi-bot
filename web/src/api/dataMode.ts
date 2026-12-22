@@ -1,6 +1,8 @@
-import { clearApiCache } from "./cache.js";
+import { clearApiCache } from "./cache";
 
-export function getDataMode() {
+export type DataMode = "demo" | "worst" | "empty";
+
+export function getDataMode(): DataMode | null {
   if (typeof window === "undefined") return null;
   const param = new URLSearchParams(window.location.search).get("data");
   if (param === "live") return null;
@@ -10,7 +12,7 @@ export function getDataMode() {
   return null;
 }
 
-export function setDataMode(mode) {
+export function setDataMode(mode?: DataMode | "live" | null): void {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
   if (!mode || mode === "live") {

@@ -1,26 +1,34 @@
 export {
   HelpPopover,
+  type HelpPopoverProps,
   ProposalDetails,
   Sheet,
-} from "./Overlays.jsx";
+  type SheetProps,
+} from "./Overlays";
 export {
   Badge,
   Button,
   CategoryPath,
   DividedStrip,
+  type DividedStripItem,
   EmptyState,
   ErrorBlock,
   Field,
   Input,
   MoneyValue,
+  type MoneyValueProps,
   PageHeader,
+  type PageHeaderProps,
   Panel,
   PanelHeader,
+  type PanelHeaderProps,
+  type PanelProps,
   ProgressBar,
   ScreenSkeleton,
   Segmented,
   Select,
+  type SelectProps,
   SkeletonRows,
   Textarea,
   UnderlineTabs,
-} from "./Primitives.jsx";
+} from "./Primitives";

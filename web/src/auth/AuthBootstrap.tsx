@@ -1,13 +1,21 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { api } from "../api/api.js";
-import { getDataMode } from "../api/dataMode.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { BrandMark } from "../ui/Icons.jsx";
-import { AuthContext } from "./AuthContext.jsx";
+import { lazy, type ReactNode, Suspense, useCallback, useEffect, useState } from "react";
+import { api } from "@/api/api";
+import { getDataMode } from "@/api/dataMode";
+import { useLanguage } from "@/i18n";
+import type { UserProfile } from "@/types/domain";
+import { BrandMark } from "@/ui/Icons";
+import { AuthContext } from "./AuthContext";
 
 const ClerkAuthGate = lazy(() =>
-  import("./ClerkAuthGate.jsx").then((m) => ({ default: m.ClerkAuthGate })),
+  import("./ClerkAuthGate").then((m) => ({ default: m.ClerkAuthGate })),
 );
+
+interface AuthStatus {
+  authenticated?: boolean;
+  clerk_publishable_key?: string;
+  bot_username?: string;
+  user?: UserProfile;
+}
 
 function LoadingScreen() {
   return (
@@ -17,13 +25,16 @@ function LoadingScreen() {
   );
 }
 
-export function AuthBootstrap({ children }) {
+export function AuthBootstrap({ children }: { children: ReactNode }) {
   const { t } = useLanguage();
-  const [state, setState] = useState({ loading: true, status: null });
+  const [state, setState] = useState<{ loading: boolean; status: AuthStatus | null }>({
+    loading: true,
+    status: null,
+  });
 
   const loadStatus = useCallback(async () => {
     try {
-      const status = await api("auth/status");
+      const status = await api<AuthStatus>("auth/status");
       setState({ loading: false, status });
       return status;
     } catch {
@@ -33,7 +44,7 @@ export function AuthBootstrap({ children }) {
   }, []);
 
   useEffect(() => {
-    loadStatus();
+    void loadStatus();
   }, [loadStatus]);
 
   const envPubKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY || "";

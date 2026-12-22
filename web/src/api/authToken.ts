@@ -1,10 +1,12 @@
-let tokenGetter = null;
+type TokenGetter = () => Promise<string | null | undefined>;
 
-export function setAuthTokenGetter(fn) {
+let tokenGetter: TokenGetter | null = null;
+
+export function setAuthTokenGetter(fn: TokenGetter | null): void {
   tokenGetter = typeof fn === "function" ? fn : null;
 }
 
-export async function getAuthHeaders() {
+export async function getAuthHeaders(): Promise<Record<string, string>> {
   if (!tokenGetter) return {};
   try {
     const token = await tokenGetter();
@@ -14,7 +16,7 @@ export async function getAuthHeaders() {
   }
 }
 
-export function notifyUnauthorized(status) {
+export function notifyUnauthorized(status: number): void {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("falousi:unauthorized", { detail: { status } }));
   }

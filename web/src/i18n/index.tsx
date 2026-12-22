@@ -1,5 +1,6 @@
 import {
   createContext,
+  type ReactNode,
   useCallback,
   useContext,
   useEffect,
@@ -7,19 +8,21 @@ import {
   useRef,
   useState,
 } from "react";
-import { catLabel, catPathLabel, subscribers, translateDynamicText } from "./translate.js";
+import type { Dict, Language, ResolvedTheme, ThemeMode } from "@/types/domain";
+import { catLabel, catPathLabel, subscribers, translateDynamicText } from "./translate";
 
-const LOCALE_CACHE = {};
+const LOCALE_CACHE: Partial<Record<Language, Dict>> = {};
 
-export async function ensureLocale(lang) {
-  const chosen = lang === "en" ? "en" : "ar";
-  if (LOCALE_CACHE[chosen]) return LOCALE_CACHE[chosen];
-  const mod = chosen === "en" ? await import("./en.js") : await import("./ar.js");
-  LOCALE_CACHE[chosen] = mod[chosen];
-  return LOCALE_CACHE[chosen];
+export async function ensureLocale(lang: Language | string): Promise<Dict> {
+  const chosen: Language = lang === "en" ? "en" : "ar";
+  if (LOCALE_CACHE[chosen]) return LOCALE_CACHE[chosen] as Dict;
+  const mod = chosen === "en" ? await import("./en") : await import("./ar");
+  const dict = (mod as Record<string, Dict>)[chosen];
+  LOCALE_CACHE[chosen] = dict;
+  return dict;
 }
 
-function readInitialLang() {
+function readInitialLang(): Language {
   try {
     return localStorage.getItem("falousi.lang") === "en" ? "en" : "ar";
   } catch {
@@ -27,7 +30,16 @@ function readInitialLang() {
   }
 }
 
-function resolveEffectiveTheme(theme) {
+function readInitialTheme(): ThemeMode {
+  try {
+    const saved = localStorage.getItem("falousi.theme");
+    return saved === "light" || saved === "system" ? saved : "dark";
+  } catch {
+    return "dark";
+  }
+}
+
+function resolveEffectiveTheme(theme: ThemeMode): ResolvedTheme {
   if (theme === "light" || theme === "dark") return theme;
   if (typeof window !== "undefined" && window.matchMedia) {
     return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
@@ -35,21 +47,31 @@ function resolveEffectiveTheme(theme) {
   return "dark";
 }
 
-const LanguageContext = createContext({
+export interface LanguageContextValue {
+  lang: Language;
+  t: Dict;
+  tr: (v: unknown) => string;
+  setLang: (nextLang: Language | string) => Promise<void>;
+  theme: ThemeMode;
+  resolvedTheme: ResolvedTheme;
+  setTheme: (nextTheme: ThemeMode) => void;
+}
+
+const LanguageContext = createContext<LanguageContextValue>({
   lang: "ar",
   t: {},
-  tr: (v) => v ?? "",
+  tr: (v) => (v == null ? "" : String(v)),
   setLang: async () => {},
   theme: "dark",
   resolvedTheme: "dark",
   setTheme: () => {},
 });
 
-export function LanguageProvider({ children }) {
-  const [lang, setLangState] = useState(readInitialLang);
-  const [theme, setThemeState] = useState(() => localStorage.getItem("falousi.theme") || "dark");
-  const [resolvedTheme, setResolvedTheme] = useState(() =>
-    resolveEffectiveTheme(localStorage.getItem("falousi.theme") || "dark"),
+export function LanguageProvider({ children }: { children: ReactNode }) {
+  const [lang, setLangState] = useState<Language>(readInitialLang);
+  const [theme, setThemeState] = useState<ThemeMode>(readInitialTheme);
+  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() =>
+    resolveEffectiveTheme(readInitialTheme()),
   );
   const [trTick, setTrTick] = useState(0);
   const langReqRef = useRef(0);
@@ -57,11 +79,13 @@ export function LanguageProvider({ children }) {
   useEffect(() => {
     const fn = () => setTrTick((n) => n + 1);
     subscribers.add(fn);
-    return () => subscribers.delete(fn);
+    return () => {
+      subscribers.delete(fn);
+    };
   }, []);
 
   useEffect(() => {
-    const chosen = lang === "en" ? "en" : "ar";
+    const chosen: Language = lang === "en" ? "en" : "ar";
     document.documentElement.lang = chosen;
     document.documentElement.dir = chosen === "ar" ? "rtl" : "ltr";
     localStorage.setItem("falousi.lang", chosen);
@@ -83,10 +107,11 @@ export function LanguageProvider({ children }) {
       mq.addEventListener?.("change", apply);
       return () => mq.removeEventListener?.("change", apply);
     }
+    return undefined;
   }, [theme]);
 
-  const setLang = useCallback(async (nextLang) => {
-    const chosen = nextLang === "en" ? "en" : "ar";
+  const setLang = useCallback(async (nextLang: Language | string) => {
+    const chosen: Language = nextLang === "en" ? "en" : "ar";
     const req = ++langReqRef.current;
     await ensureLocale(chosen);
     if (langReqRef.current === req) {
@@ -95,10 +120,10 @@ export function LanguageProvider({ children }) {
   }, []);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: trTick invalidates memoized translator on async cache updates
-  const tr = useCallback((v) => translateDynamicText(v, lang), [lang, trTick]);
-  const t = LOCALE_CACHE[lang] || LOCALE_CACHE.ar || LOCALE_CACHE.en || {};
+  const tr = useCallback((v: unknown) => translateDynamicText(v, lang), [lang, trTick]);
+  const t: Dict = LOCALE_CACHE[lang] || LOCALE_CACHE.ar || LOCALE_CACHE.en || {};
 
-  const value = useMemo(
+  const value = useMemo<LanguageContextValue>(
     () => ({
       lang,
       t,
@@ -114,7 +139,7 @@ export function LanguageProvider({ children }) {
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 }
 
-export function useLanguage() {
+export function useLanguage(): LanguageContextValue {
   return useContext(LanguageContext);
 }
 

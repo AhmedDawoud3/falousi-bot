@@ -1,15 +1,16 @@
 import { ClerkProvider, SignIn, SignUp, useAuth, useClerk } from "@clerk/react";
-import { useCallback, useEffect, useState } from "react";
-import { api, clearApiCache } from "../api/api.js";
-import { setAuthTokenGetter } from "../api/authToken.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { BrandMark, IconLogOut, IconMoon, IconSun } from "../ui/Icons.jsx";
-import { Button, Field, Input } from "../ui/ui.jsx";
-import { AuthContext } from "./AuthContext.jsx";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from "react";
+import { api, clearApiCache } from "@/api/api";
+import { setAuthTokenGetter } from "@/api/authToken";
+import { useLanguage } from "@/i18n";
+import type { UserProfile } from "@/types/domain";
+import { BrandMark, IconLogOut, IconMoon, IconSun } from "@/ui/Icons";
+import { Button, Field, Input } from "@/ui/ui";
+import { AuthContext } from "./AuthContext";
 
 const HANDLE_RE = /^[a-z0-9_]{3,20}$/;
 
-function AuthChrome({ children, onSignOut }) {
+function AuthChrome({ children, onSignOut }: { children: ReactNode; onSignOut?: () => void }) {
   const { lang, setLang, resolvedTheme, setTheme, t } = useLanguage();
   return (
     <div className="min-h-dvh bg-ground text-ink flex flex-col justify-between p-4 sm:p-8">
@@ -24,8 +25,8 @@ function AuthChrome({ children, onSignOut }) {
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setLang(lang === "ar" ? "en" : "ar")}
-            className="h-8 px-2.5 rounded-control border border-border bg-surface text-xs font-medium text-muted hover:text-ink pressable"
+            onClick={() => void setLang(lang === "ar" ? "en" : "ar")}
+            className="h-8 px-2.5 rounded-control border border-border bg-surface text-xs font-medium text-muted hover:text-ink pressable cursor-pointer"
           >
             {lang === "ar" ? "English" : "العربية"}
           </button>
@@ -33,7 +34,7 @@ function AuthChrome({ children, onSignOut }) {
             type="button"
             onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
             aria-label={t.themeLabel}
-            className="h-8 w-8 rounded-control border border-border bg-surface inline-flex items-center justify-center text-muted hover:text-ink pressable"
+            className="h-8 w-8 rounded-control border border-border bg-surface inline-flex items-center justify-center text-muted hover:text-ink pressable cursor-pointer"
           >
             {resolvedTheme === "dark" ? (
               <IconSun className="w-4 h-4" />
@@ -46,7 +47,7 @@ function AuthChrome({ children, onSignOut }) {
               type="button"
               onClick={onSignOut}
               title={t.authUi.signOut}
-              className="h-8 px-2.5 rounded-control border border-border bg-surface text-xs text-muted hover:text-ink inline-flex items-center gap-1.5 pressable"
+              className="h-8 px-2.5 rounded-control border border-border bg-surface text-xs text-muted hover:text-ink inline-flex items-center gap-1.5 pressable cursor-pointer"
             >
               <IconLogOut className="w-3.5 h-3.5" />
               <span>{t.authUi.signOut}</span>
@@ -62,14 +63,22 @@ function AuthChrome({ children, onSignOut }) {
   );
 }
 
-function OnboardHandleCard({ user, onCompleted, onSignOut }) {
+function OnboardHandleCard({
+  user,
+  onCompleted,
+  onSignOut,
+}: {
+  user: UserProfile;
+  onCompleted: (u: UserProfile) => void;
+  onSignOut: () => void;
+}) {
   const { t } = useLanguage();
   const [handle, setHandle] = useState(user?.handle || "");
   const [displayName, setDisplayName] = useState(user?.display_name || "");
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
 
-  async function submit(e) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
     const cleaned = handle.trim().replace(/^@+/, "").toLowerCase();
     if (!HANDLE_RE.test(cleaned)) {
@@ -79,13 +88,14 @@ function OnboardHandleCard({ user, onCompleted, onSignOut }) {
     setSaving(true);
     setErr("");
     try {
-      const updated = await api("me/onboard", {
+      const updated = await api<UserProfile>("me/onboard", {
         method: "POST",
         body: { handle: cleaned, display_name: displayName.trim() || cleaned },
       });
       onCompleted(updated);
     } catch (error) {
-      setErr(error?.message === "handle_taken" ? t.authUi.handleTaken : t.authUi.handleInvalid);
+      const msg = error instanceof Error ? error.message : "";
+      setErr(msg === "handle_taken" ? t.authUi.handleTaken : t.authUi.handleInvalid);
     } finally {
       setSaving(false);
     }
@@ -141,11 +151,17 @@ function OnboardHandleCard({ user, onCompleted, onSignOut }) {
   );
 }
 
-function ClerkSessionBridge({ botUsername, children }) {
+function ClerkSessionBridge({
+  botUsername,
+  children,
+}: {
+  botUsername: string;
+  children: ReactNode;
+}) {
   const { t } = useLanguage();
   const { isLoaded, isSignedIn, getToken } = useAuth();
   const { signOut } = useClerk();
-  const [profile, setProfile] = useState(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
   const [reason, setReason] = useState("");
   const [checking, setChecking] = useState(false);
 
@@ -169,7 +185,11 @@ function ClerkSessionBridge({ botUsername, children }) {
       const res = await fetch("/api/auth/status", {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
-      const data = await res.json();
+      const data = (await res.json()) as {
+        authenticated?: boolean;
+        user?: UserProfile;
+        reason?: string;
+      };
       if (data.authenticated && data.user) {
         setProfile(data.user);
         setReason("");
@@ -188,7 +208,7 @@ function ClerkSessionBridge({ botUsername, children }) {
 
   useEffect(() => {
     if (isLoaded && isSignedIn) {
-      syncProfile();
+      void syncProfile();
     }
   }, [isLoaded, isSignedIn, syncProfile]);
 
@@ -245,7 +265,7 @@ function ClerkSessionBridge({ botUsername, children }) {
   if (!profile) {
     return (
       <AuthChrome onSignOut={handleSignOut}>
-        <Button variant="secondary" onClick={syncProfile}>
+        <Button variant="secondary" onClick={() => void syncProfile()}>
           {t.retry}
         </Button>
       </AuthChrome>
@@ -270,7 +290,15 @@ function ClerkSessionBridge({ botUsername, children }) {
   );
 }
 
-export function ClerkAuthGate({ publishableKey, botUsername, children }) {
+export function ClerkAuthGate({
+  publishableKey,
+  botUsername,
+  children,
+}: {
+  publishableKey: string;
+  botUsername: string;
+  children: ReactNode;
+}) {
   return (
     <ClerkProvider publishableKey={publishableKey}>
       <ClerkSessionBridge botUsername={botUsername}>{children}</ClerkSessionBridge>

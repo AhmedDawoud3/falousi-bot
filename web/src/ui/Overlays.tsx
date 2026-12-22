@@ -1,70 +1,81 @@
-import clsx from "clsx";
-import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconClose } from "./Icons.jsx";
-import { egpNumber, formatNumber } from "./money.js";
-import { Badge, MoneyValue } from "./Primitives.jsx";
+import type { ReactNode } from "react";
+import {
+  Dialog,
+  DialogCloseButton,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui";
+import { useLanguage } from "@/i18n/index.jsx";
+import { cn } from "@/lib/utils";
+import type { Proposal } from "@/types/domain";
+import { egpNumber, formatNumber } from "./money";
+import { Badge, MoneyValue } from "./Primitives";
 
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+export interface HelpPopoverProps {
+  open?: boolean;
+  onToggle?: () => void;
+  title?: string;
+  body?: ReactNode;
+  align?: "start" | "center" | "end";
+}
 
-export function HelpPopover({ open: controlledOpen, onToggle, title, body, align = "start" }) {
-  const [innerOpen, setInnerOpen] = useState(false);
-  const rootRef = useRef(null);
-  const isControlled = controlledOpen !== undefined && typeof onToggle === "function";
-  const open = isControlled ? controlledOpen : innerOpen;
-  const close = () => {
-    if (isControlled) onToggle();
-    else setInnerOpen(false);
-  };
-
-  useEffect(() => {
-    if (!open || !body) return;
-    const onPointerDown = (e) => {
-      if (rootRef.current && !rootRef.current.contains(e.target)) close();
-    };
-    const onKeyDown = (e) => {
-      if (e.key === "Escape") close();
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  });
-
+/**
+ * Floating-UI backed accessible help popover built on @base-ui/react/popover.
+ * Auto-flips/shifts inside viewport in both RTL & LTR and closes on Escape / outside click.
+ */
+export function HelpPopover({
+  open: controlledOpen,
+  onToggle,
+  title,
+  body,
+  align = "start",
+}: HelpPopoverProps) {
   if (!body) return null;
-  const toggle = isControlled ? onToggle : () => setInnerOpen((v) => !v);
-  const posClass = align === "end" ? "end-0" : "start-0";
+  const isControlled = controlledOpen !== undefined && typeof onToggle === "function";
+
   return (
-    <span ref={rootRef} className="relative inline-flex items-center shrink-0">
-      <button
-        type="button"
-        onClick={toggle}
+    <Popover
+      open={isControlled ? controlledOpen : undefined}
+      onOpenChange={
+        isControlled
+          ? (nextOpen) => {
+              if (nextOpen !== controlledOpen) onToggle();
+            }
+          : undefined
+      }
+    >
+      <PopoverTrigger
         aria-label={title}
-        aria-expanded={open}
-        className="relative w-5 h-5 rounded-full border border-border bg-raised text-xs font-semibold text-muted hover:text-ink inline-flex items-center justify-center pressable cursor-pointer after:content-[''] after:absolute after:-inset-2.5"
+        className="relative w-5 h-5 rounded-full border border-border bg-raised text-xs font-semibold text-muted hover:text-ink inline-flex items-center justify-center pressable cursor-pointer shrink-0 after:content-[''] after:absolute after:-inset-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
       >
         i
-      </button>
-      {open && (
-        <div
-          role="dialog"
-          className={clsx(
-            "absolute top-7 z-30 w-64 sm:w-72 rounded-control border border-border bg-surface p-2.5 text-xs text-ink font-normal leading-relaxed whitespace-normal text-start",
-            posClass,
-          )}
-          style={{ boxShadow: "var(--shadow-float)" }}
-        >
-          {body}
-        </div>
-      )}
-    </span>
+      </PopoverTrigger>
+      <PopoverContent align={align} className="whitespace-normal text-start font-normal">
+        {body}
+      </PopoverContent>
+    </Popover>
   );
 }
 
+export interface SheetProps {
+  open: boolean;
+  onClose?: () => void;
+  title?: ReactNode;
+  subtitle?: ReactNode;
+  footer?: ReactNode;
+  children?: ReactNode;
+  size?: "sm" | "md" | "lg";
+  variant?: "modal" | "drawer";
+}
+
+/**
+ * Accessible Sheet / Drawer built on @base-ui/react/dialog.
+ * Portals to document.body, locks scroll, traps/restores focus, closes on Escape & backdrop.
+ */
 export function Sheet({
   open,
   onClose,
@@ -74,114 +85,29 @@ export function Sheet({
   children,
   size = "md",
   variant = "modal",
-}) {
+}: SheetProps) {
   const { t } = useLanguage();
-  const dialogRef = useRef(null);
-  const prevFocusRef = useRef(null);
-
-  useEffect(() => {
-    if (!open) return;
-    prevFocusRef.current = document.activeElement;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    const panel = dialogRef.current;
-    const initialFocusable = panel?.querySelector(FOCUSABLE_SELECTOR);
-    if (initialFocusable) initialFocusable.focus();
-    else panel?.focus();
-
-    const onKey = (e) => {
-      if (e.key === "Escape") {
-        onClose?.();
-        return;
-      }
-      if (e.key !== "Tab" || !dialogRef.current) return;
-      const focusables = Array.from(dialogRef.current.querySelectorAll(FOCUSABLE_SELECTOR));
-      if (!focusables.length) {
-        e.preventDefault();
-        return;
-      }
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (
-        e.shiftKey &&
-        (document.activeElement === first || !dialogRef.current.contains(document.activeElement))
-      ) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prevOverflow;
-      const prev = prevFocusRef.current;
-      if (prev && typeof prev.focus === "function") prev.focus();
-    };
-  }, [open, onClose]);
-
-  if (!open) return null;
-
   const isDrawer = variant === "drawer";
-  const widthClass = isDrawer
-    ? size === "lg"
-      ? "sm:max-w-2xl"
-      : size === "sm"
-        ? "sm:max-w-md"
-        : "sm:max-w-xl"
-    : size === "lg"
-      ? "sm:max-w-2xl"
-      : size === "sm"
-        ? "sm:max-w-md"
-        : "sm:max-w-lg";
 
-  const sheetNode = (
-    <div
-      className={clsx(
-        "fixed inset-0 z-50 mt-0 flex bg-black/55",
-        isDrawer
-          ? "items-end sm:items-stretch sm:justify-end p-0"
-          : "items-end sm:items-center justify-center p-0 sm:p-4",
-      )}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose?.();
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose?.();
       }}
-      role="dialog"
-      aria-modal="true"
     >
-      <div
-        ref={dialogRef}
-        tabIndex={-1}
-        className={clsx(
-          "w-full bg-surface border border-border flex flex-col sheet-enter focus:outline-none",
-          isDrawer
-            ? "rounded-t-[14px] sm:rounded-none sm:border-s sm:border-t-0 sm:border-b-0 sm:border-e-0 max-h-[92dvh] sm:max-h-full sm:h-full"
-            : "rounded-t-[14px] sm:rounded-panel max-h-[90dvh]",
-          widthClass,
-        )}
-        style={{ boxShadow: "var(--shadow-float)" }}
-      >
+      <DialogContent variant={variant} size={size}>
         <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-border shrink-0">
           <div className="min-w-0">
-            <h3 className="text-base font-semibold text-ink">{title}</h3>
-            {subtitle && <p className="text-xs text-muted mt-0.5">{subtitle}</p>}
+            <DialogTitle>{title}</DialogTitle>
+            {subtitle && <DialogDescription>{subtitle}</DialogDescription>}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t.close || "Close"}
-            className="w-8 h-8 inline-flex items-center justify-center rounded-control text-muted hover:text-ink hover:bg-raised pressable shrink-0"
-          >
-            <IconClose />
-          </button>
+          <DialogCloseButton label={t.close || "Close"} />
         </div>
         <div className="p-5 overflow-y-auto scroll-contain min-h-0 flex-1">{children}</div>
         {footer && (
           <div
-            className={clsx(
+            className={cn(
               "px-5 py-3.5 border-t border-border bg-ground/60 pb-safe shrink-0",
               !isDrawer && "rounded-b-panel",
             )}
@@ -189,21 +115,21 @@ export function Sheet({
             {footer}
           </div>
         )}
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
-
-  return typeof document !== "undefined" ? createPortal(sheetNode, document.body) : sheetNode;
 }
 
 /**
  * Renders structured backend proposals (falousi/proposals.py) as transparent, scannable fields
  * before the owner clicks Approve or Reject.
  */
-export function ProposalDetails({ proposal }) {
+export function ProposalDetails({ proposal }: { proposal?: Proposal | null }) {
   const { t, tr } = useLanguage();
   if (!proposal) return null;
-  const { type, payload = {} } = proposal;
+  const { type } = proposal;
+  // biome-ignore lint/suspicious/noExplicitAny: heterogeneous proposal payload union
+  const payload = (proposal.payload || {}) as Record<string, any>;
   const ui = t.chatUi;
 
   if (type === "account") {
@@ -282,7 +208,7 @@ export function ProposalDetails({ proposal }) {
         </div>
         {Array.isArray(payload.goals) && payload.goals.length > 0 && (
           <div className="border-t border-rule pt-2 space-y-1">
-            {payload.goals.map((g) => (
+            {payload.goals.map((g: { id: string; name: string; pt: number }) => (
               <div key={g.id} className="flex items-center justify-between gap-2">
                 <span className="text-muted">{tr(g.name)}</span>
                 <MoneyValue pt={g.pt} className="text-ink font-medium" />
@@ -304,16 +230,27 @@ export function ProposalDetails({ proposal }) {
           </div>
         )}
         {Array.isArray(payload.trades) &&
-          payload.trades.map((trItem, i) => (
-            <div key={i} className="flex items-center justify-between gap-2 num">
-              <span className="text-ink font-medium">
-                {trItem.side?.toUpperCase()} {trItem.quantity} {trItem.ticker}
-              </span>
-              <span className="text-muted">
-                {egpNumber(trItem.price_pt || 0 || (trItem.price || 0) * 100)}
-              </span>
-            </div>
-          ))}
+          payload.trades.map(
+            (
+              trItem: {
+                side?: string;
+                quantity?: number;
+                ticker?: string;
+                price_pt?: number;
+                price?: number;
+              },
+              i: number,
+            ) => (
+              <div key={i} className="flex items-center justify-between gap-2 num">
+                <span className="text-ink font-medium">
+                  {trItem.side?.toUpperCase()} {trItem.quantity} {trItem.ticker}
+                </span>
+                <span className="text-muted">
+                  {egpNumber(trItem.price_pt || 0 || (trItem.price || 0) * 100)}
+                </span>
+              </div>
+            ),
+          )}
       </div>
     );
   }

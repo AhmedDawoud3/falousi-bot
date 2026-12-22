@@ -1,4 +1,8 @@
-export const ar = {
+// biome-ignore lint/suspicious/noExplicitAny: bilingual dictionary supports heterogeneous template lambdas
+type I18nValue = string | number | boolean | string[] | I18nDict | ((...args: any[]) => string);
+type I18nDict = { [key: string]: I18nValue };
+
+export const ar: I18nDict = {
   brand: "فلوسي",
   brandCode: "FALOUSI LEDGER",
   subtitle: "دفتر المصاريف والثروة الشخصي",

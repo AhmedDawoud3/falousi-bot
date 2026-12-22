@@ -1,7 +1,8 @@
-import { api } from "../api/api.js";
-import { getDataMode } from "../api/dataMode.js";
+import { api } from "@/api/api";
+import { getDataMode } from "@/api/dataMode";
+import type { CategoryNode, Language } from "@/types/domain";
 
-const SEED_AR_TO_EN = {
+const SEED_AR_TO_EN: Record<string, string> = {
   فلوس: "Money",
   كاش: "Cash",
   بنك: "Bank",
@@ -28,23 +29,23 @@ const SEED_AR_TO_EN = {
   "كريم حسن": "Karim Hassan",
 };
 
-const SEED_EN_TO_AR = Object.fromEntries(
+const SEED_EN_TO_AR: Record<string, string> = Object.fromEntries(
   Object.entries(SEED_AR_TO_EN).map(([ar, en]) => [en.toLowerCase(), ar]),
 );
 
 const ARABIC_CHAR_RE = /[\u0600-\u06FF]/;
 const LATIN_WORD_RE = /[A-Za-z]{2,}/;
 
-function loadCache(lang) {
+function loadCache(lang: Language): Record<string, string> {
   if (typeof localStorage === "undefined") return {};
   try {
-    return JSON.parse(localStorage.getItem(`falousi.tr.${lang}`) || "{}");
+    return JSON.parse(localStorage.getItem(`falousi.tr.${lang}`) || "{}") as Record<string, string>;
   } catch {
     return {};
   }
 }
 
-function saveCache(lang, map) {
+function saveCache(lang: Language, map: Record<string, string>): void {
   if (typeof localStorage === "undefined") return;
   try {
     const keys = Object.keys(map);
@@ -56,21 +57,24 @@ function saveCache(lang, map) {
   }
 }
 
-export const RUNTIME_CACHE = { en: loadCache("en"), ar: loadCache("ar") };
-const PENDING_QUEUE = { en: new Set(), ar: new Set() };
-const ATTEMPTED = { en: new Set(), ar: new Set() };
-export const subscribers = new Set();
-let flushTimer = null;
+export const RUNTIME_CACHE: Record<Language, Record<string, string>> = {
+  en: loadCache("en"),
+  ar: loadCache("ar"),
+};
+const PENDING_QUEUE: Record<Language, Set<string>> = { en: new Set(), ar: new Set() };
+const ATTEMPTED: Record<Language, Set<string>> = { en: new Set(), ar: new Set() };
+export const subscribers = new Set<() => void>();
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
-function notifySubscribers() {
+function notifySubscribers(): void {
   for (const fn of subscribers) fn();
 }
 
-function scheduleFlush() {
+function scheduleFlush(): void {
   if (flushTimer) return;
   flushTimer = setTimeout(async () => {
     flushTimer = null;
-    for (const targetLang of ["en", "ar"]) {
+    for (const targetLang of ["en", "ar"] as const) {
       const batch = Array.from(PENDING_QUEUE[targetLang]).slice(0, 60);
       if (!batch.length) continue;
       for (const item of batch) {
@@ -79,7 +83,7 @@ function scheduleFlush() {
       }
       if (getDataMode()) continue;
       try {
-        const res = await api("translate", {
+        const res = await api<{ translations?: Record<string, string> }>("translate", {
           method: "POST",
           body: { target: targetLang, texts: batch },
         });
@@ -103,7 +107,7 @@ function scheduleFlush() {
   }, 60);
 }
 
-export function translateDynamicText(rawText, targetLang) {
+export function translateDynamicText(rawText: unknown, targetLang: Language | string): string {
   if (rawText === null || rawText === undefined) return "";
   const text = String(rawText);
   const trimmed = text.trim();
@@ -141,7 +145,10 @@ export function translateDynamicText(rawText, targetLang) {
   return text;
 }
 
-export function catLabel(node, lang = "ar") {
+export function catLabel(
+  node: CategoryNode | string | null | undefined,
+  lang: Language | string = "ar",
+): string {
   if (!node) return "";
   if (typeof node === "string") return translateDynamicText(node, lang);
   const en = node.name_en || "";
@@ -150,11 +157,18 @@ export function catLabel(node, lang = "ar") {
   return ar || node.name || translateDynamicText(en, "ar");
 }
 
-export function catPathLabel(node, lang = "ar") {
+export function catPathLabel(
+  node: CategoryNode | string | null | undefined,
+  lang: Language | string = "ar",
+): string {
   if (!node) return "";
   if (typeof node === "string") return translateDynamicText(node, lang);
-  const en = node.canonical_en || "";
-  const ar = node.canonical || "";
-  if (lang === "en") return en || translateDynamicText(ar || node.name || "", "en");
-  return ar || translateDynamicText(en || node.name || "", "ar");
+  const path = (lang === "en" ? node.path_en : node.path_ar) || node.path || "";
+  if (typeof path === "string" && path) {
+    return path
+      .split(" › ")
+      .map((part) => translateDynamicText(part, lang))
+      .join(" › ");
+  }
+  return catLabel(node, lang);
 }

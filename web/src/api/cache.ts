@@ -14,7 +14,7 @@ const ENTRY_TAGS = [
   "inbox",
 ];
 
-const INVALIDATION_MAP = {
+const INVALIDATION_MAP: Record<string, string[]> = {
   entries: ENTRY_TAGS,
   message: ENTRY_TAGS,
   voice: ENTRY_TAGS,
@@ -50,30 +50,47 @@ const INVALIDATION_MAP = {
   notes: ["learned", "settings", "home"],
 };
 
-const cache = new Map();
-const inflight = new Map();
-const subscribers = new Map();
-let cacheGeneration = 0;
-let defaultFetcher = null;
+export interface CacheEntry<T = unknown> {
+  data: T;
+  etag: string;
+  fetchedAt: number;
+}
 
-export function normalizeEndpoint(path) {
+export type CacheNotifyReason = "set" | "clear" | "invalidate";
+export type CacheSubscriber = (reason: CacheNotifyReason) => void;
+export type CacheFetchResult<T = unknown> =
+  | { notModified: true; data?: undefined; etag?: undefined }
+  | { notModified?: false; data: T; etag?: string };
+type DefaultFetcher = (
+  path: string,
+  opts?: { force?: boolean; ttlMs?: number },
+) => Promise<unknown>;
+
+const cache = new Map<string, CacheEntry>();
+const inflight = new Map<string, Promise<unknown>>();
+const subscribers = new Map<string, Set<CacheSubscriber>>();
+let cacheGeneration = 0;
+let defaultFetcher: DefaultFetcher | null = null;
+
+export function normalizeEndpoint(path: string): string {
   return String(path || "").replace(/^\/?(?:api\/)?/, "");
 }
 
-function baseSegment(endpoint) {
+function baseSegment(endpoint: string): string {
   return normalizeEndpoint(endpoint).split("?")[0];
 }
 
-export function setCacheFetcher(fn) {
+export function setCacheFetcher(fn: DefaultFetcher | null): void {
   defaultFetcher = typeof fn === "function" ? fn : null;
 }
 
-export function getCached(endpoint) {
+// biome-ignore lint/suspicious/noExplicitAny: callers specify expected response shape or read dynamically
+export function getCached<T = any>(endpoint: string): CacheEntry<T> | null {
   const key = normalizeEndpoint(endpoint);
-  return cache.get(key) || null;
+  return (cache.get(key) as CacheEntry<T> | undefined) || null;
 }
 
-function notifyKey(key, reason) {
+function notifyKey(key: string, reason: CacheNotifyReason): void {
   const set = subscribers.get(key);
   if (!set) return;
   for (const fn of set) {
@@ -81,7 +98,7 @@ function notifyKey(key, reason) {
   }
 }
 
-export function setCached(endpoint, data, etag = "") {
+export function setCached<T = unknown>(endpoint: string, data: T, etag = ""): void {
   const key = normalizeEndpoint(endpoint);
   const existing = cache.get(key);
   cache.set(key, {
@@ -92,7 +109,7 @@ export function setCached(endpoint, data, etag = "") {
   notifyKey(key, "set");
 }
 
-export function subscribeKey(endpoint, fn) {
+export function subscribeKey(endpoint: string, fn: CacheSubscriber): () => void {
   const key = normalizeEndpoint(endpoint);
   let set = subscribers.get(key);
   if (!set) {
@@ -106,7 +123,7 @@ export function subscribeKey(endpoint, fn) {
   };
 }
 
-export function clearApiCache() {
+export function clearApiCache(): void {
   cacheGeneration += 1;
   cache.clear();
   inflight.clear();
@@ -117,7 +134,7 @@ export function clearApiCache() {
   }
 }
 
-export function invalidationTagsFor(endpoint) {
+export function invalidationTagsFor(endpoint: string): string[] {
   const base = baseSegment(endpoint);
   if (base === "dashboard/prefs") return [];
   if (base === "pool/start") return ENTRY_TAGS;
@@ -125,21 +142,24 @@ export function invalidationTagsFor(endpoint) {
   return INVALIDATION_MAP[head] || ["*"];
 }
 
-function endpointMatchesTags(endpoint, tags) {
+function endpointMatchesTags(endpoint: string, tags: string[]): boolean {
   if (!tags || tags.length === 0) return false;
   if (tags.includes("*")) return true;
   const base = baseSegment(endpoint);
   return tags.some((tag) => base === tag || base.startsWith(`${tag}/`));
 }
 
-export function dataChangedMatches(event, prefixes) {
-  const tags = event?.detail?.tags;
+export function dataChangedMatches(
+  event: Event | { detail?: { tags?: string[] } } | null | undefined,
+  prefixes: string[],
+): boolean {
+  const tags = (event as { detail?: { tags?: string[] } } | null | undefined)?.detail?.tags;
   if (!Array.isArray(tags)) return true;
   if (tags.includes("*")) return true;
   return tags.some((tag) => prefixes.includes(tag));
 }
 
-export function invalidateForMutation(endpoint) {
+export function invalidateForMutation(endpoint: string): string[] {
   const tags = invalidationTagsFor(endpoint);
   if (tags.length === 0) return [];
   for (const [key, entry] of cache.entries()) {
@@ -155,20 +175,24 @@ export function invalidateForMutation(endpoint) {
   return tags;
 }
 
-export function fetchCached(endpoint, fetcher, { force = false, ttlMs = DEFAULT_TTL_MS } = {}) {
+export function fetchCached<T = unknown>(
+  endpoint: string,
+  fetcher: (condHeaders: Record<string, string>) => Promise<CacheFetchResult<T>>,
+  { force = false, ttlMs = DEFAULT_TTL_MS }: { force?: boolean; ttlMs?: number } = {},
+): Promise<T> {
   const key = normalizeEndpoint(endpoint);
-  const entry = cache.get(key);
+  const entry = cache.get(key) as CacheEntry<T> | undefined;
   const isFresh = Boolean(entry && Date.now() - entry.fetchedAt <= ttlMs);
-  if (!force && isFresh) {
+  if (!force && isFresh && entry) {
     return Promise.resolve(entry.data);
   }
-  const existingFlight = inflight.get(key);
+  const existingFlight = inflight.get(key) as Promise<T> | undefined;
   if (existingFlight) {
     return existingFlight;
   }
 
   const gen = cacheGeneration;
-  const condHeaders = entry?.etag ? { "If-None-Match": entry.etag } : {};
+  const condHeaders: Record<string, string> = entry?.etag ? { "If-None-Match": entry.etag } : {};
   const promise = Promise.resolve()
     .then(() => fetcher(condHeaders))
     .then((res) => {
@@ -177,7 +201,7 @@ export function fetchCached(endpoint, fetcher, { force = false, ttlMs = DEFAULT_
           cache.set(key, { ...entry, fetchedAt: Date.now() });
           return entry.data;
         }
-        return entry?.data;
+        return entry?.data as T;
       }
       if (gen === cacheGeneration) {
         cache.set(key, {
@@ -199,21 +223,25 @@ export function fetchCached(endpoint, fetcher, { force = false, ttlMs = DEFAULT_
   return promise;
 }
 
-export function useApiQuery(endpoint, { enabled = true, ttlMs = DEFAULT_TTL_MS } = {}) {
+// biome-ignore lint/suspicious/noExplicitAny: dynamic API payloads across screens
+export function useApiQuery<T = any>(
+  endpoint: string,
+  { enabled = true, ttlMs = DEFAULT_TTL_MS }: { enabled?: boolean; ttlMs?: number } = {},
+) {
   const key = normalizeEndpoint(endpoint);
-  const initialEntry = enabled && key ? getCached(key) : null;
-  const [data, setData] = useState(initialEntry ? initialEntry.data : undefined);
-  const [loading, setLoading] = useState(Boolean(enabled && key && !initialEntry));
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState(null);
+  const initialEntry = enabled && key ? getCached<T>(key) : null;
+  const [data, setData] = useState<T | undefined>(initialEntry ? initialEntry.data : undefined);
+  const [loading, setLoading] = useState<boolean>(Boolean(enabled && key && !initialEntry));
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [error, setError] = useState<unknown>(null);
   const keyRef = useRef(key);
   keyRef.current = key;
 
   const runFetch = useCallback(
-    async (force = false) => {
+    async (force = false): Promise<T | undefined> => {
       const target = keyRef.current;
       if (!enabled || !target || !defaultFetcher) return undefined;
-      const cached = getCached(target);
+      const cached = getCached<T>(target);
       if (cached) {
         setRefreshing(true);
       } else {
@@ -221,7 +249,7 @@ export function useApiQuery(endpoint, { enabled = true, ttlMs = DEFAULT_TTL_MS }
       }
       setError(null);
       try {
-        const result = await defaultFetcher(target, { force, ttlMs });
+        const result = (await defaultFetcher(target, { force, ttlMs })) as T;
         if (keyRef.current === target) {
           setData(result);
         }
@@ -243,20 +271,20 @@ export function useApiQuery(endpoint, { enabled = true, ttlMs = DEFAULT_TTL_MS }
 
   useEffect(() => {
     if (!enabled || !key) return undefined;
-    const cached = getCached(key);
+    const cached = getCached<T>(key);
     if (cached) {
       setData(cached.data);
       setLoading(false);
       if (Date.now() - cached.fetchedAt > ttlMs) {
-        runFetch(true);
+        void runFetch(true);
       }
     } else {
       setData(undefined);
-      runFetch(false);
+      void runFetch(false);
     }
     return subscribeKey(key, (reason) => {
       if (reason === "set") {
-        const next = getCached(key);
+        const next = getCached<T>(key);
         if (next) {
           setData(next.data);
           setLoading(false);
@@ -265,15 +293,16 @@ export function useApiQuery(endpoint, { enabled = true, ttlMs = DEFAULT_TTL_MS }
         setData(undefined);
         setLoading(false);
       } else if (reason === "invalidate") {
-        runFetch(true);
+        void runFetch(true);
       }
     });
   }, [enabled, key, ttlMs, runFetch]);
 
   const reload = useCallback(() => runFetch(true), [runFetch]);
-  const mutate = useCallback((updater) => {
+  const mutate = useCallback((updater: T | ((prev: T | undefined) => T)) => {
     setData((prev) => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
+      const next =
+        typeof updater === "function" ? (updater as (p: T | undefined) => T)(prev) : updater;
       if (keyRef.current) setCached(keyRef.current, next);
       return next;
     });

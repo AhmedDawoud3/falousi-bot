@@ -9,7 +9,10 @@ import { EMPTY, STATE } from "./fixturesAlt.js";
 
 const WEEKDAY_ORDER = ["sat", "sun", "mon", "tue", "wed", "thu", "fri"];
 
-function buildMockDashboard(dataset, path) {
+// biome-ignore lint/suspicious/noExplicitAny: mock API fixture dataset mirroring backend JSON shapes
+type AnyRec = Record<string, any>;
+
+function buildMockDashboard(dataset: AnyRec, path: string): AnyRec {
   const q = new URLSearchParams(path.split("?")[1] || "");
   const base = dataset.dashboard || EMPTY.dashboard;
   const entries = dataset.home?.recent || [];
@@ -27,15 +30,15 @@ function buildMockDashboard(dataset, path) {
   const fromParam = q.get("from") || "";
   const toParam = q.get("to") || "";
 
-  const valOf = (e) =>
+  const valOf = (e: AnyRec): number =>
     basis === "gross" ? e.amount_pt || e.my_share_pt || 0 : (e.my_share_pt ?? e.amount_pt ?? 0);
-  const periodFiltered = entries.filter((e) => {
+  const periodFiltered = entries.filter((e: AnyRec) => {
     if (account && e.account !== account) return false;
     if (range === "custom" && fromParam && toParam && (e.date < fromParam || e.date > toParam))
       return false;
     return true;
   });
-  const spendRows = periodFiltered.filter((e) => {
+  const spendRows = periodFiltered.filter((e: AnyRec) => {
     if (!kinds.includes(e.kind)) return false;
     if (category && !(e.category || "").startsWith(category)) return false;
     return true;
@@ -52,13 +55,14 @@ function buildMockDashboard(dataset, path) {
     const day = Number(String(e.date).slice(8, 10)) || 1;
     dayTotals.set(day, (dayTotals.get(day) || 0) + valOf(e));
   }
-  const baseDays = base.on_track?.days || [];
+  const baseDays: AnyRec[] = base.on_track?.days || [];
   let running = 0;
-  const points = baseDays.map((d, idx) => {
+  const points = baseDays.map((d: AnyRec, idx: number) => {
     const prevUsed = idx > 0 ? baseDays[idx - 1].used_pt : 0;
     const rawSpent = Math.max(0, (d.used_pt || 0) - prevUsed);
     const spent_pt =
-      entries.length > 0 && spendRows.length !== entries.filter((x) => x.kind === "free").length
+      entries.length > 0 &&
+      spendRows.length !== entries.filter((x: AnyRec) => x.kind === "free").length
         ? dayTotals.get(d.day) || 0
         : rawSpent;
     running += spent_pt;
@@ -89,7 +93,7 @@ function buildMockDashboard(dataset, path) {
     .slice(0, limit);
   const top_notes =
     computedNotes.length > 0 ? computedNotes : (base.top_notes || []).slice(0, limit);
-  const top_items = top_notes.map((n) => ({
+  const top_items = top_notes.map((n: AnyRec) => ({
     key: n.note,
     name: n.note,
     total_pt: n.total_pt,
@@ -110,14 +114,14 @@ function buildMockDashboard(dataset, path) {
     )
     .slice(0, limit);
 
-  const by_account = accounts.map((acc) => {
+  const by_account = accounts.map((acc: AnyRec) => {
     const spend_pt = spendRows
-      .filter((e) => e.account === acc.id)
-      .reduce((s, e) => s + valOf(e), 0);
+      .filter((e: AnyRec) => e.account === acc.id)
+      .reduce((s: number, e: AnyRec) => s + valOf(e), 0);
     const income_pt = entries
-      .filter((e) => e.account === acc.id && e.kind === "income")
-      .reduce((s, e) => s + e.amount_pt, 0);
-    const count = spendRows.filter((e) => e.account === acc.id).length;
+      .filter((e: AnyRec) => e.account === acc.id && e.kind === "income")
+      .reduce((s: number, e: AnyRec) => s + e.amount_pt, 0);
+    const count = spendRows.filter((e: AnyRec) => e.account === acc.id).length;
     return {
       id: acc.id,
       name: acc.name,
@@ -138,6 +142,7 @@ function buildMockDashboard(dataset, path) {
     const jsDay = dt.getUTCDay(); // 0=Sun..6=Sat
     const key = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][jsDay] || "sat";
     const row = wdTotals.get(key);
+    if (!row) continue;
     row.total_pt += valOf(e);
     row.count += 1;
     row.avg_pt = Math.round(row.total_pt / row.occurrences);
@@ -145,36 +150,45 @@ function buildMockDashboard(dataset, path) {
   const by_weekday = WEEKDAY_ORDER.map((d) => wdTotals.get(d));
 
   const spendPt =
-    spendRows.reduce((s, e) => s + valOf(e), 0) ||
+    spendRows.reduce((s: number, e: AnyRec) => s + valOf(e), 0) ||
     (spendRows.length === 0 && entries.length === 0 ? 0 : base.used_pt || 0);
   const freePt =
-    periodFiltered.filter((e) => e.kind === "free").reduce((s, e) => s + valOf(e), 0) ||
+    periodFiltered
+      .filter((e: AnyRec) => e.kind === "free")
+      .reduce((s: number, e: AnyRec) => s + valOf(e), 0) ||
     base.used_pt ||
     0;
   const fixedPt =
-    periodFiltered.filter((e) => e.kind === "fixed").reduce((s, e) => s + valOf(e), 0) ||
+    periodFiltered
+      .filter((e: AnyRec) => e.kind === "fixed")
+      .reduce((s: number, e: AnyRec) => s + valOf(e), 0) ||
     base.fixed_pt ||
     0;
   const goalPt =
-    periodFiltered.filter((e) => e.kind === "goal").reduce((s, e) => s + valOf(e), 0) ||
+    periodFiltered
+      .filter((e: AnyRec) => e.kind === "goal")
+      .reduce((s: number, e: AnyRec) => s + valOf(e), 0) ||
     base.goal_pt ||
     0;
   const incomePt =
-    periodFiltered.filter((e) => e.kind === "income").reduce((s, e) => s + e.amount_pt, 0) ||
+    periodFiltered
+      .filter((e: AnyRec) => e.kind === "income")
+      .reduce((s: number, e: AnyRec) => s + e.amount_pt, 0) ||
     base.income_pt ||
     0;
   const outflowPt = freePt + fixedPt + goalPt;
   const netSavedPt = incomePt - outflowPt;
   const days = Math.max(1, baseDays.length || 18);
 
-  const rawCats = (base.categories || []).map((c) => ({
+  const rawCats = (base.categories || []).map((c: AnyRec) => ({
     ...c,
     count: c.count || 3,
-    children: (c.children || []).map((ch) => ({ ...ch, count: ch.count || 2 })),
+    children: (c.children || []).map((ch: AnyRec) => ({ ...ch, count: ch.count || 2 })),
   }));
   const categories = category
     ? rawCats.filter(
-        (c) => c.key === category || c.category === category || category.startsWith(`${c.key} ›`),
+        (c: AnyRec) =>
+          c.key === category || c.category === category || category.startsWith(`${c.key} ›`),
       )
     : rawCats;
 
@@ -223,11 +237,15 @@ function buildMockDashboard(dataset, path) {
   };
 }
 
-export function mockApiResponse(mode, path, options = {}) {
-  const dataset = STATE[mode] || STATE.demo;
+export function mockApiResponse(
+  mode: string,
+  path: string,
+  options: { method?: string; body?: unknown } = {},
+): AnyRec {
+  const dataset = (STATE as AnyRec)[mode] || STATE.demo;
   const clean = path.split("?")[0];
   const method = (options.method || "GET").toUpperCase();
-  const body = options.body || {};
+  const body = (options.body || {}) as AnyRec;
 
   if (method !== "GET") {
     if (clean === "me/sms-token" && method === "POST") {
@@ -254,7 +272,7 @@ export function mockApiResponse(mode, path, options = {}) {
       return { ok: true };
     }
     if (clean === "reset" && method === "POST") {
-      STATE[mode] = structuredClone(EMPTY);
+      (STATE as AnyRec)[mode] = structuredClone(EMPTY);
       return { ok: true };
     }
     if (clean === "dashboard/prefs" && method === "PUT") {
@@ -289,7 +307,7 @@ export function mockApiResponse(mode, path, options = {}) {
     }
     if (clean.startsWith("entries/") && method === "DELETE") {
       const id = clean.split("/")[1];
-      dataset.home.recent = dataset.home.recent.filter((e) => e.id !== id);
+      dataset.home.recent = dataset.home.recent.filter((e: AnyRec) => e.id !== id);
       return { ok: true, removed: 1 };
     }
     if (clean === "message" && method === "POST") {
