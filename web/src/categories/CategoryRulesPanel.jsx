@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api, onDataChanged } from "../api/api.js";
+import { api, dataChangedMatches, getCached, onDataChanged } from "../api/api.js";
 import { catPathLabel, useLanguage } from "../i18n/index.jsx";
 import { IconPlus, IconTrash } from "../ui/Icons.jsx";
 import { egp } from "../ui/money.js";
@@ -8,9 +8,13 @@ import { Badge, Button, Field, Input, Panel, PanelHeader, Select } from "../ui/u
 
 export function CategoryRulesPanel({ categories: propCategories = null, showGuardrails = true }) {
   const { lang, t } = useLanguage();
-  const [rules, setRules] = useState([]);
-  const [categories, setCategories] = useState(propCategories || []);
-  const [loading, setLoading] = useState(true);
+  const initialRules = getCached("catrules")?.data || null;
+  const initialCfg = showGuardrails ? getCached("settings")?.data || null : null;
+  const [rules, setRules] = useState(() => initialRules?.rules || []);
+  const [categories, setCategories] = useState(
+    () => propCategories || getCached("categories")?.data?.categories || [],
+  );
+  const [loading, setLoading] = useState(() => !initialRules);
   const [busy, setBusy] = useState(false);
 
   const [name, setName] = useState("");
@@ -24,9 +28,17 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
   const [kindFilter, setKindFilter] = useState("");
   const [testResult, setTestResult] = useState(null);
 
-  const [confThreshold, setConfThreshold] = useState("0.7");
-  const [maxAutoSplit, setMaxAutoSplit] = useState("15");
-  const [ruleSuggestMin, setRuleSuggestMin] = useState("3");
+  const [confThreshold, setConfThreshold] = useState(() =>
+    initialCfg?.cat_confidence_threshold != null
+      ? String(initialCfg.cat_confidence_threshold)
+      : "0.7",
+  );
+  const [maxAutoSplit, setMaxAutoSplit] = useState(() =>
+    initialCfg?.cat_max_auto_split != null ? String(initialCfg.cat_max_auto_split) : "15",
+  );
+  const [ruleSuggestMin, setRuleSuggestMin] = useState(() =>
+    initialCfg?.cat_rule_suggest_min != null ? String(initialCfg.cat_rule_suggest_min) : "3",
+  );
 
   const load = useCallback(async () => {
     try {
@@ -58,7 +70,11 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
 
   useEffect(() => {
     load();
-    return onDataChanged(load);
+    return onDataChanged((e) => {
+      if (dataChangedMatches(e, ["catrules", "categories", "settings", "restore"])) {
+        load();
+      }
+    });
   }, [load]);
 
   function buildPayload() {
@@ -99,7 +115,6 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
       setMinEgp("");
       setMaxEgp("");
       setTestResult(null);
-      await load();
       toast.success(t.saved);
     } catch {
       toast.error(t.chatUi.failed);
@@ -112,7 +127,6 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
     setBusy(true);
     try {
       await api(`catrules/${encodeURIComponent(rule.id)}`, { method: "PATCH", body: patch });
-      await load();
     } catch {
       toast.error(t.chatUi.failed);
     } finally {
@@ -124,7 +138,6 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
     setBusy(true);
     try {
       await api(`catrules/${encodeURIComponent(ruleId)}`, { method: "DELETE" });
-      await load();
     } catch {
       toast.error(t.chatUi.failed);
     } finally {

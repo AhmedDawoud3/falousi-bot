@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { api, onDataChanged } from "../api/api.js";
+import { api, dataChangedMatches, getCached, onDataChanged } from "../api/api.js";
 import { useLanguage } from "../i18n/index.jsx";
 import { IconCheck } from "../ui/Icons.jsx";
 import { fromEgpInput } from "../ui/money.js";
@@ -27,22 +27,32 @@ import { MerchantsPanel } from "./MerchantsPanel.jsx";
 
 export function CategoriesScreen() {
   const { t, tr } = useLanguage();
+  const initialCats = getCached("categories")?.data || null;
+  const initialReview = getCached("categories/review")?.data || null;
+  const initialHome = getCached("home")?.data || null;
   const [tab, setTab] = useState("analytics");
   const [treeView, setTreeView] = useState("list");
   const [rulesView, setRulesView] = useState("list");
-  const [rulesData, setRulesData] = useState({
-    merchants: [],
-    memories: [],
-    catrules: [],
-    lessons: [],
-  });
+  const [rulesData, setRulesData] = useState(() => ({
+    merchants: getCached("merchants")?.data?.merchants || [],
+    memories: getCached("memories")?.data?.memories || [],
+    catrules: getCached("catrules")?.data?.rules || [],
+    lessons: getCached("learned")?.data?.lessons || [],
+  }));
   const [editMemoryRule, setEditMemoryRule] = useState(null);
   const [editingMerchant, setEditingMerchant] = useState(null);
-  const [categories, setCategories] = useState([]);
+  const [categories, setCategories] = useState(() => initialCats?.categories || []);
   const [analytics, setAnalytics] = useState(null);
-  const [reviewData, setReviewData] = useState({ entries: [], proposals: [], categories: [] });
-  const [homeData, setHomeData] = useState({ accounts: [], people: [], goals: [], merchants: [] });
-  const [loading, setLoading] = useState(true);
+  const [reviewData, setReviewData] = useState(
+    () => initialReview || { entries: [], proposals: [], categories: [] },
+  );
+  const [homeData, setHomeData] = useState(() => ({
+    accounts: initialHome?.accounts || [],
+    people: initialHome?.people || [],
+    goals: initialHome?.goals || [],
+    merchants: initialHome?.merchants || [],
+  }));
+  const [loading, setLoading] = useState(() => !initialCats);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -118,7 +128,23 @@ export function CategoriesScreen() {
 
   useEffect(() => {
     loadAll();
-    return onDataChanged(loadAll);
+    return onDataChanged((e) => {
+      if (
+        dataChangedMatches(e, [
+          "categories",
+          "catrules",
+          "entries",
+          "home",
+          "merchants",
+          "memories",
+          "settings",
+          "inbox",
+          "restore",
+        ])
+      ) {
+        loadAll();
+      }
+    });
   }, [loadAll]);
 
   const loadRulesData = useCallback(async () => {
@@ -139,14 +165,26 @@ export function CategoriesScreen() {
   useEffect(() => {
     if (tab !== "rules") return undefined;
     loadRulesData();
-    return onDataChanged(loadRulesData);
+    return onDataChanged((e) => {
+      if (
+        dataChangedMatches(e, [
+          "merchants",
+          "memories",
+          "catrules",
+          "learned",
+          "categories",
+          "restore",
+        ])
+      ) {
+        loadRulesData();
+      }
+    });
   }, [tab, loadRulesData]);
 
   async function forgetLesson(key) {
     setBusy(true);
     try {
       await api(`lessons/${encodeURIComponent(key)}`, { method: "DELETE" });
-      await loadRulesData();
     } catch {
       toast.error(t.chatUi.failed);
     } finally {
@@ -230,7 +268,6 @@ export function CategoriesScreen() {
       } else {
         setRebuildOpen(false);
         setRebuildPreview(null);
-        await loadAll();
         notifyUndo(t.categorizedCount(res?.count || 0), res?.undo?.run_id);
       }
     } catch {
@@ -267,7 +304,6 @@ export function CategoriesScreen() {
       });
       setCommand("");
       setCommandPreview(null);
-      await loadAll();
       notifyUndo(t.saved, res?.undo?.run_id);
     } catch {
       toast.error(t.chatUi.failed);
@@ -297,7 +333,6 @@ export function CategoriesScreen() {
       setNewParentId("");
       setNewLimit("");
       setNewPinned(false);
-      await loadAll();
       toast.success(t.saved);
     } catch {
       toast.error(t.chatUi.failed);
@@ -335,7 +370,6 @@ export function CategoriesScreen() {
         },
       });
       setEditingNode(null);
-      await loadAll();
       notifyUndo(t.saved, res?.undo?.run_id);
     } catch {
       toast.error(t.chatUi.failed);
@@ -351,7 +385,6 @@ export function CategoriesScreen() {
         method: "PATCH",
         body: patch,
       });
-      await loadAll();
       notifyUndo(t.saved, res?.undo?.run_id);
     } catch {
       toast.error(t.chatUi.failed);
@@ -367,7 +400,6 @@ export function CategoriesScreen() {
         method: "POST",
         body: { path: node.canonical || node.id },
       });
-      await loadAll();
       notifyUndo(t.categoriesUi.deleted(res?.entries || 0), res?.undo?.run_id);
     } catch {
       toast.error(t.chatUi.failed);
@@ -392,7 +424,6 @@ export function CategoriesScreen() {
         method: "POST",
         body: payload,
       });
-      await loadAll();
       notifyUndo(t.saved, res?.undo?.run_id);
     } catch {
       toast.error(t.chatUi.failed);
@@ -405,7 +436,6 @@ export function CategoriesScreen() {
     setBusy(true);
     try {
       const res = await api(`proposals/${encodeURIComponent(id)}/${action}`, { method: "POST" });
-      await loadAll();
       notifyUndo(t.saved, res?.undo?.run_id);
     } catch {
       toast.error(t.chatUi.failed);
@@ -672,7 +702,6 @@ export function CategoriesScreen() {
           onClose={() => setEditingEntry(null)}
           onSaved={async () => {
             setEditingEntry(null);
-            await loadAll();
             if (drillTarget) openDrill(drillTarget);
           }}
         />

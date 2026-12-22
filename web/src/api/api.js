@@ -1,10 +1,33 @@
 import { shortId } from "../ui/money.js";
 import { getAuthHeaders, notifyUnauthorized } from "./authToken.js";
+import {
+  clearApiCache,
+  dataChangedMatches,
+  fetchCached,
+  getCached,
+  invalidateForMutation,
+  normalizeEndpoint,
+  setCached,
+  setCacheFetcher,
+  subscribeKey,
+  useApiQuery,
+} from "./cache.js";
 import { getDataMode } from "./dataMode.js";
 
-export function notifyDataChanged() {
+export {
+  clearApiCache,
+  dataChangedMatches,
+  getCached,
+  invalidateForMutation,
+  setCached,
+  subscribeKey,
+  useApiQuery,
+};
+
+export function notifyDataChanged(endpoint, tags) {
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent("falousi:data-changed"));
+    const detail = endpoint !== undefined || Array.isArray(tags) ? { endpoint, tags } : undefined;
+    window.dispatchEvent(new CustomEvent("falousi:data-changed", { detail }));
   }
 }
 
@@ -60,6 +83,7 @@ export function openTrace(id) {
 
 function handleUnauthorized(status) {
   if (status === 401) {
+    clearApiCache();
     notifyUnauthorized(status);
     throw new Error("unauthorized");
   }
@@ -81,21 +105,72 @@ function isReadOnlyPost(endpoint, options = {}) {
   );
 }
 
+function isNoInvalidateMutation(endpoint, options = {}) {
+  return endpoint === "dashboard/prefs" || isReadOnlyPost(endpoint, options);
+}
+
+function emitInvalidation(endpoint) {
+  const tags = invalidateForMutation(endpoint);
+  if (tags.length > 0) {
+    notifyDataChanged(endpoint, tags);
+  }
+}
+
+async function fetchLiveGet(endpoint, condHeaders) {
+  const authHeaders = await getAuthHeaders();
+  const response = await fetch(`/api/${endpoint}`, {
+    method: "GET",
+    headers: {
+      ...authHeaders,
+      ...condHeaders,
+    },
+  });
+  handleUnauthorized(response.status);
+  if (response.status === 304) {
+    return { notModified: true };
+  }
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({ error: "failed" }));
+    throw new Error(err.error || "failed");
+  }
+  const etag = response.headers?.get?.("ETag") || response.headers?.get?.("etag") || "";
+  const data = await response.json();
+  return { data, etag };
+}
+
 export async function api(path, options = {}) {
-  const endpoint = String(path || "").replace(/^\/?(?:api\/)?/, "");
+  const endpoint = normalizeEndpoint(path);
+  const method = (options.method || "GET").toUpperCase();
   const mode = getDataMode();
   if (mode) {
+    if (method === "GET" && !options.noCache) {
+      return fetchCached(
+        endpoint,
+        async () => {
+          const { mockApiResponse } = await import("./fixtures.js");
+          return { data: mockApiResponse(mode, endpoint, options), etag: "" };
+        },
+        { force: Boolean(options.force), ttlMs: options.ttlMs },
+      );
+    }
     const { mockApiResponse } = await import("./fixtures.js");
     const res = mockApiResponse(mode, endpoint, options);
-    if (options.method && options.method !== "GET" && !isReadOnlyPost(endpoint, options)) {
-      notifyDataChanged();
+    if (method !== "GET" && !isNoInvalidateMutation(endpoint, options)) {
+      emitInvalidation(endpoint);
     }
     return res;
   }
 
+  if (method === "GET" && !options.noCache) {
+    return fetchCached(endpoint, (condHeaders) => fetchLiveGet(endpoint, condHeaders), {
+      force: Boolean(options.force),
+      ttlMs: options.ttlMs,
+    });
+  }
+
   const authHeaders = await getAuthHeaders();
   const response = await fetch(`/api/${endpoint}`, {
-    method: options.method || "GET",
+    method,
     headers: {
       ...authHeaders,
       ...(options.body ? { "Content-Type": "application/json" } : {}),
@@ -110,11 +185,17 @@ export async function api(path, options = {}) {
   }
 
   const result = await response.json();
-  if (options.method && options.method !== "GET" && !isReadOnlyPost(endpoint, options)) {
-    notifyDataChanged();
+  if (method !== "GET" && !isNoInvalidateMutation(endpoint, options)) {
+    emitInvalidation(endpoint);
   }
   return result;
 }
+
+export function prefetchApi(path, { ttlMs } = {}) {
+  return api(path, { ttlMs }).catch(() => {});
+}
+
+setCacheFetcher(api);
 
 export async function sendAudio(blob, seconds, messageId = shortId()) {
   const lang =
@@ -126,7 +207,7 @@ export async function sendAudio(blob, seconds, messageId = shortId()) {
         lang === "en" ? "Voice note processed in preview mode." : "تم تسجيل الصوت في وضع المعاينة.",
       heard: lang === "en" ? "50 coffee" : "50 قهوة",
     };
-    notifyDataChanged();
+    emitInvalidation("voice");
     return out;
   }
 
@@ -146,7 +227,7 @@ export async function sendAudio(blob, seconds, messageId = shortId()) {
   handleUnauthorized(response.status);
   if (!response.ok) throw new Error("audio");
   const result = await response.json();
-  notifyDataChanged();
+  emitInvalidation("voice");
   return result;
 }
 
@@ -229,7 +310,7 @@ export async function sendImage(file, messageId = shortId()) {
       reply:
         lang === "en" ? "Screenshot parsed in preview mode." : "تم قراءة الصورة في وضع المعاينة.",
     };
-    notifyDataChanged();
+    emitInvalidation("screenshot");
     return out;
   }
 
@@ -251,7 +332,7 @@ export async function sendImage(file, messageId = shortId()) {
     throw new Error(err.error || "imageFailed");
   }
   const result = await response.json();
-  notifyDataChanged();
+  emitInvalidation("screenshot");
   return result;
 }
 
@@ -288,6 +369,6 @@ export async function uploadRestore(file) {
     throw new Error(err.error || "failed");
   }
   const result = await response.json();
-  notifyDataChanged();
+  emitInvalidation("restore");
   return result;
 }

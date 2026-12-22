@@ -1,6 +1,6 @@
 import { ClerkProvider, SignIn, SignUp, useAuth, useClerk } from "@clerk/react";
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../api/api.js";
+import { api, clearApiCache } from "../api/api.js";
 import { setAuthTokenGetter } from "../api/authToken.js";
 import { useLanguage } from "../i18n/index.jsx";
 import { BrandMark, IconLogOut, IconMoon, IconSun } from "../ui/Icons.jsx";
@@ -152,6 +152,7 @@ function ClerkSessionBridge({ botUsername, children }) {
   useEffect(() => {
     if (!isSignedIn) {
       setAuthTokenGetter(null);
+      clearApiCache();
       setProfile(null);
       setReason("");
       return;
@@ -193,6 +194,7 @@ function ClerkSessionBridge({ botUsername, children }) {
 
   const handleSignOut = useCallback(async () => {
     setAuthTokenGetter(null);
+    clearApiCache();
     await signOut();
   }, [signOut]);
 

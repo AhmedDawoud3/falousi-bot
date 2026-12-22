@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { api, onDataChanged, openTrace } from "../api/api.js";
+import { api, dataChangedMatches, getCached, onDataChanged, openTrace } from "../api/api.js";
 import { useCurrentUser } from "../auth/AuthContext.jsx";
 import { useLanguage } from "../i18n/index.jsx";
 import { IconPlus, IconSend, IconTrash } from "../ui/Icons.jsx";
@@ -14,14 +14,18 @@ import {
   SkeletonRows,
 } from "../ui/ui.jsx";
 
+const CHAT_INVALIDATE_TAGS = ["chat", "threads", "inbox"];
+
 export function ChatScreen() {
   const { t, tr } = useLanguage();
   const { currentUser } = useCurrentUser();
   const isSuperAdmin = !currentUser || currentUser.role === "super_admin";
-  const [threads, setThreads] = useState([]);
+  const initialThreads = getCached("threads")?.data || null;
+  const initialChat = getCached("chat?thread=quick")?.data || null;
+  const [threads, setThreads] = useState(() => initialThreads?.threads || []);
   const [threadId, setThreadId] = useState("quick");
-  const [chatData, setChatData] = useState({ messages: [] });
-  const [loading, setLoading] = useState(true);
+  const [chatData, setChatData] = useState(() => initialChat || { messages: [] });
+  const [loading, setLoading] = useState(() => !initialChat);
   const [error, setError] = useState("");
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -52,7 +56,11 @@ export function ChatScreen() {
 
   useEffect(() => {
     loadThreadsAndMessages(threadId);
-    return onDataChanged(() => loadThreadsAndMessages(threadId));
+    return onDataChanged((e) => {
+      if (dataChangedMatches(e, CHAT_INVALIDATE_TAGS)) {
+        loadThreadsAndMessages(threadId);
+      }
+    });
   }, [loadThreadsAndMessages, threadId]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll into view when message count changes
@@ -85,7 +93,6 @@ export function ChatScreen() {
         method: "POST",
         body: { text: clean, thread: threadId },
       });
-      await loadThreadsAndMessages(threadId);
     } catch {
       toast.error(t.chatUi.failed);
       await loadThreadsAndMessages(threadId);
@@ -102,7 +109,6 @@ export function ChatScreen() {
       const res = await api("threads", { method: "POST", body: {} });
       if (res?.id) {
         setThreadId(res.id);
-        await loadThreadsAndMessages(res.id);
       }
     } catch {
       toast.error(t.chatUi.failed);
@@ -118,7 +124,6 @@ export function ChatScreen() {
         body: { title: renameText.trim() },
       });
       setRenaming(false);
-      loadThreadsAndMessages(threadId);
     } catch {
       toast.error(t.chatUi.failed);
     }
@@ -130,7 +135,6 @@ export function ChatScreen() {
     try {
       await api(`threads/${encodeURIComponent(threadId)}`, { method: "DELETE" });
       setThreadId("quick");
-      loadThreadsAndMessages("quick");
     } catch {
       toast.error(t.chatUi.failed);
     }
@@ -140,7 +144,6 @@ export function ChatScreen() {
     if (!window.confirm(t.chatUi.confirmStartOver)) return;
     try {
       await api(`chat?thread=${encodeURIComponent(threadId)}`, { method: "DELETE" });
-      loadThreadsAndMessages(threadId);
     } catch {
       toast.error(t.chatUi.failed);
     }
@@ -149,7 +152,6 @@ export function ChatScreen() {
   async function handleProposal(proposalId, action) {
     try {
       await api(`proposals/${encodeURIComponent(proposalId)}/${action}`, { method: "POST" });
-      loadThreadsAndMessages(threadId);
     } catch {
       toast.error(t.chatUi.failed);
     }
@@ -158,7 +160,6 @@ export function ChatScreen() {
   async function handleUndo(runId) {
     try {
       await api(`runs/${encodeURIComponent(runId)}/undo`, { method: "POST" });
-      loadThreadsAndMessages(threadId);
     } catch {
       toast.error(t.chatUi.failed);
     }

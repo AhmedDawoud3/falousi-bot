@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
-import { api, onDataChanged, sendImage } from "../api/api.js";
+import { api, dataChangedMatches, getCached, onDataChanged, sendImage } from "../api/api.js";
 import { AXIS_PROPS, ChartLegend, ChartTooltipBox, GRID_PROPS } from "../charts/ChartWidgets.jsx";
 import { useLanguage } from "../i18n/index.jsx";
 import { IconCamera, IconPlus } from "../ui/Icons.jsx";
@@ -24,12 +24,20 @@ import {
 import { TradeSheet, ValuationSheet } from "./InvestmentSheets.jsx";
 import { TradesLedgerPanel } from "./TradesLedgerPanel.jsx";
 
+const INV_INVALIDATE_TAGS = ["investments", "home", "entries", "settings", "restore"];
+
 export function InvestmentsScreen() {
   const { t } = useLanguage();
-  const [data, setData] = useState(null);
-  const [homeAccounts, setHomeAccounts] = useState([]);
-  const [readsScreenshots, setReadsScreenshots] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const initialInv = getCached("investments")?.data || null;
+  const initialHome = getCached("home")?.data || null;
+  const [data, setData] = useState(() => initialInv);
+  const [homeAccounts, setHomeAccounts] = useState(() =>
+    (initialHome?.accounts || []).filter((a) => a.type === "investment" && !a.archived),
+  );
+  const [readsScreenshots, setReadsScreenshots] = useState(() =>
+    Boolean(initialHome?.reads_screenshots),
+  );
+  const [loading, setLoading] = useState(() => !initialInv);
   const [error, setError] = useState("");
   const [assetFilter, setAssetFilter] = useState("all");
   const [tradeOpen, setTradeOpen] = useState(false);
@@ -52,7 +60,11 @@ export function InvestmentsScreen() {
 
   useEffect(() => {
     load();
-    return onDataChanged(load);
+    return onDataChanged((e) => {
+      if (dataChangedMatches(e, INV_INVALIDATE_TAGS)) {
+        load();
+      }
+    });
   }, [load]);
 
   async function handleScreenshot(file) {
@@ -60,7 +72,6 @@ export function InvestmentsScreen() {
     try {
       const res = await sendImage(file);
       if (res?.reply) toast.success(res.reply);
-      load();
     } catch {
       toast.error(t.chatUi.failed);
     } finally {
@@ -71,7 +82,6 @@ export function InvestmentsScreen() {
   async function deleteTrade(id) {
     try {
       await api(`trades/${encodeURIComponent(id)}`, { method: "DELETE" });
-      load();
     } catch {
       toast.error(t.chatUi.failed);
     }
@@ -394,14 +404,12 @@ export function InvestmentsScreen() {
         open={tradeOpen}
         accounts={investmentAccounts}
         onClose={() => setTradeOpen(false)}
-        onSaved={load}
       />
       <ValuationSheet
         open={valOpen}
         holdings={holdings}
         accounts={investmentAccounts}
         onClose={() => setValOpen(false)}
-        onSaved={load}
       />
     </div>
   );

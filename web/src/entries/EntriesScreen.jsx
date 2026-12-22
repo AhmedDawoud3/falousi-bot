@@ -2,8 +2,10 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react
 import { toast } from "sonner";
 import {
   api,
+  dataChangedMatches,
   emitEntryRemoved,
   emitEntrySaved,
+  getCached,
   onDataChanged,
   onEntryEnriched,
   onEntryRemoved,
@@ -34,15 +36,22 @@ const InlineReceiptPreview = lazy(() =>
 
 export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
   const { lang, t, tr } = useLanguage();
-  const [month, setMonth] = useState("");
-  const [monthsList, setMonthsList] = useState([]);
-  const [entries, setEntries] = useState([]);
-  const [dayTotals, setDayTotals] = useState({});
-  const [accounts, setAccounts] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [merchantItems, setMerchantItems] = useState([]);
-  const [people, setPeople] = useState([]);
-  const [goals, setGoals] = useState([]);
+  const initialEntries = getCached("entries")?.data || null;
+  const initialHome = getCached("home")?.data || null;
+  const initialDash = getCached("dashboard")?.data || null;
+  const [selectedMonth, setSelectedMonth] = useState("");
+  const [resolvedMonth, setResolvedMonth] = useState(() => initialEntries?.month || "");
+  const month = selectedMonth || resolvedMonth;
+  const [monthsList, setMonthsList] = useState(() => initialDash?.months || []);
+  const [entries, setEntries] = useState(() => initialEntries?.entries || []);
+  const [dayTotals, setDayTotals] = useState(() =>
+    Object.fromEntries((initialEntries?.days || []).map((d) => [d.date, d])),
+  );
+  const [accounts, setAccounts] = useState(() => initialHome?.accounts || []);
+  const [categories, setCategories] = useState(() => initialHome?.categories || []);
+  const [merchantItems, setMerchantItems] = useState(() => initialHome?.merchant_items || []);
+  const [people, setPeople] = useState(() => initialHome?.people || []);
+  const [goals, setGoals] = useState(() => initialHome?.goals || []);
   const [search, setSearch] = useState("");
   const [quickFilter, setQuickFilter] = useState("all");
   const [kindFilter, setKindFilter] = useState("all");
@@ -51,7 +60,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
   const [merchantFilter, setMerchantFilter] = useState("all");
   const [sourceFilter, setSourceFilter] = useState("all");
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !initialEntries);
   const [error, setError] = useState("");
   const [editingEntry, setEditingEntry] = useState(null);
   const [editFocus, setEditFocus] = useState("");
@@ -81,7 +90,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
   const load = useCallback(async () => {
     try {
       setError("");
-      const q = month ? `?month=${encodeURIComponent(month)}` : "";
+      const q = selectedMonth ? `?month=${encodeURIComponent(selectedMonth)}` : "";
       const [entRes, homeRes, dashRes] = await Promise.all([
         api(`entries${q}`),
         api("home").catch(() => null),
@@ -89,7 +98,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
       ]);
       setEntries(entRes?.entries || []);
       setDayTotals(Object.fromEntries((entRes?.days || []).map((d) => [d.date, d])));
-      if (!month && entRes?.month) setMonth(entRes.month);
+      if (!selectedMonth && entRes?.month) setResolvedMonth(entRes.month);
       if (homeRes?.accounts) setAccounts(homeRes.accounts);
       if (homeRes?.categories) setCategories(homeRes.categories);
       if (homeRes?.merchant_items) setMerchantItems(homeRes.merchant_items);
@@ -101,11 +110,26 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
     } finally {
       setLoading(false);
     }
-  }, [month, t.loadFailed]);
+  }, [selectedMonth, t.loadFailed]);
 
   useEffect(() => {
     load();
-    return onDataChanged(load);
+    return onDataChanged((e) => {
+      if (
+        dataChangedMatches(e, [
+          "entries",
+          "home",
+          "merchants",
+          "categories",
+          "accounts",
+          "people",
+          "settings",
+          "restore",
+        ])
+      ) {
+        load();
+      }
+    });
   }, [load]);
 
   useEffect(() => {
@@ -259,9 +283,9 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
-  function toggleSelected(id) {
+  const toggleSelected = useCallback((id) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  }
+  }, []);
 
   function showUndoToast(label, runId) {
     if (!runId) return;
@@ -272,7 +296,6 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
         onClick: async () => {
           try {
             await api(`runs/${encodeURIComponent(runId)}/undo`, { method: "POST" });
-            await load();
           } catch {
             toast.error(t.chatUi.failed);
           }
@@ -346,7 +369,6 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
       });
       setSelectedIds([]);
       setSelectMode(false);
-      await load();
       showUndoToast(
         t.entriesUi.bulkCategorizeDone(res?.count ?? res?.updated ?? 0),
         res?.undo?.run_id,
@@ -368,7 +390,6 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
       });
       setSelectedIds([]);
       setSelectMode(false);
-      await load();
       showUndoToast(t.entriesUi.aiCategorizeDone(res?.count ?? 0), res?.undo?.run_id);
     } catch {
       toast.error(t.chatUi.failed);
@@ -400,7 +421,6 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
       });
       setSelectedIds([]);
       setSelectMode(false);
-      await load();
       showUndoToast(t.entriesUi.bulkDeleteDone(res?.count ?? res?.deleted ?? 0), res?.undo?.run_id);
     } catch {
       toast.error(t.chatUi.failed);
@@ -436,7 +456,6 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
         categorizing={categorizing}
         setCategorizing={setCategorizing}
         month={month}
-        load={load}
         showUndoToast={showUndoToast}
         onNavigate={onNavigate}
         onOpenNewEntry={onOpenNewEntry}
@@ -448,7 +467,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
         search={search}
         setSearch={setSearch}
         month={month}
-        setMonth={setMonth}
+        setMonth={setSelectedMonth}
         monthsList={monthsList}
         filtersOpen={filtersOpen}
         setFiltersOpen={setFiltersOpen}
@@ -519,6 +538,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
           groupedDays={groupedDays}
           dayTotals={dayTotals}
           hasFilters={hasFilters}
+          resetKey={`${month}|${quickFilter}|${kindFilter}|${catFilter}|${accountFilter}|${merchantFilter}|${sourceFilter}|${search}`}
           selectMode={selectMode}
           selectedSet={selectedSet}
           expandedIds={expandedIds}

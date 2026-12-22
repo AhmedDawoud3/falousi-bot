@@ -1,5 +1,4 @@
 import { Command } from "cmdk";
-import { useEffect } from "react";
 import { useCurrentUser } from "../auth/AuthContext.jsx";
 import { useLanguage } from "../i18n/index.jsx";
 import { IconDownload, IconMoon, IconPlus, IconSun, NAV_ICONS } from "../ui/Icons.jsx";
@@ -27,19 +26,6 @@ export function CommandPalette({ open, onOpenChange, onNavigate, onOpenNewEntry 
   const { currentUser } = useCurrentUser();
   const isSuperAdmin = !currentUser || currentUser.role === "super_admin";
   const pages = ALL_PAGES.filter((p) => isSuperAdmin || !ADMIN_ONLY.has(p));
-
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        onOpenChange(!open);
-      } else if (e.key === "Escape" && open) {
-        onOpenChange(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onOpenChange]);
 
   if (!open) return null;
 

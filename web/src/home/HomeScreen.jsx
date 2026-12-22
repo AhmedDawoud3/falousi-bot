@@ -2,6 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import {
   api,
+  dataChangedMatches,
+  getCached,
   onDataChanged,
   onEntryEnriched,
   onEntryRemoved,
@@ -33,10 +35,24 @@ import { HomeHeroCard } from "./HomeHeroCard.jsx";
 import { HomeAccountsPanel, HomeRecentAndGoals } from "./HomeListsSection.jsx";
 import { buildHomeHelpTexts, HomeRestorePanel } from "./HomeRestoreAndHelp.jsx";
 
+const HOME_INVALIDATE_TAGS = [
+  "home",
+  "entries",
+  "settings",
+  "planner",
+  "categories",
+  "merchants",
+  "investments",
+  "people",
+  "inbox",
+  "restore",
+];
+
 export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
   const { lang, t, tr } = useLanguage();
-  const [home, setHome] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const initialHome = getCached("home")?.data || null;
+  const [home, setHome] = useState(() => initialHome);
+  const [loading, setLoading] = useState(() => !initialHome);
   const [error, setError] = useState("");
   const [editingEntry, setEditingEntry] = useState(null);
   const [editFocus, setEditFocus] = useState("");
@@ -62,7 +78,11 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
 
   useEffect(() => {
     load();
-    return onDataChanged(load);
+    return onDataChanged((e) => {
+      if (dataChangedMatches(e, HOME_INVALIDATE_TAGS)) {
+        load();
+      }
+    });
   }, [load]);
 
   useEffect(() => {
@@ -148,7 +168,6 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
   async function setPaceStart(val) {
     try {
       await api("settings", { method: "PATCH", body: { pace_start: val || "" } });
-      await load();
     } catch {
       toast.error(t.chatUi.failed);
     }
@@ -162,7 +181,6 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
     try {
       await api("pool/start", { method: "PUT", body: { amount: parsed } });
       setOpeningInput("");
-      await load();
     } catch {
       toast.error(t.chatUi.failed);
     } finally {

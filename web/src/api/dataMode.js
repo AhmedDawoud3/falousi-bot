@@ -1,3 +1,5 @@
+import { clearApiCache } from "./cache.js";
+
 export function getDataMode() {
   if (typeof window === "undefined") return null;
   const param = new URLSearchParams(window.location.search).get("data");
@@ -19,5 +21,6 @@ export function setDataMode(mode) {
     sessionStorage.setItem("falousi.dataMode", mode);
   }
   window.history.replaceState({}, "", url.toString());
+  clearApiCache();
   window.dispatchEvent(new CustomEvent("falousi:data-changed"));
 }

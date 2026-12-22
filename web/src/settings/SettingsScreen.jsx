@@ -9,7 +9,7 @@ const SettingsSmsKeyCard = lazy(() =>
 );
 
 import { Suspense } from "react";
-import { api, onDataChanged } from "../api/api.js";
+import { api, dataChangedMatches, getCached, onDataChanged } from "../api/api.js";
 import { getDataMode } from "../api/dataMode.js";
 import { useCurrentUser } from "../auth/AuthContext.jsx";
 import { useLanguage } from "../i18n/index.jsx";
@@ -30,22 +30,36 @@ import { SettingsAccountsLimits } from "./SettingsAccountsLimits.jsx";
 import { SettingsRow } from "./SettingsRow.jsx";
 import { SettingsSystemRows } from "./SettingsSystemRows.jsx";
 
+const SETTINGS_INVALIDATE_TAGS = ["settings", "categories", "learned", "home", "restore"];
+
+function catLimitsFromSettings(s) {
+  const limits = {};
+  for (const c of s?.categories || []) {
+    limits[c.key] = fromEgpInput(c.limit_pt);
+  }
+  return limits;
+}
+
 export function SettingsScreen({ onNavigate }) {
   const { lang, setLang, theme, setTheme, t } = useLanguage();
   const { currentUser } = useCurrentUser();
   const isSuperAdmin = !currentUser || currentUser.role === "super_admin";
-  const [settings, setSettings] = useState(null);
-  const [learned, setLearned] = useState({ lessons: [], notes: [] });
-  const [loading, setLoading] = useState(true);
+  const initialSettings = getCached("settings")?.data || null;
+  const initialLearned = getCached("learned")?.data || null;
+  const [settings, setSettings] = useState(() => initialSettings);
+  const [learned, setLearned] = useState(() => initialLearned || { lessons: [], notes: [] });
+  const [loading, setLoading] = useState(() => !initialSettings);
   const [error, setError] = useState("");
 
-  const [budget, setBudget] = useState("");
-  const [poolOpening, setPoolOpening] = useState("");
-  const [profile, setProfile] = useState("");
+  const [budget, setBudget] = useState(() => fromEgpInput(initialSettings?.budget_pt));
+  const [poolOpening, setPoolOpening] = useState(() =>
+    initialSettings?.pool_opening_pt != null ? String(initialSettings.pool_opening_pt / 100) : "",
+  );
+  const [profile, setProfile] = useState(() => initialSettings?.profile || "");
   const [newAccount, setNewAccount] = useState({ name: "", type: "bank", balance: "" });
   const [editingAcc, setEditingAcc] = useState(null);
   const [savingAccId, setSavingAccId] = useState("");
-  const [catLimits, setCatLimits] = useState({});
+  const [catLimits, setCatLimits] = useState(() => catLimitsFromSettings(initialSettings));
   const [savingBudget, setSavingBudget] = useState(false);
   const [savingPool, setSavingPool] = useState(false);
   const [nukeOpen, setNukeOpen] = useState(false);
@@ -65,11 +79,7 @@ export function SettingsScreen({ onNavigate }) {
       setBudget(fromEgpInput(s?.budget_pt));
       setPoolOpening(s?.pool_opening_pt != null ? String(s.pool_opening_pt / 100) : "");
       setProfile(s?.profile || "");
-      const limits = {};
-      for (const c of s?.categories || []) {
-        limits[c.key] = fromEgpInput(c.limit_pt);
-      }
-      setCatLimits(limits);
+      setCatLimits(catLimitsFromSettings(s));
     } catch {
       setError(t.loadFailed);
     } finally {
@@ -79,14 +89,17 @@ export function SettingsScreen({ onNavigate }) {
 
   useEffect(() => {
     load();
-    return onDataChanged(load);
+    return onDataChanged((e) => {
+      if (dataChangedMatches(e, SETTINGS_INVALIDATE_TAGS)) {
+        load();
+      }
+    });
   }, [load]);
 
   async function saveGeneral(patch) {
     setSavingBudget(true);
     try {
       await api("settings", { method: "PATCH", body: patch });
-      load();
     } catch {
       toast.error(t.chatUi.failed);
     } finally {
@@ -99,7 +112,6 @@ export function SettingsScreen({ onNavigate }) {
     setSavingPool(true);
     try {
       await api("pool/start", { method: "PUT", body: { amount: Number(poolOpening) || 0 } });
-      load();
     } catch {
       toast.error(t.chatUi.failed);
     } finally {
@@ -120,7 +132,6 @@ export function SettingsScreen({ onNavigate }) {
         },
       });
       setNewAccount({ name: "", type: "bank", balance: "" });
-      load();
     } catch {
       toast.error(t.chatUi.failed);
     }
@@ -129,7 +140,6 @@ export function SettingsScreen({ onNavigate }) {
   async function updateAccount(id, body) {
     try {
       await api(`accounts/${encodeURIComponent(id)}`, { method: "PATCH", body });
-      load();
       return true;
     } catch {
       toast.error(t.chatUi.failed);
@@ -171,7 +181,6 @@ export function SettingsScreen({ onNavigate }) {
         method: "PATCH",
         body: { limit: raw === "" ? null : Number(raw) || 0 },
       });
-      load();
     } catch {
       toast.error(t.chatUi.failed);
     }
@@ -180,7 +189,6 @@ export function SettingsScreen({ onNavigate }) {
   async function forgetLesson(key) {
     try {
       await api(`lessons/${encodeURIComponent(key)}`, { method: "DELETE" });
-      load();
     } catch {
       toast.error(t.chatUi.failed);
     }
@@ -189,7 +197,6 @@ export function SettingsScreen({ onNavigate }) {
   async function forgetNote(id) {
     try {
       await api(`notes/${encodeURIComponent(id)}`, { method: "DELETE" });
-      load();
     } catch {
       toast.error(t.chatUi.failed);
     }
@@ -239,7 +246,6 @@ export function SettingsScreen({ onNavigate }) {
       setNukeOpen(false);
       setNukeConfirm("");
       toast.success(t.nukeUi.done);
-      await load();
     } catch {
       toast.error(t.nukeUi.failed);
     } finally {

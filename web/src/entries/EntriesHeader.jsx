@@ -11,7 +11,6 @@ export function EntriesHeader({
   categorizing,
   setCategorizing,
   month,
-  load,
   showUndoToast,
   onNavigate,
   onOpenNewEntry,
@@ -38,7 +37,6 @@ export function EntriesHeader({
                       method: "POST",
                       body: { month: month || "all" },
                     });
-                    await load();
                     if (res?.count > 0) {
                       showUndoToast(t.categorizedCount(res.count), res?.undo?.run_id);
                     } else {

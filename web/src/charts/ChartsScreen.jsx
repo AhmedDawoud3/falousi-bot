@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, onDataChanged } from "../api/api.js";
+import { api, dataChangedMatches, getCached, onDataChanged } from "../api/api.js";
 import { useLanguage } from "../i18n/index.jsx";
 import { IconDownload, IconSliders } from "../ui/Icons.jsx";
 import { egp } from "../ui/money.js";
@@ -37,13 +37,56 @@ const MoneyFlowGraph = lazy(() =>
 );
 
 const BUCKET_KIND = { free: "free", fixed: "fixed", goals: "goal" };
+const DASH_INVALIDATE_TAGS = [
+  "dashboard",
+  "entries",
+  "home",
+  "categories",
+  "planner",
+  "investments",
+  "settings",
+  "merchants",
+  "restore",
+];
+
+function buildDashboardQuery(prefs) {
+  const f = prefs.filters;
+  const params = new URLSearchParams();
+  params.set("range", f.range || "month");
+  if (f.range === "month" && f.month) params.set("month", f.month);
+  if (f.range === "custom") {
+    if (!f.from || !f.to || f.from > f.to) return null;
+    params.set("from", f.from);
+    params.set("to", f.to);
+  }
+  if (f.window && Number(f.window) !== 12) params.set("window", String(f.window));
+  if (f.kinds?.length && (f.kinds.length !== 1 || f.kinds[0] !== "free")) {
+    params.set("kinds", f.kinds.join(","));
+  }
+  if (f.account) params.set("account", f.account);
+  if (f.category) params.set("category", f.category);
+  if (f.basis && f.basis !== "mine") params.set("basis", f.basis);
+  if (prefs.chartModes.notesLimit && prefs.chartModes.notesLimit !== 8) {
+    params.set("limit", String(prefs.chartModes.notesLimit));
+  }
+  if (prefs.chartModes.notesSort && prefs.chartModes.notesSort !== "amount") {
+    params.set("sort", prefs.chartModes.notesSort);
+  }
+  return params.toString();
+}
+
+function getInitialDashboard(initialPrefs) {
+  const qs = buildDashboardQuery(initialPrefs);
+  const endpoint = qs ? `dashboard?${qs}` : "dashboard";
+  return getCached(endpoint)?.data || getCached("dashboard")?.data || null;
+}
 
 export function ChartsScreen() {
   const { t } = useLanguage();
   const [prefs, setPrefs] = useState(() => loadLocalChartPrefs() || defaultChartPrefs());
-  const [dash, setDash] = useState(null);
+  const [dash, setDash] = useState(() => getInitialDashboard(prefs));
   const [catPath, setCatPath] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !dash);
   const [error, setError] = useState("");
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -104,31 +147,7 @@ export function ChartsScreen() {
     [updatePrefs],
   );
 
-  const queryString = useMemo(() => {
-    const f = prefs.filters;
-    const params = new URLSearchParams();
-    params.set("range", f.range || "month");
-    if (f.range === "month" && f.month) params.set("month", f.month);
-    if (f.range === "custom") {
-      if (!f.from || !f.to || f.from > f.to) return null;
-      params.set("from", f.from);
-      params.set("to", f.to);
-    }
-    if (f.window && Number(f.window) !== 12) params.set("window", String(f.window));
-    if (f.kinds?.length && (f.kinds.length !== 1 || f.kinds[0] !== "free")) {
-      params.set("kinds", f.kinds.join(","));
-    }
-    if (f.account) params.set("account", f.account);
-    if (f.category) params.set("category", f.category);
-    if (f.basis && f.basis !== "mine") params.set("basis", f.basis);
-    if (prefs.chartModes.notesLimit && prefs.chartModes.notesLimit !== 8) {
-      params.set("limit", String(prefs.chartModes.notesLimit));
-    }
-    if (prefs.chartModes.notesSort && prefs.chartModes.notesSort !== "amount") {
-      params.set("sort", prefs.chartModes.notesSort);
-    }
-    return params.toString();
-  }, [prefs.filters, prefs.chartModes.notesLimit, prefs.chartModes.notesSort]);
+  const queryString = useMemo(() => buildDashboardQuery(prefs), [prefs]);
 
   const load = useCallback(async () => {
     if (queryString === null) return;
@@ -215,7 +234,8 @@ export function ChartsScreen() {
 
   useEffect(() => {
     load();
-    return onDataChanged(() => {
+    return onDataChanged((e) => {
+      if (!dataChangedMatches(e, DASH_INVALIDATE_TAGS)) return;
       load();
       if (drill?.key) {
         openDrillDown({ type: drill.type, key: drill.key, label: drill.label });
@@ -364,40 +384,51 @@ export function ChartsScreen() {
       ? `${data.period.from} → ${data.period.to}`
       : t.navDesc.charts;
 
-  const widgetContent = {
-    pace: (
-      <SpendPaceWidget
-        data={data}
-        modes={prefs.chartModes}
-        comparePrev={prefs.filters.comparePrev}
-        onModeChange={updateModes}
-      />
-    ),
-    net_worth: <NetWorthWidget data={data} modes={prefs.chartModes} onModeChange={updateModes} />,
-    cashflow: <CashFlowWidget data={data} modes={prefs.chartModes} onModeChange={updateModes} />,
-    categories: (
-      <CategoriesWidget
-        data={data}
-        modes={prefs.chartModes}
-        filters={prefs.filters}
-        catPath={catPath}
-        setCatPath={setCatPath}
-        onFilterChange={updateFilters}
-        onModeChange={updateModes}
-        onDrillDown={openDrillDown}
-      />
-    ),
-    accounts: <AccountsWidget data={data} modes={prefs.chartModes} onModeChange={updateModes} />,
-    weekday: <WeekdayWidget data={data} modes={prefs.chartModes} onModeChange={updateModes} />,
-    top_notes: (
-      <TopNotesWidget
-        data={data}
-        modes={prefs.chartModes}
-        onModeChange={updateModes}
-        onDrillDown={openDrillDown}
-      />
-    ),
-  };
+  function renderWidget(id) {
+    switch (id) {
+      case "pace":
+        return (
+          <SpendPaceWidget
+            data={data}
+            modes={prefs.chartModes}
+            comparePrev={prefs.filters.comparePrev}
+            onModeChange={updateModes}
+          />
+        );
+      case "net_worth":
+        return <NetWorthWidget data={data} modes={prefs.chartModes} onModeChange={updateModes} />;
+      case "cashflow":
+        return <CashFlowWidget data={data} modes={prefs.chartModes} onModeChange={updateModes} />;
+      case "categories":
+        return (
+          <CategoriesWidget
+            data={data}
+            modes={prefs.chartModes}
+            filters={prefs.filters}
+            catPath={catPath}
+            setCatPath={setCatPath}
+            onFilterChange={updateFilters}
+            onModeChange={updateModes}
+            onDrillDown={openDrillDown}
+          />
+        );
+      case "accounts":
+        return <AccountsWidget data={data} modes={prefs.chartModes} onModeChange={updateModes} />;
+      case "weekday":
+        return <WeekdayWidget data={data} modes={prefs.chartModes} onModeChange={updateModes} />;
+      case "top_notes":
+        return (
+          <TopNotesWidget
+            data={data}
+            modes={prefs.chartModes}
+            onModeChange={updateModes}
+            onDrillDown={openDrillDown}
+          />
+        );
+      default:
+        return null;
+    }
+  }
 
   return (
     <div className="space-y-5">
@@ -456,15 +487,19 @@ export function ChartsScreen() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
         {prefs.widgets
-          .filter((w) => w.visible && widgetContent[w.id])
-          .map((w) => (
-            <div
-              key={w.id}
-              className={w.span === "full" ? "lg:col-span-2 min-w-0" : "lg:col-span-1 min-w-0"}
-            >
-              {widgetContent[w.id]}
-            </div>
-          ))}
+          .filter((w) => w.visible)
+          .map((w) => {
+            const content = renderWidget(w.id);
+            if (!content) return null;
+            return (
+              <div
+                key={w.id}
+                className={w.span === "full" ? "lg:col-span-2 min-w-0" : "lg:col-span-1 min-w-0"}
+              >
+                {content}
+              </div>
+            );
+          })}
       </div>
 
       <AnalyticsCustomizeSheet

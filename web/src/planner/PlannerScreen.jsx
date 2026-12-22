@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api, onDataChanged } from "../api/api.js";
+import { api, dataChangedMatches, getCached, onDataChanged } from "../api/api.js";
 import { useLanguage } from "../i18n/index.jsx";
 import { IconCheck, IconPlus, IconTrash } from "../ui/Icons.jsx";
 import { egp, fromEgpInput } from "../ui/money.js";
@@ -23,24 +23,36 @@ import { SplitIncomeSheet } from "./IncomeSplitSheets.jsx";
 import { MonthlySplitPanel } from "./MonthlySplitPanel.jsx";
 import { PathsSection } from "./PathsSection.jsx";
 
+const PLANNER_INVALIDATE_TAGS = ["planner", "home", "entries", "settings", "inbox", "restore"];
+
+function planFormFromData(res) {
+  const p = res?.plan || {};
+  const gAllocs = {};
+  for (const [gid, pt] of Object.entries(p.goal_allocations || {})) {
+    gAllocs[gid] = fromEgpInput(pt);
+  }
+  return {
+    income: fromEgpInput(p.income_pt),
+    free: fromEgpInput(p.free_pt),
+    fixed: fromEgpInput(p.fixed_pt),
+    invest: fromEgpInput(p.invest_pt),
+    safety: fromEgpInput(p.safety_pt),
+    goal_allocations: gAllocs,
+  };
+}
+
 export function PlannerScreen() {
   const { t, tr } = useLanguage();
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const initialData = getCached("planner")?.data || null;
+  const [data, setData] = useState(() => initialData);
+  const [loading, setLoading] = useState(() => !initialData);
   const [error, setError] = useState("");
   const [goalSheet, setGoalSheet] = useState({ open: false, goal: null });
   const [pathSheet, setPathSheet] = useState({ open: false, pathItem: null });
   const [splitTarget, setSplitTarget] = useState(null);
 
   // Plan editor state
-  const [planForm, setPlanForm] = useState({
-    income: "",
-    free: "",
-    fixed: "",
-    invest: "",
-    safety: "",
-    goal_allocations: {},
-  });
+  const [planForm, setPlanForm] = useState(() => planFormFromData(initialData));
   const [savingPlan, setSavingPlan] = useState(false);
 
   const load = useCallback(async () => {
@@ -48,19 +60,7 @@ export function PlannerScreen() {
       setError("");
       const res = await api("planner");
       setData(res);
-      const p = res?.plan || {};
-      const gAllocs = {};
-      for (const [gid, pt] of Object.entries(p.goal_allocations || {})) {
-        gAllocs[gid] = fromEgpInput(pt);
-      }
-      setPlanForm({
-        income: fromEgpInput(p.income_pt),
-        free: fromEgpInput(p.free_pt),
-        fixed: fromEgpInput(p.fixed_pt),
-        invest: fromEgpInput(p.invest_pt),
-        safety: fromEgpInput(p.safety_pt),
-        goal_allocations: gAllocs,
-      });
+      setPlanForm(planFormFromData(res));
     } catch {
       setError(t.loadFailed);
     } finally {
@@ -70,7 +70,11 @@ export function PlannerScreen() {
 
   useEffect(() => {
     load();
-    return onDataChanged(load);
+    return onDataChanged((e) => {
+      if (dataChangedMatches(e, PLANNER_INVALIDATE_TAGS)) {
+        load();
+      }
+    });
   }, [load]);
 
   async function savePlan(e) {
@@ -93,7 +97,6 @@ export function PlannerScreen() {
           goal_allocations: goalAllocs,
         },
       });
-      load();
     } catch {
       toast.error(t.chatUi.failed);
     } finally {
@@ -107,7 +110,6 @@ export function PlannerScreen() {
         method: "PATCH",
         body: { status: goal.status === "bought" ? "active" : "bought" },
       });
-      load();
     } catch {
       toast.error(t.chatUi.failed);
     }
@@ -116,7 +118,6 @@ export function PlannerScreen() {
   async function deleteGoal(goal) {
     try {
       await api(`goals/${encodeURIComponent(goal.id)}`, { method: "DELETE" });
-      load();
     } catch {
       toast.error(t.chatUi.failed);
     }
@@ -125,7 +126,6 @@ export function PlannerScreen() {
   async function deletePath(pathItem) {
     try {
       await api(`paths/${encodeURIComponent(pathItem.id)}`, { method: "DELETE" });
-      load();
     } catch {
       toast.error(t.chatUi.failed);
     }
@@ -430,14 +430,12 @@ export function PlannerScreen() {
         open={goalSheet.open}
         goal={goalSheet.goal}
         onClose={() => setGoalSheet({ open: false, goal: null })}
-        onSaved={load}
       />
 
       <PathSheet
         open={pathSheet.open}
         pathItem={pathSheet.pathItem}
         onClose={() => setPathSheet({ open: false, pathItem: null })}
-        onSaved={load}
       />
 
       <SplitIncomeSheet
@@ -445,7 +443,6 @@ export function PlannerScreen() {
         incomeItem={splitTarget}
         goals={activeGoals}
         onClose={() => setSplitTarget(null)}
-        onSaved={load}
       />
     </div>
   );

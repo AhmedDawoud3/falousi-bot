@@ -390,6 +390,7 @@ export const en = {
     freeLabel: "Free spend",
     countLabel: "Count",
     confirmQuickDelete: "Click again to delete",
+    showMore: (n) => `Show more (${n})`,
     sources: {
       all: "All sources",
       sms: "Bank SMS",

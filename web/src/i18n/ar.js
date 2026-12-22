@@ -391,6 +391,7 @@ export const ar = {
     freeLabel: "الصرف الحر",
     countLabel: "العدد",
     confirmQuickDelete: "اضغط تاني للحذف",
+    showMore: (n) => `اعرض أكتر (${n})`,
     sources: {
       all: "كل المصادر",
       sms: "رسالة بنك",

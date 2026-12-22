@@ -1,8 +1,8 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { api } from "./api/api.js";
+import { api, dataChangedMatches, getCached, onDataChanged, subscribeKey } from "./api/api.js";
 import { AppShell } from "./app/AppShell.jsx";
+import { prefetchRoute } from "./app/prefetch.js";
 import { useCurrentUser } from "./auth/AuthContext.jsx";
-import { EntriesScreen } from "./entries/EntriesScreen.jsx";
 import { HomeScreen } from "./home/HomeScreen.jsx";
 import { useLanguage } from "./i18n/index.jsx";
 import { ErrorBlock } from "./ui/ui.jsx";
@@ -39,6 +39,9 @@ class ScreenErrorBoundary extends Component {
   }
 }
 
+const EntriesScreen = lazy(() =>
+  import("./entries/EntriesScreen.jsx").then((m) => ({ default: m.EntriesScreen })),
+);
 const CommandPalette = lazy(() =>
   import("./app/CommandPalette.jsx").then((m) => ({ default: m.CommandPalette })),
 );
@@ -192,6 +195,42 @@ export function App() {
       cancelled = true;
     };
   }, [handleHomeLoaded]);
+
+  useEffect(() => {
+    const idleFn =
+      typeof window !== "undefined" && typeof window.requestIdleCallback === "function"
+        ? (cb) => window.requestIdleCallback(cb, { timeout: 1500 })
+        : (cb) => window.setTimeout(cb, 800);
+    const cancelFn =
+      typeof window !== "undefined" && typeof window.cancelIdleCallback === "function"
+        ? (id) => window.cancelIdleCallback(id)
+        : (id) => window.clearTimeout(id);
+    const id = idleFn(() => prefetchRoute("entries"));
+    return () => cancelFn(id);
+  }, []);
+
+  useEffect(() => {
+    const unsubCache = subscribeKey("inbox", (reason) => {
+      if (reason !== "set") return;
+      const cached = getCached("inbox")?.data;
+      if (cached) {
+        setCounts((prev) => ({ ...prev, inbox: (cached.proposals || []).length }));
+      }
+    });
+    const unsubChanged = onDataChanged((e) => {
+      if (!dataChangedMatches(e, ["inbox"])) return;
+      if (tab === "inbox") return;
+      api("inbox")
+        .then((inbox) => {
+          setCounts((prev) => ({ ...prev, inbox: (inbox?.proposals || []).length }));
+        })
+        .catch(() => {});
+    });
+    return () => {
+      unsubCache();
+      unsubChanged();
+    };
+  }, [tab]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
