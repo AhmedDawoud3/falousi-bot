@@ -145,10 +145,28 @@ def _friend_hooks(
     return provider, on_split, on_request_decision
 
 
+class _LazyAgent:
+    """Defer importing and instantiating Agent until first attribute access."""
+
+    def __init__(self, factory: Callable[[], Any]) -> None:
+        self._factory = factory
+        self._agent: Any | None = None
+
+    def _get(self) -> Any:
+        if self._agent is None:
+            self._agent = self._factory()
+        return self._agent
+
+    def __bool__(self) -> bool:
+        return True
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._get(), name)
+
+
 def build_deps(http: Any) -> Deps:
     """Wire Store, UserDirectory, Trace Sink, Core, Agent, Telegram, and WebApi onto `http`."""
     from falousi import api, trace
-    from falousi.agent import Agent
     from falousi.api.clerk_client import ClerkClient
     from falousi.core import Core, Settings
     from falousi.llm.factory import FoundryConfig, build_lazy_client
@@ -190,7 +208,11 @@ def build_deps(http: Any) -> Deps:
             **({"reply_markup": reply_markup} if reply_markup else {}),
         )
 
+    owner_listen: Any = None
+    owner_readers: dict[str, Any] = {}
+
     def make_user_runtime(uid: str) -> UserRuntime:
+        nonlocal owner_listen, owner_readers
         u_store = store if uid == "owner" else store.for_user(uid)
         u_steps = build_core_steps(http, cfg, foundry, u_store)
 
@@ -228,18 +250,27 @@ def build_deps(http: Any) -> Deps:
             on_friend_request_decision=on_req_dec,
         )
         u_readers = build_reader_steps(cfg, foundry, u_store, u_core, u_steps["counted"])
-        u_agent = None
+        if uid == "owner":
+            owner_listen = u_steps["listen"]
+            owner_readers = u_readers
+        u_agent: Any = None
         if cfg.analysis_deployment:
-            u_agent = Agent(
-                u_core,
-                lazy_client,
-                cfg.analysis_deployment,
-                send_text,
-                max_steps=max_steps,
-                every_n_entries=every_n_entries,
-                max_messages=max_messages,
-                reasoning_effort=reasoning_effort,
-            )
+
+            def build_agent() -> Any:
+                from falousi.agent import Agent
+
+                return Agent(
+                    u_core,
+                    lazy_client,
+                    cfg.analysis_deployment,
+                    send_text,
+                    max_steps=max_steps,
+                    every_n_entries=every_n_entries,
+                    max_messages=max_messages,
+                    reasoning_effort=reasoning_effort,
+                )
+
+            u_agent = _LazyAgent(build_agent)
         return UserRuntime(
             user_id=uid,
             store=u_store,
@@ -252,13 +283,6 @@ def build_deps(http: Any) -> Deps:
         )
 
     owner_rt = make_user_runtime("owner")
-    owner_readers = build_reader_steps(
-        cfg,
-        foundry,
-        store,
-        owner_rt.core,
-        build_core_steps(http, cfg, foundry, store)["counted"],
-    )
     runtimes: dict[str, UserRuntime] = {"owner": owner_rt}
 
     def get_runtime(uid: str) -> UserRuntime:
@@ -276,7 +300,7 @@ def build_deps(http: Any) -> Deps:
         owner_rt.core,
         os.environ.get("WEB_SESSION_SECRET", ""),
         base_url,
-        build_core_steps(http, cfg, foundry, store)["listen"],
+        owner_listen,
         owner_rt.agent,
         os.environ.get("INBOUND_EMAIL_SECRET", ""),
         owner_readers["read_email"],

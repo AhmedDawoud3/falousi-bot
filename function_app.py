@@ -8,6 +8,7 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+import time
 from datetime import UTC, datetime
 from functools import cache
 from typing import TYPE_CHECKING, Any
@@ -267,13 +268,32 @@ def health(req: func.HttpRequest) -> func.HttpResponse:
 def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
     """The web app and its API. Errors are logged by class only and answer with an empty 500."""
     try:
+        path = req.route_params.get("path") or ""
+        clean_path = path.strip("/")
+        headers = {name.lower(): value for name, value in req.headers.items()}
+        if req.method == "GET":
+            from falousi.api.static_files import SECURITY_HEADERS, is_static_path, serve_static
+
+            if is_static_path(clean_path):
+                started = time.perf_counter_ns()
+                answer = serve_static("/" + clean_path, headers)
+                total_ms = (time.perf_counter_ns() - started) / 1_000_000
+                resp_headers = (
+                    SECURITY_HEADERS
+                    | answer.headers
+                    | {"Server-Timing": f"total;dur={total_ms:.2f}"}
+                )
+                return func.HttpResponse(
+                    answer.body,
+                    status_code=answer.status,
+                    headers=resp_headers,
+                    mimetype=answer.content_type or None,
+                )
+
         from falousi import trace
 
         d = deps()
-        path = req.route_params.get("path") or ""
-        headers = {name.lower(): value for name, value in req.headers.items()}
         body = req.get_body()
-        clean_path = path.strip("/")
         if clean_path == "api/inbound/sms":
             trace_source = "sms"
         elif clean_path in ("api/inbound/thndr", "api/inbound/email"):

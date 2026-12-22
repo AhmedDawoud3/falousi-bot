@@ -28,6 +28,7 @@ from falousi.storage.tables import (
     TABLE_CACHE_SECONDS,
     TRANSACTION_DEFAULTS,
     _read_timing,
+    default_azure_credential,
     delete_all_entities,
     delete_partition_entities,
     partition_for,
@@ -62,10 +63,8 @@ def connect(user_id: str = "owner") -> Store:
     connection = os.environ.get("TABLES_CONNECTION")
     if connection:
         return Store(TableServiceClient.from_connection_string(connection), user_id=user_id)
-    from azure.identity import DefaultAzureCredential
-
     return Store(
-        TableServiceClient(os.environ["TABLES_ACCOUNT_URL"], credential=DefaultAzureCredential()),
+        TableServiceClient(os.environ["TABLES_ACCOUNT_URL"], credential=default_azure_credential()),
         user_id=user_id,
     )
 

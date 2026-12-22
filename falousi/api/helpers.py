@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import json
 import re
-import sys
-from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from falousi.api.static_files import (
+    _DEFAULT_DIST,
+    GZIP_EXTS,
+    SECURITY_HEADERS,
+    Response,
+    _empty,
+    dist_dir,
+)
 from falousi.api.views import (
     DAY,
     TRACE_SOURCES,
@@ -25,10 +30,6 @@ from falousi.api.views import (
 from falousi.domain import dates, policy
 from falousi.domain.money import to_pt
 
-_DEFAULT_DIST = Path(__file__).resolve().parent.parent.parent / "web" / "dist"
-GZIP_EXTS = frozenset(
-    {".html", ".js", ".mjs", ".css", ".svg", ".json", ".webmanifest", ".txt", ".map"}
-)
 DASHBOARD_CACHE_MAX = 64
 CLAIM_TTL_MINUTES = 10
 MAX_AUDIO_BYTES = 10_000_000
@@ -43,22 +44,6 @@ FORM_KINDS = (*SPENDING_KINDS, "refund", "income", "transfer", "to_person", "fro
 IMPORT_KINDS = ("free", "refund", "income", "transfer")
 IMPORT_SOURCES = {"file": "import", "sms": "sms"}
 IMPORT_ID = re.compile(r"[0-9a-f]{12}")
-_CLERK_ORIGINS = "https://*.clerk.accounts.dev https://*.clerk.com https://*.protect.clerk.com"
-_TURNSTILE = "https://challenges.cloudflare.com"
-SECURITY_HEADERS = {
-    "Content-Security-Policy": (
-        f"default-src 'self'; script-src 'self' {_CLERK_ORIGINS} {_TURNSTILE}; "
-        f"worker-src 'self' blob:; style-src 'self' 'unsafe-inline' {_CLERK_ORIGINS}; "
-        f"connect-src 'self' {_CLERK_ORIGINS} {_TURNSTILE}; "
-        f"img-src 'self' data: blob: https://img.clerk.com https://*.clerk.com; "
-        f"font-src 'self' https://*.clerk.com; "
-        f"frame-src 'self' {_TURNSTILE} {_CLERK_ORIGINS}; "
-        "frame-ancestors 'none'; base-uri 'none'"
-    ),
-    # Not no-referrer: that sends "Origin: null" on form posts, which fails origin check.
-    "Referrer-Policy": "same-origin",
-    "X-Content-Type-Options": "nosniff",
-}
 
 EVAL_INTENTS = (
     "add",
@@ -80,21 +65,6 @@ DASHBOARD_PREF_KEYS = ("version", "filters", "chartModes", "widgets", "kpis", "a
 MAX_PREFS_CHARS = 16_000
 
 
-def dist_dir() -> Path:
-    """Resolve static build directory dynamically so tests can patch falousi.api.DIST."""
-    mod = sys.modules.get("falousi.api")
-    val = getattr(mod, "DIST", None) if mod is not None else None
-    return val if isinstance(val, Path) else _DEFAULT_DIST
-
-
-@dataclass
-class Response:
-    status: int = 200
-    body: bytes = b""
-    headers: dict[str, str] = field(default_factory=dict)
-    content_type: str = ""
-
-
 def _json(data: Any, status: int = 200) -> Response:
     return Response(
         status,
@@ -110,10 +80,6 @@ def _undo(turn: dict[str, Any]) -> dict[str, Any]:
         if turn.get("changes")
         else {}
     )
-
-
-def _empty(status: int) -> Response:
-    return Response(status)
 
 
 def _pt(value: Any, name: str = "amount", minimum: int = 1) -> int:
@@ -179,7 +145,7 @@ class _ApiHost:
     read_email: Any
     translate: Any
     traces: Any
-    _static_cache: dict[Any, tuple[bytes, bytes | None]]
+    _static_cache: dict[Any, Any]
     _dashboard_cache: dict[Any, bytes]
     _dashboard_cache_version: int
 

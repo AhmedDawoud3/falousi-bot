@@ -7,6 +7,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
+from functools import lru_cache
 from typing import Any
 
 from azure.core.exceptions import ResourceNotFoundError
@@ -14,6 +15,14 @@ from azure.core.exceptions import ResourceNotFoundError
 from falousi.domain import dates
 
 _read_timing: ContextVar[list[int] | None] = ContextVar("store_read_timing", default=None)
+
+
+@lru_cache(maxsize=1)
+def default_azure_credential() -> Any:
+    """Return a cached DefaultAzureCredential instance, importing azure.identity lazily."""
+    from azure.identity import DefaultAzureCredential
+
+    return DefaultAzureCredential()
 
 
 @contextmanager

@@ -333,24 +333,69 @@ class Sink:
                 self.container.delete_blob(name)
 
 
+class _LazyContainer:
+    """Defer importing and creating ContainerClient until first blob access."""
+
+    def __init__(self, factory: Callable[[], Any]) -> None:
+        self._factory = factory
+        self._client: Any | None = None
+
+    def _get(self) -> Any:
+        if self._client is None:
+            self._client = self._factory()
+        return self._client
+
+    def create_container(self, *args: Any, **kwargs: Any) -> Any:
+        return self._get().create_container(*args, **kwargs)
+
+    def upload_blob(self, *args: Any, **kwargs: Any) -> Any:
+        return self._get().upload_blob(*args, **kwargs)
+
+    def download_blob(self, *args: Any, **kwargs: Any) -> Any:
+        return self._get().download_blob(*args, **kwargs)
+
+    def delete_blob(self, *args: Any, **kwargs: Any) -> Any:
+        return self._get().delete_blob(*args, **kwargs)
+
+    def list_blob_names(self, *args: Any, **kwargs: Any) -> Any:
+        return self._get().list_blob_names(*args, **kwargs)
+
+
+def _lazy_container_from_connection(connection: str) -> _LazyContainer:
+    def build() -> Any:
+        from azure.storage.blob import ContainerClient
+
+        return ContainerClient.from_connection_string(connection, CONTAINER)
+
+    return _LazyContainer(build)
+
+
+def _lazy_container_from_url(url: str, credential: Any) -> _LazyContainer:
+    def build() -> Any:
+        from azure.storage.blob import ContainerClient
+
+        return ContainerClient(url, CONTAINER, credential=credential)
+
+    return _LazyContainer(build)
+
+
 def connect() -> Sink:
     """Create a Sink connected to Azurite or Azure Storage via environment config."""
     from azure.data.tables import TableClient
-    from azure.storage.blob import ContainerClient
 
     connection = os.environ.get("TABLES_CONNECTION")
     if connection:
         return Sink(
             TableClient.from_connection_string(connection, TABLE),
-            ContainerClient.from_connection_string(connection, CONTAINER),
+            _lazy_container_from_connection(connection),
             TableClient.from_connection_string(connection, CASES),
         )
-    from azure.identity import DefaultAzureCredential
+    from falousi.storage.tables import default_azure_credential
 
-    url, credential = os.environ["TABLES_ACCOUNT_URL"], DefaultAzureCredential()
+    url, credential = os.environ["TABLES_ACCOUNT_URL"], default_azure_credential()
     blobs = url.replace(".table.", ".blob.")
     return Sink(
         TableClient(url, TABLE, credential=credential),
-        ContainerClient(blobs, CONTAINER, credential=credential),
+        _lazy_container_from_url(blobs, credential),
         TableClient(url, CASES, credential=credential),
     )

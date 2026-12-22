@@ -2,39 +2,17 @@
 
 from __future__ import annotations
 
-import gzip
 import hmac
 import json
-import mimetypes
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 from falousi import proposals, trace, usage
-from falousi.api.helpers import GZIP_EXTS, Response, _ApiHost, _empty, _json, _text, dist_dir
+from falousi.api.helpers import Response, _ApiHost, _empty, _json, _text
 from falousi.api.request_scope import active_scope, last_uid
+from falousi.api.static_files import accepts_gzip, serve_static
 from falousi.domain import dates, messages, policy
 from falousi.domain.money import fmt, to_pt
-
-_ASSET_EXTS = frozenset(
-    {
-        ".js",
-        ".mjs",
-        ".css",
-        ".map",
-        ".json",
-        ".webmanifest",
-        ".woff2",
-        ".woff",
-        ".ttf",
-        ".svg",
-        ".png",
-        ".jpg",
-        ".jpeg",
-        ".webp",
-        ".ico",
-    }
-)
 
 
 class StaticWebhookRoutesMixin(_ApiHost):
@@ -180,54 +158,7 @@ class StaticWebhookRoutesMixin(_ApiHost):
 
     @staticmethod
     def _accepts_gzip(headers: dict[str, Any] | None) -> bool:
-        for key, value in (headers or {}).items():
-            if key.lower() != "accept-encoding":
-                continue
-            for token in str(value).split(","):
-                name, _, params = token.strip().partition(";")
-                if name.strip().lower() == "gzip" and "q=0" not in params.replace(" ", "").lower():
-                    return True
-        return False
+        return accepts_gzip(headers)
 
     def _static(self, path: str, headers: dict[str, Any] | None = None) -> Response:
-        dist = dist_dir()
-        relative = path.lstrip("/") or "index.html"
-        target = (dist / relative).resolve()
-        if not target.is_relative_to(dist.resolve()):
-            target = dist / "index.html"
-            if not target.is_file():
-                return _empty(404)
-        elif not target.is_file():
-            if relative.startswith("assets/") or Path(relative).suffix.lower() in _ASSET_EXTS:
-                return _empty(404)
-            target = dist / "index.html"
-            if not target.is_file():
-                return _empty(404)
-        content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-        if target.suffix == ".webmanifest":
-            content_type = "application/manifest+json"
-        cache = (
-            "public, max-age=31536000, immutable" if "/assets/" in target.as_posix() else "no-cache"
-        )
-        stat = target.stat()
-        stamp = (target, stat.st_mtime_ns, stat.st_size)
-        cached = self._static_cache.get(stamp)
-        if cached is None:
-            raw_bytes = target.read_bytes()
-            gz_bytes = (
-                gzip.compress(raw_bytes, compresslevel=6)
-                if target.suffix.lower() in GZIP_EXTS
-                else None
-            )
-            cached = (raw_bytes, gz_bytes)
-            if len(self._static_cache) >= 128:
-                self._static_cache.clear()
-            self._static_cache[stamp] = cached
-        raw_bytes, gz_bytes = cached
-        resp_headers = {"Cache-Control": cache}
-        if gz_bytes is not None:
-            resp_headers["Vary"] = "Accept-Encoding"
-            if self._accepts_gzip(headers):
-                resp_headers["Content-Encoding"] = "gzip"
-                return Response(body=gz_bytes, content_type=content_type, headers=resp_headers)
-        return Response(body=raw_bytes, content_type=content_type, headers=resp_headers)
+        return serve_static(path, headers, cache=self._static_cache)
