@@ -90,7 +90,7 @@ function SidebarContent({
         <button
           type="button"
           onClick={onOpenNewEntry}
-          className="w-full h-9 px-3 rounded-control bg-primary text-on-primary text-[13px] font-medium inline-flex items-center justify-center gap-2 hover:opacity-90 pressable"
+          className="w-full h-9 px-3 rounded-control bg-primary text-on-primary text-[13px] font-medium inline-flex items-center justify-center gap-2 hover:bg-primary-hover pressable"
         >
           <IconPlus className="w-4 h-4 shrink-0" />
           <span className="truncate">{t.newEntryTrigger}</span>

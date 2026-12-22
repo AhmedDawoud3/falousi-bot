@@ -72,13 +72,9 @@ export function LanguageProvider({ children }) {
     const apply = () => {
       const effective = resolveEffectiveTheme(theme);
       setResolvedTheme(effective);
-      if (theme === "system") {
-        delete document.documentElement.dataset.theme;
-      } else {
-        document.documentElement.dataset.theme = theme;
-      }
+      document.documentElement.dataset.theme = effective;
       const themeMetas = document.querySelectorAll('meta[name="theme-color"]');
-      const color = effective === "dark" ? "#0b0d0c" : "#f5f5f2";
+      const color = effective === "dark" ? "#0b0d0c" : "#f3f5f3";
       for (const m of themeMetas) m.setAttribute("content", color);
     };
     apply();

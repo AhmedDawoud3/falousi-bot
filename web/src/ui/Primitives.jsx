@@ -147,11 +147,11 @@ export function Badge({ tone = "neutral", children, className = "" }) {
 }
 
 const BUTTON_VARIANTS = {
-  primary: "bg-primary text-on-primary border-transparent hover:opacity-90",
+  primary: "bg-primary text-on-primary border-transparent hover:bg-primary-hover",
   secondary: "bg-surface text-ink border-control hover:bg-raised",
   ghost: "bg-transparent text-muted border-transparent hover:bg-raised hover:text-ink",
-  danger: "bg-negative-soft text-negative-ink border-transparent hover:opacity-90",
-  brand: "bg-brand text-on-brand border-transparent hover:opacity-90",
+  danger: "bg-negative-soft text-negative-ink border-transparent hover:bg-negative-soft-hover",
+  brand: "bg-brand text-on-brand border-transparent hover:bg-brand-hover",
 };
 
 const BUTTON_SIZES = {
