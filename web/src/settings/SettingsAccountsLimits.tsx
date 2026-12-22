@@ -1,7 +1,52 @@
-import { useLanguage } from "../i18n/index.jsx";
-import { IconPlus } from "../ui/Icons.jsx";
-import { Badge, Button, EmptyState, Field, Input, MoneyValue, Select } from "../ui/ui.jsx";
-import { SettingsRow } from "./SettingsRow.jsx";
+import type { Dispatch, FormEvent, SetStateAction } from "react";
+import { useLanguage } from "@/i18n";
+import type { Account } from "@/types/domain";
+import { IconPlus } from "@/ui/Icons";
+import { Badge, Button, EmptyState, Field, Input, MoneyValue, Select } from "@/ui/ui";
+import { SettingsRow } from "./SettingsRow";
+
+export interface SettingsAccount extends Account {
+  archived?: boolean;
+  is_default?: boolean;
+  opening_balance_pt?: number;
+}
+
+export interface SettingsCategory {
+  key: string;
+  name?: string;
+  depth?: number;
+  limit_pt?: number | null;
+  [key: string]: unknown;
+}
+
+export interface EditingAccount {
+  id: string;
+  name: string;
+  openingBalance: string;
+}
+
+export interface NewAccountDraft {
+  name: string;
+  type: string;
+  balance: string;
+}
+
+export interface SettingsAccountsLimitsProps {
+  accounts: SettingsAccount[];
+  editingAcc: EditingAccount | null;
+  setEditingAcc: Dispatch<SetStateAction<EditingAccount | null>>;
+  saveEditAccount: (e: FormEvent<HTMLFormElement>) => void;
+  savingAccId: string;
+  startEditAccount: (acc: SettingsAccount) => void;
+  updateAccount: (id: string, body: Record<string, unknown>) => Promise<boolean>;
+  addAccount: (e: FormEvent<HTMLFormElement>) => void;
+  newAccount: NewAccountDraft;
+  setNewAccount: Dispatch<SetStateAction<NewAccountDraft>>;
+  categories: SettingsCategory[];
+  catLimits: Record<string, string>;
+  setCatLimits: Dispatch<SetStateAction<Record<string, string>>>;
+  saveCategoryLimit: (key: string) => void;
+}
 
 export function SettingsAccountsLimits({
   accounts,
@@ -18,7 +63,7 @@ export function SettingsAccountsLimits({
   catLimits,
   setCatLimits,
   saveCategoryLimit,
-}) {
+}: SettingsAccountsLimitsProps) {
   const { t, tr } = useLanguage();
   return (
     <>
@@ -44,7 +89,7 @@ export function SettingsAccountsLimits({
                             {tr(acc.name)}
                           </span>
                           <Badge tone="neutral">
-                            {t.chatUi.accountTypes[acc.type] || acc.type}
+                            {(acc.type && t.chatUi.accountTypes[acc.type]) || acc.type}
                           </Badge>
                           {acc.is_default && <Badge tone="brand">{t.defaultAccount}</Badge>}
                         </div>

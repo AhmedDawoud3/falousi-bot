@@ -1,6 +1,8 @@
-import { useLanguage } from "../i18n/index.jsx";
-import { formatNumber } from "../ui/money.js";
-import { Badge, Button, ErrorBlock, Field, Input, Panel, SkeletonRows } from "../ui/ui.jsx";
+import type { FormEvent } from "react";
+import { useLanguage } from "@/i18n";
+import type { Dict } from "@/types/domain";
+import { formatNumber } from "@/ui/money";
+import { Badge, Button, ErrorBlock, Field, Input, Panel, SkeletonRows } from "@/ui/ui";
 import {
   flagTone,
   formatUtc,
@@ -8,21 +10,30 @@ import {
   sourceLabel,
   sourceTone,
   statusTone,
+  type TraceAny,
   traceText,
-} from "./traceFormatters.js";
+} from "./traceFormatters";
 
-function chipMeta(item) {
+function chipMeta(item: TraceAny) {
   if (typeof item === "string") return { id: item, label: item, source: "", status: "" };
-  const id = item?.id || "";
+  const id: string = item?.id || "";
   return {
     id,
-    label: item?.name || item?.label || id,
-    source: item?.source || "",
-    status: item?.status || "",
+    label: String(item?.name || item?.label || id),
+    source: String(item?.source || ""),
+    status: String(item?.status || ""),
   };
 }
 
-function TraceLineage({ detail, onOpenTrace, lang }) {
+function TraceLineage({
+  detail,
+  onOpenTrace,
+  lang,
+}: {
+  detail: TraceAny;
+  onOpenTrace: (id: string) => void;
+  lang: string;
+}) {
   const txt = traceText(lang);
   const parentId =
     detail.trace?.parent || detail.parent_summary?.id || detail.trace?.parent_summary?.id || "";
@@ -30,7 +41,7 @@ function TraceLineage({ detail, onOpenTrace, lang }) {
   const parentMeta = parentSummary
     ? chipMeta({ id: parentId, ...parentSummary })
     : chipMeta(parentId);
-  const children = (detail.children || detail.trace?.children || [])
+  const children = ((detail.children || detail.trace?.children || []) as TraceAny[])
     .map(chipMeta)
     .filter((c) => c.id);
 
@@ -43,7 +54,7 @@ function TraceLineage({ detail, onOpenTrace, lang }) {
           <button
             type="button"
             onClick={() => onOpenTrace(parentMeta.id)}
-            className="inline-flex items-center gap-1.5 rounded-control border border-border bg-ground hover:bg-raised px-2 py-1 text-ink transition-colors"
+            className="inline-flex items-center gap-1.5 rounded-control border border-border bg-ground hover:bg-raised px-2 py-1 text-ink transition-colors cursor-pointer"
           >
             {parentMeta.source && (
               <Badge tone={sourceTone(parentMeta.source)}>
@@ -65,7 +76,7 @@ function TraceLineage({ detail, onOpenTrace, lang }) {
               key={child.id}
               type="button"
               onClick={() => onOpenTrace(child.id)}
-              className="inline-flex items-center gap-1.5 rounded-control border border-border bg-ground hover:bg-raised px-2 py-1 text-ink transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-control border border-border bg-ground hover:bg-raised px-2 py-1 text-ink transition-colors cursor-pointer"
             >
               {child.source && (
                 <Badge tone={sourceTone(child.source)}>{sourceLabel(child.source, lang)}</Badge>
@@ -85,7 +96,15 @@ function TraceLineage({ detail, onOpenTrace, lang }) {
   );
 }
 
-function TraceCorrections({ corrections, onOpenTrace, t }) {
+function TraceCorrections({
+  corrections,
+  onOpenTrace,
+  t,
+}: {
+  corrections: TraceAny[];
+  onOpenTrace: (id: string) => void;
+  t: Dict;
+}) {
   if (!corrections || corrections.length === 0) return null;
   return (
     <div className="mt-4 pt-3 border-t border-rule space-y-2">
@@ -121,7 +140,7 @@ function TraceCorrections({ corrections, onOpenTrace, t }) {
                 <button
                   type="button"
                   onClick={() => onOpenTrace(c.by)}
-                  className="text-brand-ink hover:underline num shrink-0"
+                  className="text-brand-ink hover:underline num shrink-0 cursor-pointer"
                   dir="ltr"
                 >
                   {t.tracesUi.byTrace}: {c.by}
@@ -157,6 +176,28 @@ export function TraceDetailHeader({
   flagNote,
   setFlagNote,
   handleFlagSubmit,
+}: {
+  selectedId: string;
+  setSelectedId: (id: string) => void;
+  setDetail: (d: TraceAny) => void;
+  confirmDelete: boolean;
+  setConfirmDelete: (v: boolean) => void;
+  detail: TraceAny;
+  detailLoading: boolean;
+  detailError: string;
+  openDetail: (id: string) => void;
+  onOpenTrace?: (id: string) => void;
+  onReplay?: () => void;
+  replaying?: boolean;
+  flagOpen: boolean;
+  setFlagOpen: (v: boolean | ((p: boolean) => boolean)) => void;
+  busyAction: string;
+  handleClearFlag: () => void;
+  openSaveEval: () => void;
+  handleDeleteTrace: () => void;
+  flagNote: string;
+  setFlagNote: (v: string) => void;
+  handleFlagSubmit: (e: FormEvent) => void;
 }) {
   const { t, lang } = useLanguage();
   const txt = traceText(lang);
@@ -262,7 +303,7 @@ export function TraceDetailHeader({
                   <Badge tone={statusTone(detail.trace.status)}>
                     {t.tracesUi.status[detail.trace.status] || detail.trace.status}
                   </Badge>
-                  {(detail.trace.flags || []).map((f) => (
+                  {((detail.trace.flags || []) as string[]).map((f) => (
                     <Badge key={f} tone={flagTone(f)}>
                       {t.tracesUi.flags[f] || f}
                     </Badge>

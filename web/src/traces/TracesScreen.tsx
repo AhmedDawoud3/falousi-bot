@@ -1,23 +1,29 @@
-import { lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { api } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { Button, PageHeader, UnderlineTabs } from "../ui/ui.jsx";
-import { TraceDashboards } from "./TraceDashboards.jsx";
-import { TraceDetailHeader } from "./TraceDetailHeader.jsx";
-import { TraceEvalSheets } from "./TraceEvalSheets.jsx";
-import { TraceListView } from "./TraceListView.jsx";
-import { TraceReplayPanel } from "./TraceReplayPanel.jsx";
-import { TraceSpanPanel } from "./TraceSpanPanel.jsx";
-import { collectMediaRefs, findEmailPayload, flattenSpans } from "./traceFormatters.js";
+import { api } from "@/api/api";
+import { useLanguage } from "@/i18n";
+import { Button, PageHeader, UnderlineTabs } from "@/ui/ui";
+import { TraceDashboards } from "./TraceDashboards";
+import { TraceDetailHeader } from "./TraceDetailHeader";
+import { TraceEvalSheets } from "./TraceEvalSheets";
+import { TraceListView } from "./TraceListView";
+import { TraceReplayPanel } from "./TraceReplayPanel";
+import { TraceSpanPanel } from "./TraceSpanPanel";
+import { collectMediaRefs, findEmailPayload, flattenSpans, type TraceAny } from "./traceFormatters";
 
 const TraceGraphView = lazy(() =>
-  import("./TraceGraphView.jsx").then((m) => ({ default: m.TraceGraphView })),
+  import("./TraceGraphView").then((m) => ({ default: m.TraceGraphView })),
 );
 
-export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
+export function TracesScreen({
+  initialTraceId = "",
+  onClearInitialTrace,
+}: {
+  initialTraceId?: string;
+  onClearInitialTrace?: () => void;
+}) {
   const { t } = useLanguage();
-  const [subTab, setSubTab] = useState("list");
+  const [subTab, setSubTab] = useState<"list" | "dashboards">("list");
   const [q, setQ] = useState("");
   const [source, setSource] = useState("");
   const [status, setStatus] = useState("");
@@ -25,18 +31,18 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
   const [fromDay, setFromDay] = useState("");
   const [toDay, setToDay] = useState("");
 
-  const [items, setItems] = useState([]);
+  const [items, setItems] = useState<TraceAny[]>([]);
   const [nextCursor, setNextCursor] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
 
   const [selectedId, setSelectedId] = useState(initialTraceId || "");
-  const [detail, setDetail] = useState(null);
+  const [detail, setDetail] = useState<TraceAny>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
   const [selectedSpanPath, setSelectedSpanPath] = useState("0");
-  const [spanViewMode, setSpanViewMode] = useState("graph");
+  const [spanViewMode, setSpanViewMode] = useState<"graph" | "timeline">("graph");
   const [readable, setReadable] = useState(true);
 
   const [flagOpen, setFlagOpen] = useState(false);
@@ -52,11 +58,11 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
   const [evalOffset, setEvalOffset] = useState("0");
 
   const [casesOpen, setCasesOpen] = useState(false);
-  const [cases, setCases] = useState([]);
+  const [cases, setCases] = useState<TraceAny[]>([]);
   const [casesLoading, setCasesLoading] = useState(false);
 
   const [replayOpen, setReplayOpen] = useState(false);
-  const [replayData, setReplayData] = useState(null);
+  const [replayData, setReplayData] = useState<TraceAny>(null);
   const [replayLoading, setReplayLoading] = useState(false);
   const [replayError, setReplayError] = useState("");
 
@@ -83,11 +89,11 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
       setError("");
       try {
         const res = await api(buildQuery(after));
-        const rows = res.traces || [];
+        const rows: TraceAny[] = res.traces || [];
         setItems((prev) => (append ? [...prev, ...rows] : rows));
         setNextCursor(res.next || "");
       } catch (err) {
-        setError(err.message || t.loadFailed);
+        setError(err instanceof Error ? err.message : t.loadFailed);
       } finally {
         setLoading(false);
         setLoadingMore(false);
@@ -98,13 +104,13 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      loadList("", false);
+      void loadList("", false);
     }, 180);
     return () => clearTimeout(timer);
   }, [loadList]);
 
   const openDetail = useCallback(
-    async (id) => {
+    async (id: string) => {
       if (!id) return;
       setSelectedId(id);
       setSubTab("list");
@@ -121,7 +127,7 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
         setDetail(res);
         setSelectedSpanPath("0");
       } catch (err) {
-        setDetailError(err.message || t.loadFailed);
+        setDetailError(err instanceof Error ? err.message : t.loadFailed);
         setDetail(null);
       } finally {
         setDetailLoading(false);
@@ -132,7 +138,7 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
 
   useEffect(() => {
     if (initialTraceId) {
-      openDetail(initialTraceId);
+      void openDetail(initialTraceId);
       onClearInitialTrace?.();
     }
   }, [initialTraceId, onClearInitialTrace, openDetail]);
@@ -143,7 +149,7 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
       const res = await api("evalcases");
       setCases(res.cases || []);
     } catch (err) {
-      toast.error(err.message || t.loadFailed);
+      toast.error(err instanceof Error ? err.message : t.loadFailed);
     } finally {
       setCasesLoading(false);
     }
@@ -151,16 +157,16 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
 
   const openCasesSheet = () => {
     setCasesOpen(true);
-    loadCases();
+    void loadCases();
   };
 
-  const handleDeleteCase = async (caseId) => {
+  const handleDeleteCase = async (caseId: string) => {
     setBusyAction(`del-case-${caseId}`);
     try {
       await api(`evalcases/${caseId}`, { method: "DELETE" });
       setCases((prev) => prev.filter((c) => c.id !== caseId));
     } catch (err) {
-      toast.error(err.message || t.loadFailed);
+      toast.error(err instanceof Error ? err.message : t.loadFailed);
     } finally {
       setBusyAction("");
     }
@@ -193,7 +199,7 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
     );
   }, [activeSpanEntry]);
 
-  const handleFlagSubmit = async (e) => {
+  const handleFlagSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!detail?.trace?.id) return;
     setBusyAction("flag");
@@ -204,9 +210,9 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
       });
       setFlagOpen(false);
       await openDetail(detail.trace.id);
-      loadList("", false);
+      void loadList("", false);
     } catch (err) {
-      toast.error(err.message || t.loadFailed);
+      toast.error(err instanceof Error ? err.message : t.loadFailed);
     } finally {
       setBusyAction("");
     }
@@ -218,9 +224,9 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
     try {
       await api(`traces/${detail.trace.id}/flag`, { method: "DELETE" });
       await openDetail(detail.trace.id);
-      loadList("", false);
+      void loadList("", false);
     } catch (err) {
-      toast.error(err.message || t.loadFailed);
+      toast.error(err instanceof Error ? err.message : t.loadFailed);
     } finally {
       setBusyAction("");
     }
@@ -237,7 +243,7 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
     setEvalSheetOpen(true);
   };
 
-  const handleSaveEval = async (e) => {
+  const handleSaveEval = async (e: FormEvent) => {
     e.preventDefault();
     if (!detail?.trace?.id || !evalText.trim()) return;
     const parsedAmounts = evalAmounts
@@ -258,9 +264,9 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
       });
       setEvalSheetOpen(false);
       await openDetail(detail.trace.id);
-      loadList("", false);
+      void loadList("", false);
     } catch (err) {
-      toast.error(err.message || t.loadFailed);
+      toast.error(err instanceof Error ? err.message : t.loadFailed);
     } finally {
       setBusyAction("");
     }
@@ -280,7 +286,7 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
       setDetail(null);
       setItems((prev) => prev.filter((item) => item.id !== removedId));
     } catch (err) {
-      toast.error(err.message || t.loadFailed);
+      toast.error(err instanceof Error ? err.message : t.loadFailed);
     } finally {
       setBusyAction("");
       setConfirmDelete(false);
@@ -296,7 +302,7 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
     try {
       setReplayData(await api(`traces/${id}/replay`, { method: "POST" }));
     } catch (err) {
-      setReplayError(err.message || t.loadFailed);
+      setReplayError(err instanceof Error ? err.message : t.loadFailed);
     } finally {
       setReplayLoading(false);
     }
@@ -343,14 +349,14 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
             detailError={detailError}
             openDetail={openDetail}
             onOpenTrace={openDetail}
-            onReplay={handleReplay}
+            onReplay={() => void handleReplay()}
             replaying={replayLoading}
             flagOpen={flagOpen}
             setFlagOpen={setFlagOpen}
             busyAction={busyAction}
-            handleClearFlag={handleClearFlag}
+            handleClearFlag={() => void handleClearFlag()}
             openSaveEval={openSaveEval}
-            handleDeleteTrace={handleDeleteTrace}
+            handleDeleteTrace={() => void handleDeleteTrace()}
             flagNote={flagNote}
             setFlagNote={setFlagNote}
             handleFlagSubmit={handleFlagSubmit}
@@ -361,7 +367,7 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
               replay={replayData}
               loading={replayLoading}
               error={replayError}
-              onRunReplay={handleReplay}
+              onRunReplay={() => void handleReplay()}
               onClose={() => setReplayOpen(false)}
               TraceGraphView={TraceGraphView}
             />
@@ -428,7 +434,7 @@ export function TracesScreen({ initialTraceId = "", onClearInitialTrace }) {
         setCasesOpen={setCasesOpen}
         casesLoading={casesLoading}
         cases={cases}
-        handleDeleteCase={handleDeleteCase}
+        handleDeleteCase={(id) => void handleDeleteCase(id)}
       />
     </div>
   );

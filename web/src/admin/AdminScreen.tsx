@@ -1,19 +1,29 @@
-import { useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api, onDataChanged } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import {
-  Badge,
-  Button,
-  ErrorBlock,
-  Field,
-  Input,
-  PageHeader,
-  Panel,
-  SkeletonRows,
-} from "../ui/ui.jsx";
+import { api, onDataChanged } from "@/api/api";
+import { useLanguage } from "@/i18n";
+import type { UserProfile } from "@/types/domain";
+import { Badge, Button, ErrorBlock, Field, Input, PageHeader, Panel, SkeletonRows } from "@/ui/ui";
 
-function UserRow({ row, onPatch, onRevoke }) {
+interface AdminUserRow extends UserProfile {
+  id: string;
+  ai_used_usd?: number | null;
+  ai_cap_usd?: number | null;
+}
+
+interface AdminUsersResponse {
+  users?: AdminUserRow[];
+  global_ai_used_usd?: number | null;
+  global_ai_cap_usd?: number | null;
+}
+
+interface UserRowProps {
+  row: AdminUserRow;
+  onPatch: (userId: string, body: Record<string, unknown>) => Promise<void>;
+  onRevoke: (userId: string) => Promise<void>;
+}
+
+function UserRow({ row, onPatch, onRevoke }: UserRowProps) {
   const { t } = useLanguage();
   const isAdmin = row.role === "super_admin";
   const [capInput, setCapInput] = useState(row.ai_cap_usd != null ? String(row.ai_cap_usd) : "");
@@ -32,7 +42,7 @@ function UserRow({ row, onPatch, onRevoke }) {
         ? t.adminUi.statusInvited
         : t.adminUi.statusSuspended;
 
-  async function saveCap(e) {
+  async function saveCap(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
     try {
@@ -121,7 +131,7 @@ function UserRow({ row, onPatch, onRevoke }) {
 
 export function AdminScreen() {
   const { t } = useLanguage();
-  const [data, setData] = useState(null);
+  const [data, setData] = useState<AdminUsersResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -133,7 +143,7 @@ export function AdminScreen() {
   const load = useCallback(async () => {
     try {
       setError("");
-      const res = await api("admin/users");
+      const res = (await api("admin/users")) as AdminUsersResponse | null;
       setData(res);
     } catch {
       setError(t.loadFailed);
@@ -147,7 +157,7 @@ export function AdminScreen() {
     return onDataChanged(load);
   }, [load]);
 
-  async function sendInvite(e) {
+  async function sendInvite(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!email.trim()) return;
     setInviting(true);
@@ -170,7 +180,7 @@ export function AdminScreen() {
     }
   }
 
-  async function patchUser(userId, body) {
+  async function patchUser(userId: string, body: Record<string, unknown>) {
     try {
       await api(`admin/users/${encodeURIComponent(userId)}`, { method: "PATCH", body });
       toast.success(t.adminUi.userUpdated);
@@ -180,7 +190,7 @@ export function AdminScreen() {
     }
   }
 
-  async function revokeInvite(userId) {
+  async function revokeInvite(userId: string) {
     try {
       await api(`admin/invites/${encodeURIComponent(userId)}`, { method: "DELETE" });
       toast.success(t.adminUi.inviteRevoked);

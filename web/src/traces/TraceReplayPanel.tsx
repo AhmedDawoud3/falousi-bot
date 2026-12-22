@@ -1,25 +1,17 @@
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import {
-  Badge,
-  Button,
-  EmptyState,
-  ErrorBlock,
-  Panel,
-  PanelHeader,
-  SkeletonRows,
-} from "../ui/ui.jsx";
-import { flattenSpans, traceText } from "./traceFormatters.js";
+import { type ComponentType, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "@/api/api";
+import { useLanguage } from "@/i18n";
+import { Badge, Button, EmptyState, ErrorBlock, Panel, PanelHeader, SkeletonRows } from "@/ui/ui";
+import { flattenSpans, type TraceAny, traceText } from "./traceFormatters";
 
 const DIFF_FIELDS = ["note", "merchant", "category", "kind", "memory_source", "category_reason"];
 
-function formatField(val) {
+function formatField(val: TraceAny): string {
   if (val === null || val === undefined || val === "") return "—";
   return typeof val === "object" ? JSON.stringify(val) : String(val);
 }
 
-function toGraphSpan(name, raw) {
+function toGraphSpan(name: string, raw: TraceAny) {
   if (!raw || typeof raw !== "object") return null;
   if (Array.isArray(raw.fields?.graph?.nodes)) return raw;
   return Array.isArray(raw.nodes)
@@ -27,7 +19,15 @@ function toGraphSpan(name, raw) {
     : null;
 }
 
-function DiffTable({ before, after, txt }) {
+function DiffTable({
+  before,
+  after,
+  txt,
+}: {
+  before: TraceAny;
+  after: TraceAny;
+  txt: ReturnType<typeof traceText>;
+}) {
   const rows = DIFF_FIELDS.map((field) => {
     const [prev, next] = [formatField(before?.[field]), formatField(after?.[field])];
     return { field, prev, next, changed: prev !== next };
@@ -84,10 +84,20 @@ export function TraceReplayPanel({
   onClose,
   TraceGraphView,
   autoRun = false,
+}: {
+  traceId: string;
+  replay?: TraceAny;
+  loading?: boolean;
+  error?: string;
+  onRunReplay?: () => void;
+  onClose?: () => void;
+  // biome-ignore lint/suspicious/noExplicitAny: lazy component props
+  TraceGraphView?: ComponentType<any>;
+  autoRun?: boolean;
 }) {
   const { t, lang } = useLanguage();
   const txt = traceText(lang);
-  const [localReplay, setLocalReplay] = useState(null);
+  const [localReplay, setLocalReplay] = useState<TraceAny>(null);
   const [localLoading, setLocalLoading] = useState(false);
   const [localError, setLocalError] = useState("");
   const [activeGraph, setActiveGraph] = useState("");
@@ -104,14 +114,14 @@ export function TraceReplayPanel({
       const res = await api(`traces/${traceId}/replay`, { method: "POST" });
       setLocalReplay(res);
     } catch (err) {
-      setLocalError(err.message || t.loadFailed);
+      setLocalError(err instanceof Error ? err.message : t.loadFailed);
     } finally {
       setLocalLoading(false);
     }
   }, [traceId, t.loadFailed]);
 
   useEffect(() => {
-    if (autoRun && !providedReplay && traceId) runReplay();
+    if (autoRun && !providedReplay && traceId) void runReplay();
   }, [autoRun, providedReplay, traceId, runReplay]);
 
   const availableGraphs = useMemo(() => {
@@ -134,7 +144,7 @@ export function TraceReplayPanel({
   const after = replay?.after && typeof replay.after === "object" ? replay.after : null;
   const isEmpty = Boolean(replay && (replay.empty || replay.skipped || (!before && !after)));
   const selectedGraph = availableGraphs.find((g) => g.id === effectiveGraph) || null;
-  const triggerReplay = onRunReplay || runReplay;
+  const triggerReplay = onRunReplay || (() => void runReplay());
 
   const isNoTx = error === "no transaction linked";
 

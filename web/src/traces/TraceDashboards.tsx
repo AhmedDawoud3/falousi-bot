@@ -9,16 +9,17 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { api } from "../api/api.js";
+import { api } from "@/api/api";
 import {
   AXIS_PROPS,
   ChartLegend,
   ChartTableDisclosure,
   ChartTooltipBox,
   GRID_PROPS,
-} from "../charts/ChartWidgets.jsx";
-import { useLanguage } from "../i18n/index.jsx";
-import { formatNumber } from "../ui/money.js";
+} from "@/charts/ChartWidgets";
+import { useLanguage } from "@/i18n";
+import type { Dict } from "@/types/domain";
+import { formatNumber } from "@/ui/money";
 import {
   DividedStrip,
   EmptyState,
@@ -27,23 +28,24 @@ import {
   PanelHeader,
   Segmented,
   SkeletonRows,
-} from "../ui/ui.jsx";
+} from "@/ui/ui";
 import {
   COST_COLORS,
   foldCostRows,
   SOURCE_COLORS,
   sourceLabel,
   TRACE_SOURCES,
-} from "./traceFormatters.js";
+  type TraceAny,
+} from "./traceFormatters";
 
 const RANGE_OPTIONS = ["7", "30", "90"];
 const VOLUME_KEYS = [...TRACE_SOURCES, "outsider"];
 
-function shortDay(day) {
+function shortDay(day?: string): string {
   return !day || day.length < 10 ? day || "" : day.slice(5);
 }
 
-function SpeedCard({ rows, t }) {
+function SpeedCard({ rows, t }: { rows: TraceAny[]; t: Dict }) {
   return (
     <Panel>
       <PanelHeader title={t.tracesUi.dash.speed} subtitle={t.tracesUi.dash.speedDesc} />
@@ -58,7 +60,11 @@ function SpeedCard({ rows, t }) {
                 <XAxis dataKey="step" {...AXIS_PROPS} />
                 <YAxis {...AXIS_PROPS} width={48} tickFormatter={(v) => `${v}`} />
                 <Tooltip
-                  content={<ChartTooltipBox formatter={(val) => `${formatNumber(val)} ms`} />}
+                  content={
+                    <ChartTooltipBox
+                      formatter={(val: unknown) => `${formatNumber(val as number)} ms`}
+                    />
+                  }
                 />
                 <ReferenceLine
                   y={5000}
@@ -89,19 +95,19 @@ function SpeedCard({ rows, t }) {
                 key: "count",
                 label: "Count",
                 align: "right",
-                render: (r) => formatNumber(r.count),
+                render: (r: TraceAny) => formatNumber(r.count),
               },
               {
                 key: "p50",
                 label: "p50 (ms)",
                 align: "right",
-                render: (r) => formatNumber(r.p50),
+                render: (r: TraceAny) => formatNumber(r.p50),
               },
               {
                 key: "p95",
                 label: "p95 (ms)",
                 align: "right",
-                render: (r) => formatNumber(r.p95),
+                render: (r: TraceAny) => formatNumber(r.p95),
               },
             ]}
           />
@@ -111,10 +117,10 @@ function SpeedCard({ rows, t }) {
   );
 }
 
-function CostCard({ rawRows, t }) {
+function CostCard({ rawRows, t }: { rawRows: TraceAny[]; t: Dict }) {
   const { rows, seriesKeys } = useMemo(() => foldCostRows(rawRows, 4), [rawRows]);
   const hasOther = useMemo(() => rows.some((r) => (Number(r.other) || 0) > 0), [rows]);
-  const fmtUsd = (val) => `$${Number(val || 0).toFixed(4)}`;
+  const fmtUsd = (val: unknown) => `$${Number(val || 0).toFixed(4)}`;
 
   return (
     <Panel>
@@ -167,15 +173,27 @@ function CostCard({ rawRows, t }) {
             rows={rows}
             columns={[
               { key: "day", label: "Day" },
-              { key: "total", label: "Total", align: "right", render: (r) => fmtUsd(r.total) },
+              {
+                key: "total",
+                label: "Total",
+                align: "right",
+                render: (r: TraceAny) => fmtUsd(r.total),
+              },
               ...seriesKeys.map((key) => ({
                 key,
                 label: key,
-                align: "right",
-                render: (r) => fmtUsd(r[key]),
+                align: "right" as const,
+                render: (r: TraceAny) => fmtUsd(r[key]),
               })),
               ...(hasOther
-                ? [{ key: "other", label: "other", align: "right", render: (r) => fmtUsd(r.other) }]
+                ? [
+                    {
+                      key: "other",
+                      label: "other",
+                      align: "right" as const,
+                      render: (r: TraceAny) => fmtUsd(r.other),
+                    },
+                  ]
                 : []),
             ]}
           />
@@ -185,7 +203,7 @@ function CostCard({ rawRows, t }) {
   );
 }
 
-function VolumeCard({ rows, t, lang }) {
+function VolumeCard({ rows, t, lang }: { rows: TraceAny[]; t: Dict; lang: string }) {
   return (
     <Panel>
       <PanelHeader title={t.tracesUi.dash.volume} subtitle={t.tracesUi.dash.volumeDesc} />
@@ -199,7 +217,11 @@ function VolumeCard({ rows, t, lang }) {
                 <CartesianGrid {...GRID_PROPS} />
                 <XAxis dataKey="day" {...AXIS_PROPS} tickFormatter={shortDay} />
                 <YAxis {...AXIS_PROPS} width={36} allowDecimals={false} />
-                <Tooltip content={<ChartTooltipBox formatter={(val) => formatNumber(val)} />} />
+                <Tooltip
+                  content={
+                    <ChartTooltipBox formatter={(val: unknown) => formatNumber(val as number)} />
+                  }
+                />
                 {VOLUME_KEYS.map((key, idx) => (
                   <Bar
                     key={key}
@@ -228,8 +250,8 @@ function VolumeCard({ rows, t, lang }) {
               ...VOLUME_KEYS.map((key) => ({
                 key,
                 label: sourceLabel(key, lang),
-                align: "right",
-                render: (r) => formatNumber(r[key] || 0),
+                align: "right" as const,
+                render: (r: TraceAny) => formatNumber(r[key] || 0),
               })),
             ]}
           />
@@ -239,7 +261,7 @@ function VolumeCard({ rows, t, lang }) {
   );
 }
 
-function QualityCard({ rows, t }) {
+function QualityCard({ rows, t }: { rows: TraceAny[]; t: Dict }) {
   return (
     <Panel>
       <PanelHeader title={t.tracesUi.dash.quality} subtitle={t.tracesUi.dash.qualityDesc} />
@@ -253,7 +275,11 @@ function QualityCard({ rows, t }) {
                 <CartesianGrid {...GRID_PROPS} />
                 <XAxis dataKey="day" {...AXIS_PROPS} tickFormatter={shortDay} />
                 <YAxis {...AXIS_PROPS} width={36} allowDecimals={false} />
-                <Tooltip content={<ChartTooltipBox formatter={(val) => formatNumber(val)} />} />
+                <Tooltip
+                  content={
+                    <ChartTooltipBox formatter={(val: unknown) => formatNumber(val as number)} />
+                  }
+                />
                 <Bar
                   dataKey="errors"
                   stackId="q"
@@ -312,18 +338,18 @@ function QualityCard({ rows, t }) {
 export function TraceDashboards() {
   const { t, lang } = useLanguage();
   const [days, setDays] = useState("30");
-  const [stats, setStats] = useState(null);
+  const [stats, setStats] = useState<TraceAny>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   const load = useCallback(
-    async (d) => {
+    async (d: string) => {
       setLoading(true);
       setError("");
       try {
         setStats(await api(`traces/stats?days=${d}`));
       } catch (err) {
-        setError(err.message || t.loadFailed);
+        setError(err instanceof Error ? err.message : t.loadFailed);
       } finally {
         setLoading(false);
       }
@@ -332,13 +358,13 @@ export function TraceDashboards() {
   );
 
   useEffect(() => {
-    load(days);
+    void load(days);
   }, [days, load]);
 
   const summary = useMemo(() => {
-    const cost = stats?.cost || [];
-    const quality = stats?.quality || [];
-    const volume = stats?.volume || [];
+    const cost: TraceAny[] = stats?.cost || [];
+    const quality: TraceAny[] = stats?.quality || [];
+    const volume: TraceAny[] = stats?.volume || [];
     const rangeUsd = cost.reduce((s, r) => s + (Number(r.total) || 0), 0);
     const totalFromQuality = quality.reduce((s, r) => s + (Number(r.traces) || 0), 0);
     const totalFromVolume = volume.reduce(
@@ -364,12 +390,12 @@ export function TraceDashboards() {
       </Panel>
     );
   }
-  if (error) return <ErrorBlock message={error} onRetry={() => load(days)} />;
+  if (error) return <ErrorBlock message={error} onRetry={() => void load(days)} />;
 
-  const speedRows = stats?.speed || [];
-  const costRows = stats?.cost || [];
-  const volumeRows = stats?.volume || [];
-  const qualityRows = stats?.quality || [];
+  const speedRows: TraceAny[] = stats?.speed || [];
+  const costRows: TraceAny[] = stats?.cost || [];
+  const volumeRows: TraceAny[] = stats?.volume || [];
+  const qualityRows: TraceAny[] = stats?.quality || [];
   const hasAny =
     speedRows.length > 0 || costRows.length > 0 || volumeRows.length > 0 || qualityRows.length > 0;
   const capRatio = summary.capUsd > 0 ? summary.monthUsd / summary.capUsd : 0;

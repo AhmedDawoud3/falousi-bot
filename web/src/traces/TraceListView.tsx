@@ -1,15 +1,6 @@
-import { useLanguage } from "../i18n/index.jsx";
-import { formatNumber } from "../ui/money.js";
-import {
-  Badge,
-  Button,
-  EmptyState,
-  ErrorBlock,
-  Input,
-  Panel,
-  Select,
-  SkeletonRows,
-} from "../ui/ui.jsx";
+import { useLanguage } from "@/i18n";
+import { formatNumber } from "@/ui/money";
+import { Badge, Button, EmptyState, ErrorBlock, Input, Panel, Select, SkeletonRows } from "@/ui/ui";
 import {
   flagTone,
   formatUtc,
@@ -19,7 +10,8 @@ import {
   TRACE_FLAGS,
   TRACE_SOURCES,
   TRACE_STATUSES,
-} from "./traceFormatters.js";
+  type TraceAny,
+} from "./traceFormatters";
 
 export function TraceListView({
   q,
@@ -43,6 +35,28 @@ export function TraceListView({
   loadList,
   nextCursor,
   loadingMore,
+}: {
+  q: string;
+  setQ: (v: string) => void;
+  source: string;
+  setSource: (v: string) => void;
+  status: string;
+  setStatus: (v: string) => void;
+  flag: string;
+  setFlag: (v: string) => void;
+  fromDay: string;
+  setFromDay: (v: string) => void;
+  toDay?: string;
+  onToDayChange?: (v: string) => void;
+  setToDay?: (v: string) => void;
+  hasFilters: boolean;
+  loading: boolean;
+  error: string;
+  items: TraceAny[];
+  openDetail: (id: string) => void;
+  loadList: (after: string, append: boolean) => void;
+  nextCursor: string;
+  loadingMore: boolean;
 }) {
   const { t, lang } = useLanguage();
   const handleToDay = onToDayChange || setToDay;
@@ -135,7 +149,7 @@ export function TraceListView({
                   key={item.id}
                   type="button"
                   onClick={() => openDetail(item.id)}
-                  className="w-full py-3 first:pt-1 last:pb-1 text-start flex flex-wrap items-center justify-between gap-3 hover:bg-raised/60 px-2 -mx-2 rounded-control transition-colors"
+                  className="w-full py-3 first:pt-1 last:pb-1 text-start flex flex-wrap items-center justify-between gap-3 hover:bg-raised/60 px-2 -mx-2 rounded-control transition-colors cursor-pointer"
                 >
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -143,7 +157,7 @@ export function TraceListView({
                       <Badge tone={statusTone(item.status)}>
                         {t.tracesUi.status[item.status] || item.status}
                       </Badge>
-                      {(item.flags || []).map((f) => (
+                      {((item.flags || []) as string[]).map((f) => (
                         <Badge key={f} tone={flagTone(f)}>
                           {t.tracesUi.flags[f] || f}
                         </Badge>

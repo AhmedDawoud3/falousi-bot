@@ -1,7 +1,42 @@
-import { useLanguage } from "../i18n/index.jsx";
-import { IconAlertTriangle, IconDownload, IconSend, IconSliders, IconTrash } from "../ui/Icons.jsx";
-import { Button, Field, Input, Sheet, Textarea } from "../ui/ui.jsx";
-import { SettingsRow } from "./SettingsRow.jsx";
+import type { FormEvent, MouseEvent } from "react";
+import { useLanguage } from "@/i18n";
+import { IconAlertTriangle, IconDownload, IconSend, IconSliders, IconTrash } from "@/ui/Icons";
+import { Button, Field, Input, Sheet, Textarea } from "@/ui/ui";
+import { SettingsRow } from "./SettingsRow";
+
+export interface LearnedLesson {
+  key: string;
+  note?: string;
+  was?: string;
+  category?: string;
+  kind?: string;
+  count?: number;
+}
+
+export interface LearnedNote {
+  id: string;
+  text: string;
+}
+
+export interface SettingsSystemRowsProps {
+  isSuperAdmin?: boolean;
+  profile: string;
+  setProfile: (value: string) => void;
+  saveGeneral: (patch: Record<string, unknown>) => void;
+  lessons: LearnedLesson[];
+  notes: LearnedNote[];
+  forgetLesson: (key: string) => void;
+  forgetNote: (id: string) => void;
+  sendBackupNow: () => void;
+  sendingBackup: boolean;
+  handleBackupClick: (e: MouseEvent<HTMLAnchorElement>) => void;
+  setNukeConfirm: (value: string) => void;
+  nukeOpen: boolean;
+  setNukeOpen: (open: boolean) => void;
+  nukeConfirm: string;
+  nuking: boolean;
+  executeNuke: (e: FormEvent<HTMLFormElement>) => void;
+}
 
 export function SettingsSystemRows({
   isSuperAdmin = false,
@@ -21,7 +56,7 @@ export function SettingsSystemRows({
   nukeConfirm,
   nuking,
   executeNuke,
-}) {
+}: SettingsSystemRowsProps) {
   const { t, tr } = useLanguage();
   return (
     <>

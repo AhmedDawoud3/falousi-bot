@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api } from "../api/api.js";
-import { useCurrentUser } from "../auth/AuthContext.jsx";
-import { useLanguage } from "../i18n/index.jsx";
-import { Badge, Button, Field, Input } from "../ui/ui.jsx";
-import { SettingsRow } from "./SettingsRow.jsx";
+import { api } from "@/api/api";
+import { useCurrentUser } from "@/auth/AuthContext";
+import { useLanguage } from "@/i18n";
+import { Badge, Button, Field, Input } from "@/ui/ui";
+import { SettingsRow } from "./SettingsRow";
 
 const HANDLE_RE = /^[a-z0-9_]{3,20}$/;
 
@@ -25,7 +25,7 @@ export function SettingsAccountCard() {
   if (!currentUser) return null;
   const isAdmin = currentUser.role === "super_admin";
 
-  async function saveIdentity(e) {
+  async function saveIdentity(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const cleaned = handle.trim().replace(/^@+/, "").toLowerCase();
     if (!HANDLE_RE.test(cleaned)) {
@@ -41,7 +41,8 @@ export function SettingsAccountCard() {
       await refreshUser();
       toast.success(t.saved);
     } catch (err) {
-      toast.error(err?.message === "handle_taken" ? t.authUi.handleTaken : t.chatUi.failed);
+      const msg = err instanceof Error ? err.message : "";
+      toast.error(msg === "handle_taken" ? t.authUi.handleTaken : t.chatUi.failed);
     } finally {
       setSaving(false);
     }
@@ -50,7 +51,9 @@ export function SettingsAccountCard() {
   async function generateTelegramLink() {
     setLinking(true);
     try {
-      const res = await api("me/telegram-link", { method: "POST", body: {} });
+      const res = (await api("me/telegram-link", { method: "POST", body: {} })) as {
+        url?: string;
+      } | null;
       setTgUrl(res?.url || "");
       if (res?.url && typeof window !== "undefined") {
         window.open(res.url, "_blank", "noopener,noreferrer");

@@ -1,6 +1,7 @@
-import { useLanguage } from "../i18n/index.jsx";
-import { Badge, Button, EmptyState, Field, Input, Select, Sheet, SkeletonRows } from "../ui/ui.jsx";
-import { EVAL_INTENTS, FORM_KINDS } from "./traceFormatters.js";
+import type { FormEvent } from "react";
+import { useLanguage } from "@/i18n";
+import { Badge, Button, EmptyState, Field, Input, Select, Sheet, SkeletonRows } from "@/ui/ui";
+import { EVAL_INTENTS, FORM_KINDS, type TraceAny } from "./traceFormatters";
 
 export function TraceEvalSheets({
   evalSheetOpen,
@@ -22,11 +23,30 @@ export function TraceEvalSheets({
   casesLoading,
   cases,
   handleDeleteCase,
+}: {
+  evalSheetOpen: boolean;
+  setEvalSheetOpen: (v: boolean) => void;
+  handleSaveEval: (e: FormEvent) => void;
+  evalText: string;
+  setEvalText: (v: string) => void;
+  evalIntent: string;
+  setEvalIntent: (v: string) => void;
+  evalKind: string;
+  setEvalKind: (v: string) => void;
+  evalAmounts: string;
+  setEvalAmounts: (v: string) => void;
+  evalOffset: string;
+  setEvalOffset: (v: string) => void;
+  busyAction: string;
+  casesOpen: boolean;
+  setCasesOpen: (v: boolean) => void;
+  casesLoading: boolean;
+  cases: TraceAny[];
+  handleDeleteCase: (id: string) => void;
 }) {
   const { t } = useLanguage();
   return (
     <>
-      {/* Save Eval Case Sheet */}
       <Sheet
         open={evalSheetOpen}
         onClose={() => setEvalSheetOpen(false)}
@@ -90,7 +110,6 @@ export function TraceEvalSheets({
         </form>
       </Sheet>
 
-      {/* Saved Eval Cases Sheet */}
       <Sheet
         open={casesOpen}
         onClose={() => setCasesOpen(false)}

@@ -1,19 +1,19 @@
-import { lazy, useCallback, useEffect, useState } from "react";
+import {
+  type FormEvent,
+  lazy,
+  type MouseEvent,
+  Suspense,
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
 import { toast } from "sonner";
-
-const SettingsAccountCard = lazy(() =>
-  import("./SettingsAccountCard.jsx").then((m) => ({ default: m.SettingsAccountCard })),
-);
-const SettingsSmsKeyCard = lazy(() =>
-  import("./SettingsSmsKeyCard.jsx").then((m) => ({ default: m.SettingsSmsKeyCard })),
-);
-
-import { Suspense } from "react";
-import { api, dataChangedMatches, getCached, onDataChanged } from "../api/api.js";
-import { getDataMode } from "../api/dataMode.js";
-import { useCurrentUser } from "../auth/AuthContext.jsx";
-import { useLanguage } from "../i18n/index.jsx";
-import { fromEgpInput } from "../ui/money.js";
+import { api, dataChangedMatches, getCached, onDataChanged } from "@/api/api";
+import { getDataMode } from "@/api/dataMode";
+import { useCurrentUser } from "@/auth/AuthContext";
+import { useLanguage } from "@/i18n";
+import type { TabId } from "@/types/domain";
+import { fromEgpInput } from "@/ui/money";
 import {
   Badge,
   Button,
@@ -24,42 +24,82 @@ import {
   Panel,
   Segmented,
   SkeletonRows,
-} from "../ui/ui.jsx";
+} from "@/ui/ui";
+import {
+  type EditingAccount,
+  type NewAccountDraft,
+  type SettingsAccount,
+  SettingsAccountsLimits,
+  type SettingsCategory,
+} from "./SettingsAccountsLimits";
+import { SettingsRow } from "./SettingsRow";
+import { type LearnedLesson, type LearnedNote, SettingsSystemRows } from "./SettingsSystemRows";
 
-import { SettingsAccountsLimits } from "./SettingsAccountsLimits.jsx";
-import { SettingsRow } from "./SettingsRow.jsx";
-import { SettingsSystemRows } from "./SettingsSystemRows.jsx";
+const SettingsAccountCard = lazy(() =>
+  import("./SettingsAccountCard").then((m) => ({ default: m.SettingsAccountCard })),
+);
+const SettingsSmsKeyCard = lazy(() =>
+  import("./SettingsSmsKeyCard").then((m) => ({ default: m.SettingsSmsKeyCard })),
+);
 
 const SETTINGS_INVALIDATE_TAGS = ["settings", "categories", "learned", "home", "restore"];
 
-function catLimitsFromSettings(s) {
-  const limits = {};
+interface SettingsData {
+  budget_pt?: number | null;
+  pool_opening_pt?: number | null;
+  pool_start?: string;
+  budget_mode?: string;
+  sms_notify?: string;
+  profile?: string;
+  accounts?: SettingsAccount[];
+  categories?: SettingsCategory[];
+}
+
+interface LearnedData {
+  lessons?: LearnedLesson[];
+  notes?: LearnedNote[];
+}
+
+export interface SettingsScreenProps {
+  onNavigate?: (tab: TabId) => void;
+}
+
+function catLimitsFromSettings(s: SettingsData | null | undefined): Record<string, string> {
+  const limits: Record<string, string> = {};
   for (const c of s?.categories || []) {
-    limits[c.key] = fromEgpInput(c.limit_pt);
+    limits[c.key] = fromEgpInput(c.limit_pt ?? 0);
   }
   return limits;
 }
 
-export function SettingsScreen({ onNavigate }) {
+export function SettingsScreen({ onNavigate }: SettingsScreenProps) {
   const { lang, setLang, theme, setTheme, t } = useLanguage();
   const { currentUser } = useCurrentUser();
   const isSuperAdmin = !currentUser || currentUser.role === "super_admin";
-  const initialSettings = getCached("settings")?.data || null;
-  const initialLearned = getCached("learned")?.data || null;
-  const [settings, setSettings] = useState(() => initialSettings);
-  const [learned, setLearned] = useState(() => initialLearned || { lessons: [], notes: [] });
+  const initialSettings = (getCached("settings")?.data as SettingsData | undefined) || null;
+  const initialLearned = (getCached("learned")?.data as LearnedData | undefined) || null;
+  const [settings, setSettings] = useState<SettingsData | null>(() => initialSettings);
+  const [learned, setLearned] = useState<LearnedData>(
+    () => initialLearned || { lessons: [], notes: [] },
+  );
   const [loading, setLoading] = useState(() => !initialSettings);
   const [error, setError] = useState("");
 
-  const [budget, setBudget] = useState(() => fromEgpInput(initialSettings?.budget_pt));
+  const [budget, setBudget] = useState(() => fromEgpInput(initialSettings?.budget_pt ?? 0));
   const [poolOpening, setPoolOpening] = useState(() =>
     initialSettings?.pool_opening_pt != null ? String(initialSettings.pool_opening_pt / 100) : "",
   );
   const [profile, setProfile] = useState(() => initialSettings?.profile || "");
-  const [newAccount, setNewAccount] = useState({ name: "", type: "bank", balance: "" });
-  const [editingAcc, setEditingAcc] = useState(null);
+  const [newAccount, setNewAccount] = useState<NewAccountDraft>({
+    name: "",
+    type: "bank",
+    balance: "",
+  });
+  const [editingAcc, setEditingAcc] = useState<EditingAccount | null>(null);
   const [savingAccId, setSavingAccId] = useState("");
-  const [catLimits, setCatLimits] = useState(() => catLimitsFromSettings(initialSettings));
+  const [catLimits, setCatLimits] = useState<Record<string, string>>(() =>
+    catLimitsFromSettings(initialSettings),
+  );
   const [savingBudget, setSavingBudget] = useState(false);
   const [savingPool, setSavingPool] = useState(false);
   const [nukeOpen, setNukeOpen] = useState(false);
@@ -70,13 +110,13 @@ export function SettingsScreen({ onNavigate }) {
   const load = useCallback(async () => {
     try {
       setError("");
-      const [s, l] = await Promise.all([
+      const [s, l] = (await Promise.all([
         api("settings"),
         api("learned").catch(() => ({ lessons: [], notes: [] })),
-      ]);
+      ])) as [SettingsData | null, LearnedData | null];
       setSettings(s);
       setLearned(l || { lessons: [], notes: [] });
-      setBudget(fromEgpInput(s?.budget_pt));
+      setBudget(fromEgpInput(s?.budget_pt ?? 0));
       setPoolOpening(s?.pool_opening_pt != null ? String(s.pool_opening_pt / 100) : "");
       setProfile(s?.profile || "");
       setCatLimits(catLimitsFromSettings(s));
@@ -96,7 +136,7 @@ export function SettingsScreen({ onNavigate }) {
     });
   }, [load]);
 
-  async function saveGeneral(patch) {
+  async function saveGeneral(patch: Record<string, unknown>) {
     setSavingBudget(true);
     try {
       await api("settings", { method: "PATCH", body: patch });
@@ -107,7 +147,7 @@ export function SettingsScreen({ onNavigate }) {
     }
   }
 
-  async function savePoolOpening(e) {
+  async function savePoolOpening(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setSavingPool(true);
     try {
@@ -119,7 +159,7 @@ export function SettingsScreen({ onNavigate }) {
     }
   }
 
-  async function addAccount(e) {
+  async function addAccount(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!newAccount.name.trim()) return;
     try {
@@ -137,7 +177,7 @@ export function SettingsScreen({ onNavigate }) {
     }
   }
 
-  async function updateAccount(id, body) {
+  async function updateAccount(id: string, body: Record<string, unknown>) {
     try {
       await api(`accounts/${encodeURIComponent(id)}`, { method: "PATCH", body });
       return true;
@@ -147,7 +187,7 @@ export function SettingsScreen({ onNavigate }) {
     }
   }
 
-  function startEditAccount(acc) {
+  function startEditAccount(acc: SettingsAccount) {
     setEditingAcc({
       id: acc.id,
       name: acc.name || "",
@@ -155,7 +195,7 @@ export function SettingsScreen({ onNavigate }) {
     });
   }
 
-  async function saveEditAccount(e) {
+  async function saveEditAccount(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!editingAcc) return;
     const trimmedName = editingAcc.name.trim();
@@ -174,7 +214,7 @@ export function SettingsScreen({ onNavigate }) {
     }
   }
 
-  async function saveCategoryLimit(key) {
+  async function saveCategoryLimit(key: string) {
     try {
       const raw = catLimits[key];
       await api(`categories/${encodeURIComponent(key)}`, {
@@ -186,7 +226,7 @@ export function SettingsScreen({ onNavigate }) {
     }
   }
 
-  async function forgetLesson(key) {
+  async function forgetLesson(key: string) {
     try {
       await api(`lessons/${encodeURIComponent(key)}`, { method: "DELETE" });
     } catch {
@@ -194,7 +234,7 @@ export function SettingsScreen({ onNavigate }) {
     }
   }
 
-  async function forgetNote(id) {
+  async function forgetNote(id: string) {
     try {
       await api(`notes/${encodeURIComponent(id)}`, { method: "DELETE" });
     } catch {
@@ -202,11 +242,11 @@ export function SettingsScreen({ onNavigate }) {
     }
   }
 
-  async function handleBackupClick(e) {
+  async function handleBackupClick(e: MouseEvent<HTMLAnchorElement>) {
     const mode = getDataMode();
     if (!mode) return;
     e.preventDefault();
-    const { mockApiResponse } = await import("../api/fixtures.js");
+    const { mockApiResponse } = await import("@/api/fixtures");
     const snapshot = mockApiResponse(mode, "backup");
     const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -232,7 +272,7 @@ export function SettingsScreen({ onNavigate }) {
     }
   }
 
-  async function executeNuke(e) {
+  async function executeNuke(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (nukeConfirm.trim().toUpperCase() !== "RESET" || nuking) return;
     setNuking(true);
@@ -273,7 +313,7 @@ export function SettingsScreen({ onNavigate }) {
     );
   }
 
-  const data = settings || {};
+  const data: SettingsData = settings || {};
   const accounts = data.accounts || [];
   const categories = data.categories || [];
   const lessons = learned?.lessons || [];

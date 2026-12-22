@@ -1,7 +1,14 @@
-import { Badge } from "../ui/ui.jsx";
-import { isMediaRef, messagesOf, parsedJson, ROLE_TONE, SETTING_KEYS } from "./traceFormatters.js";
+import { Badge } from "@/ui/ui";
+import {
+  isMediaRef,
+  messagesOf,
+  parsedJson,
+  ROLE_TONE,
+  SETTING_KEYS,
+  type TraceAny,
+} from "./traceFormatters";
 
-function ReadableMessage({ message }) {
+function ReadableMessage({ message }: { message: TraceAny }) {
   const kind = message.role || message.type || "message";
   if (message.type === "reasoning") return null;
   let body = message.content;
@@ -14,14 +21,14 @@ function ReadableMessage({ message }) {
     body = parsedJson(message.output) ?? message.output;
   } else if (Array.isArray(body)) {
     body = body
-      .map((part) => {
+      .map((part: TraceAny) => {
         if (typeof part === "string") return part;
         if (part?.type === "image_url" || part?.type === "input_image") return "[image]";
         return part?.text ?? JSON.stringify(part);
       })
       .join("\n");
   }
-  const calls = message.tool_calls || [];
+  const calls: TraceAny[] = message.tool_calls || [];
   const badge = (
     <Badge tone={ROLE_TONE[message.type] || ROLE_TONE[kind] || "neutral"}>{title}</Badge>
   );
@@ -58,7 +65,7 @@ function ReadableMessage({ message }) {
   );
 }
 
-function ReadableValue({ value, depth = 0 }) {
+function ReadableValue({ value, depth = 0 }: { value: TraceAny; depth?: number }) {
   if (depth > 10) {
     return (
       <pre className="text-xs whitespace-pre-wrap break-words num text-ink">
@@ -95,7 +102,7 @@ function ReadableValue({ value, depth = 0 }) {
       (key) => value[key] !== undefined && typeof value[key] !== "object",
     );
     const tools = (value.tools || [])
-      .map((tool) => tool?.name || tool?.function?.name)
+      .map((tool: TraceAny) => tool?.name || tool?.function?.name)
       .filter(Boolean);
     const usage =
       value.usage && typeof value.usage === "object"
@@ -113,7 +120,7 @@ function ReadableValue({ value, depth = 0 }) {
             {tools.length > 0 && <Badge tone="neutral">tools: {tools.join(", ")}</Badge>}
             {usage.map(([key, n]) => (
               <Badge key={key} tone="neutral">
-                {key}: {n}
+                {key}: {String(n)}
               </Badge>
             ))}
           </div>
@@ -163,7 +170,7 @@ function ReadableValue({ value, depth = 0 }) {
   );
 }
 
-export function SpanPayload({ value, readable }) {
+export function SpanPayload({ value, readable }: { value: TraceAny; readable: boolean }) {
   if (!readable) {
     return (
       <pre

@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { toast } from "sonner";
-import { api } from "../api/api.js";
-import { useCurrentUser } from "../auth/AuthContext.jsx";
-import { useLanguage } from "../i18n/index.jsx";
-import { Badge, Button } from "../ui/ui.jsx";
-import { SettingsRow } from "./SettingsRow.jsx";
+import { api } from "@/api/api";
+import { useCurrentUser } from "@/auth/AuthContext";
+import { useLanguage } from "@/i18n";
+import { Badge, Button } from "@/ui/ui";
+import { SettingsRow } from "./SettingsRow";
 
 export function SettingsSmsKeyCard() {
   const { t } = useLanguage();
@@ -23,7 +23,10 @@ export function SettingsSmsKeyCard() {
   async function generateKey() {
     setBusy(true);
     try {
-      const res = await api("me/sms-token", { method: "POST", body: {} });
+      const res = (await api("me/sms-token", { method: "POST", body: {} })) as {
+        token?: string;
+        endpoint?: string;
+      } | null;
       setFreshKey(res?.token || "");
       if (res?.endpoint) setEndpointUrl(res.endpoint);
       await refreshUser();
@@ -49,7 +52,7 @@ export function SettingsSmsKeyCard() {
     }
   }
 
-  async function copyValue(value, label) {
+  async function copyValue(value: string, label: string) {
     try {
       await navigator.clipboard.writeText(value);
       toast.success(label);

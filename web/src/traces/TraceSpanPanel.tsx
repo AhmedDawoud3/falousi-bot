@@ -1,8 +1,9 @@
-import clsx from "clsx";
-import { Suspense } from "react";
-import { useLanguage } from "../i18n/index.jsx";
-import { EmptyState, Panel, PanelHeader, Segmented, SkeletonRows } from "../ui/ui.jsx";
-import { SpanPayload } from "./SpanPayloadView.jsx";
+import { type ComponentType, Suspense } from "react";
+import { useLanguage } from "@/i18n";
+import { cn } from "@/lib/utils";
+import { EmptyState, Panel, PanelHeader, Segmented, SkeletonRows } from "@/ui/ui";
+import { SpanPayload } from "./SpanPayloadView";
+import type { FlatSpanEntry, MediaRef, TraceAny } from "./traceFormatters";
 
 export function TraceSpanPanel({
   detail,
@@ -18,12 +19,26 @@ export function TraceSpanPanel({
   activeMediaRefs,
   activeEmail,
   TraceGraphView,
+}: {
+  detail: TraceAny;
+  flatSpans: FlatSpanEntry[];
+  graphSpan: TraceAny;
+  spanViewMode: "graph" | "timeline";
+  setSpanViewMode: (m: "graph" | "timeline") => void;
+  activeSpanEntry: FlatSpanEntry | null;
+  setSelectedSpanPath: (p: string) => void;
+  onOpenTrace: (id: string) => void;
+  readable: boolean;
+  setReadable: (v: boolean) => void;
+  activeMediaRefs: MediaRef[];
+  activeEmail: Record<string, TraceAny> | null;
+  // biome-ignore lint/suspicious/noExplicitAny: lazy component props
+  TraceGraphView: ComponentType<any>;
 }) {
   const { t } = useLanguage();
   const canShowGraph = flatSpans.length > 0;
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-      {/* Span Tree or Universal Execution DAG */}
       <Panel className="lg:col-span-5" padding="p-3">
         <PanelHeader
           title={`${flatSpans.length} ${t.tracesUi.steps}`}
@@ -62,8 +77,8 @@ export function TraceSpanPanel({
                   key={path}
                   type="button"
                   onClick={() => setSelectedSpanPath(path)}
-                  className={clsx(
-                    "w-full text-start px-2.5 py-2 rounded-control border transition-colors pressable flex items-center justify-between gap-2",
+                  className={cn(
+                    "w-full text-start px-2.5 py-2 rounded-control border transition-colors pressable flex items-center justify-between gap-2 cursor-pointer",
                     active
                       ? "bg-raised border-border text-ink"
                       : "bg-transparent border-transparent hover:bg-raised/60 text-muted",
@@ -72,7 +87,7 @@ export function TraceSpanPanel({
                 >
                   <div className="min-w-0 flex items-center gap-2">
                     <span
-                      className={clsx(
+                      className={cn(
                         "w-1.5 h-1.5 rounded-full shrink-0",
                         span.error
                           ? "bg-negative"
@@ -99,7 +114,7 @@ export function TraceSpanPanel({
           <div className="mt-4 pt-3 border-t border-rule px-2">
             <div className="text-xs font-medium text-faint mb-1.5">Writes</div>
             <div className="space-y-1 text-xs text-muted num" dir="ltr">
-              {detail.trace.writes.map((w, idx) => (
+              {(detail.trace.writes as string[]).map((w, idx) => (
                 <div key={idx} className="truncate">
                   {w}
                 </div>
@@ -109,7 +124,6 @@ export function TraceSpanPanel({
         )}
       </Panel>
 
-      {/* Active Span Inspector */}
       <Panel className="lg:col-span-7">
         {!activeSpanEntry ? (
           <EmptyState message={t.tracesUi.pick} />

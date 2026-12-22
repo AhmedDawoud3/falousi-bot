@@ -1,6 +1,9 @@
-export const TRACE_SOURCES = ["telegram", "web", "email", "sms", "job"];
-export const TRACE_STATUSES = ["ok", "error", "outsider"];
-export const TRACE_FLAGS = ["bad", "corrected", "failed", "unknown", "eval"];
+// biome-ignore lint/suspicious/noExplicitAny: dynamic trace span JSON payloads
+export type TraceAny = any;
+
+export const TRACE_SOURCES = ["telegram", "web", "email", "sms", "job"] as const;
+export const TRACE_STATUSES = ["ok", "error", "outsider"] as const;
+export const TRACE_FLAGS = ["bad", "corrected", "failed", "unknown", "eval"] as const;
 export const EVAL_INTENTS = [
   "add",
   "income",
@@ -14,7 +17,7 @@ export const EVAL_INTENTS = [
   "ask",
   "request",
   "unknown",
-];
+] as const;
 export const FORM_KINDS = [
   "free",
   "fixed",
@@ -24,9 +27,9 @@ export const FORM_KINDS = [
   "transfer",
   "to_person",
   "from_person",
-];
+] as const;
 
-export const SOURCE_COLORS = {
+export const SOURCE_COLORS: Record<string, string> = {
   telegram: "var(--chart-1)",
   web: "var(--chart-2)",
   email: "var(--chart-3)",
@@ -37,7 +40,7 @@ export const SOURCE_COLORS = {
 
 export const COST_COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)"];
 
-const SOURCE_LABELS = {
+const SOURCE_LABELS: Record<"en" | "ar", Record<string, string>> = {
   en: {
     telegram: "telegram",
     web: "web",
@@ -56,25 +59,25 @@ const SOURCE_LABELS = {
   },
 };
 
-export function sourceLabel(source, lang = "en") {
+export function sourceLabel(source = "", lang = "en"): string {
   const dict = lang === "ar" ? SOURCE_LABELS.ar : SOURCE_LABELS.en;
   return dict[source] || source || "";
 }
 
-export function sourceTone(source) {
+export function sourceTone(source = ""): string {
   if (source === "sms") return "positive";
   if (source === "email") return "warning";
   if (source === "telegram") return "brand";
   return "neutral";
 }
 
-export function statusTone(status) {
+export function statusTone(status = ""): string {
   if (status === "error") return "negative";
   if (status === "outsider") return "warning";
   return "positive";
 }
 
-export function flagTone(flag) {
+export function flagTone(flag = ""): string {
   if (flag === "bad" || flag === "failed") return "negative";
   if (flag === "unknown") return "warning";
   if (flag === "eval") return "positive";
@@ -135,12 +138,13 @@ export function traceText(lang = "en") {
   return lang === "ar" ? EXTRA_TEXT.ar : EXTRA_TEXT.en;
 }
 
-export function normalizeCorrection(item) {
+export function normalizeCorrection(item: TraceAny) {
   const c = item && typeof item === "object" ? item : {};
-  const action = c.action || (c.undone_run ? "undo_run" : c.after === null ? "delete" : "edit");
-  const by = c.by || c.trace || "";
-  const row = c.row || c.undone_run || "";
-  let detail = c.note || "";
+  const action: string =
+    c.action || (c.undone_run ? "undo_run" : c.after === null ? "delete" : "edit");
+  const by: string = c.by || c.trace || "";
+  const row: string = c.row || c.undone_run || "";
+  let detail: string = c.note || "";
   if (
     !detail &&
     c.before &&
@@ -159,8 +163,8 @@ export function normalizeCorrection(item) {
 const DEFAULT_PRIMARY_STEPS = ["parse", "agent", "speech_to_text", "translate"];
 const NON_STEP_KEYS = new Set(["day", "total", "other"]);
 
-export function foldCostRows(rows = [], maxPrimary = 4) {
-  const totals = new Map();
+export function foldCostRows(rows: TraceAny[] = [], maxPrimary = 4) {
+  const totals = new Map<string, number>();
   for (const row of rows) {
     for (const [key, raw] of Object.entries(row || {})) {
       if (NON_STEP_KEYS.has(key)) continue;
@@ -173,7 +177,7 @@ export function foldCostRows(rows = [], maxPrimary = 4) {
   const primarySet = new Set(seriesKeys);
 
   const folded = rows.map((row) => {
-    const out = { day: row.day, total: Number(row.total) || 0 };
+    const out: Record<string, TraceAny> = { day: row.day, total: Number(row.total) || 0 };
     for (const key of seriesKeys) out[key] = Number(row[key]) || 0;
     let other = Number(row.other) || 0;
     for (const [key, raw] of Object.entries(row || {})) {
@@ -187,8 +191,14 @@ export function foldCostRows(rows = [], maxPrimary = 4) {
   return { rows: folded, seriesKeys };
 }
 
-export function collectMediaRefs(value, seen = new Set()) {
-  const out = [];
+export interface MediaRef {
+  media: number;
+  type: string;
+  bytes: number;
+}
+
+export function collectMediaRefs(value: TraceAny, seen = new Set<number>()): MediaRef[] {
+  const out: MediaRef[] = [];
   if (!value || typeof value !== "object") return out;
   if (Array.isArray(value)) {
     for (const item of value) out.push(...collectMediaRefs(item, seen));
@@ -208,7 +218,7 @@ export function collectMediaRefs(value, seen = new Set()) {
   return out;
 }
 
-export function findEmailPayload(value) {
+export function findEmailPayload(value: TraceAny): Record<string, TraceAny> | null {
   if (!value || typeof value !== "object") return null;
   if (Array.isArray(value)) {
     for (const item of value) {
@@ -229,21 +239,32 @@ export function findEmailPayload(value) {
   return null;
 }
 
-export function flattenSpans(span, depth = 0, path = "0", out = []) {
+export interface FlatSpanEntry {
+  span: TraceAny;
+  depth: number;
+  path: string;
+}
+
+export function flattenSpans(
+  span: TraceAny,
+  depth = 0,
+  path = "0",
+  out: FlatSpanEntry[] = [],
+): FlatSpanEntry[] {
   if (!span) return out;
   out.push({ span, depth, path });
-  (span.children || []).forEach((child, idx) => {
+  (span.children || []).forEach((child: TraceAny, idx: number) => {
     flattenSpans(child, depth + 1, `${path}.${idx}`, out);
   });
   return out;
 }
 
-export function formatUtc(value) {
+export function formatUtc(value: unknown): string {
   if (!value) return "";
   return String(value).replace("T", " ").replace("Z", "").slice(0, 19);
 }
 
-export function parsedJson(value) {
+export function parsedJson(value: unknown): TraceAny | null {
   if (typeof value !== "string") return null;
   const text = value.trim();
   if (!(text.startsWith("{") || text.startsWith("["))) return null;
@@ -254,31 +275,31 @@ export function parsedJson(value) {
   }
 }
 
-export function isMediaRef(value) {
+export function isMediaRef(value: TraceAny): value is MediaRef {
   return Boolean(
     value && typeof value === "object" && typeof value.media === "number" && value.type,
   );
 }
 
-export function messagesOf(value) {
+export function messagesOf(value: TraceAny): TraceAny[] | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   if (
     Array.isArray(value.messages) &&
-    value.messages.every((m) => m && typeof m === "object" && m.role)
+    value.messages.every((m: TraceAny) => m && typeof m === "object" && m.role)
   ) {
     return value.messages;
   }
   if (Array.isArray(value.choices) && value.choices.length) {
-    return value.choices.map((c) => ({ role: "assistant", ...(c?.message || {}) }));
+    return value.choices.map((c: TraceAny) => ({ role: "assistant", ...(c?.message || {}) }));
   }
   const hasInstructions = value.instructions !== undefined;
   const isMsgArray =
     Array.isArray(value.input) &&
     value.input.length > 0 &&
-    value.input.every((m) => m && typeof m === "object" && (m.role || m.type));
+    value.input.every((m: TraceAny) => m && typeof m === "object" && (m.role || m.type));
   if (hasInstructions || isMsgArray) {
     const input = Array.isArray(value.input)
-      ? value.input.map((m) =>
+      ? value.input.map((m: TraceAny) =>
           m && typeof m === "object" && (m.role || m.type) ? m : { role: "user", content: m },
         )
       : value.input !== undefined
@@ -292,14 +313,14 @@ export function messagesOf(value) {
   if (
     Array.isArray(value.output) &&
     value.output.length > 0 &&
-    value.output.every((item) => item && typeof item === "object" && item.type)
+    value.output.every((item: TraceAny) => item && typeof item === "object" && item.type)
   ) {
     return value.output;
   }
   return null;
 }
 
-export const ROLE_TONE = {
+export const ROLE_TONE: Record<string, string> = {
   system: "neutral",
   user: "brand",
   assistant: "positive",
