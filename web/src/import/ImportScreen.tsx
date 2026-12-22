@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api, notifyDataChanged, uploadImport } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { egp, randomHex12 } from "../ui/money.js";
+import { api, notifyDataChanged, uploadImport } from "@/api/api";
+import { useLanguage } from "@/i18n";
+import { egp, randomHex12 } from "@/ui/money";
 import {
   Badge,
   Button,
@@ -14,38 +14,99 @@ import {
   Select,
   Textarea,
   UnderlineTabs,
-} from "../ui/ui.jsx";
+} from "@/ui/ui";
 
 const BATCH_SIZE = 100;
+const MAPPING_FIELDS = ["date", "amount", "debit", "credit", "note", "account", "type"] as const;
+type MappingFieldKey = (typeof MAPPING_FIELDS)[number];
+
+interface ImportMapping {
+  date?: number | null;
+  amount?: number | null;
+  debit?: number | null;
+  credit?: number | null;
+  note?: number | null;
+  account?: number | null;
+  type?: number | null;
+  date_order?: string;
+}
+
+interface ImportRow {
+  note?: string;
+  kind: string;
+  duplicate?: boolean;
+  date?: string;
+  category?: string;
+  amount_pt: number;
+  [key: string]: unknown;
+}
+
+interface SkippedRow {
+  line: number;
+  reason: string;
+}
+
+interface FileImportResponse {
+  columns?: string[];
+  guessed?: boolean;
+  mapping?: ImportMapping | null;
+  rows?: ImportRow[];
+  skipped?: SkippedRow[];
+}
+
+interface SmsImportResponse {
+  rows?: ImportRow[];
+  skipped?: SkippedRow[];
+  repeats?: number;
+  cut?: number;
+  unread?: number;
+  total?: number;
+  next?: number;
+}
+
+interface SmsMeta {
+  repeats: number;
+  cut: number;
+  unread: number;
+  total: number;
+}
+
+interface ImportHistoryItem {
+  id: string;
+  source: string;
+  created_utc?: string;
+  live: number;
+  count: number;
+}
 
 export function ImportScreen() {
   const { t, tr } = useLanguage();
   const ui = t.importUi;
-  const [tab, setTab] = useState("file");
-  const [history, setHistory] = useState([]);
+  const [tab, setTab] = useState<"file" | "sms">("file");
+  const [history, setHistory] = useState<ImportHistoryItem[]>([]);
   const [busy, setBusy] = useState(false);
 
   // File import state
-  const [file, setFile] = useState(null);
-  const [fileRes, setFileRes] = useState(null);
-  const [mapping, setMapping] = useState(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [fileRes, setFileRes] = useState<FileImportResponse | null>(null);
+  const [mapping, setMapping] = useState<ImportMapping | null>(null);
 
   // SMS import state
   const [smsText, setSmsText] = useState("");
-  const [smsProgress, setSmsProgress] = useState(null);
-  const [smsRes, setSmsRes] = useState(null);
+  const [smsProgress, setSmsProgress] = useState<{ done: number; total: number } | null>(null);
+  const [smsRes, setSmsRes] = useState<SmsMeta | null>(null);
 
   // Shared preview selection + save state
-  const [rows, setRows] = useState([]);
-  const [checkedMap, setCheckedMap] = useState({});
-  const [skipped, setSkipped] = useState([]);
-  const [importSource, setImportSource] = useState("file");
+  const [rows, setRows] = useState<ImportRow[]>([]);
+  const [checkedMap, setCheckedMap] = useState<Record<number, boolean>>({});
+  const [skipped, setSkipped] = useState<SkippedRow[]>([]);
+  const [importSource, setImportSource] = useState<"file" | "sms">("file");
   const [activeImportId, setActiveImportId] = useState("");
   const [saveError, setSaveError] = useState("");
 
   const loadHistory = useCallback(async () => {
     try {
-      const res = await api("imports");
+      const res = await api<{ imports?: ImportHistoryItem[] }>("imports");
       setHistory(res?.imports || []);
     } catch {
       // ignore in fixture/offline
@@ -56,9 +117,12 @@ export function ImportScreen() {
     loadHistory();
   }, [loadHistory]);
 
-  function initPreview(result, sourceName) {
+  function initPreview(
+    result: { rows?: ImportRow[]; skipped?: SkippedRow[] } | null | undefined,
+    sourceName: "file" | "sms",
+  ) {
     const incoming = result?.rows || [];
-    const checks = {};
+    const checks: Record<number, boolean> = {};
     incoming.forEach((r, idx) => {
       checks[idx] = !r.duplicate;
     });
@@ -70,17 +134,18 @@ export function ImportScreen() {
     setSaveError("");
   }
 
-  async function onPickFile(pickedFile) {
+  async function onPickFile(pickedFile?: File) {
     if (!pickedFile) return;
     setFile(pickedFile);
     setBusy(true);
     try {
-      const res = await uploadImport(pickedFile);
+      const res = (await uploadImport(pickedFile)) as FileImportResponse;
       setFileRes(res);
       setMapping(res.mapping || null);
       initPreview(res, "file");
     } catch (err) {
-      toast.error(ui.errors[err.message] || ui.errors.failed);
+      const msg = err instanceof Error ? err.message : "";
+      toast.error(ui.errors[msg] || ui.errors.failed);
     } finally {
       setBusy(false);
     }
@@ -90,12 +155,13 @@ export function ImportScreen() {
     if (!file || !mapping) return;
     setBusy(true);
     try {
-      const res = await uploadImport(file, mapping);
+      const res = (await uploadImport(file, mapping)) as FileImportResponse;
       setFileRes(res);
       setMapping(res.mapping || mapping);
       initPreview(res, "file");
     } catch (err) {
-      toast.error(ui.errors[err.message] || ui.errors.failed);
+      const msg = err instanceof Error ? err.message : "";
+      toast.error(ui.errors[msg] || ui.errors.failed);
     } finally {
       setBusy(false);
     }
@@ -106,13 +172,13 @@ export function ImportScreen() {
     setBusy(true);
     setSmsRes(null);
     let start = 0;
-    let combinedRows = [];
-    let combinedSkipped = [];
-    let meta = { repeats: 0, cut: 0, unread: 0, total: 0 };
+    let combinedRows: ImportRow[] = [];
+    let combinedSkipped: SkippedRow[] = [];
+    let meta: SmsMeta = { repeats: 0, cut: 0, unread: 0, total: 0 };
 
     try {
       while (true) {
-        const res = await api("import/sms", {
+        const res = await api<SmsImportResponse>("import/sms", {
           method: "POST",
           body: { text: smsText, start },
         });
@@ -134,7 +200,8 @@ export function ImportScreen() {
       setSmsRes(meta);
       initPreview({ rows: combinedRows, skipped: combinedSkipped }, "sms");
     } catch (err) {
-      toast.error(ui.errors[err.message] || ui.errors.failed);
+      const msg = err instanceof Error ? err.message : "";
+      toast.error(ui.errors[msg] || ui.errors.failed);
     } finally {
       setBusy(false);
       setSmsProgress(null);
@@ -153,7 +220,7 @@ export function ImportScreen() {
     try {
       for (let i = 0; i < selected.length; i += BATCH_SIZE) {
         const chunk = selected.slice(i, i + BATCH_SIZE);
-        const res = await api("import", {
+        const res = await api<{ saved?: number }>("import", {
           method: "POST",
           body: { source: importSource, rows: chunk, import_id: idToSend },
         });
@@ -173,9 +240,11 @@ export function ImportScreen() {
     }
   }
 
-  async function undoHistory(id) {
+  async function undoHistory(id: string) {
     try {
-      const res = await api(`imports/${encodeURIComponent(id)}`, { method: "DELETE" });
+      const res = await api<{ removed?: number }>(`imports/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
       toast.success(ui.undone(res?.removed ?? 0));
       notifyDataChanged();
       loadHistory();
@@ -227,29 +296,27 @@ export function ImportScreen() {
                   {fileRes.guessed ? ui.mappingGuessed : ui.mappingPick}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {["date", "amount", "debit", "credit", "note", "account", "type"].map(
-                    (fieldKey) => (
-                      <Field key={fieldKey} label={ui.fields[fieldKey]}>
-                        <Select
-                          compact
-                          value={mapping[fieldKey] ?? ""}
-                          onChange={(e) =>
-                            setMapping((m) => ({
-                              ...m,
-                              [fieldKey]: e.target.value === "" ? null : Number(e.target.value),
-                            }))
-                          }
-                        >
-                          <option value="">{ui.none}</option>
-                          {fileRes.columns.map((col, idx) => (
-                            <option key={idx} value={idx}>
-                              {col || ui.columnN(idx + 1)}
-                            </option>
-                          ))}
-                        </Select>
-                      </Field>
-                    ),
-                  )}
+                  {MAPPING_FIELDS.map((fieldKey: MappingFieldKey) => (
+                    <Field key={fieldKey} label={ui.fields[fieldKey]}>
+                      <Select
+                        compact
+                        value={mapping[fieldKey] ?? ""}
+                        onChange={(e) =>
+                          setMapping((m) => ({
+                            ...m,
+                            [fieldKey]: e.target.value === "" ? null : Number(e.target.value),
+                          }))
+                        }
+                      >
+                        <option value="">{ui.none}</option>
+                        {fileRes.columns?.map((col, idx) => (
+                          <option key={idx} value={idx}>
+                            {col || ui.columnN(idx + 1)}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                  ))}
 
                   <Field label={ui.fields.date_order}>
                     <Select

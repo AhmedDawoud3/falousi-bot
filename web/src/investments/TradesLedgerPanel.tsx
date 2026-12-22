@@ -1,9 +1,23 @@
-import { useLanguage } from "../i18n/index.jsx";
-import { IconTrash } from "../ui/Icons.jsx";
-import { egp, formatNumber } from "../ui/money.js";
-import { Badge, EmptyState, Panel, PanelHeader } from "../ui/ui.jsx";
+import { useLanguage } from "@/i18n";
+import { IconTrash } from "@/ui/Icons";
+import { egp, formatNumber } from "@/ui/money";
+import { Badge, EmptyState, Panel, PanelHeader } from "@/ui/ui";
 
-export function TradesLedgerPanel({ trades, onDeleteTrade }) {
+export interface InvestmentTradeItem {
+  id: string;
+  side: string;
+  ticker: string;
+  quantity: number;
+  price_pt: number;
+  trade_date?: string;
+}
+
+export interface TradesLedgerPanelProps {
+  trades: InvestmentTradeItem[];
+  onDeleteTrade: (id: string) => void;
+}
+
+export function TradesLedgerPanel({ trades, onDeleteTrade }: TradesLedgerPanelProps) {
   const { t } = useLanguage();
   return (
     <Panel>

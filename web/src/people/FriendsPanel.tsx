@@ -1,12 +1,42 @@
-import { useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api, onDataChanged } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { Badge, Button, EmptyState, Input, Panel, PanelHeader } from "../ui/ui.jsx";
+import { api, onDataChanged } from "@/api/api";
+import { useLanguage } from "@/i18n";
+import type { Dict, Friend } from "@/types/domain";
+import { Badge, Button, EmptyState, Input, Panel, PanelHeader } from "@/ui/ui";
 
-function friendErrorMessage(err, fui, fallback) {
-  const code = String(err?.data?.error || err?.message || "");
-  if (code === "not_found" || err?.status === 404) return fui.userNotFound;
+interface FriendRequestItem {
+  from_user_id: string;
+  from_display_name?: string;
+  from_handle?: string;
+}
+
+interface OutgoingFriendRequest {
+  to_user_id: string;
+  to_display_name?: string;
+  to_handle?: string;
+}
+
+interface ConnectedFriend extends Friend {
+  friend_id: string;
+}
+
+interface FriendsResponse {
+  friends?: ConnectedFriend[];
+  incoming?: FriendRequestItem[];
+  outgoing?: OutgoingFriendRequest[];
+}
+
+interface ApiErrorLike {
+  data?: { error?: string };
+  message?: string;
+  status?: number;
+}
+
+function friendErrorMessage(err: unknown, fui: Dict, fallback: string): string {
+  const e = (err && typeof err === "object" ? err : {}) as ApiErrorLike;
+  const code = String(e.data?.error || e.message || "");
+  if (code === "not_found" || e.status === 404) return fui.userNotFound;
   if (code === "already_friends") return fui.alreadyFriends;
   if (code === "already_requested") return fui.alreadyRequested;
   if (code === "self_friend") return fui.selfFriend;
@@ -14,16 +44,24 @@ function friendErrorMessage(err, fui, fallback) {
   return fallback;
 }
 
-export function FriendsPanel({ onChanged }) {
+export interface FriendsPanelProps {
+  onChanged?: () => void;
+}
+
+export function FriendsPanel({ onChanged }: FriendsPanelProps) {
   const { t } = useLanguage();
   const fui = t.friendsUi;
-  const [data, setData] = useState({ friends: [], incoming: [], outgoing: [] });
+  const [data, setData] = useState<{
+    friends: ConnectedFriend[];
+    incoming: FriendRequestItem[];
+    outgoing: OutgoingFriendRequest[];
+  }>({ friends: [], incoming: [], outgoing: [] });
   const [handleInput, setHandleInput] = useState("");
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const res = await api("friends");
+      const res = await api<FriendsResponse>("friends");
       if (res) {
         setData({
           friends: res.friends || [],
@@ -41,7 +79,7 @@ export function FriendsPanel({ onChanged }) {
     return onDataChanged(load);
   }, [load]);
 
-  async function sendRequest(e) {
+  async function sendRequest(e: FormEvent) {
     e.preventDefault();
     const clean = handleInput.trim();
     if (!clean || busy) return;
@@ -59,7 +97,7 @@ export function FriendsPanel({ onChanged }) {
     }
   }
 
-  async function respond(fromUid, action) {
+  async function respond(fromUid: string, action: "accept" | "reject") {
     setBusy(true);
     try {
       await api(`friends/requests/${encodeURIComponent(fromUid)}/${action}`, { method: "POST" });
@@ -72,7 +110,7 @@ export function FriendsPanel({ onChanged }) {
     }
   }
 
-  async function removeFriend(friendId) {
+  async function removeFriend(friendId: string) {
     setBusy(true);
     try {
       await api(`friends/${encodeURIComponent(friendId)}`, { method: "DELETE" });

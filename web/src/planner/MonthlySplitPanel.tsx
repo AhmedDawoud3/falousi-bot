@@ -1,7 +1,27 @@
-import { useLanguage } from "../i18n/index.jsx";
-import { egp, fromEgpInput } from "../ui/money.js";
-import { Button, Field, Input, Panel, PanelHeader } from "../ui/ui.jsx";
-import { AiBudgetHelper } from "./IncomeSplitSheets.jsx";
+import type { Dispatch, FormEvent, SetStateAction } from "react";
+import { useLanguage } from "@/i18n";
+import type { Goal } from "@/types/domain";
+import { egp, fromEgpInput } from "@/ui/money";
+import { Button, Field, Input, Panel, PanelHeader } from "@/ui/ui";
+import { AiBudgetHelper } from "./IncomeSplitSheets";
+
+export interface PlanFormState {
+  income: string;
+  free: string;
+  fixed: string;
+  invest: string;
+  safety: string;
+  goal_allocations: Record<string, string>;
+}
+
+export interface MonthlySplitPanelProps {
+  activeGoals: Goal[];
+  planForm: PlanFormState;
+  setPlanForm: Dispatch<SetStateAction<PlanFormState>>;
+  planDiff: number;
+  savingPlan: boolean;
+  onSavePlan: (e: FormEvent) => void;
+}
 
 export function MonthlySplitPanel({
   activeGoals,
@@ -10,7 +30,7 @@ export function MonthlySplitPanel({
   planDiff,
   savingPlan,
   onSavePlan,
-}) {
+}: MonthlySplitPanelProps) {
   const { lang, t, tr } = useLanguage();
   return (
     <Panel className="lg:col-span-5">
@@ -32,7 +52,7 @@ export function MonthlySplitPanel({
           mode="monthly"
           lang={lang}
           onApply={(res) => {
-            const nextAllocs = {};
+            const nextAllocs: Record<string, string> = {};
             for (const g of activeGoals) {
               nextAllocs[g.id] = fromEgpInput(res.goal_allocations?.[g.id] || 0);
             }

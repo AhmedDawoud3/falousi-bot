@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api, onDataChanged } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { egp } from "../ui/money.js";
+import { api, onDataChanged } from "@/api/api";
+import { useLanguage } from "@/i18n";
+import type { Friend, PersonItem } from "@/types/domain";
+import { egp } from "@/ui/money";
 import {
   Badge,
   Button,
@@ -14,15 +15,41 @@ import {
   PageHeader,
   Panel,
   SkeletonRows,
-} from "../ui/ui.jsx";
-import { FriendsPanel } from "./FriendsPanel.jsx";
+} from "@/ui/ui";
+import { FriendsPanel } from "./FriendsPanel";
+
+interface LinkedFriend extends Friend {
+  friend_id: string;
+}
+
+interface PeopleSummary {
+  owed_to_me_pt?: number;
+  i_owe_pt?: number;
+  net_pt?: number;
+}
+
+interface PersonFormula {
+  positive_pt?: number;
+  negative_pt?: number;
+}
+
+interface PeopleResponse {
+  people?: PersonItem[];
+  friends?: LinkedFriend[];
+  summary?: PeopleSummary;
+  formula?: Record<string, PersonFormula>;
+}
 
 export function PeopleScreen() {
   const { t, tr } = useLanguage();
-  const [people, setPeople] = useState([]);
-  const [friends, setFriends] = useState([]);
-  const [summary, setSummary] = useState({ owed_to_me_pt: 0, i_owe_pt: 0, net_pt: 0 });
-  const [formulaByKey, setFormulaByKey] = useState({});
+  const [people, setPeople] = useState<PersonItem[]>([]);
+  const [friends, setFriends] = useState<LinkedFriend[]>([]);
+  const [summary, setSummary] = useState<PeopleSummary>({
+    owed_to_me_pt: 0,
+    i_owe_pt: 0,
+    net_pt: 0,
+  });
+  const [formulaByKey, setFormulaByKey] = useState<Record<string, PersonFormula>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busyKey, setBusyKey] = useState("");
@@ -30,7 +57,7 @@ export function PeopleScreen() {
   const load = useCallback(async () => {
     try {
       setError("");
-      const res = await api("people");
+      const res = await api<PeopleResponse>("people");
       const list = res?.people || [];
       setPeople(list);
       setFriends(res?.friends || []);
@@ -48,7 +75,7 @@ export function PeopleScreen() {
     return onDataChanged(load);
   }, [load]);
 
-  async function settle(key, action) {
+  async function settle(key: string, action: "forgive" | "keep") {
     setBusyKey(key);
     try {
       await api(`people/${encodeURIComponent(key)}/settle`, {
@@ -63,7 +90,7 @@ export function PeopleScreen() {
     }
   }
 
-  async function linkFriend(key, friendId) {
+  async function linkFriend(key: string, friendId: string) {
     setBusyKey(key);
     try {
       await api(`people/${encodeURIComponent(key)}/link`, {

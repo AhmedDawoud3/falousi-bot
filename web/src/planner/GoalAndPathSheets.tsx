@@ -1,11 +1,42 @@
-import { useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { fromEgpInput } from "../ui/money.js";
-import { Button, Field, Input, Sheet, Textarea } from "../ui/ui.jsx";
+import { api } from "@/api/api";
+import { useLanguage } from "@/i18n";
+import type { Goal } from "@/types/domain";
+import { fromEgpInput } from "@/ui/money";
+import { Button, Field, Input, Sheet, Textarea } from "@/ui/ui";
 
-export function GoalSheet({ open, goal, onClose, onSaved }) {
+export interface PlannerPathItem {
+  id: string;
+  name: string;
+  income_end_date?: string;
+  salaries_left?: number;
+  salaries_total_pt?: number;
+  monthly_cost_pt?: number;
+  upfront_cost_pt?: number;
+  months?: number;
+  needed_pt?: number;
+  investments_down_pt?: number;
+  notes?: string;
+  normal?: PlannerPathScenario;
+  investments_down?: PlannerPathScenario;
+}
+
+export interface PlannerPathScenario {
+  available_pt?: number;
+  left_after_path_pt?: number;
+  left_after_goals_pt?: number;
+  runway_months?: number | string | null;
+}
+
+export interface GoalSheetProps {
+  open: boolean;
+  goal?: Goal | null;
+  onClose?: () => void;
+  onSaved?: () => void;
+}
+
+export function GoalSheet({ open, goal, onClose, onSaved }: GoalSheetProps) {
   const { t } = useLanguage();
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
@@ -19,8 +50,8 @@ export function GoalSheet({ open, goal, onClose, onSaved }) {
     setPriority(String(goal?.priority ?? 1));
   }, [open, goal]);
 
-  async function save(e) {
-    e.preventDefault();
+  async function save(e?: FormEvent) {
+    e?.preventDefault();
     if (!name.trim() || !(Number(price) > 0)) return;
     setBusy(true);
     try {
@@ -52,7 +83,7 @@ export function GoalSheet({ open, goal, onClose, onSaved }) {
           <Button
             variant="primary"
             disabled={busy || !name.trim() || !(Number(price) > 0)}
-            onClick={save}
+            onClick={() => save()}
           >
             {busy ? t.saving : t.save}
           </Button>
@@ -90,7 +121,14 @@ export function GoalSheet({ open, goal, onClose, onSaved }) {
   );
 }
 
-export function PathSheet({ open, pathItem, onClose, onSaved }) {
+export interface PathSheetProps {
+  open: boolean;
+  pathItem?: PlannerPathItem | null;
+  onClose?: () => void;
+  onSaved?: () => void;
+}
+
+export function PathSheet({ open, pathItem, onClose, onSaved }: PathSheetProps) {
   const { t } = useLanguage();
   const [name, setName] = useState("");
   const [incomeEndDate, setIncomeEndDate] = useState("");
@@ -110,8 +148,8 @@ export function PathSheet({ open, pathItem, onClose, onSaved }) {
     setNotes(pathItem?.notes || "");
   }, [open, pathItem]);
 
-  async function save(e) {
-    e.preventDefault();
+  async function save(e?: FormEvent) {
+    e?.preventDefault();
     if (!name.trim() || !incomeEndDate) return;
     setBusy(true);
     try {
@@ -150,7 +188,7 @@ export function PathSheet({ open, pathItem, onClose, onSaved }) {
           <Button
             variant="primary"
             disabled={busy || !name.trim() || !incomeEndDate}
-            onClick={save}
+            onClick={() => save()}
           >
             {busy ? t.saving : t.save}
           </Button>

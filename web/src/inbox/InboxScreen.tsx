@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api, onDataChanged, openTrace } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconTrash } from "../ui/Icons.jsx";
+import { api, onDataChanged, openTrace } from "@/api/api";
+import { useLanguage } from "@/i18n";
+import type { Proposal } from "@/types/domain";
+import { IconTrash } from "@/ui/Icons";
 import {
   Badge,
   Button,
@@ -14,11 +15,49 @@ import {
   ProgressBar,
   ProposalDetails,
   SkeletonRows,
-} from "../ui/ui.jsx";
+} from "@/ui/ui";
+
+interface InboxProposal extends Proposal {
+  reason?: string;
+}
+
+interface InboxFollowup {
+  id: string;
+  task?: string;
+  date?: string;
+  hour?: number;
+}
+
+interface InboxNote {
+  id: string;
+  text?: string;
+}
+
+interface InboxRun {
+  id: string;
+  trigger?: string;
+  undone?: boolean;
+  trace?: string;
+  summary?: string;
+  changes?: number;
+}
+
+interface InboxResponse {
+  usage?: {
+    usd?: number;
+    cap?: number;
+    over?: boolean;
+  };
+  insight?: string;
+  proposals?: InboxProposal[];
+  followups?: InboxFollowup[];
+  notes?: InboxNote[];
+  runs?: InboxRun[];
+}
 
 export function InboxScreen() {
   const { t, tr } = useLanguage();
-  const [data, setData] = useState(null);
+  const [data, setData] = useState<InboxResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
@@ -26,7 +65,7 @@ export function InboxScreen() {
   const load = useCallback(async () => {
     try {
       setError("");
-      const res = await api("inbox");
+      const res = await api<InboxResponse>("inbox");
       setData(res);
     } catch {
       setError(t.loadFailed);
@@ -40,7 +79,7 @@ export function InboxScreen() {
     return onDataChanged(load);
   }, [load]);
 
-  async function actProposal(id, action) {
+  async function actProposal(id: string, action: "approve" | "reject") {
     setBusyId(id);
     try {
       await api(`proposals/${encodeURIComponent(id)}/${action}`, { method: "POST" });
@@ -52,7 +91,7 @@ export function InboxScreen() {
     }
   }
 
-  async function undoRun(id) {
+  async function undoRun(id: string) {
     setBusyId(id);
     try {
       await api(`runs/${encodeURIComponent(id)}/undo`, { method: "POST" });
@@ -64,7 +103,7 @@ export function InboxScreen() {
     }
   }
 
-  async function cancelFollowup(id) {
+  async function cancelFollowup(id: string) {
     setBusyId(id);
     try {
       await api(`followups/${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -76,7 +115,7 @@ export function InboxScreen() {
     }
   }
 
-  async function deleteNote(id) {
+  async function deleteNote(id: string) {
     setBusyId(id);
     try {
       await api(`notes/${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -108,7 +147,7 @@ export function InboxScreen() {
     );
   }
 
-  const inbox = data || {};
+  const inbox: InboxResponse = data || {};
   const usage = inbox.usage || {};
   const proposals = inbox.proposals || [];
   const followups = inbox.followups || [];
@@ -254,7 +293,7 @@ export function InboxScreen() {
                     {run.trace && (
                       <button
                         type="button"
-                        onClick={() => openTrace(run.trace)}
+                        onClick={() => run.trace && openTrace(run.trace)}
                         className="text-xs text-brand hover:underline"
                       >
                         {t.tracesUi.open}{" "}

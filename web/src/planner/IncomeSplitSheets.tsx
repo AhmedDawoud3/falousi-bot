@@ -1,11 +1,43 @@
-import { useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { egp, fromEgpInput } from "../ui/money.js";
-import { Button, Field, Input, Sheet } from "../ui/ui.jsx";
+import { api } from "@/api/api";
+import { useLanguage } from "@/i18n";
+import type { Goal, Language } from "@/types/domain";
+import { egp, fromEgpInput } from "@/ui/money";
+import { Button, Field, Input, Sheet } from "@/ui/ui";
 
-export function AiBudgetHelper({ incomeEgp, mode, lang, onApply }) {
+export interface BudgetSuggestion {
+  free_pt?: number;
+  fixed_pt?: number;
+  invest_pt?: number;
+  safety_pt?: number;
+  goal_allocations?: Record<string, number>;
+  explanation?: string;
+}
+
+export interface UnsplitIncomeItem {
+  id: string;
+  note?: string;
+  date?: string;
+  amount_pt?: number;
+  proposal?: boolean;
+  prefill?: {
+    free_pt?: number;
+    fixed_pt?: number;
+    invest_pt?: number;
+    safety_pt?: number;
+    goals?: Record<string, number>;
+  };
+}
+
+export interface AiBudgetHelperProps {
+  incomeEgp: number | string;
+  mode: "monthly" | "income" | string;
+  lang: Language;
+  onApply?: (res: BudgetSuggestion) => void;
+}
+
+export function AiBudgetHelper({ incomeEgp, mode, lang, onApply }: AiBudgetHelperProps) {
   const { t } = useLanguage();
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState("");
@@ -20,14 +52,15 @@ export function AiBudgetHelper({ incomeEgp, mode, lang, onApply }) {
     }
     setBusy(true);
     try {
-      const res = await api("planner/suggest", {
+      const res = await api<BudgetSuggestion>("planner/suggest", {
         method: "POST",
         body: { income: val, mode, note: note.trim(), lang },
       });
       onApply?.(res);
       if (res?.explanation) setExplanation(res.explanation);
     } catch (err) {
-      toast.error(err?.message === "ai_cap" ? t.plannerUi.aiCapReached : t.chatUi.failed);
+      const message = err instanceof Error ? err.message : "";
+      toast.error(message === "ai_cap" ? t.plannerUi.aiCapReached : t.chatUi.failed);
     } finally {
       setBusy(false);
     }
@@ -77,13 +110,27 @@ export function AiBudgetHelper({ incomeEgp, mode, lang, onApply }) {
   );
 }
 
-export function SplitIncomeSheet({ open, incomeItem, goals = [], onClose, onSaved }) {
+export interface SplitIncomeSheetProps {
+  open: boolean;
+  incomeItem?: UnsplitIncomeItem | null;
+  goals?: Goal[];
+  onClose?: () => void;
+  onSaved?: () => void;
+}
+
+export function SplitIncomeSheet({
+  open,
+  incomeItem,
+  goals = [],
+  onClose,
+  onSaved,
+}: SplitIncomeSheetProps) {
   const { lang, t, tr } = useLanguage();
   const [free, setFree] = useState("");
   const [fixed, setFixed] = useState("");
   const [invest, setInvest] = useState("");
   const [safety, setSafety] = useState("");
-  const [goalAmounts, setGoalAmounts] = useState({});
+  const [goalAmounts, setGoalAmounts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -93,7 +140,7 @@ export function SplitIncomeSheet({ open, incomeItem, goals = [], onClose, onSave
     setFixed(fromEgpInput(pre.fixed_pt));
     setInvest(fromEgpInput(pre.invest_pt));
     setSafety(fromEgpInput(pre.safety_pt));
-    const gMap = {};
+    const gMap: Record<string, string> = {};
     for (const g of goals) {
       gMap[g.id] = fromEgpInput(pre.goals?.[g.id] || 0);
     }
@@ -101,8 +148,9 @@ export function SplitIncomeSheet({ open, incomeItem, goals = [], onClose, onSave
   }, [open, incomeItem, goals]);
 
   if (!incomeItem) return null;
+  const activeIncomeItem = incomeItem;
 
-  const totalIncome = (incomeItem.amount_pt || 0) / 100;
+  const totalIncome = (activeIncomeItem.amount_pt || 0) / 100;
   const allocated =
     (Number(free) || 0) +
     (Number(fixed) || 0) +
@@ -111,16 +159,16 @@ export function SplitIncomeSheet({ open, incomeItem, goals = [], onClose, onSave
     Object.values(goalAmounts).reduce((s, v) => s + (Number(v) || 0), 0);
   const diff = totalIncome - allocated;
 
-  async function save(e) {
-    e.preventDefault();
+  async function save(e?: FormEvent) {
+    e?.preventDefault();
     if (diff < -0.01) return;
     setBusy(true);
     try {
-      const cleanGoals = {};
+      const cleanGoals: Record<string, number> = {};
       for (const [k, v] of Object.entries(goalAmounts)) {
         if (Number(v) > 0) cleanGoals[k] = Number(v);
       }
-      await api(`income/${encodeURIComponent(incomeItem.id)}/split`, {
+      await api(`income/${encodeURIComponent(activeIncomeItem.id)}/split`, {
         method: "POST",
         body: {
           free: Number(free) || 0,
@@ -144,7 +192,7 @@ export function SplitIncomeSheet({ open, incomeItem, goals = [], onClose, onSave
       open={open}
       onClose={onClose}
       title={t.incomeUi.splitTitle}
-      subtitle={`${incomeItem.note || ""} · ${egp(incomeItem.amount_pt)} ${t.egp}`}
+      subtitle={`${activeIncomeItem.note || ""} · ${egp(activeIncomeItem.amount_pt)} ${t.egp}`}
       footer={
         <div className="flex items-center justify-between gap-3">
           <div
@@ -158,7 +206,7 @@ export function SplitIncomeSheet({ open, incomeItem, goals = [], onClose, onSave
             <Button variant="ghost" onClick={onClose}>
               {t.cancel}
             </Button>
-            <Button variant="primary" disabled={busy || diff < -0.01} onClick={save}>
+            <Button variant="primary" disabled={busy || diff < -0.01} onClick={() => save()}>
               {busy ? t.saving : t.incomeUi.saveSplit}
             </Button>
           </div>
@@ -175,7 +223,7 @@ export function SplitIncomeSheet({ open, incomeItem, goals = [], onClose, onSave
             setFixed(fromEgpInput(res.fixed_pt));
             setInvest(fromEgpInput(res.invest_pt));
             setSafety(fromEgpInput(res.safety_pt));
-            const nextGoals = {};
+            const nextGoals: Record<string, string> = {};
             for (const g of goals) {
               nextGoals[g.id] = fromEgpInput(res.goal_allocations?.[g.id] || 0);
             }

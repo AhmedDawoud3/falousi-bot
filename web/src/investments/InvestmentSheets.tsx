@@ -1,11 +1,29 @@
-import { useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { isoTodayCairo } from "../ui/money.js";
-import { Button, Field, Input, Select, Sheet } from "../ui/ui.jsx";
+import { api } from "@/api/api";
+import { useLanguage } from "@/i18n";
+import type { Account } from "@/types/domain";
+import { isoTodayCairo } from "@/ui/money";
+import { Button, Field, Input, Select, Sheet } from "@/ui/ui";
 
-export function TradeSheet({ open, accounts = [], onClose, onSaved }) {
+export interface InvestmentHolding {
+  ticker: string;
+  asset_class: string;
+  quantity: number;
+  cost_pt?: number;
+  value_pt?: number | null;
+  unrealized_pt?: number;
+  realized_pt?: number;
+}
+
+export interface TradeSheetProps {
+  open: boolean;
+  accounts?: Account[];
+  onClose?: () => void;
+  onSaved?: () => void;
+}
+
+export function TradeSheet({ open, accounts = [], onClose, onSaved }: TradeSheetProps) {
   const { t } = useLanguage();
   const [account, setAccount] = useState("");
   const [ticker, setTicker] = useState("");
@@ -31,13 +49,22 @@ export function TradeSheet({ open, accounts = [], onClose, onSaved }) {
 
   const resolvedAccount = accounts.length === 1 ? accounts[0].id : account;
 
-  async function save(e) {
-    e.preventDefault();
+  async function save(e?: FormEvent) {
+    e?.preventDefault();
     if (!ticker.trim() || !(Number(quantity) > 0) || !(Number(price) > 0)) return;
     if (accounts.length > 1 && !resolvedAccount) return;
     setBusy(true);
     try {
-      const payload = {
+      const payload: {
+        ticker: string;
+        asset_class: string;
+        side: string;
+        quantity: number;
+        price: number;
+        fees: number;
+        date: string;
+        account?: string;
+      } = {
         ticker: ticker.trim().toUpperCase(),
         asset_class: assetClass,
         side,
@@ -78,7 +105,7 @@ export function TradeSheet({ open, accounts = [], onClose, onSaved }) {
               !(Number(quantity) > 0) ||
               (accounts.length > 1 && !resolvedAccount)
             }
-            onClick={save}
+            onClick={() => save()}
           >
             {busy ? t.saving : t.save}
           </Button>
@@ -171,7 +198,21 @@ export function TradeSheet({ open, accounts = [], onClose, onSaved }) {
   );
 }
 
-export function ValuationSheet({ open, holdings = [], accounts = [], onClose, onSaved }) {
+export interface ValuationSheetProps {
+  open: boolean;
+  holdings?: InvestmentHolding[];
+  accounts?: Account[];
+  onClose?: () => void;
+  onSaved?: () => void;
+}
+
+export function ValuationSheet({
+  open,
+  holdings = [],
+  accounts = [],
+  onClose,
+  onSaved,
+}: ValuationSheetProps) {
   const { t } = useLanguage();
   const [account, setAccount] = useState("");
   const [ticker, setTicker] = useState("");
@@ -189,13 +230,18 @@ export function ValuationSheet({ open, holdings = [], accounts = [], onClose, on
 
   const resolvedAccount = accounts.length === 1 ? accounts[0].id : account;
 
-  async function save(e) {
-    e.preventDefault();
+  async function save(e?: FormEvent) {
+    e?.preventDefault();
     if (value === "" || Number(value) < 0) return;
     if (accounts.length > 1 && !resolvedAccount) return;
     setBusy(true);
     try {
-      const payload = {
+      const payload: {
+        ticker: string;
+        value: number;
+        as_of: string;
+        account?: string;
+      } = {
         ticker: ticker.trim().toUpperCase(),
         value: Number(value),
         as_of: asOf,
@@ -227,7 +273,7 @@ export function ValuationSheet({ open, holdings = [], accounts = [], onClose, on
           <Button
             variant="primary"
             disabled={busy || value === "" || (accounts.length > 1 && !resolvedAccount)}
-            onClick={save}
+            onClick={() => save()}
           >
             {busy ? t.saving : t.save}
           </Button>

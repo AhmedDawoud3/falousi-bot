@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
-import { api, dataChangedMatches, getCached, onDataChanged, sendImage } from "../api/api.js";
-import { AXIS_PROPS, ChartLegend, ChartTooltipBox, GRID_PROPS } from "../charts/ChartWidgets.jsx";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconCamera, IconPlus } from "../ui/Icons.jsx";
-import { compactEgp, egp, egpNumber, formatNumber, signedEgp } from "../ui/money.js";
+import { api, dataChangedMatches, getCached, onDataChanged, sendImage } from "@/api/api";
+import { AXIS_PROPS, ChartLegend, ChartTooltipBox, GRID_PROPS } from "@/charts/ChartWidgets";
+import { useLanguage } from "@/i18n";
+import type { HomeData } from "@/types/api";
+import type { Account } from "@/types/domain";
+import { IconCamera, IconPlus } from "@/ui/Icons";
+import { compactEgp, egp, egpNumber, formatNumber, signedEgp } from "@/ui/money";
 import {
   Badge,
   Button,
@@ -19,19 +21,36 @@ import {
   PanelHeader,
   SkeletonRows,
   UnderlineTabs,
-} from "../ui/ui.jsx";
+} from "@/ui/ui";
 
-import { TradeSheet, ValuationSheet } from "./InvestmentSheets.jsx";
-import { TradesLedgerPanel } from "./TradesLedgerPanel.jsx";
+import { type InvestmentHolding, TradeSheet, ValuationSheet } from "./InvestmentSheets";
+import { type InvestmentTradeItem, TradesLedgerPanel } from "./TradesLedgerPanel";
 
 const INV_INVALIDATE_TAGS = ["investments", "home", "entries", "settings", "restore"];
 
+interface InvestmentsResponse {
+  holdings?: InvestmentHolding[];
+  trades?: InvestmentTradeItem[];
+  accounts?: Account[];
+  total_pt?: number;
+  at_cost?: boolean;
+  formula?: {
+    total_value_pt?: number;
+    total_cost_pt?: number;
+    total_unrealized_pt?: number;
+    total_realized_pt?: number;
+    holdings_count?: number;
+    trades_count?: number;
+  };
+}
+
 export function InvestmentsScreen() {
   const { t } = useLanguage();
-  const initialInv = getCached("investments")?.data || null;
-  const initialHome = getCached("home")?.data || null;
-  const [data, setData] = useState(() => initialInv);
-  const [homeAccounts, setHomeAccounts] = useState(() =>
+  const initialInv = (getCached<InvestmentsResponse>("investments")?.data ||
+    null) as InvestmentsResponse | null;
+  const initialHome = (getCached<HomeData>("home")?.data || null) as HomeData | null;
+  const [data, setData] = useState<InvestmentsResponse | null>(() => initialInv);
+  const [homeAccounts, setHomeAccounts] = useState<Account[]>(() =>
     (initialHome?.accounts || []).filter((a) => a.type === "investment" && !a.archived),
   );
   const [readsScreenshots, setReadsScreenshots] = useState(() =>
@@ -42,12 +61,15 @@ export function InvestmentsScreen() {
   const [assetFilter, setAssetFilter] = useState("all");
   const [tradeOpen, setTradeOpen] = useState(false);
   const [valOpen, setValOpen] = useState(false);
-  const shotRef = useRef(null);
+  const shotRef = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async () => {
     try {
       setError("");
-      const [inv, home] = await Promise.all([api("investments"), api("home").catch(() => null)]);
+      const [inv, home] = await Promise.all([
+        api<InvestmentsResponse>("investments"),
+        api<HomeData>("home").catch(() => null),
+      ]);
       setData(inv);
       setHomeAccounts((home?.accounts || []).filter((a) => a.type === "investment" && !a.archived));
       setReadsScreenshots(Boolean(home?.reads_screenshots));
@@ -67,7 +89,7 @@ export function InvestmentsScreen() {
     });
   }, [load]);
 
-  async function handleScreenshot(file) {
+  async function handleScreenshot(file?: File) {
     if (!file) return;
     try {
       const res = await sendImage(file);
@@ -79,7 +101,7 @@ export function InvestmentsScreen() {
     }
   }
 
-  async function deleteTrade(id) {
+  async function deleteTrade(id: string) {
     try {
       await api(`trades/${encodeURIComponent(id)}`, { method: "DELETE" });
     } catch {
@@ -237,7 +259,11 @@ export function InvestmentsScreen() {
               <BarChart data={chartData} margin={{ top: 6, right: 8, left: 4, bottom: 0 }}>
                 <CartesianGrid {...GRID_PROPS} />
                 <XAxis dataKey="ticker" {...AXIS_PROPS} />
-                <YAxis {...AXIS_PROPS} tickFormatter={(v) => compactEgp(v * 100)} width={58} />
+                <YAxis
+                  {...AXIS_PROPS}
+                  tickFormatter={(v) => compactEgp(Number(v) * 100)}
+                  width={58}
+                />
                 <Tooltip
                   content={
                     <ChartTooltipBox

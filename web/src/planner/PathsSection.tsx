@@ -1,9 +1,31 @@
-import { useLanguage } from "../i18n/index.jsx";
-import { IconPlus, IconTrash } from "../ui/Icons.jsx";
-import { egp } from "../ui/money.js";
-import { Button, EmptyState, HelpPopover, MoneyValue, Panel, PanelHeader } from "../ui/ui.jsx";
+import { useLanguage } from "@/i18n";
+import { IconPlus, IconTrash } from "@/ui/Icons";
+import { egp } from "@/ui/money";
+import { Button, EmptyState, HelpPopover, MoneyValue, Panel, PanelHeader } from "@/ui/ui";
+import type { PlannerPathItem } from "./GoalAndPathSheets";
 
-export function PathsSection({ paths, money, planner, onOpenPath, onDeletePath }) {
+export interface PlannerMoneySummary {
+  total_pt?: number;
+  cash_pt?: number;
+  people_pt?: number;
+  investments_pt?: number;
+}
+
+export interface PathsSectionProps {
+  paths: PlannerPathItem[];
+  money: PlannerMoneySummary;
+  planner: { monthly_saving_pt?: number };
+  onOpenPath: (pathItem: PlannerPathItem | null) => void;
+  onDeletePath: (pathItem: PlannerPathItem) => void;
+}
+
+export function PathsSection({
+  paths,
+  money,
+  planner,
+  onOpenPath,
+  onDeletePath,
+}: PathsSectionProps) {
   const { t, tr } = useLanguage();
   return (
     <Panel>
@@ -70,51 +92,53 @@ export function PathsSection({ paths, money, planner, onOpenPath, onDeletePath }
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5 text-xs">
-                  {[
-                    {
-                      label: t.plannerUi.normal,
-                      s: norm,
-                      align: "start",
-                      help: `${t.plannerUi.availableFormulaExplain({
-                        cash: `${egp(money.cash_pt || 0)} ${t.egp}`,
-                        people: `${egp(money.people_pt || 0)} ${t.egp}`,
-                        investments: `${egp(money.investments_pt || 0)} ${t.egp}`,
-                        salariesLeft: p.salaries_left ?? 0,
-                        monthlySaving: `${egp(planner.monthly_saving_pt || 0)} ${t.egp}`,
-                        salariesTotal: `${egp(p.salaries_total_pt || 0)} ${t.egp}`,
-                        available: `${egp(norm.available_pt || 0)} ${t.egp}`,
-                      })} ${t.plannerUi.afterPathFormulaExplain({
-                        available: `${egp(norm.available_pt || 0)} ${t.egp}`,
-                        upfront: `${egp(p.upfront_cost_pt || 0)} ${t.egp}`,
-                        monthlyCost: `${egp(p.monthly_cost_pt || 0)} ${t.egp}`,
-                        months: p.months ?? 0,
-                        needed: `${egp(p.needed_pt || 0)} ${t.egp}`,
-                        afterPath: `${egp(norm.left_after_path_pt || 0)} ${t.egp}`,
-                        afterGoals: `${egp(norm.left_after_goals_pt || 0)} ${t.egp}`,
-                        runway: norm.runway_months ?? "—",
-                      })}`,
-                    },
-                    {
-                      label: t.plannerUi.investmentsDown,
-                      s: stress,
-                      align: "end",
-                      help: `${t.plannerUi.downFormulaExplain({
-                        fullInv: `${egp(money.investments_pt || 0)} ${t.egp}`,
-                        reducedInv: `${egp(p.investments_down_pt || 0)} ${t.egp}`,
-                        availableDown: `${egp(stress.available_pt || 0)} ${t.egp}`,
-                        afterPathDown: `${egp(stress.left_after_path_pt || 0)} ${t.egp}`,
-                      })} ${t.plannerUi.afterPathFormulaExplain({
-                        available: `${egp(stress.available_pt || 0)} ${t.egp}`,
-                        upfront: `${egp(p.upfront_cost_pt || 0)} ${t.egp}`,
-                        monthlyCost: `${egp(p.monthly_cost_pt || 0)} ${t.egp}`,
-                        months: p.months ?? 0,
-                        needed: `${egp(p.needed_pt || 0)} ${t.egp}`,
-                        afterPath: `${egp(stress.left_after_path_pt || 0)} ${t.egp}`,
-                        afterGoals: `${egp(stress.left_after_goals_pt || 0)} ${t.egp}`,
-                        runway: stress.runway_months ?? "—",
-                      })}`,
-                    },
-                  ].map(({ label, s, align, help }) => (
+                  {(
+                    [
+                      {
+                        label: t.plannerUi.normal,
+                        s: norm,
+                        align: "start",
+                        help: `${t.plannerUi.availableFormulaExplain({
+                          cash: `${egp(money.cash_pt || 0)} ${t.egp}`,
+                          people: `${egp(money.people_pt || 0)} ${t.egp}`,
+                          investments: `${egp(money.investments_pt || 0)} ${t.egp}`,
+                          salariesLeft: p.salaries_left ?? 0,
+                          monthlySaving: `${egp(planner.monthly_saving_pt || 0)} ${t.egp}`,
+                          salariesTotal: `${egp(p.salaries_total_pt || 0)} ${t.egp}`,
+                          available: `${egp(norm.available_pt || 0)} ${t.egp}`,
+                        })} ${t.plannerUi.afterPathFormulaExplain({
+                          available: `${egp(norm.available_pt || 0)} ${t.egp}`,
+                          upfront: `${egp(p.upfront_cost_pt || 0)} ${t.egp}`,
+                          monthlyCost: `${egp(p.monthly_cost_pt || 0)} ${t.egp}`,
+                          months: p.months ?? 0,
+                          needed: `${egp(p.needed_pt || 0)} ${t.egp}`,
+                          afterPath: `${egp(norm.left_after_path_pt || 0)} ${t.egp}`,
+                          afterGoals: `${egp(norm.left_after_goals_pt || 0)} ${t.egp}`,
+                          runway: norm.runway_months ?? "—",
+                        })}`,
+                      },
+                      {
+                        label: t.plannerUi.investmentsDown,
+                        s: stress,
+                        align: "end",
+                        help: `${t.plannerUi.downFormulaExplain({
+                          fullInv: `${egp(money.investments_pt || 0)} ${t.egp}`,
+                          reducedInv: `${egp(p.investments_down_pt || 0)} ${t.egp}`,
+                          availableDown: `${egp(stress.available_pt || 0)} ${t.egp}`,
+                          afterPathDown: `${egp(stress.left_after_path_pt || 0)} ${t.egp}`,
+                        })} ${t.plannerUi.afterPathFormulaExplain({
+                          available: `${egp(stress.available_pt || 0)} ${t.egp}`,
+                          upfront: `${egp(p.upfront_cost_pt || 0)} ${t.egp}`,
+                          monthlyCost: `${egp(p.monthly_cost_pt || 0)} ${t.egp}`,
+                          months: p.months ?? 0,
+                          needed: `${egp(p.needed_pt || 0)} ${t.egp}`,
+                          afterPath: `${egp(stress.left_after_path_pt || 0)} ${t.egp}`,
+                          afterGoals: `${egp(stress.left_after_goals_pt || 0)} ${t.egp}`,
+                          runway: stress.runway_months ?? "—",
+                        })}`,
+                      },
+                    ] as const
+                  ).map(({ label, s, align, help }) => (
                     <div
                       key={label}
                       className="border border-rule bg-surface rounded-control p-2.5 space-y-1"

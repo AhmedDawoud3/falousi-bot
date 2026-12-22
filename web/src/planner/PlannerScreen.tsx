@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api, dataChangedMatches, getCached, onDataChanged } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconCheck, IconPlus, IconTrash } from "../ui/Icons.jsx";
-import { egp, fromEgpInput } from "../ui/money.js";
+import { api, dataChangedMatches, getCached, onDataChanged } from "@/api/api";
+import { useLanguage } from "@/i18n";
+import type { Goal } from "@/types/domain";
+import { IconCheck, IconPlus, IconTrash } from "@/ui/Icons";
+import { egp, fromEgpInput } from "@/ui/money";
 import {
   Badge,
   Button,
@@ -16,18 +17,53 @@ import {
   PanelHeader,
   ProgressBar,
   SkeletonRows,
-} from "../ui/ui.jsx";
+} from "@/ui/ui";
 
-import { GoalSheet, PathSheet } from "./GoalAndPathSheets.jsx";
-import { SplitIncomeSheet } from "./IncomeSplitSheets.jsx";
-import { MonthlySplitPanel } from "./MonthlySplitPanel.jsx";
-import { PathsSection } from "./PathsSection.jsx";
+import { GoalSheet, PathSheet, type PlannerPathItem } from "./GoalAndPathSheets";
+import { SplitIncomeSheet, type UnsplitIncomeItem } from "./IncomeSplitSheets";
+import { MonthlySplitPanel, type PlanFormState } from "./MonthlySplitPanel";
+import { PathsSection, type PlannerMoneySummary } from "./PathsSection";
 
 const PLANNER_INVALIDATE_TAGS = ["planner", "home", "entries", "settings", "inbox", "restore"];
 
-function planFormFromData(res) {
+interface PlannerGoal extends Goal {
+  ready?: boolean;
+  ready_month?: string;
+  monthly_pt?: number;
+}
+
+interface IncomeSplitRecord {
+  id: string;
+  date?: string;
+  source?: string;
+  free_pt?: number;
+  fixed_pt?: number;
+  invest_pt?: number;
+  safety_pt?: number;
+}
+
+interface PlannerResponse {
+  month?: string;
+  budget_mode?: "monthly" | "income" | string;
+  monthly_saving_pt?: number;
+  money?: PlannerMoneySummary;
+  plan?: {
+    income_pt?: number;
+    free_pt?: number;
+    fixed_pt?: number;
+    invest_pt?: number;
+    safety_pt?: number;
+    goal_allocations?: Record<string, number>;
+  };
+  goals?: PlannerGoal[];
+  unsplit?: UnsplitIncomeItem[];
+  splits?: IncomeSplitRecord[];
+  paths?: PlannerPathItem[];
+}
+
+function planFormFromData(res?: PlannerResponse | null): PlanFormState {
   const p = res?.plan || {};
-  const gAllocs = {};
+  const gAllocs: Record<string, string> = {};
   for (const [gid, pt] of Object.entries(p.goal_allocations || {})) {
     gAllocs[gid] = fromEgpInput(pt);
   }
@@ -43,22 +79,29 @@ function planFormFromData(res) {
 
 export function PlannerScreen() {
   const { t, tr } = useLanguage();
-  const initialData = getCached("planner")?.data || null;
-  const [data, setData] = useState(() => initialData);
+  const initialData = (getCached<PlannerResponse>("planner")?.data ||
+    null) as PlannerResponse | null;
+  const [data, setData] = useState<PlannerResponse | null>(() => initialData);
   const [loading, setLoading] = useState(() => !initialData);
   const [error, setError] = useState("");
-  const [goalSheet, setGoalSheet] = useState({ open: false, goal: null });
-  const [pathSheet, setPathSheet] = useState({ open: false, pathItem: null });
-  const [splitTarget, setSplitTarget] = useState(null);
+  const [goalSheet, setGoalSheet] = useState<{ open: boolean; goal: PlannerGoal | null }>({
+    open: false,
+    goal: null,
+  });
+  const [pathSheet, setPathSheet] = useState<{ open: boolean; pathItem: PlannerPathItem | null }>({
+    open: false,
+    pathItem: null,
+  });
+  const [splitTarget, setSplitTarget] = useState<UnsplitIncomeItem | null>(null);
 
   // Plan editor state
-  const [planForm, setPlanForm] = useState(() => planFormFromData(initialData));
+  const [planForm, setPlanForm] = useState<PlanFormState>(() => planFormFromData(initialData));
   const [savingPlan, setSavingPlan] = useState(false);
 
   const load = useCallback(async () => {
     try {
       setError("");
-      const res = await api("planner");
+      const res = await api<PlannerResponse>("planner");
       setData(res);
       setPlanForm(planFormFromData(res));
     } catch {
@@ -77,12 +120,12 @@ export function PlannerScreen() {
     });
   }, [load]);
 
-  async function savePlan(e) {
+  async function savePlan(e: FormEvent) {
     e.preventDefault();
     if (!data?.month) return;
     setSavingPlan(true);
     try {
-      const goalAllocs = {};
+      const goalAllocs: Record<string, number> = {};
       for (const [gid, val] of Object.entries(planForm.goal_allocations)) {
         if (Number(val) > 0) goalAllocs[gid] = Number(val);
       }
@@ -104,7 +147,7 @@ export function PlannerScreen() {
     }
   }
 
-  async function toggleGoalBought(goal) {
+  async function toggleGoalBought(goal: PlannerGoal) {
     try {
       await api(`goals/${encodeURIComponent(goal.id)}`, {
         method: "PATCH",
@@ -115,7 +158,7 @@ export function PlannerScreen() {
     }
   }
 
-  async function deleteGoal(goal) {
+  async function deleteGoal(goal: PlannerGoal) {
     try {
       await api(`goals/${encodeURIComponent(goal.id)}`, { method: "DELETE" });
     } catch {
@@ -123,7 +166,7 @@ export function PlannerScreen() {
     }
   }
 
-  async function deletePath(pathItem) {
+  async function deletePath(pathItem: PlannerPathItem) {
     try {
       await api(`paths/${encodeURIComponent(pathItem.id)}`, { method: "DELETE" });
     } catch {
@@ -151,8 +194,8 @@ export function PlannerScreen() {
     );
   }
 
-  const planner = data || {};
-  const money = planner.money || {};
+  const planner: PlannerResponse = data || {};
+  const money: PlannerMoneySummary = planner.money || {};
   const activeGoals = (planner.goals || []).filter((g) => g.status === "active");
   const boughtGoals = (planner.goals || []).filter((g) => g.status === "bought");
   const unsplit = planner.unsplit || [];
@@ -260,7 +303,7 @@ export function PlannerScreen() {
                     className="py-2 flex flex-wrap items-center justify-between gap-2"
                   >
                     <span className="num text-muted" dir="ltr">
-                      {sp.date} · {t.incomeUi.sources[sp.source] || sp.source}
+                      {sp.date} · {(sp.source && t.incomeUi.sources[sp.source]) || sp.source}
                     </span>
                     <div className="flex flex-wrap items-center gap-3 text-ink num">
                       <span>

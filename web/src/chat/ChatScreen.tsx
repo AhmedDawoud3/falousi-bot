@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { api, dataChangedMatches, getCached, onDataChanged, openTrace } from "../api/api.js";
-import { useCurrentUser } from "../auth/AuthContext.jsx";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconPlus, IconSend, IconTrash } from "../ui/Icons.jsx";
+import { api, dataChangedMatches, getCached, onDataChanged, openTrace } from "@/api/api";
+import { useCurrentUser } from "@/auth/AuthContext";
+import { useLanguage } from "@/i18n";
+import type { Proposal } from "@/types/domain";
+import { IconPlus, IconSend, IconTrash } from "@/ui/Icons";
 import {
   Badge,
   Button,
@@ -12,19 +13,52 @@ import {
   Panel,
   ProposalDetails,
   SkeletonRows,
-} from "../ui/ui.jsx";
+} from "@/ui/ui";
 
 const CHAT_INVALIDATE_TAGS = ["chat", "threads", "inbox"];
+
+interface ThreadItem {
+  id: string;
+  title?: string;
+}
+
+interface ChatProposal extends Proposal {
+  reason?: string;
+}
+
+interface ChatMessage {
+  id: string;
+  role: string;
+  text: string;
+  source?: string;
+  run_id?: string;
+  changes?: number;
+  undone?: boolean;
+  trace?: string;
+  proposals?: ChatProposal[];
+}
+
+interface ThreadsResponse {
+  threads?: ThreadItem[];
+}
+
+interface ChatResponse {
+  title?: string;
+  summarized_through?: string | boolean;
+  messages?: ChatMessage[];
+}
 
 export function ChatScreen() {
   const { t, tr } = useLanguage();
   const { currentUser } = useCurrentUser();
   const isSuperAdmin = !currentUser || currentUser.role === "super_admin";
-  const initialThreads = getCached("threads")?.data || null;
-  const initialChat = getCached("chat?thread=quick")?.data || null;
-  const [threads, setThreads] = useState(() => initialThreads?.threads || []);
+  const initialThreads = (getCached<ThreadsResponse>("threads")?.data ||
+    null) as ThreadsResponse | null;
+  const initialChat = (getCached<ChatResponse>("chat?thread=quick")?.data ||
+    null) as ChatResponse | null;
+  const [threads, setThreads] = useState<ThreadItem[]>(() => initialThreads?.threads || []);
   const [threadId, setThreadId] = useState("quick");
-  const [chatData, setChatData] = useState(() => initialChat || { messages: [] });
+  const [chatData, setChatData] = useState<ChatResponse>(() => initialChat || { messages: [] });
   const [loading, setLoading] = useState(() => !initialChat);
   const [error, setError] = useState("");
   const [input, setInput] = useState("");
@@ -32,17 +66,17 @@ export function ChatScreen() {
   const [slowNotice, setSlowNotice] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameText, setRenameText] = useState("");
-  const [confirmAction, setConfirmAction] = useState("");
+  const [confirmAction, setConfirmAction] = useState<"" | "delete" | "clear">("");
 
-  const listEndRef = useRef(null);
+  const listEndRef = useRef<HTMLDivElement | null>(null);
 
   const loadThreadsAndMessages = useCallback(
     async (targetThread = threadId) => {
       try {
         setError("");
         const [thRes, chRes] = await Promise.all([
-          api("threads"),
-          api(`chat?thread=${encodeURIComponent(targetThread)}`),
+          api<ThreadsResponse>("threads"),
+          api<ChatResponse>(`chat?thread=${encodeURIComponent(targetThread)}`),
         ]);
         setThreads(thRes?.threads || [{ id: "quick", title: "" }]);
         setChatData(chRes || { messages: [] });
@@ -69,7 +103,7 @@ export function ChatScreen() {
     listEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [chatData?.messages?.length]);
 
-  async function send(textToSend) {
+  async function send(textToSend: string) {
     const clean = String(textToSend || "").trim();
     if (!clean || sending) return;
     setSending(true);
@@ -77,7 +111,12 @@ export function ChatScreen() {
     setInput("");
 
     // Optimistic append
-    const optimistic = { id: `tmp-${Date.now()}`, role: "user", text: clean, proposals: [] };
+    const optimistic: ChatMessage = {
+      id: `tmp-${Date.now()}`,
+      role: "user",
+      text: clean,
+      proposals: [],
+    };
     setChatData((prev) => ({
       ...prev,
       messages: [...(prev?.messages || []), optimistic],
@@ -107,7 +146,7 @@ export function ChatScreen() {
 
   async function createThread() {
     try {
-      const res = await api("threads", { method: "POST", body: {} });
+      const res = await api<{ id?: string }>("threads", { method: "POST", body: {} });
       if (res?.id) {
         setConfirmAction("");
         setThreadId(res.id);
@@ -117,7 +156,7 @@ export function ChatScreen() {
     }
   }
 
-  async function submitRename(e) {
+  async function submitRename(e: FormEvent) {
     e.preventDefault();
     if (!renameText.trim() || threadId === "quick") return;
     try {
@@ -151,7 +190,7 @@ export function ChatScreen() {
     }
   }
 
-  async function handleProposal(proposalId, action) {
+  async function handleProposal(proposalId: string, action: "approve" | "reject") {
     try {
       await api(`proposals/${encodeURIComponent(proposalId)}/${action}`, { method: "POST" });
     } catch {
@@ -159,7 +198,7 @@ export function ChatScreen() {
     }
   }
 
-  async function handleUndo(runId) {
+  async function handleUndo(runId: string) {
     try {
       await api(`runs/${encodeURIComponent(runId)}/undo`, { method: "POST" });
     } catch {
@@ -293,7 +332,7 @@ export function ChatScreen() {
               <h2 className="text-base font-semibold text-ink">{t.chatUi.introTitle}</h2>
               <p className="text-sm text-muted leading-relaxed">{t.chatUi.intro}</p>
               <div className="flex flex-wrap justify-center gap-2 pt-2">
-                {t.chatUi.starters.map((promptText, idx) => (
+                {(t.chatUi.starters as string[]).map((promptText, idx) => (
                   <button
                     key={idx}
                     type="button"
@@ -346,7 +385,7 @@ export function ChatScreen() {
                                   <Button
                                     size="xs"
                                     variant="secondary"
-                                    onClick={() => handleUndo(m.run_id)}
+                                    onClick={() => m.run_id && handleUndo(m.run_id)}
                                   >
                                     {t.undo}
                                   </Button>
@@ -355,7 +394,7 @@ export function ChatScreen() {
                             {isSuperAdmin && m.trace && (
                               <button
                                 type="button"
-                                onClick={() => openTrace(m.trace)}
+                                onClick={() => m.trace && openTrace(m.trace)}
                                 className="text-brand hover:underline font-medium"
                               >
                                 {t.tracesUi.open}{" "}
@@ -376,7 +415,7 @@ export function ChatScreen() {
                         >
                           <div className="flex items-center justify-between gap-2">
                             <Badge tone="brand">{t.chatUi.types[prop.type] || prop.type}</Badge>
-                            {prop.status !== "open" && (
+                            {prop.status && prop.status !== "open" && (
                               <Badge tone={prop.status === "approved" ? "positive" : "neutral"}>
                                 {t.chatUi[prop.status] || prop.status}
                               </Badge>
