@@ -1,8 +1,18 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, dataChangedMatches, getCached, onDataChanged } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconDownload, IconSliders } from "../ui/Icons.jsx";
-import { egp } from "../ui/money.js";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { api, dataChangedMatches, getCached, onDataChanged } from "@/api/api";
+import { useLanguage } from "@/i18n";
+import type { Account, CategoryNode, Entry, Goal, PersonItem } from "@/types/domain";
+import { IconDownload, IconSliders } from "@/ui/Icons";
+import { egp } from "@/ui/money";
 import {
   Button,
   DividedStrip,
@@ -11,7 +21,7 @@ import {
   Panel,
   PanelHeader,
   SkeletonRows,
-} from "../ui/ui.jsx";
+} from "@/ui/ui";
 import {
   AccountsWidget,
   AnalyticsCustomizeSheet,
@@ -21,22 +31,30 @@ import {
   SpendPaceWidget,
   TopNotesWidget,
   WeekdayWidget,
-} from "./AnalyticsWidgets.jsx";
-import { ChartsDrillSheet } from "./ChartsDrillSheet.jsx";
-import { ChartsToolbar, DeltaBadge } from "./ChartsToolbar.jsx";
+} from "./AnalyticsWidgets";
+import { ChartsDrillSheet, type ChartsDrillState } from "./ChartsDrillSheet";
+import { ChartsToolbar, DeltaBadge } from "./ChartsToolbar";
 import {
   applyPreset,
+  type ChartFilters,
+  type ChartModes,
+  type ChartPrefs,
+  type DrillTarget,
   defaultChartPrefs,
+  type FilterKind,
+  type KpiId,
   loadLocalChartPrefs,
   mergeChartPrefs,
   saveLocalChartPrefs,
-} from "./chartsPrefs.js";
+  type WidgetId,
+} from "./chartsPrefs";
+import type { MoneyFlowDrillItem } from "./MoneyFlowGraph";
 
 const MoneyFlowGraph = lazy(() =>
-  import("./MoneyFlowGraph.jsx").then((m) => ({ default: m.MoneyFlowGraph })),
+  import("./MoneyFlowGraph").then((m) => ({ default: m.MoneyFlowGraph })),
 );
 
-const BUCKET_KIND = { free: "free", fixed: "fixed", goals: "goal" };
+const BUCKET_KIND: Record<string, string> = { free: "free", fixed: "fixed", goals: "goal" };
 const DASH_INVALIDATE_TAGS = [
   "dashboard",
   "entries",
@@ -49,7 +67,58 @@ const DASH_INVALIDATE_TAGS = [
   "restore",
 ];
 
-function buildDashboardQuery(prefs) {
+interface DashboardSummary {
+  spend_pt?: number;
+  fixed_pt?: number;
+  goal_pt?: number;
+  income_pt?: number;
+  free_pt?: number;
+  net_saved_pt?: number;
+  savings_rate_pct?: number | null;
+  daily_avg_pt?: number;
+  entry_count?: number;
+  days?: number;
+  prev?: {
+    spend_delta_pct?: number | null;
+    income_delta_pct?: number | null;
+  };
+  [key: string]: unknown;
+}
+
+interface DashboardPayload {
+  prefs?: unknown;
+  month?: string;
+  months?: string[];
+  period?: { from?: string; to?: string; range?: string; days?: number };
+  budget_pt?: number;
+  used_pt?: number;
+  fixed_pt?: number;
+  goal_pt?: number;
+  income_pt?: number;
+  money?: { total_pt?: number; investments_pt?: number | null; [key: string]: unknown };
+  summary?: DashboardSummary;
+  filter_options?: {
+    accounts?: Account[];
+    categories?: string[];
+    people?: PersonItem[];
+  };
+  categories?: Array<CategoryNode & { key?: string; category?: string }>;
+  by_category?: Array<CategoryNode & { key?: string; category?: string }>;
+  top_merchants?: Array<{ id?: string; key?: string; name?: string; [key: string]: unknown }>;
+  goals?: Goal[];
+  [key: string]: unknown;
+}
+
+interface KpiStripItem {
+  key: KpiId;
+  label: string;
+  value: string;
+  unit?: string;
+  toneClass?: string;
+  sub?: ReactNode;
+}
+
+function buildDashboardQuery(prefs: ChartPrefs): string | null {
   const f = prefs.filters;
   const params = new URLSearchParams();
   params.set("range", f.range || "month");
@@ -75,30 +144,36 @@ function buildDashboardQuery(prefs) {
   return params.toString();
 }
 
-function getInitialDashboard(initialPrefs) {
+function getInitialDashboard(initialPrefs: ChartPrefs): DashboardPayload | null {
   const qs = buildDashboardQuery(initialPrefs);
   const endpoint = qs ? `dashboard?${qs}` : "dashboard";
-  return getCached(endpoint)?.data || getCached("dashboard")?.data || null;
+  return (
+    getCached<DashboardPayload>(endpoint)?.data ||
+    getCached<DashboardPayload>("dashboard")?.data ||
+    null
+  );
 }
 
 export function ChartsScreen() {
   const { t } = useLanguage();
-  const [prefs, setPrefs] = useState(() => loadLocalChartPrefs() || defaultChartPrefs());
-  const [dash, setDash] = useState(() => getInitialDashboard(prefs));
-  const [catPath, setCatPath] = useState([]);
+  const [prefs, setPrefs] = useState<ChartPrefs>(
+    () => loadLocalChartPrefs() || defaultChartPrefs(),
+  );
+  const [dash, setDash] = useState<DashboardPayload | null>(() => getInitialDashboard(prefs));
+  const [catPath, setCatPath] = useState<string[]>([]);
   const [loading, setLoading] = useState(() => !dash);
   const [error, setError] = useState("");
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [flowOpen, setFlowOpen] = useState(false);
-  const [drill, setDrill] = useState(null);
-  const [editingEntry, setEditingEntry] = useState(null);
+  const [drill, setDrill] = useState<ChartsDrillState | null>(null);
+  const [editingEntry, setEditingEntry] = useState<Entry | null>(null);
 
   const dirtyRef = useRef(false);
   const hydratedServerRef = useRef(false);
-  const saveTimerRef = useRef(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const syncToServer = useCallback((nextPrefs) => {
+  const syncToServer = useCallback((nextPrefs: ChartPrefs) => {
     saveLocalChartPrefs(nextPrefs);
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
@@ -113,7 +188,7 @@ export function ChartsScreen() {
   }, []);
 
   const updatePrefs = useCallback(
-    (updater, markDirty = true) => {
+    (updater: ChartPrefs | ((prev: ChartPrefs) => ChartPrefs), markDirty = true) => {
       if (markDirty) dirtyRef.current = true;
       setPrefs((prev) => {
         const next = typeof updater === "function" ? updater(prev) : updater;
@@ -125,7 +200,7 @@ export function ChartsScreen() {
   );
 
   const updateFilters = useCallback(
-    (patch) => {
+    (patch: Partial<ChartFilters>) => {
       if ("category" in patch || "month" in patch || "range" in patch || "kinds" in patch) {
         setCatPath([]);
       }
@@ -138,7 +213,7 @@ export function ChartsScreen() {
   );
 
   const updateModes = useCallback(
-    (patch) => {
+    (patch: Partial<ChartModes>) => {
       updatePrefs((prev) => ({
         ...prev,
         chartModes: { ...prev.chartModes, ...patch },
@@ -154,7 +229,7 @@ export function ChartsScreen() {
     try {
       setError("");
       const q = queryString ? `?${queryString}` : "";
-      const res = await api(`dashboard${q}`);
+      const res = await api<DashboardPayload>(`dashboard${q}`);
       setDash(res);
       if (!hydratedServerRef.current && !dirtyRef.current && res?.prefs) {
         hydratedServerRef.current = true;
@@ -188,7 +263,7 @@ export function ChartsScreen() {
   ]);
 
   const openDrillDown = useCallback(
-    async ({ type, key, label }) => {
+    async ({ type, key, label }: DrillTarget) => {
       if (!key) return;
       setDrill({ type, key, label, loading: true, entries: [], error: "" });
       try {
@@ -202,7 +277,7 @@ export function ChartsScreen() {
         params.set(type, key);
         if (prefs.filters.account) params.set("account", prefs.filters.account);
         if (prefs.filters.category) params.set("category", prefs.filters.category);
-        const res = await api(`entries?${params.toString()}`);
+        const res = await api<{ entries?: Entry[] }>(`entries?${params.toString()}`);
         setDrill({ type, key, label, loading: false, entries: res?.entries || [], error: "" });
       } catch {
         setDrill({ type, key, label, loading: false, entries: [], error: t.loadFailed });
@@ -219,26 +294,26 @@ export function ChartsScreen() {
   );
 
   const handleFlowDrill = useCallback(
-    (item) => {
+    (item: MoneyFlowDrillItem) => {
       if (!item?.id || !item?.type) return;
       if (item.type === "bucket") {
         const kindKey = BUCKET_KIND[item.id];
         if (!kindKey) return;
-        openDrillDown({ type: "kind", key: kindKey, label: item.name });
+        void openDrillDown({ type: "kind", key: kindKey, label: item.name });
         return;
       }
-      openDrillDown({ type: item.type, key: item.id, label: item.name });
+      void openDrillDown({ type: item.type, key: item.id, label: item.name });
     },
     [openDrillDown],
   );
 
   useEffect(() => {
-    load();
+    void load();
     return onDataChanged((e) => {
       if (!dataChangedMatches(e, DASH_INVALIDATE_TAGS)) return;
-      load();
+      void load();
       if (drill?.key) {
-        openDrillDown({ type: drill.type, key: drill.key, label: drill.label });
+        void openDrillDown({ type: drill.type, key: drill.key, label: drill.label });
       }
     });
   }, [load, drill?.key, drill?.type, drill?.label, openDrillDown]);
@@ -257,7 +332,7 @@ export function ChartsScreen() {
   }, [prefs.filters]);
 
   const kpiItems = useMemo(() => {
-    if (!dash) return [];
+    if (!dash) return [] as KpiStripItem[];
     const money = dash.money || {};
     const summary = dash.summary || {};
     const prev = summary.prev || {};
@@ -270,7 +345,7 @@ export function ChartsScreen() {
       !prefs.filters.account &&
       !prefs.filters.category;
 
-    const builders = {
+    const builders: Record<KpiId, KpiStripItem> = {
       netWorth: {
         key: "netWorth",
         label: t.netWorth,
@@ -339,7 +414,7 @@ export function ChartsScreen() {
     return (prefs.kpis || []).map((id) => builders[id]).filter(Boolean);
   }, [dash, prefs.kpis, prefs.filters, t]);
 
-  function toggleKind(kind) {
+  function toggleKind(kind: FilterKind) {
     const current = prefs.filters.kinds || ["free"];
     const has = current.includes(kind);
     if (has && current.length <= 1) return;
@@ -375,7 +450,7 @@ export function ChartsScreen() {
     );
   }
 
-  const data = dash || {};
+  const data: DashboardPayload = dash || {};
   const accountsList = data.filter_options?.accounts || [];
   const categoriesList = data.filter_options?.categories || [];
   const exportMonth = data.period?.range === "month" ? data.month : "all";
@@ -388,7 +463,7 @@ export function ChartsScreen() {
       t.navDesc.charts
     );
 
-  function renderWidget(id) {
+  function renderWidget(id: WidgetId) {
     switch (id) {
       case "pace":
         return (
@@ -518,7 +593,9 @@ export function ChartsScreen() {
       <ChartsDrillSheet
         drill={drill}
         onCloseDrill={() => setDrill(null)}
-        onRetryDrill={() => openDrillDown({ type: drill.type, key: drill.key, label: drill.label })}
+        onRetryDrill={() => {
+          if (drill) void openDrillDown({ type: drill.type, key: drill.key, label: drill.label });
+        }}
         accountsList={accountsList}
         categoriesList={categoriesList}
         data={data}

@@ -1,6 +1,8 @@
+import type { Dispatch, FormEvent, SetStateAction } from "react";
 import { toast } from "sonner";
-import { api } from "../api/api.js";
-import { catPathLabel, useLanguage } from "../i18n/index.jsx";
+import { api } from "@/api/api";
+import { catPathLabel, useLanguage } from "@/i18n";
+import type { CategoryNode, Entry } from "@/types/domain";
 import {
   Badge,
   Button,
@@ -12,9 +14,47 @@ import {
   Select,
   Sheet,
   SkeletonRows,
-} from "../ui/ui.jsx";
+} from "@/ui/ui";
 
-export function UndoActionButton({ runId, onDone }) {
+export interface CategoryEditForm {
+  name_en: string;
+  name_ar: string;
+  parent_id: string;
+  limit: string;
+  pinned: boolean;
+  description: string;
+}
+
+export interface RebuildPreviewResultItem {
+  row_key: string;
+  note?: string;
+  needs_review?: boolean;
+  category?: string;
+  category_en?: string;
+  confidence?: number;
+}
+
+export interface RebuildPreviewData {
+  count?: number;
+  total?: number;
+  results?: RebuildPreviewResultItem[];
+  undo?: { run_id?: string };
+}
+
+export interface CategoryDrillTarget extends Partial<CategoryNode> {
+  id?: string;
+  key?: string;
+  canonical?: string;
+  canonical_en?: string;
+  label?: string;
+}
+
+export interface UndoActionButtonProps {
+  runId?: string;
+  onDone?: () => void | Promise<void>;
+}
+
+export function UndoActionButton({ runId, onDone }: UndoActionButtonProps) {
   const { t } = useLanguage();
   if (!runId) return null;
   return (
@@ -34,6 +74,43 @@ export function UndoActionButton({ runId, onDone }) {
       {t.undo}
     </button>
   );
+}
+
+export interface CategoryModalsProps {
+  newOpen: boolean;
+  setNewOpen: (open: boolean) => void;
+  handleCreateCategory: (e: FormEvent<HTMLFormElement>) => void | Promise<void>;
+  newNameEn: string;
+  setNewNameEn: (val: string) => void;
+  newNameAr: string;
+  setNewNameAr: (val: string) => void;
+  newParentId: string;
+  setNewParentId: (val: string) => void;
+  newLimit: string;
+  setNewLimit: (val: string) => void;
+  newPinned: boolean;
+  setNewPinned: (val: boolean) => void;
+  busy: boolean;
+  categories: CategoryNode[];
+  editingNode: CategoryNode | null;
+  setEditingNode: (node: CategoryNode | null) => void;
+  editForm: CategoryEditForm;
+  setEditForm: Dispatch<SetStateAction<CategoryEditForm>>;
+  saveEditNode: (e: FormEvent<HTMLFormElement>) => void | Promise<void>;
+  rebuildOpen: boolean;
+  setRebuildOpen: (open: boolean) => void;
+  rebuildMonth: string;
+  setRebuildMonth: (val: string) => void;
+  monthsList: string[];
+  includeOwner: boolean;
+  setIncludeOwner: (val: boolean) => void;
+  handleRebuild: (dryRun: boolean) => void | Promise<void>;
+  rebuildPreview: RebuildPreviewData | null;
+  drillTarget: CategoryDrillTarget | null;
+  setDrillTarget: (target: CategoryDrillTarget | null) => void;
+  drillLoading: boolean;
+  drillEntries: Entry[];
+  setEditingEntry: (entry: Entry | null) => void;
 }
 
 export function CategoryModals({
@@ -71,7 +148,7 @@ export function CategoryModals({
   drillLoading,
   drillEntries,
   setEditingEntry,
-}) {
+}: CategoryModalsProps) {
   const { lang, t, tr } = useLanguage();
   return (
     <>
@@ -280,7 +357,7 @@ export function CategoryModals({
       <Sheet
         open={Boolean(drillTarget)}
         onClose={() => setDrillTarget(null)}
-        title={drillTarget ? catPathLabel(drillTarget, lang) : ""}
+        title={drillTarget ? catPathLabel(drillTarget as CategoryNode, lang) : ""}
         size="lg"
       >
         {drillLoading ? (

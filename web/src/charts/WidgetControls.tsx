@@ -1,4 +1,5 @@
 import clsx from "clsx";
+import type { ReactNode } from "react";
 
 export const PIE_COLORS = [
   "var(--cat-1)",
@@ -11,7 +12,22 @@ export const PIE_COLORS = [
   "var(--cat-8)",
 ];
 
-export function ModePills({ items, value, onChange }) {
+export interface ModePillItem<T extends string | number = string> {
+  value: T;
+  label: ReactNode;
+}
+
+export interface ModePillsProps<T extends string | number = string> {
+  items: ModePillItem<T>[];
+  value: T;
+  onChange: (value: T) => void;
+}
+
+export function ModePills<T extends string | number = string>({
+  items,
+  value,
+  onChange,
+}: ModePillsProps<T>) {
   return (
     <div className="inline-flex flex-wrap items-center gap-0.5 p-0.5 bg-raised border border-border rounded-control">
       {items.map((item) => {
@@ -36,7 +52,13 @@ export function ModePills({ items, value, onChange }) {
   );
 }
 
-export function ToggleChip({ active, onClick, children }) {
+export interface ToggleChipProps {
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}
+
+export function ToggleChip({ active, onClick, children }: ToggleChipProps) {
   return (
     <button
       type="button"
@@ -53,10 +75,20 @@ export function ToggleChip({ active, onClick, children }) {
   );
 }
 
-export function findCategoryNode(nodes, path) {
+export interface CategoryTreeItem {
+  category?: string;
+  key?: string;
+  children?: CategoryTreeItem[];
+  [key: string]: unknown;
+}
+
+export function findCategoryNode<T extends CategoryTreeItem>(
+  nodes: T[] | undefined,
+  path: string,
+): T | null {
   for (const node of nodes || []) {
     if ((node.category || node.key) === path) return node;
-    const hit = findCategoryNode(node.children, path);
+    const hit = findCategoryNode(node.children as T[] | undefined, path);
     if (hit) return hit;
   }
   return null;

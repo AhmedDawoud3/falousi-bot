@@ -2,7 +2,18 @@
  * Picks bilingual display labels for merchant records without calling tr().
  */
 
-function pickText(...values) {
+import type { Language } from "@/types/domain";
+
+export interface MerchantLabelLike {
+  name?: string;
+  name_en?: string;
+  name_ar?: string;
+  label?: string;
+  key?: string;
+  [key: string]: unknown;
+}
+
+function pickText(...values: unknown[]): string {
   for (const val of values) {
     if (typeof val === "string") {
       const trimmed = val.trim();
@@ -12,7 +23,10 @@ function pickText(...values) {
   return "";
 }
 
-export function merchantName(item, lang = "ar") {
+export function merchantName(
+  item: MerchantLabelLike | string | null | undefined,
+  lang: Language | string = "ar",
+): string {
   if (item == null) return "";
   if (typeof item === "string") return item.trim();
   const en = pickText(item.name_en);
@@ -21,7 +35,10 @@ export function merchantName(item, lang = "ar") {
   return lang === "en" ? en || fallback || ar : ar || fallback || en;
 }
 
-export function merchantSecondary(item, lang = "ar") {
+export function merchantSecondary(
+  item: MerchantLabelLike | string | null | undefined,
+  lang: Language | string = "ar",
+): string {
   if (!item || typeof item === "string") return "";
   const primary = merchantName(item, lang);
   const other = lang === "en" ? pickText(item.name_ar) : pickText(item.name_en);

@@ -1,8 +1,10 @@
-import { openTrace } from "../api/api.js";
-import { useCurrentUser } from "../auth/AuthContext.jsx";
-import { catLabel, catPathLabel, useLanguage } from "../i18n/index.jsx";
-import { IconCheck, IconSearch, IconTrash } from "../ui/Icons.jsx";
-import { egp, kindTone } from "../ui/money.js";
+import type { Dispatch, FormEvent, SetStateAction } from "react";
+import { openTrace } from "@/api/api";
+import { useCurrentUser } from "@/auth/AuthContext";
+import { catLabel, catPathLabel, useLanguage } from "@/i18n";
+import type { CategoryNode, Entry, Proposal } from "@/types/domain";
+import { IconCheck, IconSearch, IconTrash } from "@/ui/Icons";
+import { egp, kindTone } from "@/ui/money";
 import {
   Badge,
   Button,
@@ -13,7 +15,55 @@ import {
   PanelHeader,
   ProgressBar,
   Select,
-} from "../ui/ui.jsx";
+} from "@/ui/ui";
+
+export interface CommandPreviewBeforeAfter {
+  id: string;
+  before?: string;
+  after?: string;
+}
+
+export interface CommandPreview {
+  summary?: string;
+  affected_entries?: number;
+  warnings?: string[];
+  before_after?: CommandPreviewBeforeAfter[];
+  operations?: Array<Record<string, unknown>>;
+  [key: string]: unknown;
+}
+
+export interface ReviewEntry extends Entry {
+  category_confidence?: number;
+  category_reason?: string;
+  enrich_trace?: string;
+  trace?: string;
+}
+
+export interface ReviewProposal extends Proposal {
+  reason?: string;
+  trace?: string;
+}
+
+export interface ReviewData {
+  entries: ReviewEntry[];
+  proposals: ReviewProposal[];
+  categories?: CategoryNode[];
+}
+
+export interface CategoryTreeSectionProps {
+  command: string;
+  setCommand: (val: string) => void;
+  busy: boolean;
+  commandPreview: CommandPreview | null;
+  setCommandPreview: (preview: CommandPreview | null) => void;
+  handleCommandPreview: (e: FormEvent<HTMLFormElement>) => void | Promise<void>;
+  handleCommandApply: () => void | Promise<void>;
+  categories: CategoryNode[];
+  openDrill: (cat: CategoryNode) => void;
+  quickPinOrPromote: (cat: CategoryNode, patch: Record<string, unknown>) => void | Promise<void>;
+  startEditNode: (cat: CategoryNode) => void;
+  deleteNode: (cat: CategoryNode) => void | Promise<void>;
+}
 
 export function CategoryTreeSection({
   command,
@@ -28,7 +78,7 @@ export function CategoryTreeSection({
   quickPinOrPromote,
   startEditNode,
   deleteNode,
-}) {
+}: CategoryTreeSectionProps) {
   const { lang, t } = useLanguage();
   return (
     <div className="space-y-4">
@@ -99,15 +149,18 @@ export function CategoryTreeSection({
           </div>
         ) : (
           categories.map((cat) => {
-            const limit = cat.limit_pt || 0;
-            const used = cat.total_pt || 0;
+            const limit = Number(cat.limit_pt) || 0;
+            const used = Number(cat.total_pt) || 0;
             const over = limit > 0 && used > limit;
             const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+            const depth = Number(cat.depth) || 1;
+            const pinned = Boolean(cat.pinned);
+            const rowKey = String(cat.id || cat.key || "");
             return (
               <div
-                key={cat.id || cat.key}
+                key={rowKey}
                 className="p-3.5 space-y-2"
-                style={{ paddingInlineStart: `${14 + Math.max(0, (cat.depth || 1) - 1) * 20}px` }}
+                style={{ paddingInlineStart: `${14 + Math.max(0, depth - 1) * 20}px` }}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <button
@@ -116,11 +169,11 @@ export function CategoryTreeSection({
                     className="flex items-center gap-2 min-w-0 text-start hover:text-brand"
                   >
                     <span
-                      className={`text-sm ${(cat.depth || 1) > 1 ? "text-muted font-medium" : "font-semibold text-ink"}`}
+                      className={`text-sm ${depth > 1 ? "text-muted font-medium" : "font-semibold text-ink"}`}
                     >
                       {catLabel(cat, lang)}
                     </span>
-                    {cat.pinned && <Badge tone="brand">{t.categoriesUi.pinnedLabel}</Badge>}
+                    {pinned && <Badge tone="brand">{t.categoriesUi.pinnedLabel}</Badge>}
                     <span className="text-xs text-faint num">({cat.count || 0})</span>
                   </button>
 
@@ -138,9 +191,9 @@ export function CategoryTreeSection({
                       size="xs"
                       variant="ghost"
                       disabled={busy}
-                      onClick={() => quickPinOrPromote(cat, { pinned: !cat.pinned })}
+                      onClick={() => quickPinOrPromote(cat, { pinned: !pinned })}
                     >
-                      {cat.pinned ? t.categoriesUi.unpin : t.categoriesUi.pin}
+                      {pinned ? t.categoriesUi.unpin : t.categoriesUi.pin}
                     </Button>
                     {cat.parent_id && (
                       <Button
@@ -181,6 +234,18 @@ export function CategoryTreeSection({
   );
 }
 
+export interface CategoryReviewSectionProps {
+  reviewData: ReviewData;
+  categories: CategoryNode[];
+  reviewChoices: Record<string, string>;
+  setReviewChoices: Dispatch<SetStateAction<Record<string, string>>>;
+  reviewSaveRule: Record<string, boolean>;
+  setReviewSaveRule: Dispatch<SetStateAction<Record<string, boolean>>>;
+  busy: boolean;
+  resolveReviewEntry: (entry: ReviewEntry) => void | Promise<void>;
+  handleProposal: (id: string, action: "accept" | "reject") => void | Promise<void>;
+}
+
 export function CategoryReviewSection({
   reviewData,
   categories,
@@ -191,7 +256,7 @@ export function CategoryReviewSection({
   busy,
   resolveReviewEntry,
   handleProposal,
-}) {
+}: CategoryReviewSectionProps) {
   const { lang, t } = useLanguage();
   const { currentUser } = useCurrentUser();
   const isSuperAdmin = !currentUser || currentUser.role === "super_admin";
@@ -206,76 +271,81 @@ export function CategoryReviewSection({
           <EmptyState message={t.categoriesUi.reviewUi.emptyEntries} />
         ) : (
           <div className="divide-y divide-rule">
-            {reviewData.entries.map((entry) => (
-              <div
-                key={entry.id}
-                className="py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
-              >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone={kindTone(entry.kind)}>{t.kinds[entry.kind] || entry.kind}</Badge>
-                    <span className="font-medium text-ink">
-                      {entry.merchant || entry.note || entry.id}
-                    </span>
-                    <MoneyValue pt={entry.my_share_pt} className="font-semibold text-ink" />
-                    <Badge tone="warning">
-                      {t.categoriesUi.reviewUi.confidence}:{" "}
-                      {Math.round((entry.category_confidence || 0) * 100)}%
-                    </Badge>
-                  </div>
-                  {entry.category_reason && (
-                    <div className="text-xs text-muted">{entry.category_reason}</div>
-                  )}
-                  {isSuperAdmin && (entry.enrich_trace || entry.trace) && (
-                    <button
-                      type="button"
-                      onClick={() => openTrace(entry.enrich_trace || entry.trace)}
-                      className="text-xs text-brand hover:underline font-medium"
-                    >
-                      {t.tracesUi.open}{" "}
-                      <span className="inline-block rtl:rotate-180" aria-hidden="true">
-                        ↗
+            {reviewData.entries.map((entry) => {
+              const traceId = entry.enrich_trace || entry.trace;
+              return (
+                <div
+                  key={entry.id}
+                  className="py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone={kindTone(entry.kind)}>
+                        {t.kinds[entry.kind || ""] || entry.kind}
+                      </Badge>
+                      <span className="font-medium text-ink">
+                        {entry.merchant || entry.note || entry.id}
                       </span>
-                    </button>
-                  )}
-                </div>
+                      <MoneyValue pt={entry.my_share_pt} className="font-semibold text-ink" />
+                      <Badge tone="warning">
+                        {t.categoriesUi.reviewUi.confidence}:{" "}
+                        {Math.round((entry.category_confidence || 0) * 100)}%
+                      </Badge>
+                    </div>
+                    {entry.category_reason && (
+                      <div className="text-xs text-muted">{entry.category_reason}</div>
+                    )}
+                    {isSuperAdmin && traceId && (
+                      <button
+                        type="button"
+                        onClick={() => openTrace(traceId)}
+                        className="text-xs text-brand hover:underline font-medium"
+                      >
+                        {t.tracesUi.open}{" "}
+                        <span className="inline-block rtl:rotate-180" aria-hidden="true">
+                          ↗
+                        </span>
+                      </button>
+                    )}
+                  </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <Select
-                    compact
-                    value={reviewChoices[entry.id] ?? entry.category_id ?? ""}
-                    onChange={(e) =>
-                      setReviewChoices((m) => ({ ...m, [entry.id]: e.target.value }))
-                    }
-                    className="w-48"
-                  >
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {catPathLabel(c, lang)}
-                      </option>
-                    ))}
-                  </Select>
-                  <label className="inline-flex items-center gap-1 text-xs text-muted cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(reviewSaveRule[entry.id])}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Select
+                      compact
+                      value={reviewChoices[entry.id] ?? entry.category_id ?? ""}
                       onChange={(e) =>
-                        setReviewSaveRule((m) => ({ ...m, [entry.id]: e.target.checked }))
+                        setReviewChoices((m) => ({ ...m, [entry.id]: e.target.value }))
                       }
-                    />
-                    <span>{t.categoriesUi.reviewUi.saveAsRule}</span>
-                  </label>
-                  <Button
-                    size="xs"
-                    variant="primary"
-                    disabled={busy}
-                    onClick={() => resolveReviewEntry(entry)}
-                  >
-                    {t.categoriesUi.reviewUi.resolveBtn}
-                  </Button>
+                      className="w-48"
+                    >
+                      {categories.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {catPathLabel(c, lang)}
+                        </option>
+                      ))}
+                    </Select>
+                    <label className="inline-flex items-center gap-1 text-xs text-muted cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(reviewSaveRule[entry.id])}
+                        onChange={(e) =>
+                          setReviewSaveRule((m) => ({ ...m, [entry.id]: e.target.checked }))
+                        }
+                      />
+                      <span>{t.categoriesUi.reviewUi.saveAsRule}</span>
+                    </label>
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      disabled={busy}
+                      onClick={() => resolveReviewEntry(entry)}
+                    >
+                      {t.categoriesUi.reviewUi.resolveBtn}
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </Panel>
@@ -296,7 +366,7 @@ export function CategoryReviewSection({
                   {isSuperAdmin && p.trace && (
                     <button
                       type="button"
-                      onClick={() => openTrace(p.trace)}
+                      onClick={() => openTrace(p.trace || "")}
                       className="text-xs text-brand hover:underline font-medium mt-0.5"
                     >
                       {t.tracesUi.open}{" "}

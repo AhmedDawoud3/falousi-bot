@@ -1,16 +1,55 @@
-import { useMemo, useState } from "react";
+import { type Dispatch, type SetStateAction, useMemo, useState } from "react";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import {
   CategoryTreemap,
   CategoryTrendsChart,
   rollupOtherItems,
   VarianceBridgeChart,
-} from "../categories/CategoryVisualizations.jsx";
-import { useLanguage } from "../i18n/index.jsx";
-import { egp, egpNumber } from "../ui/money.js";
-import { Badge, EmptyState, MoneyValue, Panel, PanelHeader, ProgressBar } from "../ui/ui.jsx";
-import { ChartTooltipBox } from "./ChartWidgets.jsx";
-import { findCategoryNode, ModePills, PIE_COLORS } from "./WidgetControls.jsx";
+} from "@/categories/CategoryVisualizations";
+import { useLanguage } from "@/i18n";
+import type { CategoryNode } from "@/types/domain";
+import { egp, egpNumber } from "@/ui/money";
+import { Badge, EmptyState, MoneyValue, Panel, PanelHeader, ProgressBar } from "@/ui/ui";
+import { ChartTooltipBox } from "./ChartWidgets";
+import type { ChartFilters, ChartModes, DrillTarget } from "./chartsPrefs";
+import { findCategoryNode, ModePills, PIE_COLORS } from "./WidgetControls";
+
+interface CategoryWidgetNode extends CategoryNode {
+  key?: string;
+  category?: string;
+  limit_pt?: number;
+  canonical?: string;
+  canonical_en?: string;
+  children?: CategoryWidgetNode[];
+}
+
+interface CategoryAnalyticsProfile {
+  id: string;
+  anomaly?: string;
+}
+
+interface CategoryAnalyticsPayload {
+  profiles?: CategoryAnalyticsProfile[];
+  hierarchy?: CategoryWidgetNode[];
+  variance_bridge?: Record<string, unknown>;
+  trends?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface CategoriesWidgetProps {
+  data?: {
+    categories?: CategoryWidgetNode[];
+    category_analytics?: CategoryAnalyticsPayload;
+    [key: string]: unknown;
+  } | null;
+  modes: ChartModes;
+  filters: ChartFilters;
+  catPath: string[];
+  setCatPath: Dispatch<SetStateAction<string[]>>;
+  onFilterChange: (patch: Partial<ChartFilters>) => void;
+  onModeChange: (patch: Partial<ChartModes>) => void;
+  onDrillDown?: (target: DrillTarget) => void;
+}
 
 export function CategoriesWidget({
   data,
@@ -21,13 +60,13 @@ export function CategoriesWidget({
   onFilterChange,
   onModeChange,
   onDrillDown,
-}) {
+}: CategoriesWidgetProps) {
   const { lang, t, tr } = useLanguage();
   const [treemapZoom, setTreemapZoom] = useState("");
   const catAnalytics = data?.category_analytics;
 
   const anomalyMap = useMemo(() => {
-    const out = {};
+    const out: Record<string, string | undefined> = {};
     for (const p of catAnalytics?.profiles || []) out[p.id] = p.anomaly;
     return out;
   }, [catAnalytics]);
@@ -146,8 +185,9 @@ export function CategoriesWidget({
             onDrillDown?.({
               type: "category_id",
               key: node.id,
-              label:
+              label: String(
                 lang === "en" ? node.canonical_en || node.name_en : node.canonical || node.name_ar,
+              ),
             })
           }
         />
@@ -157,7 +197,11 @@ export function CategoriesWidget({
           bridge={catAnalytics?.variance_bridge}
           baseline="prev"
           onSelectCategory={(node) =>
-            onDrillDown?.({ type: "category_id", key: node.id, label: node.name })
+            onDrillDown?.({
+              type: "category_id",
+              key: String(node.id || ""),
+              label: String(node.name || ""),
+            })
           }
         />
       ) : view === "trend" ? (
@@ -223,17 +267,16 @@ export function CategoriesWidget({
               <tbody className="divide-y divide-rule">
                 {activeCategories.map((cat) => {
                   const pct = totalSum > 0 ? Math.round(((cat.total_pt || 0) / totalSum) * 100) : 0;
+                  const catKey = String(cat.category || cat.key || "");
                   return (
-                    <tr key={cat.key}>
+                    <tr key={cat.key || cat.id}>
                       <td className="py-2 font-medium text-ink">
                         <div className="flex items-center gap-1.5">
                           <span className="truncate">{tr(cat.name || t.uncategorized)}</span>
-                          {cat.children?.length > 0 && (
+                          {(cat.children?.length || 0) > 0 && (
                             <button
                               type="button"
-                              onClick={() =>
-                                setCatPath((prev) => [...prev, cat.category || cat.key])
-                              }
+                              onClick={() => setCatPath((prev) => [...prev, catKey])}
                               className="text-xs text-brand hover:underline shrink-0"
                             >
                               {t.openCategory}
@@ -255,15 +298,16 @@ export function CategoriesWidget({
         ) : (
           <div className="space-y-3.5 flex-1">
             {rolledCategories.map((cat) => {
-              const limit = cat.limit_pt || 0;
+              const limit = Number(cat.limit_pt) || 0;
               const used = cat.total_pt || 0;
               const over = limit > 0 && used > limit;
               const hasChildren =
                 !cat.isOther && Array.isArray(cat.children) && cat.children.length > 0;
               const share = totalSum > 0 ? Math.round((used / totalSum) * 100) : 0;
               const isAnom = !cat.isOther && anomalyMap[cat.id] === "high";
+              const catKey = String(cat.category || cat.key || "");
               return (
-                <div key={cat.key || cat.id} className="space-y-1.5">
+                <div key={String(cat.key || cat.id)} className="space-y-1.5">
                   <div className="flex items-center justify-between gap-3 text-sm">
                     <div className="flex items-center gap-2 min-w-0">
                       <button
@@ -272,7 +316,7 @@ export function CategoriesWidget({
                           !cat.isOther &&
                           onDrillDown?.({
                             type: "category",
-                            key: cat.category || cat.key,
+                            key: catKey,
                             label: tr(cat.name || t.uncategorized),
                           })
                         }
@@ -289,7 +333,7 @@ export function CategoriesWidget({
                       {hasChildren && (
                         <button
                           type="button"
-                          onClick={() => setCatPath((prev) => [...prev, cat.category || cat.key])}
+                          onClick={() => setCatPath((prev) => [...prev, catKey])}
                           className="text-xs text-brand hover:underline shrink-0"
                         >
                           {t.openCategory}

@@ -1,22 +1,43 @@
-import { Handle, Position } from "@xyflow/react";
+import {
+  type Edge,
+  Handle,
+  type Node,
+  type NodeProps,
+  type NodeTypes,
+  Position,
+} from "@xyflow/react";
 import clsx from "clsx";
-import { useMemo, useState } from "react";
-import { useLanguage } from "../i18n/index.jsx";
-import { FlowCanvas } from "../ui/FlowCanvas.jsx";
-import { connectedSubgraph, layoutLayeredDag } from "../ui/flowLayout.js";
-import { IconClose, IconSearch } from "../ui/Icons.jsx";
-import { egp } from "../ui/money.js";
-import { Badge, Button, Input, MoneyValue, Segmented } from "../ui/ui.jsx";
-import { merchantName } from "./merchantLabel.js";
+import { type CSSProperties, useMemo, useState } from "react";
+import { useLanguage } from "@/i18n";
+import type { CategoryNode, Dict, Language, Merchant } from "@/types/domain";
+import { FlowCanvas } from "@/ui/FlowCanvas";
+import { connectedSubgraph, layoutLayeredDag } from "@/ui/flowLayout";
+import { IconClose, IconSearch } from "@/ui/Icons";
+import { egp } from "@/ui/money";
+import { Badge, Button, Input, MoneyValue, Segmented } from "@/ui/ui";
+import { merchantName } from "./merchantLabel";
 
-const LAYOUT = { direction: "LR", colGap: 260, rowGap: 92, nodeWidth: 215, nodeHeight: 72 };
+const LAYOUT = {
+  direction: "LR" as const,
+  colGap: 260,
+  rowGap: 92,
+  nodeWidth: 215,
+  nodeHeight: 72,
+};
 const HANDLE = "!h-1.5 !w-1.5 !border-0 !bg-control";
-const EDGE = { stroke: "var(--control)", strokeWidth: 1.5 };
-const LEGACY = { stroke: "var(--muted)", strokeWidth: 1.4, strokeDasharray: "4 3" };
-const ACTIVE = { stroke: "var(--brand)", strokeWidth: 2.2, opacity: 1 };
+const EDGE_STYLE: CSSProperties = { stroke: "var(--control)", strokeWidth: 1.5 };
+const LEGACY_STYLE: CSSProperties = {
+  stroke: "var(--muted)",
+  strokeWidth: 1.4,
+  strokeDasharray: "4 3",
+};
+const ACTIVE_STYLE: CSSProperties = { stroke: "var(--brand)", strokeWidth: 2.2, opacity: 1 };
 const SM = "!px-1.5 !py-0 !text-[10px] !leading-4";
 const DIM = 0.22;
-const TONE = {
+
+type RouteKind = "merchant" | "pattern" | "memory" | "catrule" | "category";
+
+const TONE: Record<RouteKind, string> = {
   merchant: "border-border bg-surface",
   pattern: "border-dashed border-control bg-raised",
   memory: "border-brand/45 bg-surface",
@@ -24,44 +45,132 @@ const TONE = {
   category: "border-border bg-surface",
 };
 
-const pick = (lang, ar, en) => (lang === "ar" ? ar : en);
-const norm = (v) =>
+export interface RoutingMerchant extends Merchant {
+  key?: string;
+  rule_mode?: string;
+}
+
+export interface RoutingCategory extends CategoryNode {
+  key?: string;
+  canonical?: string;
+  canonical_en?: string;
+}
+
+export interface RoutingMemoryRule {
+  id?: string;
+  RowKey?: string;
+  label?: string;
+  enabled?: boolean;
+  priority?: number;
+  hits?: number;
+  merchant_id?: string;
+  raw_payee_pattern?: string;
+  keyword?: string;
+  min_amount_pt?: number | string | null;
+  max_amount_pt?: number | string | null;
+  time_window?: string;
+  day_type?: string;
+  account_id?: string;
+  set_note?: string;
+  set_merchant_id?: string;
+  set_merchant_name?: string;
+  set_category_id?: string;
+  set_category_name?: string;
+  set_kind?: string;
+  [key: string]: unknown;
+}
+
+export interface RoutingCatRule {
+  id?: string;
+  RowKey?: string;
+  name?: string;
+  pattern?: string;
+  match_type?: string;
+  scope?: string;
+  target_category_id?: string;
+  target_path?: string;
+  target_path_en?: string;
+  min_amount_pt?: number | string | null;
+  max_amount_pt?: number | string | null;
+  enabled?: boolean;
+  hits?: number;
+  [key: string]: unknown;
+}
+
+type RoutePair = [string, string];
+
+interface RouteNodeData extends Record<string, unknown> {
+  kind: RouteKind;
+  // biome-ignore lint/suspicious/noExplicitAny: heterogeneous node payload union (merchant/category/memory/catrule)
+  item?: Record<string, any>;
+  title?: string;
+  label?: string;
+  badges?: RoutePair[];
+  conds?: RoutePair[];
+  acts?: string[];
+  range?: string;
+  rule?: RoutingMemoryRule | RoutingCatRule;
+  searchText: string;
+}
+
+interface RawRouteNode extends Record<string, unknown> {
+  id: string;
+  type: "route";
+  column: number;
+  data: RouteNodeData;
+}
+
+type RouteRfNode = Node<RouteNodeData, "route">;
+
+const pick = (lang: Language, ar: string, en: string) => (lang === "ar" ? ar : en);
+const norm = (v: unknown) =>
   String(v || "")
     .trim()
     .toLowerCase();
-const idOf = (x) => String(x?.id || x?.key || "");
-const ruleId = (r, i) => String(r?.id || r?.RowKey || i);
-const catName = (c, lang) =>
+const idOf = (x?: { id?: string; key?: string } | null) => String(x?.id || x?.key || "");
+const ruleId = (r: { id?: string; RowKey?: string } | null | undefined, i: number) =>
+  String(r?.id || r?.RowKey || i);
+const catName = (c: Partial<RoutingCategory> | undefined, lang: Language) =>
   lang === "ar"
     ? c?.name_ar || c?.name_en || c?.canonical || idOf(c)
     : c?.name_en || c?.name_ar || c?.canonical_en || c?.canonical || idOf(c);
-const joinText = (...parts) => norm(parts.flat().filter(Boolean).join(" "));
+const joinText = (...parts: unknown[]) => norm(parts.flat().filter(Boolean).join(" "));
 
-function amtRange(lo, hi) {
-  const a = lo != null && lo !== "";
-  const b = hi != null && hi !== "";
-  if (!a && !b) return "";
-  if (a && b) return Number(lo) === Number(hi) ? egp(lo) : `${egp(lo)}–${egp(hi)}`;
-  return a ? `>=${egp(lo)}` : `<=${egp(hi)}`;
+function amtRange(lo: number | string | null | undefined, hi: number | string | null | undefined) {
+  const hasLo = lo != null && lo !== "";
+  const hasHi = hi != null && hi !== "";
+  if (!hasLo && !hasHi) return "";
+  if (hasLo && hasHi) return Number(lo) === Number(hi) ? egp(lo) : `${egp(lo)}–${egp(hi)}`;
+  return hasLo ? `>=${egp(lo)}` : `<=${egp(hi ?? 0)}`;
 }
 
-function memMeta(r) {
-  const conds = [
+function memMeta(r: RoutingMemoryRule): { conds: RoutePair[]; acts: string[] } {
+  const rawConds: Array<[string, string | undefined]> = [
     ["payee", r.raw_payee_pattern],
     ["kw", r.keyword],
     ["amt", amtRange(r.min_amount_pt, r.max_amount_pt)],
     ["time", r.time_window],
     ["day", r.day_type],
     ["acct", r.account_id],
-  ].filter(([, v]) => v);
+  ];
+  const conds: RoutePair[] = rawConds.filter((entry): entry is RoutePair => Boolean(entry[1]));
   const m = r.set_merchant_name || r.set_merchant_id;
   const c = r.set_category_name || r.set_category_id;
-  const acts = [r.set_note && `note:${r.set_note}`, m && `m:${m}`, c && `c:${c}`, r.set_kind];
-  return { conds, acts: acts.filter(Boolean) };
+  const acts = [
+    r.set_note && `note:${r.set_note}`,
+    m && `m:${m}`,
+    c && `c:${c}`,
+    r.set_kind,
+  ].filter((v): v is string => Boolean(v));
+  return { conds, acts };
 }
 
-function lookupMap(items, keysFn, prefix) {
-  const map = new Map();
+function lookupMap<T extends { id?: string; key?: string }>(
+  items: T[],
+  keysFn: (item: T) => Array<string | undefined>,
+  prefix: string,
+): Map<string, string> {
+  const map = new Map<string, string>();
   for (const item of items) {
     const nid = `${prefix}:${idOf(item)}`;
     for (const raw of keysFn(item)) {
@@ -72,18 +181,37 @@ function lookupMap(items, keysFn, prefix) {
   return map;
 }
 
-function pushEdge(ctx, src, dst, style = EDGE) {
+interface BuildContext {
+  nodes: RawRouteNode[];
+  edges: Edge[];
+  seen: Set<string>;
+  hasRule: Set<string>;
+}
+
+function pushEdge(
+  ctx: BuildContext,
+  src: string | undefined,
+  dst: string | undefined,
+  style: CSSProperties = EDGE_STYLE,
+) {
   const id = `${src}->${dst}`;
   if (!src || !dst || ctx.seen.has(id)) return;
   ctx.seen.add(id);
   ctx.edges.push({ id, source: src, target: dst, type: "smoothstep", style });
 }
 
-function pushNode(ctx, id, column, data) {
+function pushNode(ctx: BuildContext, id: string, column: number, data: RouteNodeData) {
   ctx.nodes.push({ id, type: "route", column, data });
 }
 
-function linkSource(ctx, rid, mNode, title, badges, rule) {
+function linkSource(
+  ctx: BuildContext,
+  rid: string,
+  mNode: string | undefined,
+  title: string,
+  badges: RoutePair[],
+  rule: RoutingMemoryRule | RoutingCatRule,
+) {
   if (mNode) {
     ctx.hasRule.add(mNode);
     return pushEdge(ctx, mNode, rid);
@@ -98,13 +226,31 @@ function linkSource(ctx, rid, mNode, title, badges, rule) {
   pushEdge(ctx, pid, rid);
 }
 
-function buildGraph(merchants, memories, catrules, categories) {
-  const mKeys = (m) => [idOf(m), m.name, m.name_en, m.name_ar, ...(m.aliases || [])];
-  const cKeys = (c) => [idOf(c), c.canonical, c.canonical_en, c.name_en, c.name_ar];
+function buildGraph(
+  merchants: RoutingMerchant[],
+  memories: RoutingMemoryRule[],
+  catrules: RoutingCatRule[],
+  categories: RoutingCategory[],
+) {
+  const mKeys = (m: RoutingMerchant) => [
+    idOf(m),
+    m.name,
+    m.name_en,
+    m.name_ar,
+    ...(m.aliases || []),
+  ];
+  const cKeys = (c: RoutingCategory) => [
+    idOf(c),
+    c.canonical,
+    c.canonical_en,
+    c.name_en,
+    c.name_ar,
+  ];
   const mMap = lookupMap(merchants, mKeys, "m");
   const cMap = lookupMap(categories, cKeys, "c");
-  const ctx = { nodes: [], edges: [], seen: new Set(), hasRule: new Set() };
-  const findCat = (...vals) => vals.map((v) => cMap.get(norm(v))).find(Boolean);
+  const ctx: BuildContext = { nodes: [], edges: [], seen: new Set(), hasRule: new Set() };
+  const findCat = (...vals: Array<string | undefined>) =>
+    vals.map((v) => cMap.get(norm(v))).find(Boolean);
 
   for (const m of merchants) {
     const id = idOf(m);
@@ -133,9 +279,16 @@ function buildGraph(merchants, memories, catrules, categories) {
     const searchText = joinText(label, r.pattern, r.match_type, r.scope, r.target_path);
     pushNode(ctx, rid, 1, { kind: "catrule", item: r, label, range, searchText });
     const isM = r.match_type === "merchant" || r.match_type === "merchant_amount";
-    const badges = [[r.match_type || "keyword", r.pattern || label]];
+    const badges: RoutePair[] = [[r.match_type || "keyword", r.pattern || label]];
     if (range) badges.push(["amt", range]);
-    linkSource(ctx, rid, isM ? mMap.get(norm(r.pattern)) : null, r.pattern || label, badges, r);
+    linkSource(
+      ctx,
+      rid,
+      isM ? mMap.get(norm(r.pattern)) : undefined,
+      r.pattern || label,
+      badges,
+      r,
+    );
     pushEdge(ctx, rid, findCat(r.target_category_id, r.target_path, r.target_path_en));
   });
   for (const c of categories) {
@@ -147,13 +300,13 @@ function buildGraph(merchants, memories, catrules, categories) {
   for (const m of merchants) {
     const mid = `m:${idOf(m)}`;
     if (m.rule_mode === "fixed" && m.category && !ctx.hasRule.has(mid)) {
-      pushEdge(ctx, mid, findCat(m.category), LEGACY);
+      pushEdge(ctx, mid, findCat(m.category), LEGACY_STYLE);
     }
   }
   return { nodes: ctx.nodes, edges: ctx.edges };
 }
 
-function NodeContent({ data, lang, t }) {
+function NodeContent({ data, lang, t }: { data: RouteNodeData; lang: Language; t: Dict }) {
   const { kind, item = {} } = data;
   if (kind === "pattern") {
     const chip =
@@ -191,7 +344,7 @@ function NodeContent({ data, lang, t }) {
           )}
         </div>
         <div className="flex items-center justify-between gap-2 text-[11px] text-muted">
-          <MoneyValue pt={item.total_pt || 0} className="font-medium text-ink" />
+          <MoneyValue pt={Number(item.total_pt) || 0} className="font-medium text-ink" />
           {isM && <span className="num text-faint">{item.count || 0}</span>}
         </div>
       </>
@@ -229,7 +382,7 @@ function NodeContent({ data, lang, t }) {
   );
 }
 
-function RouteCard({ data, selected }) {
+function RouteCard({ data, selected }: NodeProps<RouteRfNode>) {
   const { lang, t } = useLanguage();
   const { kind, item } = data;
   const muted = (kind === "memory" || kind === "catrule") && item?.enabled === false;
@@ -249,29 +402,47 @@ function RouteCard({ data, selected }) {
   );
 }
 
-const NODE_TYPES = { route: RouteCard };
+const NODE_TYPES: NodeTypes = { route: RouteCard };
 
-function detailsFor(data, lang) {
+function detailsFor(data: RouteNodeData, lang: Language): Array<string | undefined | false> {
   const { kind, item = {} } = data;
-  const kv = (pairs) => (pairs || []).map(([k, v]) => `${k}: ${v}`).join(" · ");
-  if (kind === "merchant") return [item.rule_mode || "auto", item.aliases?.slice(0, 5).join(", ")];
-  if (kind === "memory")
-    return [kv(data.conds), data.acts?.length && `-> ${data.acts.join(" · ")}`];
-  if (kind === "catrule")
+  const kv = (pairs?: RoutePair[]) => (pairs || []).map(([k, v]) => `${k}: ${v}`).join(" · ");
+  if (kind === "merchant") {
+    return [item.rule_mode || "auto", item.aliases?.slice(0, 5).join(", ")];
+  }
+  if (kind === "memory") {
+    return [kv(data.conds), Boolean(data.acts?.length) && `-> ${data.acts?.join(" · ")}`];
+  }
+  if (kind === "catrule") {
     return [
       `${item.match_type || "keyword"} · ${item.scope || "exact"} · "${item.pattern || ""}"`,
       data.range,
     ];
+  }
   if (kind === "pattern") return [kv(data.badges)];
   return [
     lang === "ar" ? item.canonical || item.canonical_en : item.canonical_en || item.canonical,
   ];
 }
 
-function Inspector({ node, lang, onClose, onSelectMerchant, onSelectRule, onSelectCategory }) {
+function Inspector({
+  node,
+  lang,
+  onClose,
+  onSelectMerchant,
+  onSelectRule,
+  onSelectCategory,
+}: {
+  node: RouteRfNode | null;
+  lang: Language;
+  onClose: () => void;
+  onSelectMerchant?: (m: RoutingMerchant) => void;
+  onSelectRule?: (r: RoutingMemoryRule | RoutingCatRule) => void;
+  onSelectCategory?: (c: RoutingCategory) => void;
+}) {
   if (!node) return null;
   const { kind, item } = node.data;
-  const tags = {
+  const tags: Record<RouteKind, string> = {
     merchant: pick(lang, "تاجر", "Merchant"),
     pattern: pick(lang, "نمط", "Pattern"),
     memory: pick(lang, "قاعدة ذاكرة", "Memory rule"),
@@ -284,11 +455,20 @@ function Inspector({ node, lang, onClose, onSelectMerchant, onSelectRule, onSele
       : kind === "category"
         ? catName(item, lang)
         : node.data.label || node.data.title;
-  const details = detailsFor(node.data, lang).filter(Boolean);
-  const handler =
-    kind === "merchant" ? onSelectMerchant : kind === "category" ? onSelectCategory : onSelectRule;
+  const details = detailsFor(node.data, lang).filter((v): v is string => Boolean(v));
   const arg = kind === "pattern" ? node.data.rule : item;
   const tone = kind === "memory" ? "brand" : kind === "catrule" ? "positive" : "neutral";
+  const canOpen =
+    Boolean(arg) &&
+    ((kind === "merchant" && Boolean(onSelectMerchant)) ||
+      (kind === "category" && Boolean(onSelectCategory)) ||
+      ((kind === "pattern" || kind === "memory" || kind === "catrule") && Boolean(onSelectRule)));
+  const handleOpen = () => {
+    if (!arg) return;
+    if (kind === "merchant") onSelectMerchant?.(arg as RoutingMerchant);
+    else if (kind === "category") onSelectCategory?.(arg as RoutingCategory);
+    else onSelectRule?.(arg as RoutingMemoryRule | RoutingCatRule);
+  };
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border bg-surface px-3 py-2 text-xs">
       <div className="min-w-0 flex-1 space-y-0.5">
@@ -305,8 +485,8 @@ function Inspector({ node, lang, onClose, onSelectMerchant, onSelectRule, onSele
         )}
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
-        {handler && arg && (
-          <Button size="xs" variant="secondary" onClick={() => handler(arg)}>
+        {canOpen && (
+          <Button size="xs" variant="secondary" onClick={handleOpen}>
             {pick(lang, "فتح", "Open")}
           </Button>
         )}
@@ -323,18 +503,23 @@ function Inspector({ node, lang, onClose, onSelectMerchant, onSelectRule, onSele
   );
 }
 
-function filterGraph(raw, activeOnly, search) {
+function filterGraph(
+  raw: { nodes: RawRouteNode[]; edges: Edge[] },
+  activeOnly: boolean,
+  search: string,
+): { nodes: RouteRfNode[]; edges: Edge[] } {
   const linked = new Set(raw.edges.flatMap((e) => [e.source, e.target]));
   const baseN = activeOnly ? raw.nodes.filter((n) => linked.has(n.id)) : raw.nodes;
   const baseIds = new Set(baseN.map((n) => n.id));
   const baseE = raw.edges.filter((e) => baseIds.has(e.source) && baseIds.has(e.target));
   const q = norm(search);
-  if (!q) return { nodes: layoutLayeredDag(baseN, baseE, LAYOUT), edges: baseE };
-  const keepN = new Set();
-  const keepE = new Set();
+  const edgeLikes = baseE as Array<{ id: string; source: string; target: string }>;
+  if (!q) return { nodes: layoutLayeredDag(baseN, edgeLikes, LAYOUT), edges: baseE };
+  const keepN = new Set<string>();
+  const keepE = new Set<string>();
   for (const n of baseN) {
     if (!n.data.searchText.includes(q)) continue;
-    const sub = connectedSubgraph(n.id, baseE);
+    const sub = connectedSubgraph(n.id, edgeLikes);
     for (const id of sub.nodeIds) keepN.add(id);
     for (const id of sub.edgeIds) keepE.add(id);
   }
@@ -342,11 +527,22 @@ function filterGraph(raw, activeOnly, search) {
   return {
     nodes: layoutLayeredDag(
       baseN.filter((n) => keepN.has(n.id)),
-      edges,
+      edges as Array<{ id: string; source: string; target: string }>,
       LAYOUT,
     ),
     edges,
   };
+}
+
+export interface RoutingGraphViewProps {
+  merchants?: RoutingMerchant[];
+  memories?: RoutingMemoryRule[];
+  catrules?: RoutingCatRule[];
+  categories?: RoutingCategory[];
+  onSelectMerchant?: (m: RoutingMerchant) => void;
+  onSelectRule?: (r: RoutingMemoryRule | RoutingCatRule) => void;
+  onSelectCategory?: (c: RoutingCategory) => void;
+  height?: number | string;
 }
 
 export function RoutingGraphView({
@@ -358,11 +554,11 @@ export function RoutingGraphView({
   onSelectRule,
   onSelectCategory,
   height = 540,
-}) {
+}: RoutingGraphViewProps) {
   const { lang, t } = useLanguage();
   const [search, setSearch] = useState("");
   const [activeOnly, setActiveOnly] = useState(false);
-  const [selectedId, setSelectedId] = useState(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const raw = useMemo(
     () => buildGraph(merchants, memories, catrules, categories),
     [merchants, memories, catrules, categories],
@@ -370,10 +566,16 @@ export function RoutingGraphView({
   const filtered = useMemo(() => filterGraph(raw, activeOnly, search), [raw, activeOnly, search]);
   const activeNode = filtered.nodes.find((n) => n.id === selectedId) || null;
   const hi = useMemo(
-    () => (activeNode ? connectedSubgraph(activeNode.id, filtered.edges) : null),
+    () =>
+      activeNode
+        ? connectedSubgraph(
+            activeNode.id,
+            filtered.edges as Array<{ id: string; source: string; target: string }>,
+          )
+        : null,
     [activeNode, filtered.edges],
   );
-  const nodes = useMemo(
+  const nodes = useMemo<RouteRfNode[]>(
     () =>
       filtered.nodes.map((n) => ({
         ...n,
@@ -382,13 +584,13 @@ export function RoutingGraphView({
       })),
     [filtered.nodes, activeNode, hi],
   );
-  const edges = useMemo(
+  const edges = useMemo<Edge[]>(
     () =>
       filtered.edges.map((e) =>
         !hi
           ? e
           : hi.edgeIds.has(e.id)
-            ? { ...e, style: { ...e.style, ...ACTIVE }, zIndex: 10 }
+            ? { ...e, style: { ...e.style, ...ACTIVE_STYLE }, zIndex: 10 }
             : { ...e, style: { ...e.style, opacity: DIM } },
       ),
     [filtered.edges, hi],
@@ -398,7 +600,7 @@ export function RoutingGraphView({
     "ابحث في التجار أو القواعد أو التصنيفات...",
     "Search merchants, rules, or categories...",
   );
-  const pills = [
+  const pills: Array<{ value: "all" | "active"; label: string }> = [
     { value: "all", label: pick(lang, "الكل", "All") },
     { value: "active", label: pick(lang, "النشطة فقط", "Active only") },
   ];

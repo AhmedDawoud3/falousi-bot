@@ -15,22 +15,44 @@ import {
   YAxis,
   ZAxis,
 } from "recharts";
-import { AXIS_PROPS, ChartLegend, ChartTooltipBox, GRID_PROPS } from "../charts/ChartWidgets.jsx";
-import { catLabel, catPathLabel, useLanguage } from "../i18n/index.jsx";
-import { egp, formatNumber } from "../ui/money.js";
-import { Badge, EmptyState, Segmented } from "../ui/ui.jsx";
-import { CAT_OTHER_COLOR, CAT_PALETTE } from "./CategoryTreemap.jsx";
+import { AXIS_PROPS, ChartLegend, ChartTooltipBox, GRID_PROPS } from "@/charts/ChartWidgets";
+import { catLabel, catPathLabel, useLanguage } from "@/i18n";
+import type { CategoryNode } from "@/types/domain";
+import { egp, formatNumber } from "@/ui/money";
+import { Badge, EmptyState, Segmented } from "@/ui/ui";
+import { CAT_OTHER_COLOR, CAT_PALETTE } from "./CategoryTreemap";
 
-export function CategoryTrendsChart({ trends, compact = false }) {
+export interface TrendSeriesItem extends CategoryNode {
+  share_drift_pct?: number;
+}
+
+export interface TrendPoint {
+  month: string;
+  shares?: Record<string, number>;
+  values?: Record<string, number>;
+}
+
+export interface CategoryTrendsData {
+  series?: TrendSeriesItem[];
+  points?: TrendPoint[];
+}
+
+export function CategoryTrendsChart({
+  trends,
+  compact = false,
+}: {
+  trends?: CategoryTrendsData | null;
+  compact?: boolean;
+}) {
   const { lang, t } = useLanguage();
-  const [mode, setMode] = useState("egp");
+  const [mode, setMode] = useState<"egp" | "share" | "topk">("egp");
   const series = trends?.series || [];
   const points = trends?.points || [];
 
   const rows = useMemo(
     () =>
       points.map((pt) => {
-        const obj = { month: pt.month.slice(2) };
+        const obj: Record<string, string | number> = { month: pt.month.slice(2) };
         for (const s of series) {
           obj[s.id] =
             mode === "share" ? pt.shares?.[s.id] || 0 : Math.round((pt.values?.[s.id] || 0) / 100);
@@ -70,7 +92,11 @@ export function CategoryTrendsChart({ trends, compact = false }) {
               <XAxis dataKey="month" {...AXIS_PROPS} />
               <YAxis {...AXIS_PROPS} width={44} />
               <Tooltip
-                content={<ChartTooltipBox formatter={(v) => `${formatNumber(v)} ${t.egp}`} />}
+                content={
+                  <ChartTooltipBox
+                    formatter={(v) => `${formatNumber(Array.isArray(v) ? v[0] : v)} ${t.egp}`}
+                  />
+                }
               />
               {series.slice(0, 5).map((s, idx) => (
                 <Line
@@ -96,7 +122,11 @@ export function CategoryTrendsChart({ trends, compact = false }) {
               <Tooltip
                 content={
                   <ChartTooltipBox
-                    formatter={(v) => (mode === "share" ? `${v}%` : `${formatNumber(v)} ${t.egp}`)}
+                    formatter={(v) =>
+                      mode === "share"
+                        ? `${Array.isArray(v) ? v[0] : v}%`
+                        : `${formatNumber(Array.isArray(v) ? v[0] : v)} ${t.egp}`
+                    }
                   />
                 }
               />
@@ -119,7 +149,13 @@ export function CategoryTrendsChart({ trends, compact = false }) {
   );
 }
 
-function MiniSparkline({ values = [], anomaly = "normal" }) {
+function MiniSparkline({
+  values = [],
+  anomaly = "normal",
+}: {
+  values?: number[];
+  anomaly?: string;
+}) {
   if (!values.length) return null;
   const max = Math.max(...values, 1);
   const w = 56;
@@ -139,16 +175,43 @@ function MiniSparkline({ values = [], anomaly = "normal" }) {
   );
 }
 
-export function CategoryStatsTable({ profiles = [], onSelectCategory }) {
+export interface CategoryProfile extends CategoryNode {
+  anomaly?: string;
+  robust_z?: number;
+  median_pt?: number;
+  mean_pt?: number;
+  p90_pt?: number;
+  max_pt?: number;
+  iqr_pt?: number;
+  sparkline?: number[];
+}
+
+type SortKey =
+  | "total_pt"
+  | "share_pct"
+  | "count"
+  | "median_pt"
+  | "mean_pt"
+  | "p90_pt"
+  | "max_pt"
+  | "iqr_pt";
+
+export function CategoryStatsTable({
+  profiles = [],
+  onSelectCategory,
+}: {
+  profiles?: CategoryProfile[];
+  onSelectCategory?: (profile: CategoryProfile) => void;
+}) {
   const { lang, t } = useLanguage();
-  const [sortKey, setSortKey] = useState("total_pt");
+  const [sortKey, setSortKey] = useState<SortKey>("total_pt");
   const [desc, setDesc] = useState(true);
 
   const sorted = useMemo(() => {
     const arr = [...profiles];
     arr.sort((a, b) => {
-      const av = a[sortKey] ?? 0;
-      const bv = b[sortKey] ?? 0;
+      const av = Number(a[sortKey] ?? 0);
+      const bv = Number(b[sortKey] ?? 0);
       return desc ? bv - av : av - bv;
     });
     return arr;
@@ -156,7 +219,7 @@ export function CategoryStatsTable({ profiles = [], onSelectCategory }) {
 
   if (!profiles.length) return <EmptyState message={t.noData} />;
 
-  const toggleSort = (key) => {
+  const toggleSort = (key: SortKey) => {
     if (sortKey === key) setDesc((d) => !d);
     else {
       setSortKey(key);
@@ -164,7 +227,7 @@ export function CategoryStatsTable({ profiles = [], onSelectCategory }) {
     }
   };
 
-  const cols = [
+  const cols: Array<[SortKey, string]> = [
     ["total_pt", t.categoriesUi.analytics.colTotal],
     ["share_pct", t.categoriesUi.analytics.colShare],
     ["count", t.categoriesUi.analytics.colCount],
@@ -209,7 +272,7 @@ export function CategoryStatsTable({ profiles = [], onSelectCategory }) {
                   {p.anomaly === "high" && (
                     <Badge tone="negative">
                       {t.categoriesUi.analytics.anomalyBadge}{" "}
-                      {p.robust_z > 0 ? `+${p.robust_z}σ` : ""}
+                      {(p.robust_z || 0) > 0 ? `+${p.robust_z}σ` : ""}
                     </Badge>
                   )}
                 </div>
@@ -233,9 +296,32 @@ export function CategoryStatsTable({ profiles = [], onSelectCategory }) {
   );
 }
 
-export function FrequencyTicketScatter({ quadrant, onSelectCategory }) {
+export interface QuadrantPoint extends CategoryNode {
+  median_ticket_pt?: number;
+}
+
+export interface QuadrantData {
+  points?: QuadrantPoint[];
+  median_count?: number;
+  median_ticket_pt?: number;
+}
+
+interface ScatterPoint extends QuadrantPoint {
+  label: string;
+  ticketEgp: number;
+  totalEgp: number;
+  color: string;
+}
+
+export function FrequencyTicketScatter({
+  quadrant,
+  onSelectCategory,
+}: {
+  quadrant?: QuadrantData | null;
+  onSelectCategory?: (node: QuadrantPoint) => void;
+}) {
   const { lang, t } = useLanguage();
-  const points = useMemo(
+  const points = useMemo<ScatterPoint[]>(
     () =>
       (quadrant?.points || []).map((p, idx) => ({
         ...p,
@@ -266,19 +352,19 @@ export function FrequencyTicketScatter({ quadrant, onSelectCategory }) {
             width={44}
           />
           <ZAxis type="number" dataKey="totalEgp" range={[60, 420]} />
-          {quadrant?.median_count > 0 && (
-            <ReferenceLine x={quadrant.median_count} stroke="var(--grid)" strokeDasharray="4 4" />
+          {(quadrant?.median_count || 0) > 0 && (
+            <ReferenceLine x={quadrant?.median_count} stroke="var(--grid)" strokeDasharray="4 4" />
           )}
-          {quadrant?.median_ticket_pt > 0 && (
+          {(quadrant?.median_ticket_pt || 0) > 0 && (
             <ReferenceLine
-              y={Math.round(quadrant.median_ticket_pt / 100)}
+              y={Math.round((quadrant?.median_ticket_pt || 0) / 100)}
               stroke="var(--grid)"
               strokeDasharray="4 4"
             />
           )}
           <Tooltip
             content={({ active, payload }) => {
-              const row = payload?.[0]?.payload;
+              const row = payload?.[0]?.payload as ScatterPoint | undefined;
               if (!active || !row) return null;
               return (
                 <ChartTooltipBox
@@ -301,7 +387,13 @@ export function FrequencyTicketScatter({ quadrant, onSelectCategory }) {
               );
             }}
           />
-          <Scatter data={points} onClick={(node) => node && onSelectCategory?.(node)}>
+          <Scatter
+            data={points}
+            onClick={(node) => {
+              const pt = node as unknown as ScatterPoint | undefined;
+              if (pt) onSelectCategory?.(pt);
+            }}
+          >
             {points.map((p) => (
               <Cell key={p.id} fill={p.color} fillOpacity={0.85} className="cursor-pointer" />
             ))}
@@ -312,7 +404,17 @@ export function FrequencyTicketScatter({ quadrant, onSelectCategory }) {
   );
 }
 
-export function ParetoCard({ pareto }) {
+export interface ParetoCurveItem extends CategoryNode {
+  cumulative_pct?: number;
+}
+
+export interface ParetoData {
+  curve?: ParetoCurveItem[];
+  hhi?: number;
+  top3_share_pct?: number;
+}
+
+export function ParetoCard({ pareto }: { pareto?: ParetoData | null }) {
   const { lang, t } = useLanguage();
   const curve = useMemo(
     () =>
@@ -328,10 +430,10 @@ export function ParetoCard({ pareto }) {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <Badge tone="brand">
-          {t.categoriesUi.analytics.hhiLabel}: {pareto.hhi}
+          {t.categoriesUi.analytics.hhiLabel}: {pareto?.hhi}
         </Badge>
         <Badge tone="neutral">
-          {t.categoriesUi.analytics.top3Label}: {pareto.top3_share_pct}%
+          {t.categoriesUi.analytics.top3Label}: {pareto?.top3_share_pct}%
         </Badge>
       </div>
       <div className="h-56" dir="ltr">

@@ -1,20 +1,51 @@
 import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { AXIS_PROPS, ChartLegend, ChartTooltipBox, GRID_PROPS } from "../charts/ChartWidgets.jsx";
-import { catLabel, useLanguage } from "../i18n/index.jsx";
-import { egp, formatNumber } from "../ui/money.js";
-import { EmptyState, Panel, PanelHeader } from "../ui/ui.jsx";
+import { AXIS_PROPS, ChartLegend, ChartTooltipBox, GRID_PROPS } from "@/charts/ChartWidgets";
+import { catLabel, useLanguage } from "@/i18n";
+import type { CategoryNode } from "@/types/domain";
+import { egp, formatNumber } from "@/ui/money";
+import { EmptyState, Panel, PanelHeader } from "@/ui/ui";
 import {
+  type CategoryProfile,
   CategoryStatsTable,
   CategoryTrendsChart,
+  type CategoryTrendsData,
   FrequencyTicketScatter,
   ParetoCard,
-} from "./CategoryStatsWidgets.jsx";
-import { CategoryTreemap } from "./CategoryTreemap.jsx";
-import { merchantName } from "./merchantLabel.js";
-import { VarianceBridgeChart } from "./VarianceBridgeChart.jsx";
+  type ParetoData,
+  type QuadrantData,
+} from "./CategoryStatsWidgets";
+import { CategoryTreemap, type TreemapNode } from "./CategoryTreemap";
+import { type MerchantLabelLike, merchantName } from "./merchantLabel";
+import { VarianceBridgeChart, type VarianceBridgeData } from "./VarianceBridgeChart";
 
-export function CategoryHeatmap({ heatmap, isWeekday = false }) {
+interface HeatmapColumn extends MerchantLabelLike {
+  key: string;
+  label?: string;
+}
+
+interface HeatmapCell {
+  col: string;
+  pt: number;
+}
+
+interface HeatmapRow extends CategoryNode {
+  cells: HeatmapCell[];
+}
+
+export interface CategoryHeatmapData {
+  columns?: Array<string | HeatmapColumn>;
+  rows?: HeatmapRow[];
+  max_pt?: number;
+}
+
+export function CategoryHeatmap({
+  heatmap,
+  isWeekday = false,
+}: {
+  heatmap?: CategoryHeatmapData | null;
+  isWeekday?: boolean;
+}) {
   const { lang, t } = useLanguage();
   const cols = heatmap?.columns || [];
   const rows = heatmap?.rows || [];
@@ -84,7 +115,22 @@ export function CategoryHeatmap({ heatmap, isWeekday = false }) {
   );
 }
 
-export function ModelTelemetryPanel({ telemetry }) {
+export interface TelemetryData {
+  source_mix?: {
+    rule?: number;
+    ai?: number;
+    owner?: number;
+    uncategorized?: number;
+  };
+  total_categorizable?: number;
+  coverage_pct?: number;
+  rule_hit_rate_pct?: number;
+  ai_override_rate_pct?: number;
+  needs_review_count?: number;
+  confidence_histogram?: Array<{ bucket: string; count: number }>;
+}
+
+export function ModelTelemetryPanel({ telemetry }: { telemetry?: TelemetryData | null }) {
   const { t } = useLanguage();
   if (!telemetry) return <EmptyState message={t.noData} />;
   const mix = telemetry.source_mix || {};
@@ -160,7 +206,7 @@ export function ModelTelemetryPanel({ telemetry }) {
         />
       </div>
 
-      {telemetry.confidence_histogram?.length > 0 && (
+      {(telemetry.confidence_histogram?.length || 0) > 0 && (
         <div>
           <div className="text-xs font-medium text-muted mb-1.5">
             {t.categoriesUi.analytics.confHist}
@@ -182,11 +228,43 @@ export function ModelTelemetryPanel({ telemetry }) {
   );
 }
 
-export function CategoryAnalyticsGrid({ analytics, baseline, onBaselineChange, onSelectCategory }) {
+export interface CategoryAnalyticsData {
+  month?: string;
+  months?: string[];
+  hierarchy?: TreemapNode[];
+  variance_bridge?: VarianceBridgeData | null;
+  trends?: CategoryTrendsData | null;
+  profiles?: CategoryProfile[];
+  quadrant?: QuadrantData | null;
+  pareto?: ParetoData | null;
+  heatmaps?: {
+    weekday?: CategoryHeatmapData | null;
+    merchant?: CategoryHeatmapData | null;
+  };
+  telemetry?: TelemetryData | null;
+  [key: string]: unknown;
+}
+
+export function CategoryAnalyticsGrid({
+  analytics,
+  baseline,
+  onBaselineChange,
+  onSelectCategory,
+}: {
+  analytics?: CategoryAnalyticsData | null;
+  baseline: string;
+  onBaselineChange?: (next: string) => void;
+  onSelectCategory?: (target: {
+    id?: string;
+    canonical?: string;
+    label?: string;
+    name?: string;
+  }) => void;
+}) {
   const { t } = useLanguage();
   const [zoomId, setZoomId] = useState("");
   const anomalyMap = useMemo(() => {
-    const out = {};
+    const out: Record<string, string | undefined> = {};
     for (const p of analytics?.profiles || []) out[p.id] = p.anomaly;
     return out;
   }, [analytics]);

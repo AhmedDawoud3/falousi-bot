@@ -1,9 +1,25 @@
 import clsx from "clsx";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconArrowDown, IconArrowUp, IconCheck, IconRotateCcw } from "../ui/Icons.jsx";
-import { Button, Sheet } from "../ui/ui.jsx";
-import { ALL_KPIS, ANALYTICS_PRESETS } from "./chartsPrefs.js";
-import { ModePills } from "./WidgetControls.jsx";
+import { useLanguage } from "@/i18n";
+import { IconArrowDown, IconArrowUp, IconCheck, IconRotateCcw } from "@/ui/Icons";
+import { Button, Sheet } from "@/ui/ui";
+import {
+  ALL_KPIS,
+  ANALYTICS_PRESETS,
+  type ChartPrefs,
+  type KpiId,
+  type WidgetConfig,
+  type WidgetId,
+} from "./chartsPrefs";
+import { ModePills } from "./WidgetControls";
+
+export interface AnalyticsCustomizeSheetProps {
+  open: boolean;
+  onClose: () => void;
+  prefs: ChartPrefs;
+  onApplyPreset: (presetKey: string) => void;
+  onUpdatePrefs: (next: ChartPrefs) => void;
+  onReset: () => void;
+}
 
 export function AnalyticsCustomizeSheet({
   open,
@@ -12,22 +28,22 @@ export function AnalyticsCustomizeSheet({
   onApplyPreset,
   onUpdatePrefs,
   onReset,
-}) {
+}: AnalyticsCustomizeSheetProps) {
   const { t } = useLanguage();
 
-  function toggleKpi(kpiId) {
+  function toggleKpi(kpiId: KpiId) {
     const has = prefs.kpis.includes(kpiId);
     if (has && prefs.kpis.length <= 1) return;
     const next = has ? prefs.kpis.filter((k) => k !== kpiId) : [...prefs.kpis, kpiId];
     onUpdatePrefs({ ...prefs, activePreset: "custom", kpis: next });
   }
 
-  function updateWidget(id, patch) {
+  function updateWidget(id: WidgetId, patch: Partial<WidgetConfig>) {
     const next = prefs.widgets.map((w) => (w.id === id ? { ...w, ...patch } : w));
     onUpdatePrefs({ ...prefs, activePreset: "custom", widgets: next });
   }
 
-  function moveWidget(idx, dir) {
+  function moveWidget(idx: number, dir: number) {
     const nextIdx = idx + dir;
     if (nextIdx < 0 || nextIdx >= prefs.widgets.length) return;
     const copy = [...prefs.widgets];

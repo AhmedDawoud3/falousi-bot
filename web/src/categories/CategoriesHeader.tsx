@@ -1,8 +1,29 @@
 import { toast } from "sonner";
-import { api } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconPlus } from "../ui/Icons.jsx";
-import { Button, PageHeader, Panel, Segmented, Select, UnderlineTabs } from "../ui/ui.jsx";
+import { api } from "@/api/api";
+import { useLanguage } from "@/i18n";
+import { IconPlus } from "@/ui/Icons";
+import { Button, PageHeader, Panel, Segmented, Select, UnderlineTabs } from "@/ui/ui";
+
+export type CategoryTabId = "analytics" | "tree" | "merchants" | "rules" | "review";
+
+export interface CategoriesAnalyticsSummary {
+  month?: string;
+  months?: string[];
+  [key: string]: unknown;
+}
+
+export interface CategoriesHeaderProps {
+  lastUndo: string;
+  setLastUndo: (id: string) => void;
+  loadAll: () => Promise<void> | void;
+  setRebuildPreview: (val: null) => void;
+  setRebuildOpen: (open: boolean) => void;
+  setNewOpen: (open: boolean) => void;
+  tab: CategoryTabId;
+  setTab: (tab: CategoryTabId) => void;
+  categoriesCount: number;
+  reviewCount: number;
+}
 
 export function CategoriesHeader({
   lastUndo,
@@ -15,7 +36,7 @@ export function CategoriesHeader({
   setTab,
   categoriesCount,
   reviewCount,
-}) {
+}: CategoriesHeaderProps) {
   const { t } = useLanguage();
   return (
     <>
@@ -74,6 +95,19 @@ export function CategoriesHeader({
   );
 }
 
+export interface AnalyticsFilterBarProps {
+  range: string;
+  setRange: (val: string) => void;
+  month: string;
+  setMonth: (val: string) => void;
+  monthsList: string[];
+  analytics: CategoriesAnalyticsSummary | null;
+  baseline: string;
+  setBaseline: (val: string) => void;
+  basis: string;
+  setBasis: (val: string) => void;
+}
+
 export function AnalyticsFilterBar({
   range,
   setRange,
@@ -85,7 +119,7 @@ export function AnalyticsFilterBar({
   setBaseline,
   basis,
   setBasis,
-}) {
+}: AnalyticsFilterBarProps) {
   const { t } = useLanguage();
   return (
     <Panel padding="p-3.5">

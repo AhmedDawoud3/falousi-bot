@@ -1,18 +1,66 @@
-import { useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api, dataChangedMatches, getCached, onDataChanged } from "../api/api.js";
-import { catPathLabel, useLanguage } from "../i18n/index.jsx";
-import { IconPlus, IconTrash } from "../ui/Icons.jsx";
-import { egp } from "../ui/money.js";
-import { Badge, Button, Field, Input, Panel, PanelHeader, Select } from "../ui/ui.jsx";
+import { api, dataChangedMatches, getCached, onDataChanged } from "@/api/api";
+import { catPathLabel, useLanguage } from "@/i18n";
+import type { CategoryNode } from "@/types/domain";
+import { IconPlus, IconTrash } from "@/ui/Icons";
+import { egp } from "@/ui/money";
+import { Badge, Button, Field, Input, Panel, PanelHeader, Select } from "@/ui/ui";
 
-export function CategoryRulesPanel({ categories: propCategories = null, showGuardrails = true }) {
+interface CategoryRuleItem {
+  id: string;
+  name?: string;
+  pattern: string;
+  match_type?: string;
+  scope?: string;
+  priority?: number;
+  hits?: number;
+  enabled?: boolean;
+  target_path?: string;
+  target_path_en?: string;
+  [key: string]: unknown;
+}
+
+interface CatRuleTestMatch {
+  id: string;
+  note?: string;
+  merchant?: string;
+  amount_pt?: number;
+}
+
+interface CatRuleTestResult {
+  count?: number;
+  matches?: CatRuleTestMatch[];
+  sample?: CatRuleTestMatch[];
+}
+
+interface SettingsGuardrails {
+  cat_confidence_threshold?: number | null;
+  cat_max_auto_split?: number | null;
+  cat_rule_suggest_min?: number | null;
+  [key: string]: unknown;
+}
+
+export interface CategoryRulesPanelProps {
+  categories?: CategoryNode[] | null;
+  showGuardrails?: boolean;
+}
+
+export function CategoryRulesPanel({
+  categories: propCategories = null,
+  showGuardrails = true,
+}: CategoryRulesPanelProps) {
   const { lang, t } = useLanguage();
-  const initialRules = getCached("catrules")?.data || null;
-  const initialCfg = showGuardrails ? getCached("settings")?.data || null : null;
-  const [rules, setRules] = useState(() => initialRules?.rules || []);
-  const [categories, setCategories] = useState(
-    () => propCategories || getCached("categories")?.data?.categories || [],
+  const initialRules = getCached<{ rules?: CategoryRuleItem[] }>("catrules")?.data || null;
+  const initialCfg = showGuardrails
+    ? getCached<SettingsGuardrails>("settings")?.data || null
+    : null;
+  const [rules, setRules] = useState<CategoryRuleItem[]>(() => initialRules?.rules || []);
+  const [categories, setCategories] = useState<CategoryNode[]>(
+    () =>
+      propCategories ||
+      getCached<{ categories?: CategoryNode[] }>("categories")?.data?.categories ||
+      [],
   );
   const [loading, setLoading] = useState(() => !initialRules);
   const [busy, setBusy] = useState(false);
@@ -26,7 +74,7 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
   const [minEgp, setMinEgp] = useState("");
   const [maxEgp, setMaxEgp] = useState("");
   const [kindFilter, setKindFilter] = useState("");
-  const [testResult, setTestResult] = useState(null);
+  const [testResult, setTestResult] = useState<CatRuleTestResult | null>(null);
 
   const [confThreshold, setConfThreshold] = useState(() =>
     initialCfg?.cat_confidence_threshold != null
@@ -42,13 +90,12 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
 
   const load = useCallback(async () => {
     try {
-      const reqs = [api("catrules")];
-      if (!propCategories) reqs.push(api("categories"));
-      if (showGuardrails) reqs.push(api("settings"));
-      const [rulesRes, secondRes, thirdRes] = await Promise.all(reqs);
+      const [rulesRes, catsRes, cfgRes] = await Promise.all([
+        api<{ rules?: CategoryRuleItem[] }>("catrules"),
+        propCategories ? Promise.resolve(null) : api<{ categories?: CategoryNode[] }>("categories"),
+        showGuardrails ? api<SettingsGuardrails>("settings") : Promise.resolve(null),
+      ]);
       setRules(rulesRes?.rules || []);
-      const catsRes = !propCategories ? secondRes : null;
-      const cfgRes = showGuardrails ? (propCategories ? secondRes : thirdRes) : null;
       if (catsRes?.categories) setCategories(catsRes.categories);
       if (cfgRes) {
         if (cfgRes.cat_confidence_threshold != null)
@@ -95,7 +142,10 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
     if (!pattern.trim() || !targetId) return;
     setBusy(true);
     try {
-      const res = await api("catrules/test", { method: "POST", body: buildPayload() });
+      const res = await api<CatRuleTestResult>("catrules/test", {
+        method: "POST",
+        body: buildPayload(),
+      });
       setTestResult(res);
     } catch {
       toast.error(t.chatUi.failed);
@@ -104,7 +154,7 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
     }
   }
 
-  async function handleCreateRule(e) {
+  async function handleCreateRule(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!pattern.trim() || !targetId) return;
     setBusy(true);
@@ -123,7 +173,7 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
     }
   }
 
-  async function toggleRule(rule, patch) {
+  async function toggleRule(rule: CategoryRuleItem, patch: Record<string, unknown>) {
     setBusy(true);
     try {
       await api(`catrules/${encodeURIComponent(rule.id)}`, { method: "PATCH", body: patch });
@@ -134,7 +184,7 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
     }
   }
 
-  async function deleteRule(ruleId) {
+  async function deleteRule(ruleId: string) {
     setBusy(true);
     try {
       await api(`catrules/${encodeURIComponent(ruleId)}`, { method: "DELETE" });
@@ -145,7 +195,7 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
     }
   }
 
-  async function saveGuardrails(e) {
+  async function saveGuardrails(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
     try {
@@ -186,11 +236,13 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
           </Field>
           <Field label={t.categoriesUi.rulesUi.matchType}>
             <Select compact value={matchType} onChange={(e) => setMatchType(e.target.value)}>
-              {Object.entries(t.categoriesUi.rulesUi.matchTypes).map(([k, lbl]) => (
-                <option key={k} value={k}>
-                  {lbl}
-                </option>
-              ))}
+              {Object.entries(t.categoriesUi.rulesUi.matchTypes as Record<string, string>).map(
+                ([k, lbl]) => (
+                  <option key={k} value={k}>
+                    {lbl}
+                  </option>
+                ),
+              )}
             </Select>
           </Field>
           <Field label={t.categoriesUi.rulesUi.pattern}>
@@ -211,11 +263,14 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
           <Field label={t.categoriesUi.rulesUi.targetCategory} className="sm:col-span-2">
             <Select compact value={targetId} onChange={(e) => setTargetId(e.target.value)} required>
               <option value="">—</option>
-              {categories.map((c) => (
-                <option key={c.id || c.key} value={c.id || c.key}>
-                  {catPathLabel(c, lang)}
-                </option>
-              ))}
+              {categories.map((c) => {
+                const cid = String(c.id || c.key || "");
+                return (
+                  <option key={cid} value={cid}>
+                    {catPathLabel(c, lang)}
+                  </option>
+                );
+              })}
             </Select>
           </Field>
           <Field label={t.categoriesUi.rulesUi.priority}>

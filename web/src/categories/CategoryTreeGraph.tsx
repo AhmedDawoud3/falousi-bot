@@ -1,21 +1,39 @@
-import { Handle, Position } from "@xyflow/react";
+import {
+  type Edge,
+  Handle,
+  type Node,
+  type NodeProps,
+  type NodeTypes,
+  Position,
+} from "@xyflow/react";
 import clsx from "clsx";
-import { useMemo } from "react";
-import { useLanguage } from "../i18n/index.jsx";
-import { FlowCanvas } from "../ui/FlowCanvas.jsx";
-import { layoutLayeredDag } from "../ui/flowLayout.js";
-import { egp } from "../ui/money.js";
-import { MoneyValue } from "../ui/ui.jsx";
+import { type CSSProperties, useMemo } from "react";
+import { useLanguage } from "@/i18n";
+import type { CategoryNode, Dict, Language } from "@/types/domain";
+import { FlowCanvas } from "@/ui/FlowCanvas";
+import { layoutLayeredDag } from "@/ui/flowLayout";
+import { egp } from "@/ui/money";
+import { MoneyValue } from "@/ui/ui";
 
 const LAYOUT_OPTIONS = {
-  direction: "TB",
+  direction: "TB" as const,
   colGap: 230,
   rowGap: 125,
   nodeWidth: 210,
   nodeHeight: 88,
 };
 
-const DIFF_META = {
+type DiffStatus = "added" | "modified" | "deleted";
+
+interface DiffMetaEntry {
+  card: string;
+  badge: string;
+  dot: string;
+  edge: CSSProperties;
+  label: [string, string, string];
+}
+
+const DIFF_META: Record<DiffStatus, DiffMetaEntry> = {
   added: {
     card: "border-positive bg-positive-soft",
     badge: "border-positive bg-surface text-positive-ink",
@@ -42,16 +60,72 @@ const DIFF_META = {
 const ADDED_KEYS = ["add", "added", "create", "created"];
 const DELETED_KEYS = ["delete", "deleted", "merge", "merged", "remove", "removed"];
 const MOD_KEYS = ["modified", "move", "moved", "pin", "promote", "rename", "renamed", "reparent"];
-const STATUS_MAP = Object.fromEntries([
-  ...ADDED_KEYS.map((k) => [k, "added"]),
-  ...DELETED_KEYS.map((k) => [k, "deleted"]),
-  ...[...MOD_KEYS, "split", "update", "updated"].map((k) => [k, "modified"]),
+const STATUS_MAP: Record<string, DiffStatus> = Object.fromEntries([
+  ...ADDED_KEYS.map((k) => [k, "added" as DiffStatus]),
+  ...DELETED_KEYS.map((k) => [k, "deleted" as DiffStatus]),
+  ...[...MOD_KEYS, "split", "update", "updated"].map((k) => [k, "modified" as DiffStatus]),
 ]);
 
-const DEFAULT_EDGE_STYLE = { stroke: "var(--control)", strokeWidth: 1.5 };
+const DEFAULT_EDGE_STYLE: CSSProperties = { stroke: "var(--control)", strokeWidth: 1.5 };
 const HANDLE_CLASS = "!h-1.5 !w-1.5 !border-0 !bg-control";
-const nodeId = (node) => String(node?.id || node?.key || "");
-const syntheticNode = (id, nameEn, nameAr = nameEn, parentId = "") => ({
+
+export interface CategoryTreeNode extends CategoryNode {
+  key?: string;
+  canonical?: string;
+  limit_pt?: number;
+  pinned?: boolean;
+  description?: string;
+  depth?: number;
+}
+
+export interface CommandPreviewOp {
+  op?: string;
+  target_id?: string;
+  name_en?: string;
+  name_ar?: string;
+  children?: Array<{ key: string; name_en?: string; name_ar?: string }>;
+  [key: string]: unknown;
+}
+
+export interface CommandPreviewBeforeAfter {
+  id: string;
+  before?: string;
+  after?: string;
+  status?: string;
+  change?: string;
+  action?: string;
+  op?: string;
+}
+
+export interface CommandPreviewData {
+  summary?: string;
+  affected_entries?: number;
+  warnings?: string[];
+  operations?: CommandPreviewOp[];
+  before_after?: CommandPreviewBeforeAfter[];
+}
+
+interface DiffEntry {
+  status: DiffStatus;
+  after: string;
+}
+
+interface CategoryRfNodeData extends Record<string, unknown> {
+  node: CategoryTreeNode;
+  diff: DiffEntry | null;
+}
+
+type CategoryRfNode = Node<CategoryRfNodeData, "categoryNode">;
+
+const nodeId = (node: Partial<CategoryTreeNode> | null | undefined): string =>
+  String(node?.id || node?.key || "");
+
+const syntheticNode = (
+  id: string,
+  nameEn: string,
+  nameAr = nameEn,
+  parentId = "",
+): CategoryTreeNode => ({
   id,
   parent_id: parentId,
   name_en: nameEn,
@@ -78,20 +152,24 @@ function LockIcon() {
   );
 }
 
-function diffLabel(status, lang, t) {
+function diffLabel(status: DiffStatus, lang: Language, t: Dict): string {
   const entry = DIFF_META[status]?.label;
   if (!entry) return "";
   return t.categoriesUi?.[entry[0]] || (lang === "ar" ? entry[1] : entry[2]);
 }
 
-function statusFromItem(item) {
+function statusFromItem(item: CommandPreviewBeforeAfter): DiffStatus {
   const raw = String(item.status || item.change || item.action || item.op || "").toLowerCase();
   if (STATUS_MAP[raw]) return STATUS_MAP[raw];
   if (!item.before && item.after) return "added";
   return !item.after || item.after === "(uncategorized)" ? "deleted" : "modified";
 }
 
-function applyOpDiffs(ops, diffMap, synthetic) {
+function applyOpDiffs(
+  ops: CommandPreviewOp[],
+  diffMap: Map<string, DiffEntry>,
+  synthetic: CategoryTreeNode[],
+) {
   for (const op of ops) {
     if (!op?.target_id) continue;
     const status = STATUS_MAP[String(op.op || "").toLowerCase()];
@@ -106,9 +184,9 @@ function applyOpDiffs(ops, diffMap, synthetic) {
   }
 }
 
-function buildDiffState(commandPreview) {
-  const diffMap = new Map();
-  const synthetic = [];
+function buildDiffState(commandPreview?: CommandPreviewData | null) {
+  const diffMap = new Map<string, DiffEntry>();
+  const synthetic: CategoryTreeNode[] = [];
   if (!commandPreview) return { diffMap, synthetic, active: false };
   applyOpDiffs(commandPreview.operations || [], diffMap, synthetic);
   for (const item of commandPreview.before_after || []) {
@@ -122,19 +200,23 @@ function buildDiffState(commandPreview) {
   return { diffMap, synthetic, active: diffMap.size > 0 };
 }
 
-function buildEdges(merged, diffMap) {
+function buildEdges(merged: CategoryTreeNode[], diffMap: Map<string, DiffEntry>): Edge[] {
   const allIds = new Set(merged.map(nodeId));
   return merged.flatMap((n) => {
     const id = nodeId(n);
     const parentId = String(n.parent_id || "");
     if (!parentId || !allIds.has(parentId) || parentId === id) return [];
-    const style = DIFF_META[diffMap.get(id)?.status]?.edge || DEFAULT_EDGE_STYLE;
+    const status = diffMap.get(id)?.status;
+    const style = (status ? DIFF_META[status]?.edge : undefined) || DEFAULT_EDGE_STYLE;
     return [{ id: `${parentId}->${id}`, source: parentId, target: id, type: "smoothstep", style }];
   });
 }
 
-function buildGraphData(tree, commandPreview) {
-  const base = Array.isArray(tree) ? tree.filter(nodeId) : [];
+function buildGraphData(
+  tree: CategoryTreeNode[],
+  commandPreview?: CommandPreviewData | null,
+): { nodes: CategoryRfNode[]; edges: Edge[]; diffActive: boolean } {
+  const base = Array.isArray(tree) ? tree.filter((n) => Boolean(nodeId(n))) : [];
   const { diffMap, synthetic, active } = buildDiffState(commandPreview);
   const seen = new Set(base.map(nodeId));
   const merged = [...base, ...synthetic.filter((n) => !seen.has(nodeId(n)))];
@@ -146,27 +228,35 @@ function buildGraphData(tree, commandPreview) {
   const edges = buildEdges(merged, diffMap);
   const rfNodes = merged.map((n) => ({
     id: nodeId(n),
-    type: "categoryNode",
+    type: "categoryNode" as const,
     data: { node: n, diff: diffMap.get(nodeId(n)) || null },
   }));
-  return { nodes: layoutLayeredDag(rfNodes, edges, LAYOUT_OPTIONS), edges, diffActive: active };
+  return {
+    nodes: layoutLayeredDag(
+      rfNodes,
+      edges as Array<{ id: string; source: string; target: string }>,
+      LAYOUT_OPTIONS,
+    ),
+    edges,
+    diffActive: active,
+  };
 }
 
-function barToneClass(ratio) {
+function barToneClass(ratio: number): string {
   if (ratio >= 1) return "bg-negative";
   return ratio >= 0.8 ? "bg-warning" : "bg-brand";
 }
 
-function nodeLabel(node, lang) {
+function nodeLabel(node: Partial<CategoryTreeNode>, lang: Language): string {
   const fallback = node.canonical || nodeId(node);
   return lang === "ar"
     ? node.name_ar || node.name_en || fallback
     : node.name_en || node.name_ar || fallback;
 }
 
-function CategoryNodeCard({ data }) {
+function CategoryNodeCard({ data }: NodeProps<CategoryRfNode>) {
   const { lang, t } = useLanguage();
-  const node = data?.node || {};
+  const node = data?.node || ({ id: "" } as CategoryTreeNode);
   const diff = data?.diff || null;
   const meta = diff ? DIFF_META[diff.status] : null;
   const used = Number(node.total_pt) || 0;
@@ -215,7 +305,7 @@ function CategoryNodeCard({ data }) {
           />
         </div>
       )}
-      {meta && (
+      {meta && diff && (
         <div className="flex items-center gap-1.5 min-w-0">
           <span
             className={clsx(
@@ -237,12 +327,12 @@ function CategoryNodeCard({ data }) {
   );
 }
 
-const NODE_TYPES = { categoryNode: CategoryNodeCard };
+const NODE_TYPES: NodeTypes = { categoryNode: CategoryNodeCard };
 
-function DiffLegend({ lang, t }) {
+function DiffLegend({ lang, t }: { lang: Language; t: Dict }) {
   return (
     <div className="flex flex-wrap items-center gap-3">
-      {["added", "modified", "deleted"].map((status) => (
+      {(["added", "modified", "deleted"] as const).map((status) => (
         <span key={status} className="inline-flex items-center gap-1.5">
           <span className={clsx("h-2 w-2 rounded-full", DIFF_META[status].dot)} />
           <span>{diffLabel(status, lang, t)}</span>
@@ -252,12 +342,19 @@ function DiffLegend({ lang, t }) {
   );
 }
 
+export interface CategoryTreeGraphProps {
+  tree?: CategoryTreeNode[];
+  commandPreview?: CommandPreviewData | null;
+  onSelectCategory?: (node: CategoryTreeNode) => void;
+  height?: number | string;
+}
+
 export function CategoryTreeGraph({
   tree = [],
   commandPreview = null,
   onSelectCategory,
   height = 520,
-}) {
+}: CategoryTreeGraphProps) {
   const { lang, t } = useLanguage();
   const { nodes, edges, diffActive } = useMemo(
     () => buildGraphData(tree, commandPreview),
@@ -271,7 +368,10 @@ export function CategoryTreeGraph({
       edges={edges}
       nodeTypes={NODE_TYPES}
       height={height}
-      onNodeClick={(_event, rfNode) => rfNode?.data?.node && onSelectCategory?.(rfNode.data.node)}
+      onNodeClick={(_event, rfNode) => {
+        const cat = (rfNode?.data as CategoryRfNodeData | undefined)?.node;
+        if (cat) onSelectCategory?.(cat);
+      }}
       emptyState={empty}
       legend={diffActive ? <DiffLegend lang={lang} t={t} /> : null}
     />

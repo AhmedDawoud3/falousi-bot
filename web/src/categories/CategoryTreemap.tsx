@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
-import { catLabel, catPathLabel, useLanguage } from "../i18n/index.jsx";
-import { egp } from "../ui/money.js";
-import { EmptyState } from "../ui/ui.jsx";
+import { catLabel, catPathLabel, useLanguage } from "@/i18n";
+import type { CategoryNode } from "@/types/domain";
+import { egp } from "@/ui/money";
+import { EmptyState } from "@/ui/ui";
 
-export const CAT_PALETTE = [
+export const CAT_PALETTE: readonly string[] = [
   "var(--cat-1)",
   "var(--cat-2)",
   "var(--cat-3)",
@@ -16,21 +17,45 @@ export const CAT_PALETTE = [
 
 export const CAT_OTHER_COLOR = "var(--cat-other)";
 
-function squarifyLayout(items, width = 100, height = 100) {
+export interface TreemapNode extends CategoryNode {
+  canonical?: string;
+  canonical_en?: string;
+  own_pt?: number;
+  prev_pt?: number;
+  children?: TreemapNode[];
+}
+
+interface LayoutItem extends TreemapNode {
+  value: number;
+  colorIdx: number;
+}
+
+interface ScaledItem extends LayoutItem {
+  area: number;
+}
+
+interface LayoutRect extends ScaledItem {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function squarifyLayout(items: LayoutItem[], width = 100, height = 100): LayoutRect[] {
   const positive = items.filter((d) => d.value > 0).sort((a, b) => b.value - a.value);
   const total = positive.reduce((s, d) => s + d.value, 0);
   if (!total || !positive.length) return [];
   const areaScale = (width * height) / total;
-  const scaled = positive.map((d) => ({ ...d, area: d.value * areaScale }));
+  const scaled: ScaledItem[] = positive.map((d) => ({ ...d, area: d.value * areaScale }));
 
-  const rects = [];
-  let row = [];
+  const rects: LayoutRect[] = [];
+  let row: ScaledItem[] = [];
   let x = 0;
   let y = 0;
   let w = width;
   let h = height;
 
-  const worst = (cand, side) => {
+  const worst = (cand: ScaledItem[], side: number): number => {
     if (!cand.length || side <= 0) return Infinity;
     const sum = cand.reduce((s, d) => s + d.area, 0);
     const maxA = Math.max(...cand.map((d) => d.area));
@@ -40,7 +65,7 @@ function squarifyLayout(items, width = 100, height = 100) {
     return Math.max((s2 * maxA) / (sum * sum), (sum * sum) / (s2 * minA));
   };
 
-  const commitRow = (curRow) => {
+  const commitRow = (curRow: ScaledItem[]) => {
     const sum = curRow.reduce((s, d) => s + d.area, 0);
     if (w >= h) {
       const rw = sum / h;
@@ -78,7 +103,7 @@ function squarifyLayout(items, width = 100, height = 100) {
   return rects;
 }
 
-function findNodeInHierarchy(roots, id) {
+function findNodeInHierarchy(roots: TreemapNode[] | undefined, id: string): TreemapNode | null {
   if (!id) return null;
   for (const n of roots || []) {
     if (n.id === id) return n;
@@ -88,7 +113,11 @@ function findNodeInHierarchy(roots, id) {
   return null;
 }
 
-function ancestorTrail(roots, id, trail = []) {
+function ancestorTrail(
+  roots: TreemapNode[] | undefined,
+  id: string,
+  trail: TreemapNode[] = [],
+): TreemapNode[] {
   for (const n of roots || []) {
     const next = [...trail, n];
     if (n.id === id) return next;
@@ -98,14 +127,18 @@ function ancestorTrail(roots, id, trail = []) {
   return [];
 }
 
-export function rollupOtherItems(items, maxItems = 9, otherLabel = "Other") {
+export function rollupOtherItems<T extends TreemapNode>(
+  items: T[] | undefined,
+  maxItems = 9,
+  otherLabel = "Other",
+): { visible: Array<T | TreemapNode>; otherMembers: T[] } {
   const positive = (items || []).filter((it) => (it.total_pt || 0) > 0);
   if (positive.length <= maxItems) return { visible: positive, otherMembers: [] };
   const head = positive.slice(0, maxItems - 1);
   const tail = positive.slice(maxItems - 1);
   const totalPt = tail.reduce((s, it) => s + (it.total_pt || 0), 0);
   const count = tail.reduce((s, it) => s + (it.count || 0), 0);
-  const prevPt = tail.reduce((s, it) => s + (it.prev_pt || 0), 0);
+  const prevPt = tail.reduce((s, it) => s + (Number(it.prev_pt) || 0), 0);
   const sharePct = Math.round(tail.reduce((s, it) => s + (it.share_pct || 0), 0) * 10) / 10;
   return {
     visible: [
@@ -128,6 +161,15 @@ export function rollupOtherItems(items, maxItems = 9, otherLabel = "Other") {
   };
 }
 
+export interface CategoryTreemapProps {
+  hierarchy?: TreemapNode[];
+  anomalyMap?: Record<string, string | undefined>;
+  zoomId?: string;
+  onZoomChange?: (id: string) => void;
+  onSelectCategory?: (node: TreemapNode) => void;
+  compact?: boolean;
+}
+
 export function CategoryTreemap({
   hierarchy = [],
   anomalyMap = {},
@@ -135,9 +177,9 @@ export function CategoryTreemap({
   onZoomChange,
   onSelectCategory,
   compact = false,
-}) {
+}: CategoryTreemapProps) {
   const { lang, t } = useLanguage();
-  const [hovered, setHovered] = useState(null);
+  const [hovered, setHovered] = useState<LayoutRect | null>(null);
   const currentNode = useMemo(
     () => (zoomId ? findNodeInHierarchy(hierarchy, zoomId) : null),
     [hierarchy, zoomId],
@@ -147,9 +189,9 @@ export function CategoryTreemap({
     [hierarchy, zoomId],
   );
 
-  const rawItems = useMemo(() => {
+  const rawItems = useMemo<TreemapNode[]>(() => {
     if (!currentNode) return hierarchy;
-    const kids = (currentNode.children || []).filter((c) => c.total_pt > 0);
+    const kids = (currentNode.children || []).filter((c) => (c.total_pt || 0) > 0);
     if (!kids.length) return [currentNode];
     if ((currentNode.own_pt || 0) > 0) {
       return [
@@ -173,7 +215,7 @@ export function CategoryTreemap({
   const rects = useMemo(
     () =>
       squarifyLayout(
-        visible.map((n, idx) => ({ ...n, value: Math.max(0, n.total_pt), colorIdx: idx })),
+        visible.map((n, idx) => ({ ...n, value: Math.max(0, n.total_pt || 0), colorIdx: idx })),
         100,
         100,
       ),

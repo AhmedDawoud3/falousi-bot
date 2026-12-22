@@ -1,52 +1,105 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { api, dataChangedMatches, getCached, onDataChanged } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconCheck } from "../ui/Icons.jsx";
-import { fromEgpInput } from "../ui/money.js";
-import { Button, ErrorBlock, Panel, PanelHeader, Segmented, SkeletonRows } from "../ui/ui.jsx";
-import { CategoryRulesPanel } from "./CategoryRulesPanel.jsx";
-import { CategoryAnalyticsGrid } from "./CategoryVisualizations.jsx";
-import { MemoryRulesPanel } from "./MemoryRulesPanel.jsx";
-import { MerchantEditSheet } from "./MerchantEditSheet.jsx";
+import { api, dataChangedMatches, getCached, onDataChanged } from "@/api/api";
+import { useLanguage } from "@/i18n";
+import type { HomeData } from "@/types/api";
+import type { Account, CategoryNode, Entry, Goal, Merchant, PersonItem } from "@/types/domain";
+import { IconCheck } from "@/ui/Icons";
+import { fromEgpInput } from "@/ui/money";
+import { Button, ErrorBlock, Panel, PanelHeader, Segmented, SkeletonRows } from "@/ui/ui";
+import { AnalyticsFilterBar, CategoriesHeader, type CategoryTabId } from "./CategoriesHeader";
+import {
+  type CategoryDrillTarget,
+  type CategoryEditForm,
+  CategoryModals,
+  type RebuildPreviewData,
+  UndoActionButton,
+} from "./CategoryModals";
+import { CategoryRulesPanel } from "./CategoryRulesPanel";
+import {
+  CategoryReviewSection,
+  CategoryTreeSection,
+  type CommandPreview,
+  type ReviewData,
+  type ReviewEntry,
+} from "./CategoryTreeSections";
+import { CategoryAnalyticsGrid } from "./CategoryVisualizations";
+import { type MemoryRuleItem, MemoryRulesPanel } from "./MemoryRulesPanel";
+import { MerchantEditSheet } from "./MerchantEditSheet";
+import { MerchantsPanel } from "./MerchantsPanel";
+import type {
+  RoutingCategory,
+  RoutingCatRule,
+  RoutingMemoryRule,
+  RoutingMerchant,
+} from "./RoutingGraphView";
 
 const EditEntrySheet = lazy(() =>
-  import("../entries/EntrySheet.jsx").then((m) => ({ default: m.EditEntrySheet })),
+  import("@/entries/EntrySheet").then((m) => ({ default: m.EditEntrySheet })),
 );
 const CategoryTreeGraph = lazy(() =>
-  import("./CategoryTreeGraph.jsx").then((m) => ({ default: m.CategoryTreeGraph })),
+  import("./CategoryTreeGraph").then((m) => ({ default: m.CategoryTreeGraph })),
 );
 const RoutingGraphView = lazy(() =>
-  import("./RoutingGraphView.jsx").then((m) => ({ default: m.RoutingGraphView })),
+  import("./RoutingGraphView").then((m) => ({ default: m.RoutingGraphView })),
 );
 
-import { AnalyticsFilterBar, CategoriesHeader } from "./CategoriesHeader.jsx";
-import { CategoryModals, UndoActionButton } from "./CategoryModals.jsx";
-import { CategoryReviewSection, CategoryTreeSection } from "./CategoryTreeSections.jsx";
-import { MerchantsPanel } from "./MerchantsPanel.jsx";
+interface LessonItem {
+  key: string;
+  note?: string;
+  was?: string;
+  category?: string;
+  kind?: string;
+  count?: number;
+}
+
+interface CategoriesAnalyticsResponse {
+  month?: string;
+  months?: string[];
+  [key: string]: unknown;
+}
+
+interface UndoResponse {
+  count?: number;
+  entries?: number;
+  undo?: { run_id?: string };
+  [key: string]: unknown;
+}
+
+interface RulesDataState {
+  merchants: Merchant[];
+  memories: MemoryRuleItem[];
+  catrules: RoutingCatRule[];
+  lessons: LessonItem[];
+}
 
 export function CategoriesScreen() {
   const { t, tr } = useLanguage();
-  const initialCats = getCached("categories")?.data || null;
-  const initialReview = getCached("categories/review")?.data || null;
-  const initialHome = getCached("home")?.data || null;
-  const [tab, setTab] = useState("analytics");
-  const [treeView, setTreeView] = useState("list");
-  const [rulesView, setRulesView] = useState("list");
-  const [rulesData, setRulesData] = useState(() => ({
-    merchants: getCached("merchants")?.data?.merchants || [],
-    memories: getCached("memories")?.data?.memories || [],
-    catrules: getCached("catrules")?.data?.rules || [],
-    lessons: getCached("learned")?.data?.lessons || [],
+  const initialCats = getCached<{ categories?: CategoryNode[] }>("categories")?.data || null;
+  const initialReview = getCached<ReviewData>("categories/review")?.data || null;
+  const initialHome = getCached<HomeData>("home")?.data || null;
+  const [tab, setTab] = useState<CategoryTabId>("analytics");
+  const [treeView, setTreeView] = useState<"list" | "graph">("list");
+  const [rulesView, setRulesView] = useState<"list" | "graph">("list");
+  const [rulesData, setRulesData] = useState<RulesDataState>(() => ({
+    merchants: getCached<{ merchants?: Merchant[] }>("merchants")?.data?.merchants || [],
+    memories: getCached<{ memories?: MemoryRuleItem[] }>("memories")?.data?.memories || [],
+    catrules: getCached<{ rules?: RoutingCatRule[] }>("catrules")?.data?.rules || [],
+    lessons: getCached<{ lessons?: LessonItem[] }>("learned")?.data?.lessons || [],
   }));
-  const [editMemoryRule, setEditMemoryRule] = useState(null);
-  const [editingMerchant, setEditingMerchant] = useState(null);
-  const [categories, setCategories] = useState(() => initialCats?.categories || []);
-  const [analytics, setAnalytics] = useState(null);
-  const [reviewData, setReviewData] = useState(
+  const [editMemoryRule, setEditMemoryRule] = useState<MemoryRuleItem | null>(null);
+  const [editingMerchant, setEditingMerchant] = useState<Merchant | null>(null);
+  const [categories, setCategories] = useState<CategoryNode[]>(() => initialCats?.categories || []);
+  const [analytics, setAnalytics] = useState<CategoriesAnalyticsResponse | null>(null);
+  const [reviewData, setReviewData] = useState<ReviewData>(
     () => initialReview || { entries: [], proposals: [], categories: [] },
   );
-  const [homeData, setHomeData] = useState(() => ({
+  const [homeData, setHomeData] = useState<{
+    accounts: Account[];
+    people: PersonItem[];
+    goals: Goal[];
+    merchants: Merchant[];
+  }>(() => ({
     accounts: initialHome?.accounts || [],
     people: initialHome?.people || [],
     goals: initialHome?.goals || [],
@@ -66,19 +119,19 @@ export function CategoriesScreen() {
   const [rebuildOpen, setRebuildOpen] = useState(false);
   const [rebuildMonth, setRebuildMonth] = useState("all");
   const [includeOwner, setIncludeOwner] = useState(false);
-  const [rebuildPreview, setRebuildPreview] = useState(null);
+  const [rebuildPreview, setRebuildPreview] = useState<RebuildPreviewData | null>(null);
 
   // NL Command Bar & Tree Add/Edit
   const [command, setCommand] = useState("");
-  const [commandPreview, setCommandPreview] = useState(null);
+  const [commandPreview, setCommandPreview] = useState<CommandPreview | null>(null);
   const [newOpen, setNewOpen] = useState(false);
   const [newNameEn, setNewNameEn] = useState("");
   const [newNameAr, setNewNameAr] = useState("");
   const [newParentId, setNewParentId] = useState("");
   const [newLimit, setNewLimit] = useState("");
   const [newPinned, setNewPinned] = useState(false);
-  const [editingNode, setEditingNode] = useState(null);
-  const [editForm, setEditForm] = useState({
+  const [editingNode, setEditingNode] = useState<CategoryNode | null>(null);
+  const [editForm, setEditForm] = useState<CategoryEditForm>({
     name_en: "",
     name_ar: "",
     parent_id: "",
@@ -88,14 +141,14 @@ export function CategoriesScreen() {
   });
 
   // Review candidate map & rule toggle
-  const [reviewChoices, setReviewChoices] = useState({});
-  const [reviewSaveRule, setReviewSaveRule] = useState({});
+  const [reviewChoices, setReviewChoices] = useState<Record<string, string>>({});
+  const [reviewSaveRule, setReviewSaveRule] = useState<Record<string, boolean>>({});
 
   // Entry drilldown sheet
-  const [drillTarget, setDrillTarget] = useState(null);
-  const [drillEntries, setDrillEntries] = useState([]);
+  const [drillTarget, setDrillTarget] = useState<CategoryDrillTarget | null>(null);
+  const [drillEntries, setDrillEntries] = useState<Entry[]>([]);
   const [drillLoading, setDrillLoading] = useState(false);
-  const [editingEntry, setEditingEntry] = useState(null);
+  const [editingEntry, setEditingEntry] = useState<Entry | null>(null);
 
   const [lastUndo, setLastUndo] = useState("");
 
@@ -105,10 +158,10 @@ export function CategoriesScreen() {
       const qs = new URLSearchParams({ range, baseline, basis });
       if (month && range === "month") qs.set("month", month);
       const [catRes, anaRes, revRes, hRes] = await Promise.all([
-        api("categories"),
-        api(`categories/analytics?${qs.toString()}`),
-        api("categories/review"),
-        api("home").catch(() => ({})),
+        api<{ categories?: CategoryNode[] }>("categories"),
+        api<CategoriesAnalyticsResponse>(`categories/analytics?${qs.toString()}`),
+        api<ReviewData>("categories/review"),
+        api<HomeData>("home").catch(() => ({}) as HomeData),
       ]);
       setCategories(catRes?.categories || []);
       setAnalytics(anaRes || null);
@@ -149,10 +202,14 @@ export function CategoriesScreen() {
 
   const loadRulesData = useCallback(async () => {
     const [mRes, memRes, crRes, lRes] = await Promise.all([
-      api("merchants").catch(() => ({})),
-      api("memories").catch(() => ({})),
-      api("catrules").catch(() => ({})),
-      api("learned").catch(() => ({})),
+      api<{ merchants?: Merchant[] }>("merchants").catch(() => ({}) as { merchants?: Merchant[] }),
+      api<{ memories?: MemoryRuleItem[] }>("memories").catch(
+        () => ({}) as { memories?: MemoryRuleItem[] },
+      ),
+      api<{ rules?: RoutingCatRule[] }>("catrules").catch(
+        () => ({}) as { rules?: RoutingCatRule[] },
+      ),
+      api<{ lessons?: LessonItem[] }>("learned").catch(() => ({}) as { lessons?: LessonItem[] }),
     ]);
     setRulesData({
       merchants: mRes?.merchants || [],
@@ -181,7 +238,7 @@ export function CategoriesScreen() {
     });
   }, [tab, loadRulesData]);
 
-  async function forgetLesson(key) {
+  async function forgetLesson(key: string) {
     setBusy(true);
     try {
       await api(`lessons/${encodeURIComponent(key)}`, { method: "DELETE" });
@@ -192,12 +249,14 @@ export function CategoriesScreen() {
     }
   }
 
-  function handleGraphRuleSelect(rule) {
+  function handleGraphRuleSelect(rule: RoutingMemoryRule | RoutingCatRule) {
     setRulesView("list");
-    if (rule && !rule.match_type) setEditMemoryRule(rule);
+    if (rule && !("match_type" in rule && rule.match_type)) {
+      setEditMemoryRule(rule as MemoryRuleItem);
+    }
   }
 
-  function notifyUndo(msg, runId) {
+  function notifyUndo(msg: string, runId?: string) {
     setLastUndo(runId || "");
     toast.success(
       <span className="flex items-center">
@@ -207,7 +266,7 @@ export function CategoriesScreen() {
     );
   }
 
-  async function openDrill(target) {
+  async function openDrill(target: CategoryDrillTarget | null | undefined) {
     if (!target) return;
     setDrillTarget(target);
     setDrillLoading(true);
@@ -222,9 +281,9 @@ export function CategoriesScreen() {
       ) {
         qs.set("category_id", target.id);
       } else if (target.canonical || target.label) {
-        qs.set("category", target.canonical || target.label);
+        qs.set("category", target.canonical || target.label || "");
       }
-      const res = await api(`entries?${qs.toString()}`);
+      const res = await api<{ entries?: Entry[] }>(`entries?${qs.toString()}`);
       setDrillEntries(res?.entries || []);
     } catch {
       toast.error(t.loadFailed);
@@ -233,7 +292,7 @@ export function CategoriesScreen() {
     }
   }
 
-  async function openMerchantDrill(m) {
+  async function openMerchantDrill(m: Merchant & { key?: string }) {
     const merchantId = m?.id || m?.key;
     if (!merchantId) return;
     setDrillTarget({
@@ -247,7 +306,7 @@ export function CategoriesScreen() {
     setDrillLoading(true);
     try {
       const qs = new URLSearchParams({ month: "all", merchant: merchantId });
-      const res = await api(`entries?${qs.toString()}`);
+      const res = await api<{ entries?: Entry[] }>(`entries?${qs.toString()}`);
       setDrillEntries(res?.entries || []);
     } catch {
       toast.error(t.loadFailed);
@@ -256,10 +315,10 @@ export function CategoriesScreen() {
     }
   }
 
-  async function handleRebuild(dryRun) {
+  async function handleRebuild(dryRun: boolean) {
     setBusy(true);
     try {
-      const res = await api("categories/rebuild", {
+      const res = await api<RebuildPreviewData>("categories/rebuild", {
         method: "POST",
         body: { month: rebuildMonth || "all", dry_run: dryRun, include_owner: includeOwner },
       });
@@ -277,12 +336,12 @@ export function CategoriesScreen() {
     }
   }
 
-  async function handleCommandPreview(e) {
+  async function handleCommandPreview(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!command.trim()) return;
     setBusy(true);
     try {
-      const res = await api("categories/command/preview", {
+      const res = await api<CommandPreview>("categories/command/preview", {
         method: "POST",
         body: { instruction: command.trim() },
       });
@@ -298,7 +357,7 @@ export function CategoriesScreen() {
     if (!commandPreview?.operations?.length) return;
     setBusy(true);
     try {
-      const res = await api("categories/command/apply", {
+      const res = await api<UndoResponse>("categories/command/apply", {
         method: "POST",
         body: { operations: commandPreview.operations },
       });
@@ -312,7 +371,7 @@ export function CategoriesScreen() {
     }
   }
 
-  async function handleCreateCategory(e) {
+  async function handleCreateCategory(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!newNameEn.trim() && !newNameAr.trim()) return;
     setBusy(true);
@@ -341,24 +400,25 @@ export function CategoriesScreen() {
     }
   }
 
-  function startEditNode(node) {
+  function startEditNode(node: CategoryNode) {
     setEditingNode(node);
     setEditForm({
       name_en: node.name_en || node.name || "",
       name_ar: node.name_ar || node.name || "",
       parent_id: node.parent_id || "",
-      limit: fromEgpInput(node.limit_pt),
+      limit: fromEgpInput((node.limit_pt as number | string | undefined) ?? 0),
       pinned: Boolean(node.pinned),
-      description: node.description || "",
+      description: String(node.description || ""),
     });
   }
 
-  async function saveEditNode(e) {
+  async function saveEditNode(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!editingNode) return;
     setBusy(true);
     try {
-      const res = await api(`categories/${encodeURIComponent(editingNode.id || editingNode.key)}`, {
+      const nodeId = String(editingNode.id || editingNode.key || "");
+      const res = await api<UndoResponse>(`categories/${encodeURIComponent(nodeId)}`, {
         method: "PATCH",
         body: {
           name_en: editForm.name_en.trim(),
@@ -378,10 +438,11 @@ export function CategoriesScreen() {
     }
   }
 
-  async function quickPinOrPromote(node, patch) {
+  async function quickPinOrPromote(node: CategoryNode, patch: Record<string, unknown>) {
     setBusy(true);
     try {
-      const res = await api(`categories/${encodeURIComponent(node.id || node.key)}`, {
+      const nodeId = String(node.id || node.key || "");
+      const res = await api<UndoResponse>(`categories/${encodeURIComponent(nodeId)}`, {
         method: "PATCH",
         body: patch,
       });
@@ -393,12 +454,12 @@ export function CategoriesScreen() {
     }
   }
 
-  async function deleteNode(node) {
+  async function deleteNode(node: CategoryNode) {
     setBusy(true);
     try {
-      const res = await api("categories/delete", {
+      const res = await api<UndoResponse>("categories/delete", {
         method: "POST",
-        body: { path: node.canonical || node.id },
+        body: { path: String(node.canonical || node.id) },
       });
       notifyUndo(t.categoriesUi.deleted(res?.entries || 0), res?.undo?.run_id);
     } catch {
@@ -408,22 +469,25 @@ export function CategoriesScreen() {
     }
   }
 
-  async function resolveReviewEntry(entry) {
+  async function resolveReviewEntry(entry: ReviewEntry) {
     const cid = reviewChoices[entry.id] || categories[0]?.id || "";
     if (!cid) return;
     setBusy(true);
     try {
-      const payload = { category_id: cid };
+      const payload: Record<string, unknown> = { category_id: cid };
       if (reviewSaveRule[entry.id]) {
         payload.save_rule = true;
         payload.match_type = entry.merchant ? "merchant" : "keyword";
         payload.pattern = entry.merchant || entry.note || "";
         payload.scope = "exact";
       }
-      const res = await api(`categories/review/${encodeURIComponent(entry.id)}/resolve`, {
-        method: "POST",
-        body: payload,
-      });
+      const res = await api<UndoResponse>(
+        `categories/review/${encodeURIComponent(entry.id)}/resolve`,
+        {
+          method: "POST",
+          body: payload,
+        },
+      );
       notifyUndo(t.saved, res?.undo?.run_id);
     } catch {
       toast.error(t.chatUi.failed);
@@ -432,10 +496,12 @@ export function CategoriesScreen() {
     }
   }
 
-  async function handleProposal(id, action) {
+  async function handleProposal(id: string, action: "accept" | "reject") {
     setBusy(true);
     try {
-      const res = await api(`proposals/${encodeURIComponent(id)}/${action}`, { method: "POST" });
+      const res = await api<UndoResponse>(`proposals/${encodeURIComponent(id)}/${action}`, {
+        method: "POST",
+      });
       notifyUndo(t.saved, res?.undo?.run_id);
     } catch {
       toast.error(t.chatUi.failed);
@@ -446,7 +512,7 @@ export function CategoriesScreen() {
 
   const reviewCount = (reviewData.entries?.length || 0) + (reviewData.proposals?.length || 0);
   const categoryNames = useMemo(
-    () => categories.map((c) => c.canonical || c.name).filter(Boolean),
+    () => categories.map((c) => String(c.canonical || c.name || "")).filter(Boolean),
     [categories],
   );
   const monthsList = analytics?.months || [];
@@ -570,13 +636,13 @@ export function CategoriesScreen() {
           {rulesView === "graph" ? (
             <Suspense fallback={<SkeletonRows rows={4} />}>
               <RoutingGraphView
-                merchants={rulesData.merchants}
-                memories={rulesData.memories}
+                merchants={rulesData.merchants as RoutingMerchant[]}
+                memories={rulesData.memories as RoutingMemoryRule[]}
                 catrules={rulesData.catrules}
-                categories={categories}
-                onSelectMerchant={setEditingMerchant}
+                categories={categories as RoutingCategory[]}
+                onSelectMerchant={(m) => setEditingMerchant(m as Merchant)}
                 onSelectRule={handleGraphRuleSelect}
-                onSelectCategory={startEditNode}
+                onSelectCategory={(c) => startEditNode(c as CategoryNode)}
               />
             </Suspense>
           ) : (

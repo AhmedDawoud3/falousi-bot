@@ -8,10 +8,41 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { AXIS_PROPS, ChartTooltipBox, GRID_PROPS } from "../charts/ChartWidgets.jsx";
-import { catLabel, useLanguage } from "../i18n/index.jsx";
-import { egp } from "../ui/money.js";
-import { Badge, EmptyState, Select } from "../ui/ui.jsx";
+import { AXIS_PROPS, ChartTooltipBox, GRID_PROPS } from "@/charts/ChartWidgets";
+import { catLabel, useLanguage } from "@/i18n";
+import type { CategoryNode } from "@/types/domain";
+import { egp } from "@/ui/money";
+import { Badge, EmptyState, Select } from "@/ui/ui";
+
+export interface VarianceBridgeDriver extends CategoryNode {
+  delta_pt: number;
+}
+
+export interface VarianceBridgeData {
+  baseline_total_pt?: number;
+  current_total_pt?: number;
+  other_delta_pt?: number;
+  net_delta_pt?: number;
+  net_delta_pct?: number | null;
+  drivers?: VarianceBridgeDriver[];
+}
+
+interface BridgeRow {
+  id?: string;
+  name: string;
+  base: number;
+  span: number;
+  delta: number;
+  color: string;
+}
+
+export interface VarianceBridgeChartProps {
+  bridge?: VarianceBridgeData | null;
+  baseline: string;
+  onBaselineChange?: (next: string) => void;
+  onSelectCategory?: (entry: BridgeRow) => void;
+  compact?: boolean;
+}
 
 export function VarianceBridgeChart({
   bridge,
@@ -19,10 +50,10 @@ export function VarianceBridgeChart({
   onBaselineChange,
   onSelectCategory,
   compact = false,
-}) {
+}: VarianceBridgeChartProps) {
   const { lang, t } = useLanguage();
   if (!bridge) return <EmptyState message={t.noData} />;
-  const data = [
+  const data: BridgeRow[] = [
     {
       name: t.categoriesUi.baselines[baseline] || "Baseline",
       base: 0,
@@ -30,7 +61,7 @@ export function VarianceBridgeChart({
       delta: bridge.baseline_total_pt || 0,
       color: "var(--muted)",
     },
-    ...(bridge.drivers || []).reduce(
+    ...(bridge.drivers || []).reduce<{ running: number; rows: BridgeRow[] }>(
       (acc, d) => {
         const deltaEgp = Math.round(d.delta_pt / 100);
         const top = acc.running + deltaEgp;
@@ -105,14 +136,14 @@ export function VarianceBridgeChart({
             <YAxis {...AXIS_PROPS} width={44} />
             <Tooltip
               content={({ active, payload, label }) => {
-                const row = payload?.[0]?.payload;
+                const row = payload?.[0]?.payload as BridgeRow | undefined;
                 if (!active || !row) return null;
                 return (
                   <ChartTooltipBox
                     active={active}
                     label={label}
                     payload={[{ name: label, value: row.delta, color: row.color }]}
-                    formatter={(v) => egp(v)}
+                    formatter={(v) => egp(Array.isArray(v) ? v[0] : v)}
                   />
                 );
               }}
@@ -122,7 +153,10 @@ export function VarianceBridgeChart({
               dataKey="span"
               stackId="bridge"
               radius={[4, 4, 0, 0]}
-              onClick={(entry) => entry?.id && onSelectCategory?.(entry)}
+              onClick={(entry) => {
+                const row = entry as unknown as BridgeRow | undefined;
+                if (row?.id) onSelectCategory?.(row);
+              }}
               className="cursor-pointer"
             >
               {data.map((entry, idx) => (

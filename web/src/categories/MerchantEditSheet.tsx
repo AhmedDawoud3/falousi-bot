@@ -1,15 +1,51 @@
-import { useEffect, useMemo, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { api } from "../api/api.js";
-import { catPathLabel, useLanguage } from "../i18n/index.jsx";
-import { IconClose, IconPlus, IconTrash } from "../ui/Icons.jsx";
-import { egp } from "../ui/money.js";
-import { Badge, Button, Field, Input, Select, Sheet } from "../ui/ui.jsx";
-import { merchantName } from "./merchantLabel.js";
+import { api } from "@/api/api";
+import { catPathLabel, useLanguage } from "@/i18n";
+import type { CategoryNode, Language, Merchant } from "@/types/domain";
+import { IconClose, IconPlus, IconTrash } from "@/ui/Icons";
+import { egp } from "@/ui/money";
+import { Badge, Button, Field, Input, Select, Sheet } from "@/ui/ui";
+import { merchantName } from "./merchantLabel";
+
+export interface MerchantAmountRule {
+  pt?: number;
+  amount_pt?: number;
+  category?: string;
+  note?: string;
+  [key: string]: unknown;
+}
+
+export interface MerchantRecord extends Merchant {
+  key?: string;
+  store_type?: string;
+  rule_mode?: string;
+  default_kind?: string;
+  default_note?: string;
+  amount_rules?: MerchantAmountRule[];
+  memory_count?: number;
+  last_date?: string;
+}
+
+interface MerchantForm {
+  name_en: string;
+  name_ar: string;
+  store_type: string;
+  rule_mode: string;
+  category: string;
+  default_kind: string;
+  default_note: string;
+  aliases: string[];
+}
+
+interface CategoryOption {
+  value: string;
+  label: string;
+}
 
 const RULE_MODES = ["auto", "fixed", "mixed", "variable"];
 const DEFAULT_KINDS = ["free", "fixed", "goal", "refund"];
-const makeForm = (m) => ({
+const makeForm = (m?: MerchantRecord | null): MerchantForm => ({
   name_en: m?.name_en || "",
   name_ar: m?.name_ar || "",
   store_type: m?.store_type || "",
@@ -20,11 +56,15 @@ const makeForm = (m) => ({
   aliases: Array.isArray(m?.aliases) ? m.aliases.filter(Boolean) : [],
 });
 
-function categoryOptionsFor(categories, current, lang) {
-  const seen = new Set();
-  const out = [];
+function categoryOptionsFor(
+  categories: CategoryNode[] | undefined,
+  current: string,
+  lang: Language,
+): CategoryOption[] {
+  const seen = new Set<string>();
+  const out: CategoryOption[] = [];
   for (const cat of categories || []) {
-    const value = cat.canonical || cat.name_en || cat.name_ar || cat.id;
+    const value = String(cat.canonical || cat.name_en || cat.name_ar || cat.id || "");
     if (!value || seen.has(value)) continue;
     seen.add(value);
     out.push({ value, label: catPathLabel(cat, lang) });
@@ -33,7 +73,17 @@ function categoryOptionsFor(categories, current, lang) {
   return out;
 }
 
-function Chip({ label, busy, onRemove, ariaLabel }) {
+function Chip({
+  label,
+  busy,
+  onRemove,
+  ariaLabel,
+}: {
+  label: ReactNode;
+  busy?: boolean;
+  onRemove: () => void;
+  ariaLabel: string;
+}) {
   return (
     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-border bg-raised text-xs text-ink">
       {label}
@@ -50,11 +100,27 @@ function Chip({ label, busy, onRemove, ariaLabel }) {
   );
 }
 
-export function MerchantEditSheet({ merchant, categories, onClose, onDone, onNotifyUndo }) {
+export interface MerchantEditSheetProps {
+  merchant?: MerchantRecord | null;
+  categories?: CategoryNode[];
+  onClose?: () => void;
+  onDone?: (res?: unknown) => void;
+  onNotifyUndo?: (msg: string, runId?: string) => void;
+}
+
+export function MerchantEditSheet({
+  merchant,
+  categories,
+  onClose,
+  onDone,
+  onNotifyUndo,
+}: MerchantEditSheetProps) {
   const { lang, t } = useLanguage();
-  const [form, setForm] = useState(() => makeForm(merchant));
+  const [form, setForm] = useState<MerchantForm>(() => makeForm(merchant));
   const [aliasDraft, setAliasDraft] = useState("");
-  const [amountRules, setAmountRules] = useState(merchant?.amount_rules || []);
+  const [amountRules, setAmountRules] = useState<MerchantAmountRule[]>(
+    merchant?.amount_rules || [],
+  );
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [clearRefs, setClearRefs] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -73,9 +139,11 @@ export function MerchantEditSheet({ merchant, categories, onClose, onDone, onNot
     () => categoryOptionsFor(categories, form.category, lang),
     [categories, form.category, lang],
   );
-  const setField = (k) => (e) => setForm((p) => ({ ...p, [k]: e.target.value }));
+  const setField =
+    (k: Exclude<keyof MerchantForm, "aliases">) => (e: { target: { value: string } }) =>
+      setForm((p) => ({ ...p, [k]: e.target.value }));
 
-  async function runBusy(fn) {
+  async function runBusy(fn: () => Promise<void>) {
     if (!id) return;
     setBusy(true);
     try {
@@ -95,15 +163,17 @@ export function MerchantEditSheet({ merchant, categories, onClose, onDone, onNot
     setAliasDraft("");
   }
 
-  const removeRule = (idx) =>
+  const removeRule = (idx: number) =>
     runBusy(async () => {
       const url = `merchants/${encodeURIComponent(id)}/amount-rules/${idx}`;
-      const res = await api(url, { method: "DELETE" });
+      const res = await api<{ merchant?: { amount_rules?: MerchantAmountRule[] } }>(url, {
+        method: "DELETE",
+      });
       setAmountRules((prev) => res?.merchant?.amount_rules ?? prev.filter((_, i) => i !== idx));
       toast.success(ui.ruleDeleted);
     });
 
-  const handleSave = (e) => {
+  const handleSave = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     return runBusy(async () => {
       const [en, ar] = [form.name_en.trim(), form.name_ar.trim()];
@@ -115,7 +185,10 @@ export function MerchantEditSheet({ merchant, categories, onClose, onDone, onNot
         store_type: form.store_type.trim(),
         default_note: form.default_note.trim(),
       };
-      const res = await api(`merchants/${encodeURIComponent(id)}`, { method: "PATCH", body });
+      const res = await api<{ undo?: { run_id?: string } }>(`merchants/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body,
+      });
       onNotifyUndo?.(t.saved, res?.undo?.run_id);
       onDone?.(res);
       onClose?.();
@@ -125,24 +198,51 @@ export function MerchantEditSheet({ merchant, categories, onClose, onDone, onNot
   const handleDelete = () =>
     runBusy(async () => {
       const qs = clearRefs ? "?clear_refs=1" : "";
-      const res = await api(`merchants/${encodeURIComponent(id)}${qs}`, { method: "DELETE" });
+      const res = await api<{ undo?: { run_id?: string } }>(
+        `merchants/${encodeURIComponent(id)}${qs}`,
+        { method: "DELETE" },
+      );
       onNotifyUndo?.(ui.deleted, res?.undo?.run_id);
       onDone?.(res);
       onClose?.();
     });
 
   const title = merchant ? merchantName(merchant, lang) || ui.editTitle : "";
-  const selectRows = [
-    ["rule_mode", ui.ruleMode, RULE_MODES, (v) => t.merchantRulesUi.modes[v] || v, false],
-    ["category", ui.defaultCategory, catOptions, (v) => v.label, true],
-    ["default_kind", ui.defaultKind, DEFAULT_KINDS, (v) => t.kinds[v] || v, true],
+  const selectRows: Array<{
+    key: "rule_mode" | "category" | "default_kind";
+    label: string;
+    items: Array<string | CategoryOption>;
+    fmt: (v: string | CategoryOption) => string;
+    hasNone: boolean;
+  }> = [
+    {
+      key: "rule_mode",
+      label: ui.ruleMode,
+      items: RULE_MODES,
+      fmt: (v) => (typeof v === "string" ? t.merchantRulesUi.modes[v] || v : v.label),
+      hasNone: false,
+    },
+    {
+      key: "category",
+      label: ui.defaultCategory,
+      items: catOptions,
+      fmt: (v) => (typeof v === "string" ? v : v.label),
+      hasNone: true,
+    },
+    {
+      key: "default_kind",
+      label: ui.defaultKind,
+      items: DEFAULT_KINDS,
+      fmt: (v) => (typeof v === "string" ? t.kinds[v] || v : v.label),
+      hasNone: true,
+    },
   ];
 
   return (
     <Sheet open={Boolean(merchant)} onClose={onClose} title={title} size="md" variant="drawer">
       {merchant && (
         <form onSubmit={handleSave} className="space-y-4">
-          {merchant.memory_count > 0 && (
+          {(merchant.memory_count || 0) > 0 && (
             <Badge tone="neutral">{ui.memoryCount(merchant.memory_count)}</Badge>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -160,7 +260,7 @@ export function MerchantEditSheet({ merchant, categories, onClose, onDone, onNot
                 placeholder={ui.storeTypePlaceholder}
               />
             </Field>
-            {selectRows.map(([key, label, items, fmt, hasNone]) => (
+            {selectRows.map(({ key, label, items, fmt, hasNone }) => (
               <Field key={key} label={label}>
                 <Select compact value={form[key]} onChange={setField(key)}>
                   {hasNone && <option value="">{ui.noneOption}</option>}

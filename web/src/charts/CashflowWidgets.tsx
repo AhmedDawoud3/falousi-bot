@@ -10,19 +10,76 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { useLanguage } from "../i18n/index.jsx";
-import { compactEgp, egp, egpNumber } from "../ui/money.js";
-import { EmptyState, HelpPopover, Panel, PanelHeader } from "../ui/ui.jsx";
+import { useLanguage } from "@/i18n";
+import { compactEgp, egp, egpNumber } from "@/ui/money";
+import { EmptyState, HelpPopover, Panel, PanelHeader } from "@/ui/ui";
 import {
   AXIS_PROPS,
   ChartLegend,
   ChartTableDisclosure,
   ChartTooltipBox,
   GRID_PROPS,
-} from "./ChartWidgets.jsx";
-import { ModePills, ToggleChip } from "./WidgetControls.jsx";
+} from "./ChartWidgets";
+import type { ChartModes } from "./chartsPrefs";
+import { ModePills, ToggleChip } from "./WidgetControls";
 
-export function SpendPaceWidget({ data, modes, comparePrev, onModeChange }) {
+interface SeriesPoint {
+  label?: string;
+  date?: string;
+  spent_pt?: number;
+  cumulative_pt?: number;
+  pace_pt?: number | null;
+  prev_spent_pt?: number | null;
+  prev_cumulative_pt?: number | null;
+}
+
+interface HistoryRow {
+  month?: string;
+  used_pt?: number;
+  fixed_pt?: number;
+  goal_pt?: number;
+  income_pt?: number;
+}
+
+interface CashflowFormula {
+  month?: string;
+  income_pt?: number;
+  free_pt?: number;
+  fixed_pt?: number;
+  goal_pt?: number;
+  spent_pt?: number;
+  net_pt?: number;
+}
+
+export interface CashflowDashboardLike {
+  budget_pt?: number;
+  series?: {
+    granularity?: string;
+    points?: SeriesPoint[];
+  };
+  summary?: {
+    spend_pt?: number;
+    [key: string]: unknown;
+  };
+  on_track?: {
+    pace_pt?: number;
+    pace_sentence_ar?: string;
+    pace_sentence_en?: string;
+    [key: string]: unknown;
+  };
+  history?: HistoryRow[];
+  cashflow_formula?: CashflowFormula;
+  [key: string]: unknown;
+}
+
+export interface SpendPaceWidgetProps {
+  data?: CashflowDashboardLike | null;
+  modes: ChartModes;
+  comparePrev?: boolean;
+  onModeChange: (patch: Partial<ChartModes>) => void;
+}
+
+export function SpendPaceWidget({ data, modes, comparePrev, onModeChange }: SpendPaceWidgetProps) {
   const { lang, t } = useLanguage();
   const points = useMemo(
     () =>
@@ -39,7 +96,7 @@ export function SpendPaceWidget({ data, modes, comparePrev, onModeChange }) {
   );
 
   const hasPace = points.some((p) => p.pace != null);
-  const hasPrev = comparePrev && points.some((p) => p.prevCumulative != null);
+  const hasPrev = Boolean(comparePrev && points.some((p) => p.prevCumulative != null));
   const isDaily = modes.paceMode === "daily";
   const granLabel = t.chartsUi.granularity[data?.series?.granularity || "day"] || "";
   const paceHelpBody = data?.summary
@@ -210,7 +267,13 @@ export function SpendPaceWidget({ data, modes, comparePrev, onModeChange }) {
   );
 }
 
-export function CashFlowWidget({ data, modes, onModeChange }) {
+export interface CashFlowWidgetProps {
+  data?: CashflowDashboardLike | null;
+  modes: ChartModes;
+  onModeChange: (patch: Partial<ChartModes>) => void;
+}
+
+export function CashFlowWidget({ data, modes, onModeChange }: CashFlowWidgetProps) {
   const { t } = useLanguage();
   const historyData = useMemo(
     () =>

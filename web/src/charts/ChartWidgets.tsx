@@ -1,4 +1,5 @@
-import { useLanguage } from "../i18n/index.jsx";
+import type { ReactNode } from "react";
+import { useLanguage } from "@/i18n";
 
 export const AXIS_PROPS = {
   tick: { fill: "var(--faint)", fontSize: 12, fontFamily: '"IBM Plex Mono", monospace' },
@@ -12,7 +13,26 @@ export const GRID_PROPS = {
   vertical: false,
 };
 
-export function ChartTooltipBox({ active, payload, label, formatter }) {
+export interface TooltipPayloadItem {
+  dataKey?: string | number;
+  name?: string | number;
+  value?: string | number | ReadonlyArray<string | number>;
+  color?: string;
+  stroke?: string;
+  fill?: string;
+}
+
+export interface ChartTooltipBoxProps {
+  active?: boolean;
+  payload?: TooltipPayloadItem[];
+  label?: string | number;
+  formatter?: (
+    value: string | number | ReadonlyArray<string | number> | undefined,
+    name: string | number | undefined,
+  ) => ReactNode;
+}
+
+export function ChartTooltipBox({ active, payload, label, formatter }: ChartTooltipBoxProps) {
   if (!active || !payload?.length) return null;
   return (
     <div
@@ -25,7 +45,10 @@ export function ChartTooltipBox({ active, payload, label, formatter }) {
       )}
       <div className="space-y-1">
         {payload.map((entry, idx) => (
-          <div key={entry.dataKey || idx} className="flex items-center justify-between gap-4">
+          <div
+            key={entry.dataKey !== undefined ? String(entry.dataKey) : idx}
+            className="flex items-center justify-between gap-4"
+          >
             <span className="inline-flex items-center gap-1.5 text-muted">
               <span
                 className="w-2 h-2 rounded-full shrink-0"
@@ -43,7 +66,13 @@ export function ChartTooltipBox({ active, payload, label, formatter }) {
   );
 }
 
-export function ChartLegend({ items }) {
+export interface ChartLegendItem {
+  label: string;
+  color: string;
+  dashed?: boolean;
+}
+
+export function ChartLegend({ items }: { items?: ChartLegendItem[] }) {
   if (!items?.length) return null;
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
@@ -67,7 +96,20 @@ export function ChartLegend({ items }) {
   );
 }
 
-export function ChartTableDisclosure({ rows, columns }) {
+export interface ChartTableColumn<T extends object> {
+  key: string;
+  label: ReactNode;
+  align?: "left" | "right";
+  render?: (row: T) => ReactNode;
+}
+
+export function ChartTableDisclosure<T extends object>({
+  rows,
+  columns,
+}: {
+  rows?: T[];
+  columns: ChartTableColumn<T>[];
+}) {
   const { t } = useLanguage();
   if (!rows?.length) return null;
   return (
@@ -92,14 +134,17 @@ export function ChartTableDisclosure({ rows, columns }) {
           <tbody>
             {rows.map((row, rIdx) => (
               <tr key={rIdx} className="border-b border-rule last:border-b-0 text-ink">
-                {columns.map((c) => (
-                  <td
-                    key={c.key}
-                    className={`py-1.5 px-2 ${c.align === "right" ? "text-right" : ""}`}
-                  >
-                    {c.render ? c.render(row) : (row[c.key] ?? "—")}
-                  </td>
-                ))}
+                {columns.map((c) => {
+                  const raw = (row as Record<string, unknown>)[c.key];
+                  return (
+                    <td
+                      key={c.key}
+                      className={`py-1.5 px-2 ${c.align === "right" ? "text-right" : ""}`}
+                    >
+                      {c.render ? c.render(row) : ((raw ?? "—") as ReactNode)}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>

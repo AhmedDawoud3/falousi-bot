@@ -1,14 +1,23 @@
 import clsx from "clsx";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconRotateCcw } from "../ui/Icons.jsx";
-import { egp } from "../ui/money.js";
-import { Badge, Button, HelpPopover, Input, Panel, Select } from "../ui/ui.jsx";
+import { useLanguage } from "@/i18n";
+import type { Account } from "@/types/domain";
+import { IconRotateCcw } from "@/ui/Icons";
+import { egp } from "@/ui/money";
+import { Badge, Button, HelpPopover, Input, Panel, Select } from "@/ui/ui";
+import type { ChartFilters, ChartPrefs, FilterKind, SpendBasis } from "./chartsPrefs";
 
-const RANGE_OPTIONS = ["month", "last_month", "30d", "90d", "ytd", "12m", "all", "custom"];
-const WINDOW_OPTIONS = [3, 6, 12, 24];
-const KIND_OPTIONS = ["free", "fixed", "goal"];
+const RANGE_OPTIONS = ["month", "last_month", "30d", "90d", "ytd", "12m", "all", "custom"] as const;
+const WINDOW_OPTIONS = [3, 6, 12, 24] as const;
+const KIND_OPTIONS: FilterKind[] = ["free", "fixed", "goal"];
+const BASIS_OPTIONS: SpendBasis[] = ["mine", "gross"];
 
-export function DeltaBadge({ pct, invertGood = false }) {
+export function DeltaBadge({
+  pct,
+  invertGood = false,
+}: {
+  pct?: number | null;
+  invertGood?: boolean;
+}) {
   if (pct == null || Number.isNaN(pct)) return null;
   const zero = Math.abs(pct) < 0.05;
   const good = zero ? null : invertGood ? pct < 0 : pct > 0;
@@ -19,6 +28,29 @@ export function DeltaBadge({ pct, invertGood = false }) {
       <bdi dir="ltr">{`${sign}${pct}%`}</bdi>
     </Badge>
   );
+}
+
+export interface ChartsToolbarData {
+  month?: string;
+  months?: string[];
+  period?: { from?: string; to?: string; range?: string; days?: number };
+  basis_formula?: { mine_spend_pt?: number; gross_spend_pt?: number };
+  [key: string]: unknown;
+}
+
+export interface ChartsToolbarProps {
+  prefs: ChartPrefs;
+  data: ChartsToolbarData;
+  accountsList: Account[];
+  categoriesList: string[];
+  activeFilterCount: number;
+  filtersOpen: boolean;
+  setFiltersOpen: (fn: boolean | ((prev: boolean) => boolean)) => void;
+  updateFilters: (patch: Partial<ChartFilters>) => void;
+  toggleKind: (kind: FilterKind) => void;
+  resetAllFilters: () => void;
+  flowOpen?: boolean;
+  onToggleFlow?: () => void;
 }
 
 export function ChartsToolbar({
@@ -34,7 +66,7 @@ export function ChartsToolbar({
   resetAllFilters,
   flowOpen = false,
   onToggleFlow,
-}) {
+}: ChartsToolbarProps) {
   const { t, tr } = useLanguage();
   return (
     <Panel padding="p-3.5 sm:p-4" className="space-y-3">
@@ -45,7 +77,7 @@ export function ChartsToolbar({
           value={prefs.filters.range}
           onChange={(e) => {
             const range = e.target.value;
-            const patch = { range };
+            const patch: Partial<ChartFilters> = { range };
             if (range === "custom" && (!prefs.filters.from || !prefs.filters.to)) {
               patch.from = data.period?.from || `${data.month || "2026-11"}-01`;
               patch.to = data.period?.to || `${data.month || "2026-11"}-28`;
@@ -69,11 +101,13 @@ export function ChartsToolbar({
             onChange={(e) => updateFilters({ month: e.target.value })}
             className="w-32 num"
           >
-            {(data.months || [data.month]).filter(Boolean).map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
+            {(data.months || [data.month])
+              .filter((m): m is string => Boolean(m))
+              .map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
           </Select>
         )}
 
@@ -197,7 +231,7 @@ export function ChartsToolbar({
 
         <div className="inline-flex items-center gap-1.5">
           <div className="inline-flex items-center gap-1 bg-raised border border-border rounded-control p-0.5">
-            {["mine", "gross"].map((b) => (
+            {BASIS_OPTIONS.map((b) => (
               <button
                 key={b}
                 type="button"

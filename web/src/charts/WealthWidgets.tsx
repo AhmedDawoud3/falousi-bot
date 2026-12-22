@@ -13,20 +13,72 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { merchantName } from "../categories/merchantLabel.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { compactEgp, egp, egpNumber } from "../ui/money.js";
-import { Badge, EmptyState, MoneyValue, Panel, PanelHeader, ProgressBar } from "../ui/ui.jsx";
+import { merchantName } from "@/categories/merchantLabel";
+import { useLanguage } from "@/i18n";
+import { compactEgp, egp, egpNumber } from "@/ui/money";
+import { Badge, EmptyState, MoneyValue, Panel, PanelHeader, ProgressBar } from "@/ui/ui";
 import {
   AXIS_PROPS,
   ChartLegend,
   ChartTableDisclosure,
   ChartTooltipBox,
   GRID_PROPS,
-} from "./ChartWidgets.jsx";
-import { ModePills } from "./WidgetControls.jsx";
+} from "./ChartWidgets";
+import type { ChartModes, DrillTarget } from "./chartsPrefs";
+import { ModePills } from "./WidgetControls";
 
-export function NetWorthWidget({ data, modes, onModeChange }) {
+interface NetWorthRow {
+  month?: string;
+  investments_pt?: number;
+  cash_pt?: number;
+  people_pt?: number;
+  total_pt?: number;
+}
+
+interface AccountSpendRow {
+  id: string;
+  name?: string;
+  type?: string;
+  balance_pt?: number;
+  spend_pt?: number;
+}
+
+interface WeekdayRow {
+  day: string;
+  total_pt?: number;
+  avg_pt?: number;
+  count?: number;
+}
+
+interface TopNoteRow {
+  id?: string;
+  key?: string;
+  name?: string;
+  name_en?: string;
+  name_ar?: string;
+  note?: string;
+  count?: number;
+  total_pt?: number;
+  [key: string]: unknown;
+}
+
+export interface WealthDashboardLike {
+  net_worth?: NetWorthRow[];
+  by_account?: AccountSpendRow[];
+  by_weekday?: WeekdayRow[];
+  top_merchants?: TopNoteRow[];
+  top_items?: TopNoteRow[];
+  top_notes?: TopNoteRow[];
+  [key: string]: unknown;
+}
+
+export interface WealthWidgetProps {
+  data?: WealthDashboardLike | null;
+  modes: ChartModes;
+  onModeChange: (patch: Partial<ChartModes>) => void;
+}
+
+export function NetWorthWidget({ data, modes, onModeChange }: WealthWidgetProps) {
   const { t } = useLanguage();
   const netWorthData = useMemo(() => {
     const raw = data?.net_worth || [];
@@ -219,13 +271,16 @@ export function NetWorthWidget({ data, modes, onModeChange }) {
   );
 }
 
-export function AccountsWidget({ data, modes, onModeChange }) {
+export function AccountsWidget({ data, modes, onModeChange }: WealthWidgetProps) {
   const { t, tr } = useLanguage();
   const mode = modes.accMode || "spend";
   const rows = useMemo(() => {
     const raw = [...(data?.by_account || [])];
-    if (mode === "balance") raw.sort((a, b) => Math.abs(b.balance_pt) - Math.abs(a.balance_pt));
-    else raw.sort((a, b) => b.spend_pt - a.spend_pt);
+    if (mode === "balance") {
+      raw.sort((a, b) => Math.abs(b.balance_pt || 0) - Math.abs(a.balance_pt || 0));
+    } else {
+      raw.sort((a, b) => (b.spend_pt || 0) - (a.spend_pt || 0));
+    }
     return raw;
   }, [data, mode]);
 
@@ -233,7 +288,7 @@ export function AccountsWidget({ data, modes, onModeChange }) {
     () =>
       Math.max(
         1,
-        ...rows.map((r) => (mode === "balance" ? Math.max(0, r.balance_pt) : r.spend_pt)),
+        ...rows.map((r) => (mode === "balance" ? Math.max(0, r.balance_pt || 0) : r.spend_pt || 0)),
       ),
     [rows, mode],
   );
@@ -257,17 +312,19 @@ export function AccountsWidget({ data, modes, onModeChange }) {
       {rows.length > 0 ? (
         <div className="space-y-3.5 flex-1">
           {rows.map((acc) => {
-            const val = mode === "balance" ? acc.balance_pt : acc.spend_pt;
+            const val = mode === "balance" ? acc.balance_pt || 0 : acc.spend_pt || 0;
             const share =
               totalSpend > 0 && mode === "spend"
-                ? Math.round((acc.spend_pt / totalSpend) * 100)
+                ? Math.round(((acc.spend_pt || 0) / totalSpend) * 100)
                 : null;
             return (
               <div key={acc.id} className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2 text-sm">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="font-medium text-ink truncate">{tr(acc.name)}</span>
-                    <Badge tone="neutral">{t.chatUi.accountTypes[acc.type] || acc.type}</Badge>
+                    <Badge tone="neutral">
+                      {t.chatUi.accountTypes[acc.type || ""] || acc.type}
+                    </Badge>
                     {share != null && <span className="text-xs text-faint num">{share}%</span>}
                   </div>
                   <div className="text-end shrink-0">
@@ -293,7 +350,7 @@ export function AccountsWidget({ data, modes, onModeChange }) {
   );
 }
 
-export function WeekdayWidget({ data, modes, onModeChange }) {
+export function WeekdayWidget({ data, modes, onModeChange }: WealthWidgetProps) {
   const { t } = useLanguage();
   const mode = modes.weekdayMode || "total";
 
@@ -402,7 +459,11 @@ export function WeekdayWidget({ data, modes, onModeChange }) {
   );
 }
 
-export function TopNotesWidget({ data, modes, onModeChange, onDrillDown }) {
+export interface TopNotesWidgetProps extends WealthWidgetProps {
+  onDrillDown?: (target: DrillTarget) => void;
+}
+
+export function TopNotesWidget({ data, modes, onModeChange, onDrillDown }: TopNotesWidgetProps) {
   const { lang, t, tr } = useLanguage();
   const tab = modes.notesTab === "merchants" ? "merchants" : "items";
   const rows =
@@ -425,7 +486,7 @@ export function TopNotesWidget({ data, modes, onModeChange, onDrillDown }) {
             />
             <ModePills
               value={modes.notesLimit || 8}
-              onChange={(v) => onModeChange({ notesLimit: v })}
+              onChange={(v) => onModeChange({ notesLimit: Number(v) })}
               items={[
                 { value: 5, label: t.chartsUi.modes.topN(5) },
                 { value: 10, label: t.chartsUi.modes.topN(10) },
@@ -448,7 +509,9 @@ export function TopNotesWidget({ data, modes, onModeChange, onDrillDown }) {
           {rows.map((item, idx) => {
             const rawLabel = item.name || item.note || "-";
             const displayLabel =
-              tab === "merchants" ? merchantName(item, lang) || rawLabel : tr(rawLabel);
+              tab === "merchants"
+                ? merchantName({ ...item, id: item.id || item.key || rawLabel }, lang) || rawLabel
+                : tr(rawLabel);
             const key = item.id || item.key || rawLabel;
             return (
               <button

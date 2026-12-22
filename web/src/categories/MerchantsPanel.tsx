@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type KeyboardEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { api, onDataChanged } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconEntries, IconSearch, IconSliders } from "../ui/Icons.jsx";
+import { api, onDataChanged } from "@/api/api";
+import { useLanguage } from "@/i18n";
+import type { CategoryNode, Dict, Language } from "@/types/domain";
+import { IconEntries, IconSearch, IconSliders } from "@/ui/Icons";
 import {
   Badge,
   Button,
@@ -13,22 +14,22 @@ import {
   Panel,
   Select,
   SkeletonRows,
-} from "../ui/ui.jsx";
-import { MerchantEditSheet } from "./MerchantEditSheet.jsx";
-import { MerchantMergeModal } from "./MerchantMergeModal.jsx";
-import { merchantName, merchantSecondary } from "./merchantLabel.js";
+} from "@/ui/ui";
+import { MerchantEditSheet, type MerchantRecord } from "./MerchantEditSheet";
+import { MerchantMergeModal, type MergeCluster, type MergeModalState } from "./MerchantMergeModal";
+import { merchantName, merchantSecondary } from "./merchantLabel";
 
-const merchantId = (m) => m?.id || m?.key || "";
-const ruleTone = (mode) =>
+const merchantId = (m?: MerchantRecord | null) => m?.id || m?.key || "";
+const ruleTone = (mode: string) =>
   mode === "fixed" ? "positive" : mode === "mixed" || mode === "variable" ? "brand" : "neutral";
 
-function matchesQuery(m, query) {
+function matchesQuery(m: MerchantRecord, query: string): boolean {
   if (!query) return true;
   const parts = [m.name, m.name_en, m.name_ar, m.store_type, m.category, ...(m.aliases || [])];
   return parts.filter(Boolean).join(" ").toLowerCase().includes(query);
 }
 
-function sortMerchants(list, sortBy) {
+function sortMerchants(list: MerchantRecord[], sortBy: string): MerchantRecord[] {
   const copy = [...list];
   if (sortBy === "count") return copy.sort((a, b) => (b.count || 0) - (a.count || 0));
   if (sortBy === "recent") {
@@ -37,13 +38,29 @@ function sortMerchants(list, sortBy) {
   return copy.sort((a, b) => (b.total_pt || 0) - (a.total_pt || 0));
 }
 
-function MerchantRow({ merchant, checked, lang, t, onToggle, onEdit, onDrill }) {
+function MerchantRow({
+  merchant,
+  checked,
+  lang,
+  t,
+  onToggle,
+  onEdit,
+  onDrill,
+}: {
+  merchant: MerchantRecord;
+  checked: boolean;
+  lang: Language;
+  t: Dict;
+  onToggle: () => void;
+  onEdit: () => void;
+  onDrill: () => void;
+}) {
   const primary = merchantName(merchant, lang);
   const secondary = merchantSecondary(merchant, lang);
   const aliases = Array.isArray(merchant.aliases) ? merchant.aliases.filter(Boolean) : [];
   const extra = Math.max(0, aliases.length - 4);
   const mode = merchant.rule_mode || "auto";
-  const onKey = (e) => {
+  const onKey = (e: KeyboardEvent<HTMLButtonElement>) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       onEdit();
@@ -125,23 +142,28 @@ function MerchantRow({ merchant, checked, lang, t, onToggle, onEdit, onDrill }) 
   );
 }
 
-export function MerchantsPanel({ categories, onDrillMerchant }) {
+export interface MerchantsPanelProps {
+  categories?: CategoryNode[];
+  onDrillMerchant?: (merchant: MerchantRecord) => void;
+}
+
+export function MerchantsPanel({ categories, onDrillMerchant }: MerchantsPanelProps) {
   const { lang, t } = useLanguage();
-  const [merchants, setMerchants] = useState([]);
+  const [merchants, setMerchants] = useState<MerchantRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState("spend");
-  const [selectedIds, setSelectedIds] = useState([]);
-  const [editing, setEditing] = useState(null);
-  const [mergeModal, setMergeModal] = useState(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [editing, setEditing] = useState<MerchantRecord | null>(null);
+  const [mergeModal, setMergeModal] = useState<MergeModalState>(null);
   const [scanning, setScanning] = useState(false);
   const ui = t.merchantsUi;
 
   const load = useCallback(async () => {
     try {
       setError("");
-      const res = await api("merchants");
+      const res = await api<{ merchants?: MerchantRecord[] }>("merchants");
       setMerchants(res?.merchants || []);
     } catch {
       setError(t.loadFailed);
@@ -156,8 +178,9 @@ export function MerchantsPanel({ categories, onDrillMerchant }) {
   }, [load]);
 
   const notifyUndo = useCallback(
-    (msg, runId) => {
+    (msg: string, runId?: string) => {
       const undo = async () => {
+        if (!runId) return;
         try {
           await api(`runs/${encodeURIComponent(runId)}/undo`, { method: "POST" });
           toast.success(t.undone);
@@ -186,13 +209,15 @@ export function MerchantsPanel({ categories, onDrillMerchant }) {
     () => merchants.filter((m) => selectedSet.has(merchantId(m))),
     [merchants, selectedSet],
   );
-  const toggleSelected = (id) =>
+  const toggleSelected = (id: string) =>
     setSelectedIds((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
 
   async function scanDuplicates() {
     setScanning(true);
     try {
-      const res = await api("merchants/duplicates", { method: "POST" });
+      const res = await api<{ clusters?: MergeCluster[] }>("merchants/duplicates", {
+        method: "POST",
+      });
       setMergeModal({ mode: "clusters", clusters: res?.clusters || [] });
     } catch {
       toast.error(t.chatUi.failed);
@@ -201,7 +226,13 @@ export function MerchantsPanel({ categories, onDrillMerchant }) {
     }
   }
 
-  async function handleMerged({ close, clearSelection } = {}) {
+  async function handleMerged({
+    close,
+    clearSelection,
+  }: {
+    close?: boolean;
+    clearSelection?: boolean;
+  } = {}) {
     if (clearSelection) setSelectedIds([]);
     if (close) setMergeModal(null);
     await load();

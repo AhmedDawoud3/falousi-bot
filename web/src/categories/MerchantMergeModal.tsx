@@ -1,20 +1,54 @@
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { api } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconCheck } from "../ui/Icons.jsx";
-import { Sheet } from "../ui/Overlays.jsx";
-import { Badge, Button, EmptyState, MoneyValue } from "../ui/ui.jsx";
-import { merchantName, merchantSecondary } from "./merchantLabel.js";
+import { api } from "@/api/api";
+import { useLanguage } from "@/i18n";
+import type { Dict, Language } from "@/types/domain";
+import { IconCheck } from "@/ui/Icons";
+import { Sheet } from "@/ui/Overlays";
+import { Badge, Button, EmptyState, MoneyValue } from "@/ui/ui";
+import type { MerchantRecord } from "./MerchantEditSheet";
+import { merchantName, merchantSecondary } from "./merchantLabel";
 
-const idOf = (ref) => (typeof ref === "string" ? ref : ref?.id || ref?.key || "");
-const sourcesFor = (list, target) => (list || []).map(idOf).filter((id) => id && id !== target);
-const postMerge = (sourceIds, targetId) =>
-  api("merchants/merge", { method: "POST", body: { source_ids: sourceIds, target_id: targetId } });
+export type MerchantRef = string | MerchantRecord;
 
-function resolveMerchant(ref, merchantMap, overlay = null) {
+export interface MergeCluster {
+  target: MerchantRef;
+  sources?: MerchantRef[];
+  name_en?: string;
+  name_ar?: string;
+  confidence?: number;
+  affected_entries?: number;
+  reason?: string;
+}
+
+export type MergeModalState =
+  | { mode: "clusters"; clusters?: MergeCluster[] }
+  | { mode: "manual" }
+  | null;
+
+interface MergeResponse {
+  merged?: number;
+  updated_entries?: number;
+  undo?: { run_id?: string };
+}
+
+const idOf = (ref?: MerchantRef | null): string =>
+  typeof ref === "string" ? ref : ref?.id || ref?.key || "";
+const sourcesFor = (list: MerchantRef[] | undefined, target: string): string[] =>
+  (list || []).map(idOf).filter((id) => id && id !== target);
+const postMerge = (sourceIds: string[], targetId: string) =>
+  api<MergeResponse>("merchants/merge", {
+    method: "POST",
+    body: { source_ids: sourceIds, target_id: targetId },
+  });
+
+function resolveMerchant(
+  ref: MerchantRef,
+  merchantMap: Map<string, MerchantRecord>,
+  overlay: MergeCluster | null = null,
+): MerchantRecord {
   const id = idOf(ref);
-  const found = merchantMap.get(id) || { id, key: id, name: id };
+  const found: MerchantRecord = merchantMap.get(id) || { id, key: id, name: id };
   const base = typeof ref === "object" && ref ? { ...found, ...ref } : found;
   if (!overlay) return base;
   return {
@@ -24,13 +58,27 @@ function resolveMerchant(ref, merchantMap, overlay = null) {
   };
 }
 
-function confidencePct(value) {
+function confidencePct(value: number | undefined): number | null {
   const num = Number(value);
   if (!Number.isFinite(num) || num <= 0) return null;
   return num <= 1 ? Math.round(num * 100) : Math.round(num);
 }
 
-function ClusterCard({ cluster, merchantMap, lang, ui, busy, onMerge }) {
+function ClusterCard({
+  cluster,
+  merchantMap,
+  lang,
+  ui,
+  busy,
+  onMerge,
+}: {
+  cluster: MergeCluster;
+  merchantMap: Map<string, MerchantRecord>;
+  lang: Language;
+  ui: Dict;
+  busy: boolean;
+  onMerge: () => void;
+}) {
   const target = resolveMerchant(cluster.target, merchantMap, cluster);
   const sources = (cluster.sources || []).map((s) => resolveMerchant(s, merchantMap));
   const secondary = merchantSecondary(target, lang);
@@ -66,7 +114,7 @@ function ClusterCard({ cluster, merchantMap, lang, ui, busy, onMerge }) {
       </div>
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
         {pct != null && <Badge tone="brand">{ui.confidence(pct)}</Badge>}
-        {cluster.affected_entries > 0 && (
+        {(cluster.affected_entries || 0) > 0 && (
           <span className="num">{ui.affectedEntries(cluster.affected_entries)}</span>
         )}
         {cluster.reason && <span className="text-faint">{cluster.reason}</span>}
@@ -75,7 +123,19 @@ function ClusterCard({ cluster, merchantMap, lang, ui, busy, onMerge }) {
   );
 }
 
-function ManualMergeBody({ items, targetId, onPickTarget, lang, ui }) {
+function ManualMergeBody({
+  items,
+  targetId,
+  onPickTarget,
+  lang,
+  ui,
+}: {
+  items: MerchantRecord[];
+  targetId: string;
+  onPickTarget: (id: string) => void;
+  lang: Language;
+  ui: Dict;
+}) {
   return (
     <div className="space-y-3">
       <div className="text-xs text-muted">{ui.pickTarget}</div>
@@ -121,6 +181,15 @@ function ManualMergeBody({ items, targetId, onPickTarget, lang, ui }) {
   );
 }
 
+export interface MerchantMergeModalProps {
+  modal: MergeModalState;
+  merchants?: MerchantRecord[];
+  selectedMerchants?: MerchantRecord[];
+  onClose?: () => void;
+  onMerged?: (opts?: { close?: boolean; clearSelection?: boolean }) => Promise<void> | void;
+  onNotifyUndo?: (msg: string, runId?: string) => void;
+}
+
 export function MerchantMergeModal({
   modal,
   merchants,
@@ -128,9 +197,9 @@ export function MerchantMergeModal({
   onClose,
   onMerged,
   onNotifyUndo,
-}) {
+}: MerchantMergeModalProps) {
   const { lang, t } = useLanguage();
-  const [clusters, setClusters] = useState([]);
+  const [clusters, setClusters] = useState<MergeCluster[]>([]);
   const [targetId, setTargetId] = useState("");
   const [busy, setBusy] = useState(false);
   const ui = t.merchantsUi;
@@ -150,7 +219,7 @@ export function MerchantMergeModal({
     }
   }, [modal, selectedMerchants]);
 
-  async function runBusy(fn) {
+  async function runBusy(fn: () => Promise<void>) {
     setBusy(true);
     try {
       await fn();
@@ -161,7 +230,7 @@ export function MerchantMergeModal({
     }
   }
 
-  const mergeOne = (cluster, idx) =>
+  const mergeOne = (cluster: MergeCluster, idx: number) =>
     runBusy(async () => {
       const target = idOf(cluster.target);
       const sourceIds = sourcesFor(cluster.sources, target);
