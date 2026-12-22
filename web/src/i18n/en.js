@@ -2,6 +2,8 @@ export const en = {
   brand: "Falousi",
   brandCode: "FALOUSI LEDGER",
   subtitle: "Personal Cashflow & Wealth Ledger",
+  navCore: "Core",
+  navOrganize: "Organize",
   navDaily: "Daily & Analysis",
   navWealth: "Wealth & Planning",
   navSystem: "Agent & System",

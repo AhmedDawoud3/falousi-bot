@@ -5,7 +5,7 @@ import { prefetchRoute } from "./app/prefetch.js";
 import { useCurrentUser } from "./auth/AuthContext.jsx";
 import { HomeScreen } from "./home/HomeScreen.jsx";
 import { useLanguage } from "./i18n/index.jsx";
-import { ErrorBlock } from "./ui/ui.jsx";
+import { ErrorBlock, ScreenSkeleton } from "./ui/ui.jsx";
 
 class ScreenErrorBoundary extends Component {
   constructor(props) {
@@ -303,11 +303,10 @@ export function App() {
         onNavigate={navigate}
         onOpenCommand={() => setCmdOpen(true)}
         onOpenNewEntry={() => setNewEntryOpen(true)}
+        onPrefetch={prefetchRoute}
       >
         <ScreenErrorBoundary resetKey={tab} fallbackMessage={t.loadFailed}>
-          <Suspense fallback={<div className="py-12 text-center text-sm text-muted">…</div>}>
-            {renderScreen()}
-          </Suspense>
+          <Suspense fallback={<ScreenSkeleton />}>{renderScreen()}</Suspense>
         </ScreenErrorBoundary>
       </AppShell>
 
