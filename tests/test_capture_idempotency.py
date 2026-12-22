@@ -1,5 +1,6 @@
 """Slice 23: Web capture idempotency, draft persistence, and voice retry."""
 
+import re
 from datetime import timedelta
 from pathlib import Path
 
@@ -97,7 +98,10 @@ def test_quick_capture_and_api_implement_draft_reuse_localstorage_and_voice_retr
     i18n_js = (ROOT / "web" / "src" / "i18n" / "en.ts").read_text(encoding="utf-8")
 
     # sendAudio accepts caller-supplied draft message id
-    assert "export async function sendAudio(blob, seconds, messageId" in api_js
+    assert re.search(
+        r"export async function sendAudio\(\s*blob\b[^)]*seconds\b[^)]*messageId\b",
+        api_js,
+    )
 
     # QuickCapture persists ONLY text drafts in localStorage (with try/catch) and clears on success
     assert "falousi.captureDraft" in qc_js
