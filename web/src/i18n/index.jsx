@@ -1,9 +1,31 @@
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { ar } from "./ar.js";
-import { en } from "./en.js";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { catLabel, catPathLabel, subscribers, translateDynamicText } from "./translate.js";
 
-export const TEXT = { ar, en };
+const LOCALE_CACHE = {};
+
+export async function ensureLocale(lang) {
+  const chosen = lang === "en" ? "en" : "ar";
+  if (LOCALE_CACHE[chosen]) return LOCALE_CACHE[chosen];
+  const mod = chosen === "en" ? await import("./en.js") : await import("./ar.js");
+  LOCALE_CACHE[chosen] = mod[chosen];
+  return LOCALE_CACHE[chosen];
+}
+
+function readInitialLang() {
+  try {
+    return localStorage.getItem("falousi.lang") === "en" ? "en" : "ar";
+  } catch {
+    return "ar";
+  }
+}
 
 function resolveEffectiveTheme(theme) {
   if (theme === "light" || theme === "dark") return theme;
@@ -15,21 +37,22 @@ function resolveEffectiveTheme(theme) {
 
 const LanguageContext = createContext({
   lang: "ar",
-  t: TEXT.ar,
+  t: {},
   tr: (v) => v ?? "",
-  setLang: () => {},
+  setLang: async () => {},
   theme: "dark",
   resolvedTheme: "dark",
   setTheme: () => {},
 });
 
 export function LanguageProvider({ children }) {
-  const [lang, setLangState] = useState(() => localStorage.getItem("falousi.lang") || "ar");
+  const [lang, setLangState] = useState(readInitialLang);
   const [theme, setThemeState] = useState(() => localStorage.getItem("falousi.theme") || "dark");
   const [resolvedTheme, setResolvedTheme] = useState(() =>
     resolveEffectiveTheme(localStorage.getItem("falousi.theme") || "dark"),
   );
   const [trTick, setTrTick] = useState(0);
+  const langReqRef = useRef(0);
 
   useEffect(() => {
     const fn = () => setTrTick((n) => n + 1);
@@ -66,25 +89,33 @@ export function LanguageProvider({ children }) {
     }
   }, [theme]);
 
+  const setLang = useCallback(async (nextLang) => {
+    const chosen = nextLang === "en" ? "en" : "ar";
+    const req = ++langReqRef.current;
+    await ensureLocale(chosen);
+    if (langReqRef.current === req) {
+      setLangState(chosen);
+    }
+  }, []);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: trTick invalidates memoized translator on async cache updates
   const tr = useCallback((v) => translateDynamicText(v, lang), [lang, trTick]);
-  const t = TEXT[lang] || TEXT.ar;
+  const t = LOCALE_CACHE[lang] || LOCALE_CACHE.ar || LOCALE_CACHE.en || {};
 
-  return (
-    <LanguageContext.Provider
-      value={{
-        lang,
-        t,
-        tr,
-        setLang: setLangState,
-        theme,
-        resolvedTheme,
-        setTheme: setThemeState,
-      }}
-    >
-      {children}
-    </LanguageContext.Provider>
+  const value = useMemo(
+    () => ({
+      lang,
+      t,
+      tr,
+      setLang,
+      theme,
+      resolvedTheme,
+      setTheme: setThemeState,
+    }),
+    [lang, t, tr, setLang, theme, resolvedTheme],
   );
+
+  return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 }
 
 export function useLanguage() {

@@ -10,10 +10,6 @@ import "@fontsource/ibm-plex-sans-arabic/latin-400.css";
 import "@fontsource/ibm-plex-sans-arabic/latin-500.css";
 import "@fontsource/ibm-plex-sans-arabic/latin-600.css";
 import "@fontsource/ibm-plex-sans-arabic/latin-700.css";
-import "@fontsource/ibm-plex-sans/latin-400.css";
-import "@fontsource/ibm-plex-sans/latin-500.css";
-import "@fontsource/ibm-plex-sans/latin-600.css";
-import "@fontsource/ibm-plex-sans/latin-700.css";
 import "@fontsource/ibm-plex-mono/latin-400.css";
 import "@fontsource/ibm-plex-mono/latin-500.css";
 import "@fontsource/ibm-plex-mono/latin-600.css";
@@ -21,7 +17,7 @@ import "./index.css";
 
 import { App } from "./App.jsx";
 import { AuthBootstrap } from "./auth/AuthBootstrap.jsx";
-import { LanguageProvider, useLanguage } from "./i18n/index.jsx";
+import { ensureLocale, LanguageProvider, useLanguage } from "./i18n/index.jsx";
 
 function AppToaster() {
   const { lang } = useLanguage();
@@ -63,13 +59,26 @@ window.addEventListener("load", () => {
   }
 });
 
-createRoot(document.getElementById("root")).render(
-  <StrictMode>
-    <LanguageProvider>
-      <AuthBootstrap>
-        <App />
-      </AuthBootstrap>
-      <AppToaster />
-    </LanguageProvider>
-  </StrictMode>,
-);
+function getInitialLang() {
+  try {
+    return localStorage.getItem("falousi.lang") === "en" ? "en" : "ar";
+  } catch {
+    return "ar";
+  }
+}
+
+async function boot() {
+  await ensureLocale(getInitialLang());
+  createRoot(document.getElementById("root")).render(
+    <StrictMode>
+      <LanguageProvider>
+        <AuthBootstrap>
+          <App />
+        </AuthBootstrap>
+        <AppToaster />
+      </LanguageProvider>
+    </StrictMode>,
+  );
+}
+
+boot();

@@ -10,7 +10,7 @@ const SettingsSmsKeyCard = lazy(() =>
 
 import { Suspense } from "react";
 import { api, onDataChanged } from "../api/api.js";
-import { getDataMode, mockApiResponse } from "../api/fixtures.js";
+import { getDataMode } from "../api/dataMode.js";
 import { useCurrentUser } from "../auth/AuthContext.jsx";
 import { useLanguage } from "../i18n/index.jsx";
 import { fromEgpInput } from "../ui/money.js";
@@ -195,10 +195,11 @@ export function SettingsScreen({ onNavigate }) {
     }
   }
 
-  function handleBackupClick(e) {
+  async function handleBackupClick(e) {
     const mode = getDataMode();
     if (!mode) return;
     e.preventDefault();
+    const { mockApiResponse } = await import("../api/fixtures.js");
     const snapshot = mockApiResponse(mode, "backup");
     const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);

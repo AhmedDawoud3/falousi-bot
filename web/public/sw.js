@@ -1,4 +1,4 @@
-const SHELL = "falousi-shell-v3";
+const SHELL = "falousi-shell-v4";
 const SHELL_URLS = ["/", "/manifest.webmanifest", "/icon.svg", "/icon-180.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -33,6 +33,7 @@ self.addEventListener("fetch", (event) => {
 
   const isHtmlEntry =
     request.mode === "navigate" || url.pathname === "/" || url.pathname === "/index.html";
+  const isImmutableAsset = url.pathname.startsWith("/assets/");
 
   event.respondWith(
     caches.open(SHELL).then(async (cache) => {
@@ -46,6 +47,21 @@ self.addEventListener("fetch", (event) => {
         } catch {
           return (await cache.match(request)) || (await cache.match("/"));
         }
+      }
+
+      if (isImmutableAsset) {
+        const cached = await cache.match(request);
+        if (cached) return cached;
+        const response = await fetch(request);
+        if (
+          response &&
+          response.ok &&
+          response.type === "basic" &&
+          !isHtmlAssetPoison(url, response)
+        ) {
+          cache.put(request, response.clone()).catch(() => {});
+        }
+        return response;
       }
 
       const cached = await cache.match(request);
