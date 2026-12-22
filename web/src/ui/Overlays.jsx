@@ -1,26 +1,51 @@
 import clsx from "clsx";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useLanguage } from "../i18n/index.jsx";
 import { IconClose } from "./Icons.jsx";
 import { egpNumber, formatNumber } from "./money.js";
 import { Badge, MoneyValue } from "./Primitives.jsx";
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export function HelpPopover({ open: controlledOpen, onToggle, title, body, align = "start" }) {
   const [innerOpen, setInnerOpen] = useState(false);
-  if (!body) return null;
+  const rootRef = useRef(null);
   const isControlled = controlledOpen !== undefined && typeof onToggle === "function";
   const open = isControlled ? controlledOpen : innerOpen;
+  const close = () => {
+    if (isControlled) onToggle();
+    else setInnerOpen(false);
+  };
+
+  useEffect(() => {
+    if (!open || !body) return;
+    const onPointerDown = (e) => {
+      if (rootRef.current && !rootRef.current.contains(e.target)) close();
+    };
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") close();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  });
+
+  if (!body) return null;
   const toggle = isControlled ? onToggle : () => setInnerOpen((v) => !v);
   const posClass = align === "end" ? "end-0" : "start-0";
   return (
-    <span className="relative inline-flex items-center shrink-0">
+    <span ref={rootRef} className="relative inline-flex items-center shrink-0">
       <button
         type="button"
         onClick={toggle}
         aria-label={title}
         aria-expanded={open}
-        className="w-4 h-4 rounded-full border border-border bg-raised text-[10px] font-semibold text-muted hover:text-ink inline-flex items-center justify-center pressable cursor-pointer"
+        className="relative w-5 h-5 rounded-full border border-border bg-raised text-[11px] font-semibold text-muted hover:text-ink inline-flex items-center justify-center pressable cursor-pointer after:content-[''] after:absolute after:-inset-2.5"
       >
         i
       </button>
@@ -28,7 +53,7 @@ export function HelpPopover({ open: controlledOpen, onToggle, title, body, align
         <div
           role="dialog"
           className={clsx(
-            "absolute top-6 z-30 w-64 sm:w-72 rounded-control border border-border bg-surface p-2.5 text-xs text-ink font-normal leading-relaxed whitespace-normal text-start",
+            "absolute top-7 z-30 w-64 sm:w-72 rounded-control border border-border bg-surface p-2.5 text-xs text-ink font-normal leading-relaxed whitespace-normal text-start",
             posClass,
           )}
           style={{ boxShadow: "var(--shadow-float)" }}
@@ -50,13 +75,52 @@ export function Sheet({
   size = "md",
   variant = "modal",
 }) {
+  const { t } = useLanguage();
+  const dialogRef = useRef(null);
+  const prevFocusRef = useRef(null);
+
   useEffect(() => {
     if (!open) return;
+    prevFocusRef.current = document.activeElement;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const panel = dialogRef.current;
+    const initialFocusable = panel?.querySelector(FOCUSABLE_SELECTOR);
+    if (initialFocusable) initialFocusable.focus();
+    else panel?.focus();
+
     const onKey = (e) => {
-      if (e.key === "Escape") onClose?.();
+      if (e.key === "Escape") {
+        onClose?.();
+        return;
+      }
+      if (e.key !== "Tab" || !dialogRef.current) return;
+      const focusables = Array.from(dialogRef.current.querySelectorAll(FOCUSABLE_SELECTOR));
+      if (!focusables.length) {
+        e.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (
+        e.shiftKey &&
+        (document.activeElement === first || !dialogRef.current.contains(document.activeElement))
+      ) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+      const prev = prevFocusRef.current;
+      if (prev && typeof prev.focus === "function") prev.focus();
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -89,8 +153,10 @@ export function Sheet({
       aria-modal="true"
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className={clsx(
-          "w-full bg-surface border border-border flex flex-col",
+          "w-full bg-surface border border-border flex flex-col sheet-enter focus:outline-none",
           isDrawer
             ? "rounded-t-[14px] sm:rounded-none sm:border-s sm:border-t-0 sm:border-b-0 sm:border-e-0 max-h-[92dvh] sm:max-h-full sm:h-full"
             : "rounded-t-[14px] sm:rounded-panel max-h-[90dvh]",
@@ -106,7 +172,7 @@ export function Sheet({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
+            aria-label={t.close || "Close"}
             className="w-8 h-8 inline-flex items-center justify-center rounded-control text-muted hover:text-ink hover:bg-raised pressable shrink-0"
           >
             <IconClose />

@@ -87,7 +87,9 @@ export function ChartsToolbar({
               onChange={(e) => updateFilters({ from: e.target.value })}
               className="w-36 num text-base sm:text-xs"
             />
-            <span className="text-faint text-xs">→</span>
+            <span className="text-faint text-xs inline-block rtl:rotate-180" aria-hidden="true">
+              →
+            </span>
             <Input
               compact
               type="date"

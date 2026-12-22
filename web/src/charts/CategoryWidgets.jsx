@@ -93,7 +93,10 @@ export function CategoriesWidget({
               onClick={() => setCatPath((prev) => prev.slice(0, -1))}
               className="text-brand hover:underline font-medium"
             >
-              ← {tr(catPath[catPath.length - 1])}
+              <span className="inline-block rtl:rotate-180" aria-hidden="true">
+                ←
+              </span>{" "}
+              {tr(catPath[catPath.length - 1])}
             </button>
           ) : filters.category ? (
             <button

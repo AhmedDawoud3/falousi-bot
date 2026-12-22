@@ -380,9 +380,13 @@ export function ChartsScreen() {
   const categoriesList = data.filter_options?.categories || [];
   const exportMonth = data.period?.range === "month" ? data.month : "all";
   const periodSubtitle =
-    data.period?.from && data.period?.to
-      ? `${data.period.from} → ${data.period.to}`
-      : t.navDesc.charts;
+    data.period?.from && data.period?.to ? (
+      <bdi dir="ltr">
+        {data.period.from} → {data.period.to}
+      </bdi>
+    ) : (
+      t.navDesc.charts
+    );
 
   function renderWidget(id) {
     switch (id) {

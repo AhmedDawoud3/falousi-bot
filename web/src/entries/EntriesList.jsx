@@ -75,7 +75,10 @@ function WhyPopover({ info, isSuperAdmin, t, onClose }) {
             onClick={() => openTrace(info.traceId)}
             className="text-brand hover:underline font-medium"
           >
-            {t.tracesUi.open} ↗
+            {t.tracesUi.open}{" "}
+            <span className="inline-block rtl:rotate-180" aria-hidden="true">
+              ↗
+            </span>
           </button>
         )}
       </div>
@@ -136,85 +139,74 @@ const EntryRow = memo(function EntryRow({
     merchant.toLowerCase() !== note.toLowerCase() &&
     (entry.merchant || "").toLowerCase() !== note.toLowerCase();
   const accountLabel = tr(accountMap[entry.account] || entry.account || "");
-  const toLabel = entry.to_account
-    ? ` → ${tr(accountMap[entry.to_account] || entry.to_account)}`
+  const toAccountLabel = entry.to_account
+    ? tr(accountMap[entry.to_account] || entry.to_account)
     : "";
   const canCategorize = ["free", "fixed", "goal", "refund"].includes(entry.kind);
   const catInfo = canCategorize
     ? entryCategorySlices(entry)
     : { slices: [], hasSplit: false, hasUncategorized: false };
   const attr = entryAttribution(entry);
+  const openEntryOrToggle = () => {
+    if (selectMode) {
+      toggleSelected(entry.id);
+    } else {
+      setConfirmDeleteId("");
+      setEditFocus("");
+      setEditingEntry(entry);
+    }
+  };
 
   return (
     <div className="px-4 py-3 hover:bg-raised/40 transition-colors">
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={() => {
-          if (selectMode) {
-            toggleSelected(entry.id);
-          } else {
-            setConfirmDeleteId("");
-            setEditFocus("");
-            setEditingEntry(entry);
-          }
-        }}
-        onKeyDown={(ev) => {
-          if (ev.key === "Enter" || ev.key === " ") {
-            ev.preventDefault();
-            if (selectMode) {
-              toggleSelected(entry.id);
-            } else {
-              setConfirmDeleteId("");
-              setEditFocus("");
-              setEditingEntry(entry);
-            }
-          }
-        }}
-        className="w-full text-start flex items-start justify-between gap-3 cursor-pointer"
-      >
+      <div className="w-full text-start flex items-start justify-between gap-3">
         {selectMode && (
           <input
             type="checkbox"
             checked={isChecked}
             onChange={() => toggleSelected(entry.id)}
-            onClick={(ev) => ev.stopPropagation()}
-            className="mt-1 w-4 h-4 accent-brand shrink-0"
+            aria-label={primaryLabel}
+            className="mt-1 w-4 h-4 accent-brand shrink-0 cursor-pointer"
           />
         )}
 
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            {timeStr && (
-              <span className="text-xs text-faint num shrink-0" dir="ltr">
-                {timeStr}
-              </span>
-            )}
-            <span className="text-sm font-medium text-ink truncate">{primaryLabel}</span>
-            {showMerchantBadge && (
-              <Badge tone="neutral">
-                <bdi>{merchant}</bdi>
-              </Badge>
-            )}
-            {entry.kind !== "free" && (
-              <Badge tone={kindTone(entry.kind)}>{t.kinds[entry.kind] || entry.kind}</Badge>
-            )}
-            {entry.source === "sms" && <Badge tone="brand">{t.bankSmsBadge}</Badge>}
-            {entry.sms_matched && <Badge tone="positive">{t.matchedBadge}</Badge>}
-            {(entry.reimbursed_by || entry.reimbursed_of) && (
-              <Badge tone="positive">{t.reimbursedBadge}</Badge>
-            )}
-            {entry.shares?.length > 0 && <Badge tone="neutral">{t.splitBadge}</Badge>}
+            <button
+              type="button"
+              onClick={openEntryOrToggle}
+              className="inline-flex flex-wrap items-center gap-1.5 min-w-0 text-start cursor-pointer hover:text-brand transition-colors"
+            >
+              {timeStr && (
+                <span className="text-xs text-faint num shrink-0" dir="ltr">
+                  {timeStr}
+                </span>
+              )}
+              <span className="text-sm font-medium text-ink truncate">{primaryLabel}</span>
+              {showMerchantBadge && (
+                <Badge tone="neutral">
+                  <bdi>{merchant}</bdi>
+                </Badge>
+              )}
+              {entry.kind !== "free" && (
+                <Badge tone={kindTone(entry.kind)}>{t.kinds[entry.kind] || entry.kind}</Badge>
+              )}
+              {entry.source === "sms" && <Badge tone="brand">{t.bankSmsBadge}</Badge>}
+              {entry.sms_matched && <Badge tone="positive">{t.matchedBadge}</Badge>}
+              {(entry.reimbursed_by || entry.reimbursed_of) && (
+                <Badge tone="positive">{t.reimbursedBadge}</Badge>
+              )}
+              {entry.shares?.length > 0 && <Badge tone="neutral">{t.splitBadge}</Badge>}
+            </button>
             {receiptCount > 0 && (
               <button
                 type="button"
-                onClick={(ev) => {
-                  ev.stopPropagation();
+                onClick={() =>
                   setExpandedIds((prev) => ({
                     ...prev,
                     [entry.id]: !prev[entry.id],
-                  }));
-                }}
+                  }))
+                }
                 className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border border-border bg-ground hover:border-brand text-muted hover:text-brand"
               >
                 {t.itemsCount(receiptCount)}
@@ -226,8 +218,7 @@ const EntryRow = memo(function EntryRow({
             {catInfo.hasSplit ? (
               <button
                 type="button"
-                onClick={(ev) => {
-                  ev.stopPropagation();
+                onClick={() => {
                   if (!canCategorize) return;
                   setCatEditId((cur) => (cur === entry.id ? "" : entry.id));
                 }}
@@ -256,8 +247,7 @@ const EntryRow = memo(function EntryRow({
             ) : entry.category || catInfo.slices[0]?.category ? (
               <button
                 type="button"
-                onClick={(ev) => {
-                  ev.stopPropagation();
+                onClick={() => {
                   if (!canCategorize) return;
                   setCatEditId((cur) => (cur === entry.id ? "" : entry.id));
                 }}
@@ -273,10 +263,7 @@ const EntryRow = memo(function EntryRow({
               canCategorize && (
                 <button
                   type="button"
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    setCatEditId((cur) => (cur === entry.id ? "" : entry.id));
-                  }}
+                  onClick={() => setCatEditId((cur) => (cur === entry.id ? "" : entry.id))}
                   className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border border-dashed border-brand/50 text-brand hover:bg-brand/10"
                 >
                   {t.uncategorized}
@@ -294,10 +281,7 @@ const EntryRow = memo(function EntryRow({
             {attr && (
               <button
                 type="button"
-                onClick={(ev) => {
-                  ev.stopPropagation();
-                  setWhyId((cur) => (cur === entry.id ? "" : entry.id));
-                }}
+                onClick={() => setWhyId((cur) => (cur === entry.id ? "" : entry.id))}
                 className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[11px] font-medium border transition-colors ${
                   attr.isRule
                     ? "border-brand/35 bg-brand-soft text-brand-ink"
@@ -311,7 +295,15 @@ const EntryRow = memo(function EntryRow({
               <span>
                 {entry.category || canCategorize ? "· " : ""}
                 {accountLabel}
-                {toLabel}
+                {toAccountLabel && (
+                  <>
+                    {" "}
+                    <span className="inline-block rtl:rotate-180" aria-hidden="true">
+                      →
+                    </span>{" "}
+                    {toAccountLabel}
+                  </>
+                )}
               </span>
             )}
             {entry.shares?.length > 0 && (
@@ -321,7 +313,7 @@ const EntryRow = memo(function EntryRow({
         </div>
 
         <div className="flex items-start gap-2 shrink-0">
-          <div className="text-end">
+          <button type="button" onClick={openEntryOrToggle} className="text-end cursor-pointer">
             <div
               className={`num text-sm font-semibold ${isInflow ? "text-positive" : "text-ink"}`}
               dir="ltr"
@@ -333,20 +325,17 @@ const EntryRow = memo(function EntryRow({
                 / {egp(entry.amount_pt)}
               </div>
             )}
-          </div>
+          </button>
 
           {!selectMode && (
             <button
               type="button"
               aria-label={isConfirmDel ? t.confirmDelete : t.delete}
               title={isConfirmDel ? t.entriesUi.confirmQuickDelete : t.delete}
-              onClick={(ev) => {
-                ev.stopPropagation();
-                quickDelete(entry);
-              }}
-              className={`h-7 px-1.5 inline-flex items-center justify-center rounded-control transition-colors ${
+              onClick={() => quickDelete(entry)}
+              className={`h-8 px-2.5 inline-flex items-center justify-center rounded-control transition-colors text-xs ${
                 isConfirmDel
-                  ? "bg-negative text-white text-[11px] font-medium"
+                  ? "bg-negative text-on-negative font-medium"
                   : "text-faint hover:text-negative hover:bg-raised"
               }`}
             >
@@ -464,7 +453,7 @@ export function EntriesList({
         const apiDay = dayTotals[group.date];
         return (
           <Panel key={group.date} padding="p-0">
-            <div className="sticky top-0 z-10 bg-surface/95 backdrop-blur border-b border-rule px-4 py-2.5 flex items-center justify-between gap-2 rounded-t-panel">
+            <div className="sticky top-[calc(52px+env(safe-area-inset-top,0px))] lg:top-0 z-10 bg-surface/95 backdrop-blur border-b border-rule px-4 py-2.5 flex items-center justify-between gap-2 rounded-t-panel">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-ink num" dir="ltr">
                   {group.date || "—"}

@@ -68,7 +68,9 @@ export function CategoryTreeSection({
                 className="flex items-center justify-between gap-2 text-muted bg-ground px-2.5 py-1.5 rounded"
               >
                 <span>{b.before || "—"}</span>
-                <span>→</span>
+                <span className="inline-block rtl:rotate-180" aria-hidden="true">
+                  →
+                </span>
                 <span className="font-medium text-brand">{b.after}</span>
               </div>
             ))}
@@ -230,7 +232,10 @@ export function CategoryReviewSection({
                       onClick={() => openTrace(entry.enrich_trace || entry.trace)}
                       className="text-xs text-brand hover:underline font-medium"
                     >
-                      {t.tracesUi.open} ↗
+                      {t.tracesUi.open}{" "}
+                      <span className="inline-block rtl:rotate-180" aria-hidden="true">
+                        ↗
+                      </span>
                     </button>
                   )}
                 </div>
@@ -294,7 +299,10 @@ export function CategoryReviewSection({
                       onClick={() => openTrace(p.trace)}
                       className="text-xs text-brand hover:underline font-medium mt-0.5"
                     >
-                      {t.tracesUi.open} ↗
+                      {t.tracesUi.open}{" "}
+                      <span className="inline-block rtl:rotate-180" aria-hidden="true">
+                        ↗
+                      </span>
                     </button>
                   )}
                 </div>

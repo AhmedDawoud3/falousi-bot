@@ -32,6 +32,7 @@ export function ChatScreen() {
   const [slowNotice, setSlowNotice] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameText, setRenameText] = useState("");
+  const [confirmAction, setConfirmAction] = useState("");
 
   const listEndRef = useRef(null);
 
@@ -108,6 +109,7 @@ export function ChatScreen() {
     try {
       const res = await api("threads", { method: "POST", body: {} });
       if (res?.id) {
+        setConfirmAction("");
         setThreadId(res.id);
       }
     } catch {
@@ -131,7 +133,7 @@ export function ChatScreen() {
 
   async function deleteCurrentThread() {
     if (threadId === "quick") return;
-    if (!window.confirm(t.chatUi.confirmDeleteThread)) return;
+    setConfirmAction("");
     try {
       await api(`threads/${encodeURIComponent(threadId)}`, { method: "DELETE" });
       setThreadId("quick");
@@ -141,7 +143,7 @@ export function ChatScreen() {
   }
 
   async function startOver() {
-    if (!window.confirm(t.chatUi.confirmStartOver)) return;
+    setConfirmAction("");
     try {
       await api(`chat?thread=${encodeURIComponent(threadId)}`, { method: "DELETE" });
     } catch {
@@ -193,7 +195,7 @@ export function ChatScreen() {
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={deleteCurrentThread}
+                  onClick={() => setConfirmAction((cur) => (cur === "delete" ? "" : "delete"))}
                   aria-label={t.chatUi.deleteThread}
                 >
                   <IconTrash className="w-4 h-4 text-negative" />
@@ -201,13 +203,37 @@ export function ChatScreen() {
               </>
             )}
             {messages.length > 0 && (
-              <Button size="sm" variant="ghost" onClick={startOver}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setConfirmAction((cur) => (cur === "clear" ? "" : "clear"))}
+              >
                 {t.chatUi.startOver}
               </Button>
             )}
           </div>
         }
       />
+
+      {confirmAction && (
+        <div className="rounded-panel border border-negative/40 bg-negative-soft/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs font-medium text-ink">
+            {confirmAction === "delete" ? t.chatUi.confirmDeleteThread : t.chatUi.confirmStartOver}
+          </p>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button size="xs" variant="ghost" onClick={() => setConfirmAction("")}>
+              {t.cancel}
+            </Button>
+            <Button
+              size="xs"
+              variant="danger"
+              onClick={confirmAction === "delete" ? deleteCurrentThread : startOver}
+            >
+              {confirmAction === "delete" ? t.confirmDelete : t.chatUi.startOver}
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Thread Selector */}
       {threads.length > 0 && (
@@ -221,6 +247,7 @@ export function ChatScreen() {
                 type="button"
                 onClick={() => {
                   setRenaming(false);
+                  setConfirmAction("");
                   setThreadId(th.id);
                 }}
                 className={`h-8 px-3 rounded-control border text-xs font-medium whitespace-nowrap pressable ${
@@ -331,7 +358,10 @@ export function ChatScreen() {
                                 onClick={() => openTrace(m.trace)}
                                 className="text-brand hover:underline font-medium"
                               >
-                                {t.tracesUi.open} ↗
+                                {t.tracesUi.open}{" "}
+                                <span className="inline-block rtl:rotate-180" aria-hidden="true">
+                                  ↗
+                                </span>
                               </button>
                             )}
                           </div>

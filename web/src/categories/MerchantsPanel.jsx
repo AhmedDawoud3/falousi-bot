@@ -55,16 +55,14 @@ function MerchantRow({ merchant, checked, lang, t, onToggle, onEdit, onDrill }) 
         type="checkbox"
         checked={checked}
         onChange={onToggle}
-        onClick={(e) => e.stopPropagation()}
         aria-label={primary}
         className="mt-1 w-4 h-4 accent-brand shrink-0 cursor-pointer"
       />
-      <div
-        role="button"
-        tabIndex={0}
+      <button
+        type="button"
         onClick={onEdit}
         onKeyDown={onKey}
-        className="min-w-0 flex-1 flex flex-wrap items-start justify-between gap-3 cursor-pointer"
+        className="min-w-0 flex-1 flex flex-wrap items-start justify-between gap-3 text-start cursor-pointer"
       >
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -107,23 +105,22 @@ function MerchantRow({ merchant, checked, lang, t, onToggle, onEdit, onDrill }) 
             )}
           </div>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <MoneyValue pt={merchant.total_pt || 0} className="text-sm font-semibold text-ink" />
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={(e) => {
-              e.stopPropagation();
-              onDrill();
-            }}
-            title={t.merchantsUi.viewEntries}
-            aria-label={t.merchantsUi.viewEntries}
-          >
-            <IconEntries className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{t.merchantsUi.viewEntries}</span>
-          </Button>
-        </div>
-      </div>
+        <MoneyValue
+          pt={merchant.total_pt || 0}
+          className="text-sm font-semibold text-ink shrink-0"
+        />
+      </button>
+      <Button
+        size="xs"
+        variant="ghost"
+        onClick={onDrill}
+        title={t.merchantsUi.viewEntries}
+        aria-label={t.merchantsUi.viewEntries}
+        className="shrink-0"
+      >
+        <IconEntries className="w-3.5 h-3.5" />
+        <span className="hidden sm:inline">{t.merchantsUi.viewEntries}</span>
+      </Button>
     </div>
   );
 }

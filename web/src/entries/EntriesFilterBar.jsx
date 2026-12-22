@@ -92,7 +92,7 @@ export function EntriesFilterBar({
                 onClick={() => setQuickFilter(id)}
                 className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors border ${
                   active
-                    ? "bg-brand text-brand-ink border-brand"
+                    ? "bg-brand text-on-brand border-brand"
                     : "bg-ground text-muted border-border hover:text-ink"
                 }`}
               >

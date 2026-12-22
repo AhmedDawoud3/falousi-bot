@@ -70,7 +70,7 @@ export function CategoryTrendsChart({ trends, compact = false }) {
               <XAxis dataKey="month" {...AXIS_PROPS} />
               <YAxis {...AXIS_PROPS} width={44} />
               <Tooltip
-                content={<ChartTooltipBox formatter={(v) => `${formatNumber(v)} ${t.currency}`} />}
+                content={<ChartTooltipBox formatter={(v) => `${formatNumber(v)} ${t.egp}`} />}
               />
               {series.slice(0, 5).map((s, idx) => (
                 <Line
@@ -96,9 +96,7 @@ export function CategoryTrendsChart({ trends, compact = false }) {
               <Tooltip
                 content={
                   <ChartTooltipBox
-                    formatter={(v) =>
-                      mode === "share" ? `${v}%` : `${formatNumber(v)} ${t.currency}`
-                    }
+                    formatter={(v) => (mode === "share" ? `${v}%` : `${formatNumber(v)} ${t.egp}`)}
                   />
                 }
               />

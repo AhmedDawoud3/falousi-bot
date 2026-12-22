@@ -486,7 +486,10 @@ export function EditEntrySheet({
                   }}
                   className="text-brand hover:underline"
                 >
-                  {t.rememberUi.traceCapture} ↗
+                  {t.rememberUi.traceCapture}{" "}
+                  <span className="inline-block rtl:rotate-180" aria-hidden="true">
+                    ↗
+                  </span>
                 </button>
               )}
               {entry.enrich_trace && entry.enrich_trace !== entry.trace && (
@@ -498,7 +501,10 @@ export function EditEntrySheet({
                   }}
                   className="text-brand hover:underline"
                 >
-                  {t.rememberUi.traceEnrich} ↗
+                  {t.rememberUi.traceEnrich}{" "}
+                  <span className="inline-block rtl:rotate-180" aria-hidden="true">
+                    ↗
+                  </span>
                 </button>
               )}
             </div>

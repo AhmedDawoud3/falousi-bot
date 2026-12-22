@@ -5,7 +5,11 @@ import { egp, splitCategoryParts } from "./money.js";
 export function Panel({ children, className = "", padding = "p-5", ...rest }) {
   return (
     <section
-      className={clsx("bg-surface border border-border rounded-panel min-w-0", padding, className)}
+      className={clsx(
+        "bg-surface border border-border rounded-panel shadow-card min-w-0",
+        padding,
+        className,
+      )}
       {...rest}
     >
       {children}
@@ -54,12 +58,20 @@ const STRIP_COLS = {
   6: "grid-cols-2 md:grid-cols-3 lg:grid-cols-6",
 };
 
+const STRIP_TONES = {
+  positive: "text-positive",
+  negative: "text-negative",
+  warning: "text-warning",
+  brand: "text-brand",
+  muted: "text-muted",
+};
+
 export function DividedStrip({ items, colsClass, className = "" }) {
   const cols = colsClass || STRIP_COLS[items?.length] || "grid-cols-2 lg:grid-cols-4";
   return (
     <div
       className={clsx(
-        "bg-surface border border-border rounded-panel grid divide-y lg:divide-y-0 lg:divide-x rtl:lg:divide-x-reverse divide-rule",
+        "bg-rule border border-border rounded-panel shadow-card grid gap-px overflow-hidden",
         cols,
         className,
       )}
@@ -67,7 +79,10 @@ export function DividedStrip({ items, colsClass, className = "" }) {
       {items.map((item, idx) => (
         <div
           key={item.key || idx}
-          className={clsx("px-4 py-3.5 min-w-0", item.spanMobile && "col-span-2 lg:col-span-1")}
+          className={clsx(
+            "bg-surface px-4 py-3.5 min-w-0",
+            item.spanMobile && "col-span-2 lg:col-span-1",
+          )}
         >
           <div className="text-xs text-muted flex items-center gap-1.5">
             <span className="truncate">{item.label}</span>
@@ -76,7 +91,7 @@ export function DividedStrip({ items, colsClass, className = "" }) {
           <div
             className={clsx(
               "mt-1.5 text-[22px] leading-tight num font-semibold",
-              item.toneClass || "text-ink",
+              item.toneClass || STRIP_TONES[item.tone] || "text-ink",
             )}
           >
             <bdi dir="ltr">{item.value}</bdi>
@@ -103,7 +118,7 @@ export function MoneyValue({
     <span className={clsx("num inline-flex items-baseline gap-1", className)} dir="ltr">
       <span>{formatted}</span>
       {showUnit && (
-        <span className={clsx("text-[11px] font-normal text-muted", unitClass)}>{t.egp}</span>
+        <span className={clsx("text-xs font-normal text-muted", unitClass)}>{t.egp}</span>
       )}
     </span>
   );
@@ -136,7 +151,7 @@ const BUTTON_VARIANTS = {
   secondary: "bg-surface text-ink border-control hover:bg-raised",
   ghost: "bg-transparent text-muted border-transparent hover:bg-raised hover:text-ink",
   danger: "bg-negative-soft text-negative-ink border-transparent hover:opacity-90",
-  brand: "bg-brand text-white border-transparent hover:opacity-90",
+  brand: "bg-brand text-on-brand border-transparent hover:opacity-90",
 };
 
 const BUTTON_SIZES = {
@@ -298,7 +313,7 @@ export function CategoryPath({ value, translate, className = "" }) {
       {parts.map((part, idx) => (
         <span key={idx} className="inline-flex items-center gap-1">
           {idx > 0 && (
-            <span className="text-faint" aria-hidden="true">
+            <span className="text-faint inline-block rtl:rotate-180" aria-hidden="true">
               ›
             </span>
           )}
@@ -343,12 +358,34 @@ export function SkeletonRows({ rows = 4 }) {
           className="flex items-center justify-between gap-4 py-2 border-b border-rule last:border-b-0"
         >
           <div className="space-y-2 flex-1">
-            <div className="h-3.5 w-2/5 rounded bg-raised" />
-            <div className="h-2.5 w-1/4 rounded bg-raised" />
+            <div className="h-3.5 w-2/5 rounded skeleton-shimmer" />
+            <div className="h-2.5 w-1/4 rounded skeleton-shimmer" />
           </div>
-          <div className="h-4 w-20 rounded bg-raised" />
+          <div className="h-4 w-20 rounded skeleton-shimmer" />
         </div>
       ))}
+    </div>
+  );
+}
+
+export function ScreenSkeleton() {
+  return (
+    <div className="space-y-5 fade-in" aria-busy="true">
+      <div className="space-y-2 mb-5">
+        <div className="h-7 w-40 rounded-control skeleton-shimmer" />
+        <div className="h-3.5 w-64 max-w-full rounded skeleton-shimmer" />
+      </div>
+      <div className="bg-rule border border-border rounded-panel shadow-card grid grid-cols-2 lg:grid-cols-4 gap-px overflow-hidden">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="bg-surface px-4 py-3.5 space-y-2.5">
+            <div className="h-3 w-20 rounded skeleton-shimmer" />
+            <div className="h-6 w-28 rounded skeleton-shimmer" />
+          </div>
+        ))}
+      </div>
+      <Panel>
+        <SkeletonRows rows={5} />
+      </Panel>
     </div>
   );
 }

@@ -19,7 +19,7 @@ const bucketFromTime = (hhmm) => {
 
 const toPt = (v) => (v !== "" && Number(v) >= 0 ? Math.round(Number(v) * 100) : null);
 const chipCls = (on) =>
-  `min-h-8 px-2.5 py-1 rounded-full border text-xs font-medium transition-colors ${on ? "bg-brand text-brand-ink border-brand" : "bg-surface text-muted border-border hover:text-ink"}`;
+  `min-h-8 px-2.5 py-1 rounded-full border text-xs font-medium transition-colors ${on ? "bg-brand text-on-brand border-brand" : "bg-surface text-muted border-border hover:text-ink"}`;
 
 function buildPayload(s, ctx, r) {
   const rawPat = s.useRaw ? s.rawPat.trim() : "";

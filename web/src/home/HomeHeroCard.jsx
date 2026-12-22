@@ -215,7 +215,10 @@ export function HomeHeroCard({
             onClick={() => onNavigate("inbox")}
             className="text-xs text-muted hover:text-ink shrink-0 pressable"
           >
-            {t.nav.inbox} ↗
+            {t.nav.inbox}{" "}
+            <span className="inline-block rtl:rotate-180" aria-hidden="true">
+              ↗
+            </span>
           </button>
         </div>
       )}

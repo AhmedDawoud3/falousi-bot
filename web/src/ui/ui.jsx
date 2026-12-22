@@ -17,6 +17,7 @@ export {
   Panel,
   PanelHeader,
   ProgressBar,
+  ScreenSkeleton,
   Segmented,
   Select,
   SkeletonRows,

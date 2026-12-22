@@ -257,7 +257,10 @@ export function InboxScreen() {
                         onClick={() => openTrace(run.trace)}
                         className="text-xs text-brand hover:underline"
                       >
-                        {t.tracesUi.open} ↗
+                        {t.tracesUi.open}{" "}
+                        <span className="inline-block rtl:rotate-180" aria-hidden="true">
+                          ↗
+                        </span>
                       </button>
                     )}
                   </div>

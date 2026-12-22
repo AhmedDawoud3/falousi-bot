@@ -188,7 +188,7 @@ export function CategoryTreemap({
           <button
             type="button"
             onClick={() => onZoomChange?.("")}
-            className={`px-2 py-0.5 rounded border ${!zoomId ? "bg-brand text-brand-ink border-brand" : "border-border hover:text-ink"}`}
+            className={`px-2 py-0.5 rounded border ${!zoomId ? "bg-brand text-on-brand border-brand" : "border-border hover:text-ink"}`}
           >
             {t.allCategories}
           </button>
@@ -200,7 +200,7 @@ export function CategoryTreemap({
                 onClick={() => onZoomChange?.(node.id)}
                 className={`px-2 py-0.5 rounded border ${
                   node.id === zoomId
-                    ? "bg-brand text-brand-ink border-brand"
+                    ? "bg-brand text-on-brand border-brand"
                     : "border-border hover:text-ink"
                 }`}
               >

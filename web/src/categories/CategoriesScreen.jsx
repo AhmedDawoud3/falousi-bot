@@ -604,7 +604,12 @@ export function CategoriesScreen() {
                           <span className="font-medium text-ink">
                             <bdi>{tr(les.note || les.was)}</bdi>
                           </span>
-                          <span className="text-faint mx-1.5">→</span>
+                          <span
+                            className="text-faint mx-1.5 inline-block rtl:rotate-180"
+                            aria-hidden="true"
+                          >
+                            →
+                          </span>
                           <span className="text-brand">
                             <bdi>{tr(les.category || les.kind)}</bdi>
                           </span>
