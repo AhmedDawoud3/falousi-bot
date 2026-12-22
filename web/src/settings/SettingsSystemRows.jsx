@@ -57,7 +57,12 @@ export function SettingsSystemRows({
                   <div key={les.key} className="py-2 flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <span className="font-medium text-ink">{tr(les.note || les.was)}</span>
-                      <span className="text-faint mx-1.5">→</span>
+                      <span
+                        className="text-faint mx-1.5 inline-block rtl:rotate-180"
+                        aria-hidden="true"
+                      >
+                        →
+                      </span>
                       <span className="text-brand">{tr(les.category || les.kind)}</span>
                       <span className="text-faint ms-2 num">
                         ({les.count} {t.learnedTimes})

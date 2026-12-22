@@ -328,7 +328,7 @@ export function ChatScreen() {
                       }`}
                     >
                       {m.source && (m.source === "telegram" || m.source === "web") && (
-                        <div className={`text-[11px] mb-1 ${isUser ? "opacity-75" : "text-faint"}`}>
+                        <div className={`text-xs mb-1 ${isUser ? "opacity-75" : "text-faint"}`}>
                           {t.chatUi.from[m.source] || m.source}
                         </div>
                       )}

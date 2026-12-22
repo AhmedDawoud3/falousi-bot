@@ -250,9 +250,9 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
 
   const ratioTone = overBudget
     ? "negative"
-    : budgetPt > 0 && usedPt / budgetPt > 0.85
+    : overProjected || (budgetPt > 0 && usedPt / budgetPt > 0.85)
       ? "warning"
-      : "brand";
+      : "positive";
 
   return (
     <div className="space-y-5">
@@ -316,6 +316,7 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
         remainingPt={remainingPt}
         budgetPt={budgetPt}
         usedPt={usedPt}
+        totalLiquidPt={totalLiquidPt}
         overBudget={overBudget}
         overProjected={overProjected}
         ratioTone={ratioTone}
@@ -371,7 +372,7 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
             />
             <div className="flex flex-wrap items-center gap-2">
               {!isEmptyPool && data.on_track?.start_date && (
-                <label className="inline-flex items-center gap-1.5 text-[11px] text-muted">
+                <label className="inline-flex items-center gap-1.5 text-xs text-muted">
                   <span>{t.paceStartFrom}</span>
                   <input
                     type="date"
@@ -381,7 +382,7 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
                     max={data.on_track.today_date || undefined}
                     onChange={(e) => setPaceStart(e.target.value)}
                     aria-label={t.paceStartFrom}
-                    className="h-7 px-1.5 rounded-control border border-control bg-surface text-ink text-[11px] num"
+                    className="h-7 px-1.5 rounded-control border border-control bg-surface text-ink text-xs num"
                   />
                 </label>
               )}

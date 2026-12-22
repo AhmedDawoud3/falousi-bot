@@ -15,7 +15,7 @@ export function DeltaBadge({ pct, invertGood = false }) {
   const tone = good === null ? "neutral" : good ? "positive" : "negative";
   const sign = pct > 0 ? "+" : "";
   return (
-    <Badge tone={tone} className="num px-1.5 py-0 text-[10px] leading-4">
+    <Badge tone={tone} className="num px-1.5 py-0 text-xs leading-4">
       <bdi dir="ltr">{`${sign}${pct}%`}</bdi>
     </Badge>
   );

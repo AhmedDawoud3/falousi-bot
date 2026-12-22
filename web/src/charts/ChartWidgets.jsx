@@ -1,7 +1,7 @@
 import { useLanguage } from "../i18n/index.jsx";
 
 export const AXIS_PROPS = {
-  tick: { fill: "var(--faint)", fontSize: 11, fontFamily: '"IBM Plex Mono", monospace' },
+  tick: { fill: "var(--faint)", fontSize: 12, fontFamily: '"IBM Plex Mono", monospace' },
   axisLine: false,
   tickLine: false,
 };

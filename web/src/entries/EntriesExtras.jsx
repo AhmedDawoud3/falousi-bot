@@ -131,7 +131,7 @@ export function InlineCategoryPopover({
       onClick={(ev) => ev.stopPropagation()}
     >
       <div className="flex items-center justify-between gap-2">
-        <div className="inline-flex rounded-control border border-border bg-surface p-0.5 text-[11px]">
+        <div className="inline-flex rounded-control border border-border bg-surface p-0.5 text-xs">
           <button
             type="button"
             onClick={() => setMode("single")}
@@ -223,7 +223,7 @@ export function InlineCategoryPopover({
                   type="button"
                   disabled={busy}
                   onClick={() => apply(c)}
-                  className="px-2 py-0.5 rounded-full text-[11px] border border-border bg-surface hover:border-brand hover:text-brand text-muted transition-colors"
+                  className="px-2 py-0.5 rounded-full text-xs border border-border bg-surface hover:border-brand hover:text-brand text-muted transition-colors"
                 >
                   {tr(c)}
                 </button>
@@ -262,12 +262,12 @@ export function InlineReceiptPreview({ receipt, tr, t }) {
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="text-ink truncate">{lineName || "—"}</span>
               {qty !== 1 && (
-                <span className="text-[11px] text-faint num" dir="ltr">
+                <span className="text-xs text-faint num" dir="ltr">
                   ×{qty}
                 </span>
               )}
               {ln.category && (
-                <span className="text-[11px] text-faint truncate">· {tr(ln.category)}</span>
+                <span className="text-xs text-faint truncate">· {tr(ln.category)}</span>
               )}
             </div>
             <span className="num text-ink shrink-0" dir="ltr">
@@ -279,7 +279,7 @@ export function InlineReceiptPreview({ receipt, tr, t }) {
       {extras.map(([label, pt]) => (
         <div
           key={label}
-          className="flex items-center justify-between gap-2 text-[11px] text-faint pt-0.5 border-t border-rule/60"
+          className="flex items-center justify-between gap-2 text-xs text-faint pt-0.5 border-t border-rule/60"
         >
           <span>{label}</span>
           <span className="num" dir="ltr">

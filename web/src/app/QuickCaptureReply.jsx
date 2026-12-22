@@ -117,7 +117,10 @@ export function QuickCaptureReply({
                   onClick={() => openTrace(traceId)}
                   className="text-xs text-brand hover:underline font-medium ms-1"
                 >
-                  {t.tracesUi.open} ↗
+                  {t.tracesUi.open}{" "}
+                  <span className="inline-block rtl:rotate-180" aria-hidden="true">
+                    ↗
+                  </span>
                 </button>
               )}
             </div>

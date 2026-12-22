@@ -65,7 +65,7 @@ export function HomeAccountsPanel({
       )}
       {investmentAccounts.length > 0 && (
         <div className="mt-3 pt-3 border-t border-rule space-y-2">
-          <div className="flex items-center justify-between text-[11px] font-medium text-faint">
+          <div className="flex items-center justify-between text-xs font-medium text-faint">
             <span>{t.investmentsAccounts}</span>
             {data.investments_pt != null && (
               <span className="inline-flex items-center gap-1.5">
@@ -83,7 +83,7 @@ export function HomeAccountsPanel({
                     <span className="text-sm font-medium text-ink truncate">{tr(acc.name)}</span>
                     {acc.at_cost && <Badge tone="neutral">{t.atCost}</Badge>}
                     {hasVal && acc.as_of && (
-                      <span className="text-[11px] text-faint num" dir="ltr">
+                      <span className="text-xs text-faint num" dir="ltr">
                         {acc.as_of}
                       </span>
                     )}
@@ -109,7 +109,7 @@ export function HomeAccountsPanel({
         </div>
       )}
       {data.bank_snapshot?.balance_pt != null && (
-        <div className="mt-2 pt-2 border-t border-rule/60 text-[11px] text-faint leading-relaxed">
+        <div className="mt-2 pt-2 border-t border-rule/60 text-xs text-faint leading-relaxed">
           {t.smsUi.cashFootnote(
             egp(data.bank_snapshot.estimated_cash_pt || 0),
             egp(data.bank_snapshot.balance_pt),
@@ -149,7 +149,7 @@ export function HomeRecentAndGoals({
 }) {
   const { lang, t, tr } = useLanguage();
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
       <Panel className="lg:col-span-7 flex flex-col">
         <PanelHeader
           title={t.recentEntries}
@@ -234,7 +234,7 @@ export function HomeRecentAndGoals({
                       {isInflow ? `+${egp(myPt)}` : egp(myPt)}
                     </div>
                     {myPt !== entry.amount_pt && (
-                      <div className="text-[11px] text-faint num whitespace-nowrap" dir="ltr">
+                      <div className="text-xs text-faint num whitespace-nowrap" dir="ltr">
                         / {egp(entry.amount_pt)}
                       </div>
                     )}

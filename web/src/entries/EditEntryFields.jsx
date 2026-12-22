@@ -219,7 +219,7 @@ export function EditEntryFields({
             className="min-h-10"
           />
           {showRawRef && (
-            <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-faint">
+            <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-faint">
               <span className="truncate">
                 {r.rawSmsRef}: <bdi dir="auto">{rawNote}</bdi>
               </span>
@@ -293,7 +293,7 @@ export function EditEntryFields({
               </Button>
             </div>
             {(entry.category_source || entry.category_reason || entry.category_needs_review) && (
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-faint">
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-faint">
                 {entry.category_source && <Badge tone="neutral">{entry.category_source}</Badge>}
                 {entry.category_confidence > 0 && (
                   <Badge tone={entry.category_needs_review ? "warning" : "brand"}>

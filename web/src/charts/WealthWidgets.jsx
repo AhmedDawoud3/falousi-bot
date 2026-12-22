@@ -268,7 +268,7 @@ export function AccountsWidget({ data, modes, onModeChange }) {
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="font-medium text-ink truncate">{tr(acc.name)}</span>
                     <Badge tone="neutral">{t.chatUi.accountTypes[acc.type] || acc.type}</Badge>
-                    {share != null && <span className="text-[11px] text-faint num">{share}%</span>}
+                    {share != null && <span className="text-xs text-faint num">{share}%</span>}
                   </div>
                   <div className="text-end shrink-0">
                     <MoneyValue

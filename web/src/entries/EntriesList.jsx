@@ -58,7 +58,7 @@ function WhyPopover({ info, isSuperAdmin, t, onClose }) {
           {info.fields.map((f) => (
             <span
               key={f}
-              className="px-1.5 py-0.5 rounded border border-border bg-surface text-[10px] text-muted"
+              className="px-1.5 py-0.5 rounded border border-border bg-surface text-xs text-muted"
             >
               {f}
             </span>
@@ -207,7 +207,7 @@ const EntryRow = memo(function EntryRow({
                     [entry.id]: !prev[entry.id],
                   }))
                 }
-                className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border border-border bg-ground hover:border-brand text-muted hover:text-brand"
+                className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border border-border bg-ground hover:border-brand text-muted hover:text-brand"
               >
                 {t.itemsCount(receiptCount)}
               </button>
@@ -227,7 +227,7 @@ const EntryRow = memo(function EntryRow({
                 {catInfo.slices.slice(0, 2).map((s) => (
                   <span
                     key={s.category}
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border border-border bg-ground hover:border-brand text-[11px] text-ink"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border border-border bg-ground hover:border-brand text-xs text-ink"
                   >
                     <CategoryPath value={s.category} translate={tr} />
                     <span className="num text-faint" dir="ltr">
@@ -239,7 +239,7 @@ const EntryRow = memo(function EntryRow({
                   <Badge tone="neutral">+{catInfo.slices.length - 2}</Badge>
                 )}
                 {catInfo.hasUncategorized && (
-                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[11px] border border-dashed border-brand/50 text-brand">
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-xs border border-dashed border-brand/50 text-brand">
                     {t.uncategorized}
                   </span>
                 )}
@@ -264,7 +264,7 @@ const EntryRow = memo(function EntryRow({
                 <button
                   type="button"
                   onClick={() => setCatEditId((cur) => (cur === entry.id ? "" : entry.id))}
-                  className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border border-dashed border-brand/50 text-brand hover:bg-brand/10"
+                  className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border border-dashed border-brand/50 text-brand hover:bg-brand/10"
                 >
                   {t.uncategorized}
                 </button>
@@ -282,7 +282,7 @@ const EntryRow = memo(function EntryRow({
               <button
                 type="button"
                 onClick={() => setWhyId((cur) => (cur === entry.id ? "" : entry.id))}
-                className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[11px] font-medium border transition-colors ${
+                className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-xs font-medium border transition-colors ${
                   attr.isRule
                     ? "border-brand/35 bg-brand-soft text-brand-ink"
                     : "border-border bg-ground text-muted hover:text-ink"
@@ -321,7 +321,7 @@ const EntryRow = memo(function EntryRow({
               {isInflow ? `+${egp(myPt)}` : egp(myPt)}
             </div>
             {myPt !== entry.amount_pt && (
-              <div className="text-[11px] text-faint num" dir="ltr">
+              <div className="text-xs text-faint num" dir="ltr">
                 / {egp(entry.amount_pt)}
               </div>
             )}
@@ -458,7 +458,7 @@ export function EntriesList({
                 <span className="text-xs font-semibold text-ink num" dir="ltr">
                   {group.date || "—"}
                 </span>
-                <span className="text-[11px] text-faint num">({group.totalCount})</span>
+                <span className="text-xs text-faint num">({group.totalCount})</span>
               </div>
               {!hasFilters && apiDay && (
                 <div className="text-xs text-muted flex items-center gap-1.5">

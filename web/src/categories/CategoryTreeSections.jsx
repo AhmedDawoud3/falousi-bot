@@ -121,7 +121,7 @@ export function CategoryTreeSection({
                       {catLabel(cat, lang)}
                     </span>
                     {cat.pinned && <Badge tone="brand">{t.categoriesUi.pinnedLabel}</Badge>}
-                    <span className="text-[11px] text-faint num">({cat.count || 0})</span>
+                    <span className="text-xs text-faint num">({cat.count || 0})</span>
                   </button>
 
                   <div className="flex flex-wrap items-center gap-1.5">

@@ -22,7 +22,7 @@ export function CategoryHeatmap({ heatmap, isWeekday = false }) {
   if (!rows.length || !cols.length) return <EmptyState message={t.noData} />;
 
   return (
-    <div className="overflow-x-auto text-[11px]">
+    <div className="overflow-x-auto text-xs">
       <table className="w-full border-collapse num">
         <thead>
           <tr className="text-faint border-b border-rule">
@@ -63,7 +63,7 @@ export function CategoryHeatmap({ heatmap, isWeekday = false }) {
                   <td key={cell.col} className="p-0.5 text-center">
                     <div
                       title={egp(cell.pt)}
-                      className="rounded px-1 py-1.5 text-[10px]"
+                      className="rounded px-1 py-1.5 text-xs"
                       style={{
                         backgroundColor: alpha
                           ? `color-mix(in srgb, var(--brand) ${Math.round(alpha * 100)}%, transparent)`

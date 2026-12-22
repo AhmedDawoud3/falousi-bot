@@ -234,7 +234,7 @@ export function CategoriesWidget({
                               onClick={() =>
                                 setCatPath((prev) => [...prev, cat.category || cat.key])
                               }
-                              className="text-[11px] text-brand hover:underline shrink-0"
+                              className="text-xs text-brand hover:underline shrink-0"
                             >
                               {t.openCategory}
                             </button>
@@ -280,7 +280,7 @@ export function CategoriesWidget({
                       >
                         {cat.isOther ? cat.name_en : tr(cat.name || t.uncategorized)}
                       </button>
-                      <span className="text-[11px] text-faint num shrink-0">{share}%</span>
+                      <span className="text-xs text-faint num shrink-0">{share}%</span>
                       {isAnom && (
                         <Badge tone="negative">
                           {t.categoriesUi?.analytics?.anomalyBadge || "!"}

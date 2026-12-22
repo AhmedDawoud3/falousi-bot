@@ -45,7 +45,7 @@ export function HelpPopover({ open: controlledOpen, onToggle, title, body, align
         onClick={toggle}
         aria-label={title}
         aria-expanded={open}
-        className="relative w-5 h-5 rounded-full border border-border bg-raised text-[11px] font-semibold text-muted hover:text-ink inline-flex items-center justify-center pressable cursor-pointer after:content-[''] after:absolute after:-inset-2.5"
+        className="relative w-5 h-5 rounded-full border border-border bg-raised text-xs font-semibold text-muted hover:text-ink inline-flex items-center justify-center pressable cursor-pointer after:content-[''] after:absolute after:-inset-2.5"
       >
         i
       </button>

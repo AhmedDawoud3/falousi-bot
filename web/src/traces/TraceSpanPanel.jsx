@@ -85,7 +85,7 @@ export function TraceSpanPanel({
                       {span.name}
                     </span>
                   </div>
-                  <span className="text-[11px] text-faint num shrink-0" dir="ltr">
+                  <span className="text-xs text-faint num shrink-0" dir="ltr">
                     {span.ms ?? 0}ms
                     {span.fields?.usd ? ` · $${Number(span.fields.usd).toFixed(4)}` : ""}
                   </span>
@@ -97,7 +97,7 @@ export function TraceSpanPanel({
 
         {(detail.trace.writes || []).length > 0 && (
           <div className="mt-4 pt-3 border-t border-rule px-2">
-            <div className="text-[11px] font-medium text-faint mb-1.5">Writes</div>
+            <div className="text-xs font-medium text-faint mb-1.5">Writes</div>
             <div className="space-y-1 text-xs text-muted num" dir="ltr">
               {detail.trace.writes.map((w, idx) => (
                 <div key={idx} className="truncate">
@@ -183,7 +183,7 @@ export function TraceSpanPanel({
 
             {readable && activeEmail && (
               <div className="rounded-control border border-border bg-ground p-3 space-y-1.5">
-                <div className="text-[11px] font-medium text-faint">{t.tracesUi.email}</div>
+                <div className="text-xs font-medium text-faint">{t.tracesUi.email}</div>
                 {(activeEmail.from || activeEmail.sender) && (
                   <div className="text-xs text-muted" dir="auto">
                     {activeEmail.from || activeEmail.sender}

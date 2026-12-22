@@ -20,7 +20,7 @@ export function ModePills({ items, value, onChange }) {
             type="button"
             onClick={() => onChange(item.value)}
             className={clsx(
-              "h-6 px-2 rounded-[4px] text-[11px] font-medium whitespace-nowrap transition-colors pressable cursor-pointer",
+              "h-6 px-2 rounded-[4px] text-xs font-medium whitespace-nowrap transition-colors pressable cursor-pointer",
               active
                 ? "bg-surface text-ink border border-border"
                 : "text-muted hover:text-ink border border-transparent",
@@ -40,7 +40,7 @@ export function ToggleChip({ active, onClick, children }) {
       type="button"
       onClick={onClick}
       className={clsx(
-        "h-6 px-2 rounded-control border text-[11px] font-medium whitespace-nowrap transition-colors pressable cursor-pointer",
+        "h-6 px-2 rounded-control border text-xs font-medium whitespace-nowrap transition-colors pressable cursor-pointer",
         active
           ? "bg-brand-soft text-brand-ink border-brand/30"
           : "bg-surface text-muted border-border hover:text-ink",

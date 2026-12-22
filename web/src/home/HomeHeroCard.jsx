@@ -10,6 +10,7 @@ export function HomeHeroCard({
   remainingPt,
   budgetPt,
   usedPt,
+  totalLiquidPt = 0,
   overBudget,
   overProjected,
   ratioTone,
@@ -26,11 +27,14 @@ export function HomeHeroCard({
   onNavigate,
 }) {
   const { t, tr } = useLanguage();
+  const statusTone = overBudget ? "negative" : overProjected ? "warning" : "positive";
+  const pctUsed = budgetPt > 0 ? Math.round((usedPt / budgetPt) * 100) : 0;
+
   return (
-    <Panel>
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <div className={`${isEmptyPool ? "lg:col-span-12" : "lg:col-span-7"} space-y-3`}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
+    <Panel padding="p-0" className="overflow-hidden">
+      <div className="p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-muted">
               <span>{isIncomeMode ? t.incomeUi.freeLeft : t.freeLeft}</span>
               <HelpPopover
@@ -40,164 +44,136 @@ export function HomeHeroCard({
                 body={formulaHelpText}
               />
             </span>
-            {isIncomeMode ? (
-              data.pool_start && (
-                <Badge tone="neutral">{t.incomeUi.poolSince(data.pool_start)}</Badge>
-              )
-            ) : (
-              <Badge tone={overBudget ? "negative" : overProjected ? "warning" : "positive"}>
-                {overBudget || overProjected ? t.overPace : t.onPace}
-              </Badge>
-            )}
+            {isIncomeMode
+              ? data.pool_start && (
+                  <Badge tone="neutral">{t.incomeUi.poolSince(data.pool_start)}</Badge>
+                )
+              : data.month && (
+                  <Badge tone="neutral" className="num">
+                    <span dir="ltr">{data.month}</span>
+                  </Badge>
+                )}
           </div>
+          {!isEmptyPool && (!isIncomeMode || overBudget) && (
+            <Badge tone={statusTone}>{overBudget || overProjected ? t.overPace : t.onPace}</Badge>
+          )}
+        </div>
 
-          {isEmptyPool ? (
-            <div className="rounded-control border border-border bg-raised/50 p-4 space-y-3">
-              <p className="text-sm text-ink">{t.incomeUi.emptyPoolDesc}</p>
-              <form onSubmit={handleStartingBalance} className="flex flex-wrap items-end gap-2.5">
-                <label className="block space-y-1 flex-1 min-w-[180px] max-w-xs">
-                  <span className="text-xs font-medium text-muted">
-                    {t.incomeUi.startingBalance} ({t.egp})
-                  </span>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    inputMode="decimal"
-                    value={openingInput}
-                    onChange={(e) => setOpeningInput(e.target.value)}
-                    placeholder="0"
-                    className="num"
-                  />
-                </label>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="sm"
-                  disabled={savingOpening || openingInput === ""}
-                >
-                  {savingOpening ? t.saving : t.incomeUi.saveStartingBalance}
-                </Button>
-                <Button type="button" variant="secondary" size="sm" onClick={onOpenNewEntry}>
-                  {t.incomeUi.addIncome}
-                </Button>
-              </form>
-            </div>
-          ) : (
-            <>
-              <div className="flex items-baseline gap-2.5 flex-wrap">
-                <span
-                  className={`text-[32px] font-bold num leading-none tracking-tight ${
-                    overBudget ? "text-negative" : "text-ink"
-                  }`}
-                  dir="ltr"
-                >
-                  {egp(remainingPt)}
+        {isEmptyPool ? (
+          <div className="rounded-control border border-border bg-raised/50 p-4 space-y-3">
+            <p className="text-sm text-ink">{t.incomeUi.emptyPoolDesc}</p>
+            <form onSubmit={handleStartingBalance} className="flex flex-wrap items-end gap-2.5">
+              <label className="block space-y-1 flex-1 min-w-[180px] max-w-xs">
+                <span className="text-xs font-medium text-muted">
+                  {t.incomeUi.startingBalance} ({t.egp})
                 </span>
-                <span className="text-sm text-muted">{t.egp}</span>
-              </div>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  inputMode="decimal"
+                  value={openingInput}
+                  onChange={(e) => setOpeningInput(e.target.value)}
+                  placeholder="0"
+                  className="num"
+                />
+              </label>
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                disabled={savingOpening || openingInput === ""}
+              >
+                {savingOpening ? t.saving : t.incomeUi.saveStartingBalance}
+              </Button>
+              <Button type="button" variant="secondary" size="sm" onClick={onOpenNewEntry}>
+                {t.incomeUi.addIncome}
+              </Button>
+            </form>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex items-baseline gap-2.5 flex-wrap pt-0.5">
+              <span
+                className={`text-4xl sm:text-[42px] font-bold tracking-tight num leading-none ${
+                  overBudget ? "text-negative" : "text-ink"
+                }`}
+                dir="ltr"
+              >
+                {egp(remainingPt)}
+              </span>
+              <span className="text-sm font-medium text-muted">{t.egp}</span>
+            </div>
 
-              <ProgressBar value={usedPt} max={Math.max(1, budgetPt)} tone={ratioTone} />
-
+            <div className="space-y-2">
+              <ProgressBar
+                value={usedPt}
+                max={Math.max(1, budgetPt)}
+                tone={ratioTone}
+                className="h-2 rounded-full"
+              />
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-                <span>
+                <span className="num">
                   {(isIncomeMode ? t.incomeUi.usedOf : t.usedOf)(
                     `${egp(usedPt)} ${t.egp}`,
                     `${egp(budgetPt)} ${t.egp}`,
                   )}
                 </span>
-                <span className="num">
-                  {budgetPt > 0 ? `${Math.round((usedPt / budgetPt) * 100)}%` : "0%"}
-                </span>
+                <span className="num font-medium text-ink">{pctUsed}%</span>
               </div>
-
-              <p className="text-[13px] text-ink pt-1">
-                {isIncomeMode
-                  ? (guidance.pace_per_day_pt || 0) > 0
-                    ? t.incomeUi.lastsLine(
-                        guidance.runway_days ?? "—",
-                        `${egp(guidance.pace_per_day_pt)} ${t.egp}`,
-                      )
-                    : t.incomeUi.noPace
-                  : overBudget
-                    ? t.overBudgetBy(`${egp(Math.abs(remainingPt))} ${t.egp}`)
-                    : t.safePerDay(
-                        `${egp(guidance.safe_per_day_pt || 0)} ${t.egp}`,
-                        guidance.days_left ?? 0,
-                      )}
-              </p>
-            </>
-          )}
-        </div>
-
-        {!isEmptyPool && (
-          <div className="lg:col-span-5 grid grid-cols-1 divide-y divide-rule border border-rule rounded-control overflow-hidden bg-surface">
-            {isIncomeMode ? (
-              <>
-                <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
-                  <span className="text-xs text-muted inline-flex items-center gap-1.5">
-                    <span>{t.incomeUi.lasts}</span>
-                    {lastsHelpText && (
-                      <HelpPopover
-                        open={openHelp === "lasts"}
-                        onToggle={() => setOpenHelp((prev) => (prev === "lasts" ? "" : "lasts"))}
-                        title={t.incomeUi.lasts}
-                        body={lastsHelpText}
-                      />
-                    )}
-                  </span>
-                  <span className="num text-sm font-semibold text-ink whitespace-nowrap">
-                    {guidance.runway_days != null
-                      ? t.incomeUi.lastsDays(guidance.runway_days)
-                      : "—"}
-                  </span>
-                </div>
-                <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
-                  <span className="text-xs text-muted">{t.incomeUi.pace}</span>
-                  <MoneyValue
-                    pt={guidance.pace_per_day_pt || 0}
-                    className="text-sm font-semibold text-ink whitespace-nowrap"
-                  />
-                </div>
-                <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
-                  <span className="text-xs text-muted">{t.incomeUi.until}</span>
-                  <span className="num text-sm font-semibold text-ink whitespace-nowrap" dir="ltr">
-                    {guidance.until || "—"}
-                  </span>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
-                  <span className="text-xs text-muted">{t.safePerDayShort}</span>
-                  <MoneyValue
-                    pt={guidance.safe_per_day_pt || 0}
-                    className="text-sm font-semibold text-ink whitespace-nowrap"
-                  />
-                </div>
-                <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
-                  <span className="text-xs text-muted">{t.projectedEnd}</span>
-                  <MoneyValue
-                    pt={guidance.projected_pt || 0}
-                    className={`text-sm font-semibold whitespace-nowrap ${overProjected ? "text-warning" : "text-ink"}`}
-                  />
-                </div>
-                <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
-                  <span className="text-xs text-muted">
-                    {guidance.run_out_date ? t.runOutOn : t.daysLeft}
-                  </span>
-                  <span className="num text-sm font-semibold text-ink whitespace-nowrap" dir="ltr">
-                    {guidance.run_out_date || `${guidance.days_left ?? 0}d`}
-                  </span>
-                </div>
-              </>
-            )}
+            </div>
           </div>
         )}
       </div>
 
+      {!isEmptyPool && (
+        <div className="border-t border-rule bg-raised/30 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x rtl:sm:divide-x-reverse divide-rule">
+          <div className="px-5 py-3 flex items-center justify-between sm:block sm:space-y-1">
+            <div className="text-xs text-muted">
+              {isIncomeMode ? t.incomeUi.pace : t.safePerDayShort}
+            </div>
+            <MoneyValue
+              pt={(isIncomeMode ? guidance.pace_per_day_pt : guidance.safe_per_day_pt) || 0}
+              className="text-sm sm:text-[15px] font-semibold text-ink whitespace-nowrap"
+            />
+          </div>
+          <div className="px-5 py-3 flex items-center justify-between sm:block sm:space-y-1">
+            <div className="text-xs text-muted inline-flex items-center gap-1.5">
+              <span>
+                {isIncomeMode ? t.incomeUi.lasts : guidance.run_out_date ? t.runOutOn : t.daysLeft}
+              </span>
+              {isIncomeMode && lastsHelpText && (
+                <HelpPopover
+                  open={openHelp === "lasts"}
+                  onToggle={() => setOpenHelp((prev) => (prev === "lasts" ? "" : "lasts"))}
+                  title={t.incomeUi.lasts}
+                  body={lastsHelpText}
+                />
+              )}
+            </div>
+            <div
+              className="num text-sm sm:text-[15px] font-semibold text-ink whitespace-nowrap"
+              dir="ltr"
+            >
+              {isIncomeMode
+                ? guidance.runway_days != null
+                  ? t.incomeUi.lastsDays(guidance.runway_days)
+                  : "—"
+                : guidance.run_out_date || `${guidance.days_left ?? 0}d`}
+            </div>
+          </div>
+          <div className="px-5 py-3 flex items-center justify-between sm:block sm:space-y-1">
+            <div className="text-xs text-muted">{t.totalLiquid}</div>
+            <MoneyValue
+              pt={totalLiquidPt}
+              className="text-sm sm:text-[15px] font-semibold text-ink whitespace-nowrap"
+            />
+          </div>
+        </div>
+      )}
+
       {data.insight && (
-        <div className="mt-4 pt-3.5 border-t border-rule flex items-start justify-between gap-3 text-[13px]">
+        <div className="px-5 py-3 border-t border-rule flex items-start justify-between gap-3 text-[13px]">
           <div className="min-w-0 flex items-start gap-1.5 flex-wrap">
             <span className="font-medium text-brand inline-flex items-center gap-1.5 me-1">
               <span>{t.insight}:</span>

@@ -317,7 +317,9 @@ export function CategoryRulesPanel({ categories: propCategories = null, showGuar
                     <span className="font-mono" dir="ltr">
                       "{r.pattern}"
                     </span>{" "}
-                    →{" "}
+                    <span className="inline-block rtl:rotate-180" aria-hidden="true">
+                      →
+                    </span>{" "}
                     <span>
                       {lang === "en"
                         ? r.target_path_en || r.target_path

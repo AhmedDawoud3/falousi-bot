@@ -18,7 +18,7 @@ function AuthChrome({ children, onSignOut }) {
           <BrandMark className="w-6 h-6 text-ink" />
           <div>
             <div className="text-sm font-bold text-ink leading-tight">{t.brand}</div>
-            <div className="text-[11px] text-faint">{t.brandCode}</div>
+            <div className="text-xs text-faint">{t.brandCode}</div>
           </div>
         </div>
         <div className="flex items-center gap-1.5">
@@ -57,7 +57,7 @@ function AuthChrome({ children, onSignOut }) {
 
       <main className="my-auto py-6 flex flex-col items-center justify-center">{children}</main>
 
-      <footer className="text-center text-[11px] text-faint">{t.subtitle}</footer>
+      <footer className="text-center text-xs text-faint">{t.subtitle}</footer>
     </div>
   );
 }
@@ -120,7 +120,7 @@ function OnboardHandleCard({ user, onCompleted, onSignOut }) {
               className="ps-7 font-mono"
             />
           </div>
-          <p className="text-[11px] text-faint mt-1">{t.authUi.handleHint}</p>
+          <p className="text-xs text-faint mt-1">{t.authUi.handleHint}</p>
         </Field>
 
         <Field label={t.authUi.displayNameLabel}>

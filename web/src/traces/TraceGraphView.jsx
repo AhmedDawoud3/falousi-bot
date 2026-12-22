@@ -302,14 +302,14 @@ export function TraceGraphView({
       </div>
       {activePaths.length > 1 ? (
         <div className="flex items-center gap-1.5 num" dir="ltr">
-          <span className="text-[11px] text-faint">{txt.iteration}:</span>
+          <span className="text-xs text-faint">{txt.iteration}:</span>
           {activePaths.map((p, idx) => (
             <button
               key={p}
               type="button"
               onClick={() => onSelectSpanPath?.(p)}
               className={clsx(
-                "px-1.5 py-0.5 rounded border text-[11px]",
+                "px-1.5 py-0.5 rounded border text-xs",
                 p === selectedPath
                   ? "bg-brand-soft border-brand text-brand-ink font-semibold"
                   : "bg-surface border-border text-muted hover:text-ink",
@@ -320,7 +320,7 @@ export function TraceGraphView({
           ))}
         </div>
       ) : (
-        <span className="text-[11px] text-faint">{t.tracesUi.graphClickHint}</span>
+        <span className="text-xs text-faint">{t.tracesUi.graphClickHint}</span>
       )}
     </>
   );

@@ -248,14 +248,14 @@ export function CategoryTreemap({
             >
               <div className="flex items-start justify-between gap-1 min-w-0">
                 {showLabel && (
-                  <span className="text-[11px] font-semibold leading-tight truncate drop-shadow-sm">
+                  <span className="text-xs font-semibold leading-tight truncate drop-shadow-sm">
                     {catLabel(r, lang)}
                   </span>
                 )}
                 {anom === "high" && <span className="w-2 h-2 rounded-full bg-red-300 shrink-0" />}
               </div>
               {showSub && (
-                <div className="text-[10px] opacity-90 num leading-tight">
+                <div className="text-xs opacity-90 num leading-tight">
                   <div>{egp(r.total_pt)}</div>
                   <div>{r.share_pct ?? r.parent_share_pct ?? 0}%</div>
                 </div>

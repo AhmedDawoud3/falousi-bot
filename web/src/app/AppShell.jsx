@@ -82,7 +82,7 @@ function SidebarContent({
         <BrandMark className="w-6 h-6 text-ink shrink-0" />
         <div className="min-w-0">
           <div className="text-[15px] font-bold text-ink leading-tight truncate">{t.brand}</div>
-          <div className="text-[11px] text-faint truncate">{t.subtitle}</div>
+          <div className="text-xs text-faint truncate">{t.subtitle}</div>
         </div>
       </div>
 
@@ -105,16 +105,14 @@ function SidebarContent({
             <IconSearch className="w-3.5 h-3.5 text-faint shrink-0" />
             <span className="truncate">{t.nav.more}...</span>
           </span>
-          <kbd className="text-[11px] num text-faint hidden sm:inline">⌘K</kbd>
+          <kbd className="text-xs num text-faint hidden sm:inline">⌘K</kbd>
         </button>
       </div>
 
       <nav className="flex-1 overflow-y-auto space-y-5 pe-0.5 scroll-contain" aria-label={t.brand}>
         {MAIN_NAV_GROUPS.map((group) => (
           <div key={group.key}>
-            <div className="px-2.5 pb-1.5 text-[11px] font-medium text-faint">
-              {t[group.titleKey]}
-            </div>
+            <div className="px-2.5 pb-1.5 text-xs font-medium text-faint">{t[group.titleKey]}</div>
             <div className="space-y-0.5">
               {group.items.map((id) => (
                 <NavItemButton
@@ -216,7 +214,7 @@ function DockTab({ id, active, badge, onNavigate, onPrefetch }) {
         {Icon && <Icon className={clsx("w-4 h-4", active && "text-brand")} />}
         {badge > 0 && <span className="absolute -top-1 -end-2 w-2 h-2 rounded-full bg-brand" />}
       </span>
-      <span className="text-[11px] truncate max-w-[64px]">{t.nav[id]}</span>
+      <span className="text-xs truncate max-w-[72px]">{t.nav[id]}</span>
     </button>
   );
 }
@@ -383,7 +381,7 @@ export function AppShell({
                 <span className="absolute -top-1 -end-1.5 w-2 h-2 rounded-full bg-brand" />
               )}
             </span>
-            <span className="text-[11px]">{t.nav.more}</span>
+            <span className="text-xs">{t.nav.more}</span>
           </button>
         </div>
       </nav>

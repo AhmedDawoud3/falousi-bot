@@ -113,7 +113,7 @@ export function HomeRestorePanel({ data, restoreResult, restoring, handleRestore
             {(restoreResult.diff_settings || []).length > 0 && (
               <div className="rounded-control border border-border bg-raised/50 p-3 space-y-1.5">
                 <div className="font-medium text-ink">{t.restoreUi.diffTitle}</div>
-                <ul className="space-y-1 font-mono text-[11px] text-muted" dir="ltr">
+                <ul className="space-y-1 font-mono text-xs text-muted" dir="ltr">
                   {restoreResult.diff_settings.map((item) => (
                     <li key={item.key}>
                       <span className="text-ink">{item.key}</span>: {t.restoreUi.diffBackup}=

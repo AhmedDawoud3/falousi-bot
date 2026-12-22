@@ -51,7 +51,7 @@ export function SettingsAccountsLimits({
                         {!isEditing &&
                           acc.type !== "investment" &&
                           (acc.opening_balance_pt || 0) > 0 && (
-                            <div className="text-[11px] text-faint mt-0.5 flex items-center gap-1">
+                            <div className="text-xs text-faint mt-0.5 flex items-center gap-1">
                               <span>{t.openingBalance}:</span>
                               <MoneyValue
                                 pt={acc.opening_balance_pt}

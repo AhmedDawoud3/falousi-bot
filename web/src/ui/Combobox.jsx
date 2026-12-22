@@ -123,7 +123,7 @@ export function Combobox(props) {
   const clearBtnCls =
     "absolute inset-y-0 end-1 my-auto flex h-7 w-7 items-center justify-center rounded-control text-faint hover:bg-raised hover:text-ink transition-colors";
   const badgeCls =
-    "inline-flex items-center rounded-full border border-border bg-raised px-1.5 py-0.5 text-[11px] leading-tight text-muted";
+    "inline-flex items-center rounded-full border border-border bg-raised px-1.5 py-0.5 text-xs leading-tight text-muted";
 
   return (
     <div ref={boxRef} className={clsx("relative w-full min-w-0", className)}>

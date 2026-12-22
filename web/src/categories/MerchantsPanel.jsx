@@ -84,11 +84,11 @@ function MerchantRow({ merchant, checked, lang, t, onToggle, onEdit, onDrill }) 
           {aliases.length > 0 && (
             <div className="flex flex-wrap items-center gap-1">
               {aliases.slice(0, 4).map((a) => (
-                <span key={a} className="px-1.5 py-0.5 rounded bg-raised text-[11px] text-muted">
+                <span key={a} className="px-1.5 py-0.5 rounded bg-raised text-xs text-muted">
                   <bdi>{a}</bdi>
                 </span>
               ))}
-              {extra > 0 && <span className="text-[11px] text-faint num">+{extra}</span>}
+              {extra > 0 && <span className="text-xs text-faint num">+{extra}</span>}
             </div>
           )}
           <div className="text-xs text-faint flex flex-wrap items-center gap-x-2">
@@ -265,7 +265,7 @@ export function MerchantsPanel({ categories, onDrillMerchant }) {
       {!loading && merchants.length > 0 && !visible.length && <EmptyState message={ui.noMatches} />}
       {!loading && visible.length > 0 && (
         <Panel padding="p-0">
-          <div className="px-4 py-2 border-b border-rule text-[11px] text-faint num">
+          <div className="px-4 py-2 border-b border-rule text-xs text-faint num">
             {ui.statsSummary(visible.length)}
           </div>
           <div className="divide-y divide-rule">

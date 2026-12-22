@@ -169,7 +169,7 @@ function RuleRow({ rule, chips, ui, busy, testRes, testing, onTest, onToggle, on
   const chip = ([k, v], i, cls) => (
     <span
       key={`${k}-${i}`}
-      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] ${cls}`}
+      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-xs ${cls}`}
     >
       <span className="text-faint">{k}:</span>
       <span className="font-medium">
@@ -186,19 +186,24 @@ function RuleRow({ rule, chips, ui, busy, testRes, testing, onTest, onToggle, on
               <bdi>{rule.label || chips.conds[0]?.[1] || rule.id}</bdi>
             </span>
             <Badge tone={ORIGIN_TONE[origin] || "neutral"}>{ui.origins[origin] || origin}</Badge>
-            <span className="text-[11px] text-faint num">
+            <span className="text-xs text-faint num">
               {rule.priority ? `p=${rule.priority} · ` : ""}
               {rule.hits || 0} {ui.hits}
             </span>
             {rule.last_hit && (
-              <span className="text-[11px] text-faint num" dir="ltr">
+              <span className="text-xs text-faint num" dir="ltr">
                 · {rule.last_hit.slice(0, 10)}
               </span>
             )}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             {chips.conds.map((c, i) => chip(c, i, "border-border bg-raised text-ink"))}
-            <span className="text-faint text-xs px-0.5">→</span>
+            <span
+              className="text-faint text-xs px-0.5 inline-block rtl:rotate-180"
+              aria-hidden="true"
+            >
+              →
+            </span>
             {chips.acts.map((a, i) => chip(a, i, "border-brand/35 bg-brand-soft/40 text-ink"))}
           </div>
         </div>

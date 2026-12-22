@@ -79,7 +79,7 @@ function SpeedCard({ rows, t }) {
                 { label: t.tracesUi.dash.limit, color: "var(--negative)", dashed: true },
               ]}
             />
-            <span className="text-[11px] text-faint">{t.tracesUi.dash.limitNote}</span>
+            <span className="text-xs text-faint">{t.tracesUi.dash.limitNote}</span>
           </div>
           <ChartTableDisclosure
             rows={rows}

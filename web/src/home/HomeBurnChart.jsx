@@ -2,9 +2,9 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { compactEgp } from "../ui/money.js";
 
 const HEIGHT = 220;
-const PAD = { top: 22, right: 102, bottom: 26, left: 48 };
+const PAD = { top: 22, right: 112, bottom: 26, left: 52 };
 const TOOLTIP_W = 178;
-const TICK_TEXT = { fontSize: 11, fill: "var(--faint)", fontVariantNumeric: "tabular-nums" };
+const TICK_TEXT = { fontSize: 12, fill: "var(--faint)", fontVariantNumeric: "tabular-nums" };
 const RING_DOT = { stroke: "var(--surface)", strokeWidth: 1.5 };
 const PACE_PAST = {
   fill: "none",
@@ -27,7 +27,7 @@ const ACTUAL_LINE = {
   strokeLinecap: "round",
 };
 const END_TEXT = {
-  fontSize: 10.5,
+  fontSize: 12,
   fontWeight: 500,
   stroke: "var(--surface)",
   strokeWidth: 3,
@@ -299,7 +299,7 @@ export function HomeBurnChart({ burnSeries, todayKey, todayIdx, futureDays, isEm
         {mx != null && (
           <g>
             <line x1={mx} y1={pT} x2={mx} y2={bY} stroke="var(--faint)" strokeDasharray="3 3" />
-            <text x={mx} y={pT - 7} textAnchor={mAnchor} fontSize="11" fill="var(--muted)">
+            <text x={mx} y={pT - 7} textAnchor={mAnchor} fontSize="12" fill="var(--muted)">
               {t.todayMarker}
             </text>
           </g>

@@ -162,7 +162,7 @@ export function ReceiptEditor({
                       placeholder={t.receiptUi.lineName}
                     />
                     {line.original && line.original !== line.name && (
-                      <div className="text-[11px] text-faint truncate px-1">{line.original}</div>
+                      <div className="text-xs text-faint truncate px-1">{line.original}</div>
                     )}
                   </div>
                   <div className="w-full sm:w-36 shrink-0">
@@ -197,7 +197,7 @@ export function ReceiptEditor({
                         [line.id || idx]: !prev[line.id || idx],
                       }))
                     }
-                    className="h-9 px-2 rounded-control border border-border bg-surface text-[11px] text-muted hover:text-ink shrink-0"
+                    className="h-9 px-2 rounded-control border border-border bg-surface text-xs text-muted hover:text-ink shrink-0"
                     title={t.receiptUi.qtyUnitToggle}
                   >
                     ×{qty || 1}

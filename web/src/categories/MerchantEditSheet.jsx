@@ -225,7 +225,9 @@ export function MerchantEditSheet({ merchant, categories, onClose, onDone, onNot
                         <span className="num font-medium" dir="ltr">
                           {egp(r.pt ?? r.amount_pt ?? 0)} {t.egp}
                         </span>
-                        <span className="text-faint">→</span>
+                        <span className="text-faint inline-block rtl:rotate-180" aria-hidden="true">
+                          →
+                        </span>
                         <bdi>{r.category || r.note || "—"}</bdi>
                       </>
                     }

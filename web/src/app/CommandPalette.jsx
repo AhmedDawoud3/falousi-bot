@@ -69,7 +69,7 @@ export function CommandPalette({ open, onOpenChange, onNavigate, onOpenNewEntry 
                       {Icon && <Icon className="w-4 h-4 text-muted" />}
                       <span>{t.nav[page]}</span>
                     </span>
-                    <span className="text-[11px] text-faint num">{page}</span>
+                    <span className="text-xs text-faint num">{page}</span>
                   </Command.Item>
                 );
               })}
@@ -114,7 +114,7 @@ export function CommandPalette({ open, onOpenChange, onNavigate, onOpenNewEntry 
                 }}
               >
                 <span className="inline-flex items-center gap-2.5">
-                  <span className="w-4 text-center text-[11px] font-semibold text-muted">
+                  <span className="w-4 text-center text-xs font-semibold text-muted">
                     {lang === "ar" ? "EN" : "AR"}
                   </span>
                   <span>{t.commandToggleLang}</span>

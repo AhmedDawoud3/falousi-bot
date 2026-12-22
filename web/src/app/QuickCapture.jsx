@@ -322,7 +322,7 @@ export function QuickCapture({
             </div>
           </div>
         )}
-        <div className="hidden sm:flex items-center justify-between mt-1.5 px-1 text-[11px] text-faint">
+        <div className="hidden sm:flex items-center justify-between mt-1.5 px-1 text-xs text-faint">
           <span>{t.quickHint}</span>
         </div>
       </div>

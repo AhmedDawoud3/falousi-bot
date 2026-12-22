@@ -221,7 +221,7 @@ export function InlineSplitEditor({ entry, categories = [], tr, t, onSaveSplit, 
         ))}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-rule text-[11px]">
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-rule text-xs">
         <div className="flex items-center gap-1.5">
           <Button type="button" size="xs" variant="secondary" onClick={addRow}>
             <IconPlus className="w-3 h-3" />

@@ -66,7 +66,12 @@ export function EntriesHeader({
               <IconDownload className="w-4 h-4" />
               <span>{t.exportCsv}</span>
             </Button>
-            <Button size="sm" variant="primary" onClick={onOpenNewEntry}>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={onOpenNewEntry}
+              className="hidden lg:inline-flex"
+            >
               <IconPlus className="w-4 h-4" />
               <span>{t.addEntry}</span>
             </Button>
@@ -76,13 +81,24 @@ export function EntriesHeader({
 
       <DividedStrip
         items={[
-          { label: t.entriesUi.spentLabel, value: `${egp(summary.spentPt)} ${t.egp}`, tone: "ink" },
+          {
+            label: t.entriesUi.spentLabel,
+            value: egp(summary.spentPt),
+            unit: t.egp,
+            tone: summary.spentPt > 0 ? "negative" : "muted",
+          },
           {
             label: t.entriesUi.incomeLabel,
-            value: `${egp(summary.incomePt)} ${t.egp}`,
-            tone: "positive",
+            value: egp(summary.incomePt),
+            unit: t.egp,
+            tone: summary.incomePt > 0 ? "positive" : "muted",
           },
-          { label: t.entriesUi.freeLabel, value: `${egp(summary.freePt)} ${t.egp}`, tone: "ink" },
+          {
+            label: t.entriesUi.freeLabel,
+            value: egp(summary.freePt),
+            unit: t.egp,
+            tone: summary.freePt < 0 ? "negative" : summary.freePt > 0 ? "positive" : "muted",
+          },
           { label: t.entriesUi.countLabel, value: formatNumber(summary.count), tone: "muted" },
         ]}
       />
