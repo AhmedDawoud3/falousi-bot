@@ -1,3 +1,4 @@
+import { domMax, LazyMotion } from "motion/react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { Toaster } from "sonner";
@@ -15,9 +16,10 @@ import "@fontsource/ibm-plex-mono/latin-500.css";
 import "@fontsource/ibm-plex-mono/latin-600.css";
 import "./index.css";
 
-import { App } from "./App.jsx";
-import { AuthBootstrap } from "./auth/AuthBootstrap.jsx";
-import { ensureLocale, LanguageProvider, useLanguage } from "./i18n/index.jsx";
+import { App } from "./App";
+import { AuthBootstrap } from "./auth/AuthBootstrap";
+import { TooltipProvider } from "./components/ui";
+import { ensureLocale, LanguageProvider, useLanguage } from "./i18n";
 
 function AppToaster() {
   const { lang } = useLanguage();
@@ -32,7 +34,7 @@ function AppToaster() {
       offset="12px"
       toastOptions={{
         style: {
-          background: "var(--surface)",
+          background: "var(--elevated)",
           color: "var(--ink)",
           border: "1px solid var(--border)",
           fontFamily: "var(--font-sans, inherit)",
@@ -59,7 +61,7 @@ window.addEventListener("load", () => {
   }
 });
 
-function getInitialLang() {
+function getInitialLang(): "ar" | "en" {
   try {
     return localStorage.getItem("falousi.lang") === "en" ? "en" : "ar";
   } catch {
@@ -69,16 +71,22 @@ function getInitialLang() {
 
 async function boot() {
   await ensureLocale(getInitialLang());
-  createRoot(document.getElementById("root")).render(
+  const rootEl = document.getElementById("root");
+  if (!rootEl) return;
+  createRoot(rootEl).render(
     <StrictMode>
-      <LanguageProvider>
-        <AuthBootstrap>
-          <App />
-        </AuthBootstrap>
-        <AppToaster />
-      </LanguageProvider>
+      <LazyMotion features={domMax} strict>
+        <TooltipProvider delay={300}>
+          <LanguageProvider>
+            <AuthBootstrap>
+              <App />
+            </AuthBootstrap>
+            <AppToaster />
+          </LanguageProvider>
+        </TooltipProvider>
+      </LazyMotion>
     </StrictMode>,
   );
 }
 
-boot();
+void boot();

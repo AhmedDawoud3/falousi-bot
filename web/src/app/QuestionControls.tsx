@@ -1,5 +1,18 @@
-import { useLanguage } from "../i18n/index.jsx";
-import { Button } from "../ui/ui.jsx";
+import { useLanguage } from "@/i18n";
+import { Button } from "@/ui/ui";
+import type { QuestionInfo } from "./QuickCapture";
+
+export interface QuestionControlsProps {
+  questionType?: string;
+  choices: string[];
+  questionInfo?: QuestionInfo | null;
+  busy: boolean;
+  missingAmount: string;
+  setMissingAmount: (val: string) => void;
+  onSubmitText: (raw: string) => void;
+  onSubmitMissingAmount: (info?: QuestionInfo | null) => void;
+  onOpenForm?: () => void;
+}
 
 export function QuestionControls({
   questionType,
@@ -11,7 +24,7 @@ export function QuestionControls({
   onSubmitText,
   onSubmitMissingAmount,
   onOpenForm,
-}) {
+}: QuestionControlsProps) {
   const { lang, t } = useLanguage();
   if (questionType === "merchant" || questionType === "friend" || choices.length > 0) {
     return (

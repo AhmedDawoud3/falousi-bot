@@ -1,9 +1,28 @@
-import { useMemo, useState } from "react";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconCamera, IconMic, IconPlus, IconSend } from "../ui/Icons.jsx";
-import { Button } from "../ui/ui.jsx";
+import { type KeyboardEvent, type RefObject, useMemo, useState } from "react";
+import { useLanguage } from "@/i18n";
+import type { Friend } from "@/types/domain";
+import { IconCamera, IconMic, IconPlus, IconSend } from "@/ui/Icons";
+import { Button } from "@/ui/ui";
 
 const MENTION_MATCH_RE = /(?:^|\s)@([a-zA-Z0-9_\u0600-\u06FF]*)$/;
+
+export interface QuickCaptureFormProps {
+  recording: boolean;
+  recSeconds: number;
+  text: string;
+  friends?: Friend[];
+  onUpdateText: (val: string) => void;
+  busy: boolean;
+  busyMode: string;
+  readsScreenshots: boolean;
+  canMic: boolean;
+  fileRef: RefObject<HTMLInputElement>;
+  onImageFile: (file?: File | null) => void;
+  onSubmitText: (raw: string, opts?: { fromInput?: boolean }) => void;
+  onToggleRecord: () => void;
+  onCancelRecord: () => void;
+  onOpenForm?: () => void;
+}
 
 export function QuickCaptureForm({
   recording,
@@ -21,7 +40,7 @@ export function QuickCaptureForm({
   onToggleRecord,
   onCancelRecord,
   onOpenForm,
-}) {
+}: QuickCaptureFormProps) {
   const { t } = useLanguage();
   const [mentionIdx, setMentionIdx] = useState(0);
   const [mentionDismissedFor, setMentionDismissedFor] = useState("");
@@ -42,9 +61,10 @@ export function QuickCaptureForm({
   }, [friends, recording, text]);
 
   const showMentions = Boolean(mentionMatch && mentionDismissedFor !== text);
-  const activeIdx = showMentions ? Math.min(mentionIdx, mentionMatch.list.length - 1) : 0;
+  const activeIdx =
+    showMentions && mentionMatch ? Math.min(mentionIdx, mentionMatch.list.length - 1) : 0;
 
-  function applyMention(friend) {
+  function applyMention(friend?: Friend) {
     if (!mentionMatch || !friend?.handle) return;
     const next = `${text.slice(0, mentionMatch.start)}@${friend.handle} `;
     setMentionDismissedFor("");
@@ -52,8 +72,8 @@ export function QuickCaptureForm({
     onUpdateText(next);
   }
 
-  function handleKeyDown(e) {
-    if (!showMentions) return;
+  function handleKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (!showMentions || !mentionMatch) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setMentionIdx((prev) => (prev + 1) % mentionMatch.list.length);
@@ -110,18 +130,17 @@ export function QuickCaptureForm({
             placeholder={t.quickPlaceholder}
             enterKeyHint="send"
             disabled={busy}
-            className="w-full h-10 px-3 rounded-control bg-ground border border-transparent focus:border-brand focus:bg-surface focus:outline-none text-sm text-ink placeholder:text-faint"
+            className="w-full h-10 px-3 rounded-control bg-ground border border-transparent focus:border-brand focus:bg-surface focus:outline-none text-sm text-ink placeholder:text-faint transition-colors"
           />
-          {showMentions && (
+          {showMentions && mentionMatch && (
             <div
               role="listbox"
               aria-label={t.friendsUi.title}
-              className="absolute start-0 end-0 top-11 z-40 rounded-panel border border-border bg-surface py-1"
-              style={{ boxShadow: "var(--shadow-float)" }}
+              className="absolute start-0 end-0 top-11 z-40 rounded-panel border border-border bg-elevated py-1 shadow-float"
             >
               {mentionMatch.list.map((fr, idx) => (
                 <button
-                  key={fr.friend_id || fr.handle}
+                  key={String(fr.friend_id || fr.handle || idx)}
                   type="button"
                   role="option"
                   aria-selected={idx === activeIdx}
@@ -129,7 +148,7 @@ export function QuickCaptureForm({
                     e.preventDefault();
                     applyMention(fr);
                   }}
-                  className={`w-full px-3 py-1.5 flex items-center justify-between gap-2 text-start text-sm ${
+                  className={`w-full px-3 py-1.5 flex items-center justify-between gap-2 text-start text-sm cursor-pointer ${
                     idx === activeIdx ? "bg-raised text-ink" : "text-muted hover:bg-raised/60"
                   }`}
                 >

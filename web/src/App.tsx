@@ -1,14 +1,24 @@
-import { Component, lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { api, dataChangedMatches, getCached, onDataChanged, subscribeKey } from "./api/api.js";
-import { AppShell } from "./app/AppShell.jsx";
-import { prefetchRoute } from "./app/prefetch.js";
-import { useCurrentUser } from "./auth/AuthContext.jsx";
-import { HomeScreen } from "./home/HomeScreen.jsx";
-import { useLanguage } from "./i18n/index.jsx";
-import { ErrorBlock, ScreenSkeleton } from "./ui/ui.jsx";
+import { Component, lazy, type ReactNode, Suspense, useCallback, useEffect, useState } from "react";
+import { api, dataChangedMatches, getCached, onDataChanged, subscribeKey } from "@/api/api";
+import { AppShell, type NavCounts } from "@/app/AppShell";
+import { prefetchRoute } from "@/app/prefetch";
+import { useCurrentUser } from "@/auth/AuthContext";
+import { FadeSlideView } from "@/components/aceternity";
+import { HomeScreen } from "@/home/HomeScreen";
+import { useLanguage } from "@/i18n";
+import type { HomeData, InboxData } from "@/types/api";
+import type { RefData, TabId } from "@/types/domain";
+import { ErrorBlock, ScreenSkeleton } from "@/ui/ui";
 
-class ScreenErrorBoundary extends Component {
-  constructor(props) {
+interface BoundaryProps {
+  resetKey: string;
+  fallbackMessage: string;
+  onRetry?: () => void;
+  children: ReactNode;
+}
+
+class ScreenErrorBoundary extends Component<BoundaryProps, { hasError: boolean }> {
+  constructor(props: BoundaryProps) {
     super(props);
     this.state = { hasError: false };
   }
@@ -17,7 +27,7 @@ class ScreenErrorBoundary extends Component {
     return { hasError: true };
   }
 
-  componentDidUpdate(prevProps) {
+  componentDidUpdate(prevProps: BoundaryProps) {
     if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
       this.setState({ hasError: false });
     }
@@ -40,49 +50,47 @@ class ScreenErrorBoundary extends Component {
 }
 
 const EntriesScreen = lazy(() =>
-  import("./entries/EntriesScreen.jsx").then((m) => ({ default: m.EntriesScreen })),
+  import("@/entries/EntriesScreen").then((m) => ({ default: m.EntriesScreen })),
 );
 const CommandPalette = lazy(() =>
-  import("./app/CommandPalette.jsx").then((m) => ({ default: m.CommandPalette })),
+  import("@/app/CommandPalette").then((m) => ({ default: m.CommandPalette })),
 );
 const EntryFormSheet = lazy(() =>
-  import("./entries/EntrySheet.jsx").then((m) => ({ default: m.EntryFormSheet })),
+  import("@/entries/EntrySheet").then((m) => ({ default: m.EntryFormSheet })),
 );
 const ChartsScreen = lazy(() =>
-  import("./charts/ChartsScreen.jsx").then((m) => ({ default: m.ChartsScreen })),
+  import("@/charts/ChartsScreen").then((m) => ({ default: m.ChartsScreen })),
 );
 const CategoriesScreen = lazy(() =>
-  import("./categories/CategoriesScreen.jsx").then((m) => ({ default: m.CategoriesScreen })),
+  import("@/categories/CategoriesScreen").then((m) => ({ default: m.CategoriesScreen })),
 );
-const ChatScreen = lazy(() =>
-  import("./chat/ChatScreen.jsx").then((m) => ({ default: m.ChatScreen })),
-);
+const ChatScreen = lazy(() => import("@/chat/ChatScreen").then((m) => ({ default: m.ChatScreen })));
 const ImportScreen = lazy(() =>
-  import("./import/ImportScreen.jsx").then((m) => ({ default: m.ImportScreen })),
+  import("@/import/ImportScreen").then((m) => ({ default: m.ImportScreen })),
 );
 const InboxScreen = lazy(() =>
-  import("./inbox/InboxScreen.jsx").then((m) => ({ default: m.InboxScreen })),
+  import("@/inbox/InboxScreen").then((m) => ({ default: m.InboxScreen })),
 );
 const InvestmentsScreen = lazy(() =>
-  import("./investments/InvestmentsScreen.jsx").then((m) => ({ default: m.InvestmentsScreen })),
+  import("@/investments/InvestmentsScreen").then((m) => ({ default: m.InvestmentsScreen })),
 );
 const PeopleScreen = lazy(() =>
-  import("./people/PeopleScreen.jsx").then((m) => ({ default: m.PeopleScreen })),
+  import("@/people/PeopleScreen").then((m) => ({ default: m.PeopleScreen })),
 );
 const PlannerScreen = lazy(() =>
-  import("./planner/PlannerScreen.jsx").then((m) => ({ default: m.PlannerScreen })),
+  import("@/planner/PlannerScreen").then((m) => ({ default: m.PlannerScreen })),
 );
 const SettingsScreen = lazy(() =>
-  import("./settings/SettingsScreen.jsx").then((m) => ({ default: m.SettingsScreen })),
+  import("@/settings/SettingsScreen").then((m) => ({ default: m.SettingsScreen })),
 );
 const TracesScreen = lazy(() =>
-  import("./traces/TracesScreen.jsx").then((m) => ({ default: m.TracesScreen })),
+  import("@/traces/TracesScreen").then((m) => ({ default: m.TracesScreen })),
 );
 const AdminScreen = lazy(() =>
-  import("./admin/AdminScreen.jsx").then((m) => ({ default: m.AdminScreen })),
+  import("@/admin/AdminScreen").then((m) => ({ default: m.AdminScreen })),
 );
 
-const VALID_TABS = [
+const VALID_TABS: TabId[] = [
   "home",
   "entries",
   "categories",
@@ -98,25 +106,25 @@ const VALID_TABS = [
   "settings",
 ];
 
-const ADMIN_TABS = new Set(["traces", "admin"]);
+const ADMIN_TABS = new Set<string>(["traces", "admin"]);
 
-function tabFromHash(isSuperAdmin = true) {
+function tabFromHash(isSuperAdmin = true): TabId {
   const raw = window.location.hash.replace(/^#\/?/, "").split("?")[0].trim();
-  if (!VALID_TABS.includes(raw)) return "home";
+  if (!VALID_TABS.includes(raw as TabId)) return "home";
   if (!isSuperAdmin && ADMIN_TABS.has(raw)) return "home";
-  return raw;
+  return raw as TabId;
 }
 
 export function App() {
   const { t } = useLanguage();
   const { currentUser } = useCurrentUser();
   const isSuperAdmin = !currentUser || currentUser.role === "super_admin";
-  const [tab, setTab] = useState(() => tabFromHash(isSuperAdmin));
+  const [tab, setTab] = useState<TabId>(() => tabFromHash(isSuperAdmin));
   const [cmdOpen, setCmdOpen] = useState(false);
   const [newEntryOpen, setNewEntryOpen] = useState(false);
   const [traceToOpen, setTraceToOpen] = useState("");
-  const [counts, setCounts] = useState({ inbox: 0, planner: 0 });
-  const [refData, setRefData] = useState({
+  const [counts, setCounts] = useState<NavCounts>({ inbox: 0, planner: 0 });
+  const [refData, setRefData] = useState<RefData>({
     accounts: [],
     categories: [],
     merchants: [],
@@ -126,9 +134,9 @@ export function App() {
   });
 
   const navigate = useCallback(
-    (nextTab) => {
-      const valid = VALID_TABS.includes(nextTab) ? nextTab : "home";
-      const clean = !isSuperAdmin && ADMIN_TABS.has(valid) ? "home" : valid;
+    (nextTab: TabId | string) => {
+      const valid: TabId = VALID_TABS.includes(nextTab as TabId) ? (nextTab as TabId) : "home";
+      const clean: TabId = !isSuperAdmin && ADMIN_TABS.has(valid) ? "home" : valid;
       setTab(clean);
       if (window.location.hash !== `#${clean}`) {
         window.location.hash = `#${clean}`;
@@ -140,9 +148,10 @@ export function App() {
 
   useEffect(() => {
     const onHash = () => setTab(tabFromHash(isSuperAdmin));
-    const onOpenTrace = (e) => {
+    const onOpenTrace = (e: Event) => {
       if (!isSuperAdmin) return;
-      const id = typeof e.detail === "string" ? e.detail : e.detail?.id;
+      const detail = (e as CustomEvent<string | { id?: string }>).detail;
+      const id = typeof detail === "string" ? detail : detail?.id;
       if (!id) return;
       setTraceToOpen(id);
       navigate("traces");
@@ -155,16 +164,16 @@ export function App() {
     };
   }, [navigate, isSuperAdmin]);
 
-  const handleHomeLoaded = useCallback((home) => {
+  const handleHomeLoaded = useCallback((home: HomeData) => {
     if (!home) return;
     setCounts((prev) => ({
       ...prev,
-      planner: home.unsplit_count ?? prev.planner,
+      planner: Number(home.unsplit_count ?? prev.planner ?? 0),
     }));
     setRefData({
       accounts: home.accounts || [],
       categories: home.categories || [],
-      merchants: home.merchant_items || [],
+      merchants: (home.merchant_items as RefData["merchants"]) || [],
       goals: home.goals || [],
       people: home.people || [],
       friends: home.friends || [],
@@ -176,35 +185,42 @@ export function App() {
     let cancelled = false;
     async function loadInitial() {
       try {
-        const requests = tab === "home" ? [api("inbox")] : [api("inbox"), api("home")];
+        const requests =
+          tab === "home"
+            ? [api<InboxData>("inbox")]
+            : [api<InboxData>("inbox"), api<HomeData>("home")];
         const results = await Promise.allSettled(requests);
         if (cancelled) return;
-        const inbox = results[0].status === "fulfilled" ? results[0].value : null;
-        const home = results[1]?.status === "fulfilled" ? results[1].value : null;
+        const inbox = results[0].status === "fulfilled" ? (results[0].value as InboxData) : null;
+        const home = results[1]?.status === "fulfilled" ? (results[1].value as HomeData) : null;
         setCounts((prev) => ({
           inbox: (inbox?.proposals || []).length,
-          planner: home?.unsplit_count ?? prev.planner,
+          planner: Number(home?.unsplit_count ?? prev.planner ?? 0),
         }));
         if (home) handleHomeLoaded(home);
       } catch {
         // Meta badge loading stays silent; active screen handles explicit errors.
       }
     }
-    loadInitial();
+    void loadInitial();
     return () => {
       cancelled = true;
     };
   }, [handleHomeLoaded]);
 
   useEffect(() => {
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
     const idleFn =
-      typeof window !== "undefined" && typeof window.requestIdleCallback === "function"
-        ? (cb) => window.requestIdleCallback(cb, { timeout: 1500 })
-        : (cb) => window.setTimeout(cb, 800);
+      typeof win.requestIdleCallback === "function"
+        ? (cb: () => void) => win.requestIdleCallback?.(cb, { timeout: 1500 }) ?? 0
+        : (cb: () => void) => window.setTimeout(cb, 800);
     const cancelFn =
-      typeof window !== "undefined" && typeof window.cancelIdleCallback === "function"
-        ? (id) => window.cancelIdleCallback(id)
-        : (id) => window.clearTimeout(id);
+      typeof win.cancelIdleCallback === "function"
+        ? (id: number) => win.cancelIdleCallback?.(id)
+        : (id: number) => window.clearTimeout(id);
     const id = idleFn(() => prefetchRoute("entries"));
     return () => cancelFn(id);
   }, []);
@@ -212,7 +228,7 @@ export function App() {
   useEffect(() => {
     const unsubCache = subscribeKey("inbox", (reason) => {
       if (reason !== "set") return;
-      const cached = getCached("inbox")?.data;
+      const cached = getCached<InboxData>("inbox")?.data;
       if (cached) {
         setCounts((prev) => ({ ...prev, inbox: (cached.proposals || []).length }));
       }
@@ -220,7 +236,7 @@ export function App() {
     const unsubChanged = onDataChanged((e) => {
       if (!dataChangedMatches(e, ["inbox"])) return;
       if (tab === "inbox") return;
-      api("inbox")
+      api<InboxData>("inbox")
         .then((inbox) => {
           setCounts((prev) => ({ ...prev, inbox: (inbox?.proposals || []).length }));
         })
@@ -233,7 +249,7 @@ export function App() {
   }, [tab]);
 
   useEffect(() => {
-    const onKeyDown = (e) => {
+    const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCmdOpen((prev) => !prev);
@@ -306,7 +322,9 @@ export function App() {
         onPrefetch={prefetchRoute}
       >
         <ScreenErrorBoundary resetKey={tab} fallbackMessage={t.loadFailed}>
-          <Suspense fallback={<ScreenSkeleton />}>{renderScreen()}</Suspense>
+          <Suspense fallback={<ScreenSkeleton />}>
+            <FadeSlideView viewKey={tab}>{renderScreen()}</FadeSlideView>
+          </Suspense>
         </ScreenErrorBoundary>
       </AppShell>
 

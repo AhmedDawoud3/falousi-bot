@@ -9,7 +9,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui";
-import { useLanguage } from "@/i18n/index.jsx";
+import { useLanguage } from "@/i18n";
 import { cn } from "@/lib/utils";
 import type { Proposal } from "@/types/domain";
 import { egpNumber, formatNumber } from "./money";

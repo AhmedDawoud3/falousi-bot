@@ -1,5 +1,32 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { compactEgp } from "../ui/money.js";
+import {
+  type PointerEvent,
+  type RefObject,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { Dict } from "@/types/domain";
+import { compactEgp } from "@/ui/money";
+
+export interface BurnPoint {
+  day: string;
+  actual: number | null;
+  pacePast: number | null;
+  paceFuture: number | null;
+  [key: string]: string | number | null;
+}
+
+interface ChartPt {
+  x: number;
+  y: number;
+}
+
+interface Segment {
+  pts: ChartPt[];
+  d: string;
+}
 
 const HEIGHT = 220;
 const PAD = { top: 22, right: 112, bottom: 26, left: 52 };
@@ -23,18 +50,18 @@ const ACTUAL_LINE = {
   fill: "none",
   stroke: "var(--chart-1)",
   strokeWidth: 2.2,
-  strokeLinejoin: "round",
-  strokeLinecap: "round",
+  strokeLinejoin: "round" as const,
+  strokeLinecap: "round" as const,
 };
 const END_TEXT = {
   fontSize: 12,
   fontWeight: 500,
   stroke: "var(--surface)",
   strokeWidth: 3,
-  paintOrder: "stroke",
+  paintOrder: "stroke" as const,
 };
 
-function niceTicks(maxVal, count = 4) {
+function niceTicks(maxVal: number, count = 4): number[] {
   const safeMax = Number.isFinite(maxVal) && maxVal > 0 ? maxVal : 0;
   if (safeMax === 0) return [0, 50, 100];
   const rawStep = safeMax / count;
@@ -43,17 +70,22 @@ function niceTicks(maxVal, count = 4) {
   const mult = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10;
   const step = mult * mag;
   const top = Math.ceil(safeMax / step) * step;
-  const ticks = [];
+  const ticks: number[] = [];
   for (let v = 0; v <= top + step * 1e-6; v += step) ticks.push(Math.round(v * 100) / 100);
   return ticks;
 }
 
-const toPath = (pts) =>
+const toPath = (pts: ChartPt[]) =>
   pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
 
-function buildSegments(series, key, xFor, yFor) {
-  const runs = [];
-  let cur = [];
+function buildSegments(
+  series: BurnPoint[],
+  key: "actual" | "pacePast" | "paceFuture",
+  xFor: (i: number) => number,
+  yFor: (v: number) => number,
+): Segment[] {
+  const runs: ChartPt[][] = [];
+  let cur: ChartPt[] = [];
   for (let i = 0; i < series.length; i += 1) {
     const v = series[i][key];
     if (v == null || !Number.isFinite(v)) {
@@ -65,18 +97,18 @@ function buildSegments(series, key, xFor, yFor) {
   return runs.map((pts) => ({ pts, d: toPath(pts) }));
 }
 
-function areaPath(pts, baseY) {
+function areaPath(pts: ChartPt[], baseY: number): string {
   if (pts.length < 2) return "";
   const [first, last] = [pts[0], pts[pts.length - 1]];
   return `${toPath(pts)} L${last.x.toFixed(1)},${baseY.toFixed(1)} L${first.x.toFixed(1)},${baseY.toFixed(1)} Z`;
 }
 
-function pickXTickIndices(count, plotW) {
+function pickXTickIndices(count: number, plotW: number): number[] {
   if (count <= 1) return count === 1 ? [0] : [];
   const maxLabels = Math.max(2, Math.floor(plotW / 56) + 1);
   if (count <= maxLabels) return Array.from({ length: count }, (_, i) => i);
   const step = Math.ceil((count - 1) / (maxLabels - 1));
-  const indices = [];
+  const indices: number[] = [];
   for (let i = 0; i < count; i += step) indices.push(i);
   const last = count - 1;
   if (indices[indices.length - 1] !== last) {
@@ -87,7 +119,10 @@ function pickXTickIndices(count, plotW) {
   return indices;
 }
 
-function lastValid(series, key) {
+function lastValid(
+  series: BurnPoint[],
+  key: "actual" | "pacePast" | "paceFuture",
+): { index: number; val: number } | null {
   for (let i = series.length - 1; i >= 0; i -= 1) {
     const val = series[i][key];
     if (val != null && Number.isFinite(val)) return { index: i, val };
@@ -95,9 +130,40 @@ function lastValid(series, key) {
   return null;
 }
 
-function resolveLabels(series, { futureDays, isEmptyPool, xFor, yFor, minY, maxY, t }) {
-  const labels = [];
-  const add = (key, text, color, pt) => {
+function resolveLabels(
+  series: BurnPoint[],
+  {
+    futureDays,
+    isEmptyPool,
+    xFor,
+    yFor,
+    minY,
+    maxY,
+    t,
+  }: {
+    futureDays: unknown[];
+    isEmptyPool: boolean;
+    xFor: (i: number) => number;
+    yFor: (v: number) => number;
+    minY: number;
+    maxY: number;
+    t: Dict;
+  },
+) {
+  const labels: Array<{
+    key: string;
+    text: string;
+    color: string;
+    x: number;
+    dotY: number;
+    y: number;
+  }> = [];
+  const add = (
+    key: string,
+    text: string,
+    color: string,
+    pt: { index: number; val: number } | null,
+  ) => {
     if (!pt) return;
     const dotY = yFor(pt.val);
     labels.push({ key, text, color, x: xFor(pt.index), dotY, y: dotY });
@@ -122,7 +188,25 @@ function resolveLabels(series, { futureDays, isEmptyPool, xFor, yFor, minY, maxY
   return labels;
 }
 
-function computeModel({ series, todayKey, todayIdx, futureDays, isEmptyPool, plotW, plotH, t }) {
+function computeModel({
+  series,
+  todayKey,
+  todayIdx,
+  futureDays,
+  isEmptyPool,
+  plotW,
+  plotH,
+  t,
+}: {
+  series: BurnPoint[];
+  todayKey: string | null;
+  todayIdx: number;
+  futureDays: unknown[];
+  isEmptyPool: boolean;
+  plotW: number;
+  plotH: number;
+  t: Dict;
+}) {
   const baseY = PAD.top + plotH;
   let maxVal = 0;
   for (const d of series) {
@@ -133,8 +217,8 @@ function computeModel({ series, todayKey, todayIdx, futureDays, isEmptyPool, plo
   const ticks = niceTicks(maxVal, 4);
   const yMax = ticks[ticks.length - 1] || 100;
   const n = series.length;
-  const xFor = (i) => (n <= 1 ? PAD.left + plotW / 2 : PAD.left + (i / (n - 1)) * plotW);
-  const yFor = (v) => baseY - (Math.max(0, v) / yMax) * plotH;
+  const xFor = (i: number) => (n <= 1 ? PAD.left + plotW / 2 : PAD.left + (i / (n - 1)) * plotW);
+  const yFor = (v: number) => baseY - (Math.max(0, v) / yMax) * plotH;
   const markerIdx =
     todayKey && todayIdx >= 0 && todayIdx < n
       ? todayIdx
@@ -162,20 +246,38 @@ function computeModel({ series, todayKey, todayIdx, futureDays, isEmptyPool, plo
   };
 }
 
-const fmt = (v) => Number(v).toLocaleString("en-US", { maximumFractionDigits: 2 });
+const fmt = (v: number) => Number(v).toLocaleString("en-US", { maximumFractionDigits: 2 });
 
-function BurnTooltip({ item, hoverX, width, isEmptyPool, t }) {
+function BurnTooltip({
+  item,
+  hoverX,
+  width,
+  isEmptyPool,
+  t,
+}: {
+  item: BurnPoint;
+  hoverX: number;
+  width: number;
+  isEmptyPool: boolean;
+  t: Dict;
+}) {
   const paceVal = !isEmptyPool ? (item.pacePast ?? item.paceFuture) : null;
   const hasActual = item.actual != null && Number.isFinite(item.actual);
   const hasPace = paceVal != null && Number.isFinite(paceVal);
-  const delta = hasActual && hasPace ? item.actual - paceVal : null;
+  const delta =
+    hasActual && hasPace && item.actual != null && paceVal != null ? item.actual - paceVal : null;
   const left = Math.max(
     8,
     Math.min(width - TOOLTIP_W - 8, hoverX > width * 0.56 ? hoverX - TOOLTIP_W - 12 : hoverX + 12),
   );
-  const deltaCls = delta > 0 ? "text-warning-ink" : delta < 0 ? "text-positive" : "text-muted";
-  const sign = delta > 0 ? "+" : delta < 0 ? "-" : "";
-  const row = (color, label, val) => (
+  const deltaCls =
+    delta != null && delta > 0
+      ? "text-warning-ink"
+      : delta != null && delta < 0
+        ? "text-positive"
+        : "text-muted";
+  const sign = delta != null && delta > 0 ? "+" : delta != null && delta < 0 ? "-" : "";
+  const row = (color: string, label: string, val: number) => (
     <div className="flex items-center justify-between gap-3">
       <span className="inline-flex items-center gap-1.5 text-muted">
         <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: color }} />
@@ -186,14 +288,14 @@ function BurnTooltip({ item, hoverX, width, isEmptyPool, t }) {
   );
   return (
     <div
-      className="pointer-events-none absolute top-3 z-10 rounded-control border border-border bg-surface px-3 py-2 text-xs text-ink"
-      style={{ left, width: TOOLTIP_W, boxShadow: "var(--shadow-float)" }}
+      className="pointer-events-none absolute top-3 z-10 rounded-control border border-border bg-elevated px-3 py-2 text-xs text-ink shadow-float"
+      style={{ left, width: TOOLTIP_W }}
       dir="ltr"
     >
       <div className="num mb-1 font-medium text-faint">{item.day}</div>
       <div className="space-y-1">
-        {hasActual && row("var(--chart-1)", t.actualLabel, item.actual)}
-        {hasPace && row("var(--muted)", t.budgetPaceLine, paceVal)}
+        {hasActual && item.actual != null && row("var(--chart-1)", t.actualLabel, item.actual)}
+        {hasPace && paceVal != null && row("var(--muted)", t.budgetPaceLine, paceVal)}
         {delta != null && (
           <div className="mt-1 flex items-center justify-between gap-3 border-t border-rule pt-1">
             <span className="text-faint">Δ</span>
@@ -207,7 +309,7 @@ function BurnTooltip({ item, hoverX, width, isEmptyPool, t }) {
   );
 }
 
-function useContainerWidth(ref) {
+function useContainerWidth(ref: RefObject<HTMLDivElement | null>): number {
   const [width, setWidth] = useState(640);
   useEffect(() => {
     const el = ref.current;
@@ -225,11 +327,27 @@ function useContainerWidth(ref) {
   return width;
 }
 
-export function HomeBurnChart({ burnSeries, todayKey, todayIdx, futureDays, isEmptyPool, t }) {
-  const containerRef = useRef(null);
+export interface HomeBurnChartProps {
+  burnSeries: BurnPoint[];
+  todayKey: string | null;
+  todayIdx: number;
+  futureDays: unknown[];
+  isEmptyPool: boolean;
+  t: Dict;
+}
+
+export function HomeBurnChart({
+  burnSeries,
+  todayKey,
+  todayIdx,
+  futureDays,
+  isEmptyPool,
+  t,
+}: HomeBurnChartProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const gradId = useId();
   const width = useContainerWidth(containerRef);
-  const [hoverIdx, setHoverIdx] = useState(null);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const series = burnSeries || [];
   const plotW = Math.max(40, width - PAD.left - PAD.right);
   const plotH = HEIGHT - PAD.top - PAD.bottom;
@@ -237,7 +355,7 @@ export function HomeBurnChart({ burnSeries, todayKey, todayIdx, futureDays, isEm
     () => computeModel({ series, todayKey, todayIdx, futureDays, isEmptyPool, plotW, plotH, t }),
     [series, todayKey, todayIdx, futureDays, isEmptyPool, plotW, plotH, t],
   );
-  const onMove = (e) => {
+  const onMove = (e: PointerEvent<HTMLDivElement>) => {
     if (!series.length || !containerRef.current) return;
     if (series.length === 1) return setHoverIdx(0);
     const relX = e.clientX - containerRef.current.getBoundingClientRect().left;
@@ -252,8 +370,9 @@ export function HomeBurnChart({ burnSeries, todayKey, todayIdx, futureDays, isEm
   const hx = hoverIdx != null ? m.xFor(hoverIdx) : 0;
   const hp = hi && !isEmptyPool ? (hi.pacePast ?? hi.paceFuture) : null;
   const mx = m.markerIdx >= 0 ? m.xFor(m.markerIdx) : null;
-  const mAnchor = mx < pL + 28 ? "start" : mx > pR - 28 ? "end" : "middle";
-  const xAnc = (i) =>
+  const mAnchor =
+    mx != null ? (mx < pL + 28 ? "start" : mx > pR - 28 ? "end" : "middle") : "middle";
+  const xAnc = (i: number) =>
     series.length <= 1 ? "middle" : i === 0 ? "start" : i === series.length - 1 ? "end" : "middle";
   const clear = () => setHoverIdx(null);
 

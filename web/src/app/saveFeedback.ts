@@ -1,19 +1,31 @@
 import { toast } from "sonner";
-import { api, emitEntryEnriched, emitEntryRemoved, emitEntrySaved } from "../api/api.js";
-import { getDataMode } from "../api/dataMode.js";
-import { egp } from "../ui/money.js";
+import { api, emitEntryEnriched, emitEntryRemoved, emitEntrySaved } from "@/api/api";
+import { getDataMode } from "@/api/dataMode";
+import type { Dict, Entry } from "@/types/domain";
+import { egp } from "@/ui/money";
+
+export interface SavedResponse {
+  entry?: Entry;
+  understood?: Record<string, unknown>;
+  undo?: { run_id?: string };
+}
 
 /**
  * Emit an immediate UI list prepend, optionally show an undoable save toast ("Saved: 400 – Delta"),
  * and poll GET /api/entries/:id at ~2s and ~6s until background category enrichment lands.
  */
-export function announceSavedEntry(res, t, tr, { showToast = true } = {}) {
+export function announceSavedEntry(
+  res: SavedResponse | null | undefined,
+  t: Dict,
+  tr: (v: unknown) => string,
+  { showToast = true }: { showToast?: boolean } = {},
+): void {
   const entry = res?.entry;
   if (!entry?.id) return;
   emitEntrySaved(entry);
 
   const amountText = egp(entry.amount_pt ?? 0);
-  const rawLabel = res?.understood?.merchant || entry.merchant || entry.note || "";
+  const rawLabel = (res?.understood?.merchant as string) || entry.merchant || entry.note || "";
   const label = rawLabel ? tr(rawLabel) : "";
   const message = t.savedToast(amountText, label);
   const runId = res?.undo?.run_id;
@@ -23,12 +35,13 @@ export function announceSavedEntry(res, t, tr, { showToast = true } = {}) {
     res?.understood?.category_source === "rule" ||
     entry.memory_source === "rule" ||
     entry.category_source === "rule";
-  const ruleReason =
+  const ruleReason = String(
     res?.understood?.memory_reason ||
-    res?.understood?.category_reason ||
-    entry.memory_reason ||
-    entry.category_reason ||
-    "";
+      res?.understood?.category_reason ||
+      entry.memory_reason ||
+      entry.category_reason ||
+      "",
+  );
 
   if (showToast) {
     toast.success(message, {
@@ -59,7 +72,7 @@ export function announceSavedEntry(res, t, tr, { showToast = true } = {}) {
     const pollOnce = async () => {
       if (done) return;
       try {
-        const got = await api(`entries/${encodeURIComponent(entry.id)}`);
+        const got = await api<{ entry?: Entry }>(`entries/${encodeURIComponent(entry.id)}`);
         if (got?.entry?.category) {
           done = true;
           emitEntryEnriched(got.entry);

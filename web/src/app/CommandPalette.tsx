@@ -1,9 +1,11 @@
 import { Command } from "cmdk";
-import { useCurrentUser } from "../auth/AuthContext.jsx";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconDownload, IconMoon, IconPlus, IconSun, NAV_ICONS } from "../ui/Icons.jsx";
+import { useCurrentUser } from "@/auth/AuthContext";
+import { Dialog, DialogContent } from "@/components/ui";
+import { useLanguage } from "@/i18n";
+import type { TabId } from "@/types/domain";
+import { IconDownload, IconMoon, IconPlus, IconSun, NAV_ICONS } from "@/ui/Icons";
 
-const ALL_PAGES = [
+const ALL_PAGES: TabId[] = [
   "home",
   "entries",
   "categories",
@@ -19,27 +21,29 @@ const ALL_PAGES = [
   "settings",
 ];
 
-const ADMIN_ONLY = new Set(["traces", "admin"]);
+const ADMIN_ONLY = new Set<string>(["traces", "admin"]);
 
-export function CommandPalette({ open, onOpenChange, onNavigate, onOpenNewEntry }) {
+export interface CommandPaletteProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onNavigate: (tab: TabId) => void;
+  onOpenNewEntry?: () => void;
+}
+
+export function CommandPalette({
+  open,
+  onOpenChange,
+  onNavigate,
+  onOpenNewEntry,
+}: CommandPaletteProps) {
   const { lang, setLang, resolvedTheme, setTheme, t } = useLanguage();
   const { currentUser } = useCurrentUser();
   const isSuperAdmin = !currentUser || currentUser.role === "super_admin";
   const pages = ALL_PAGES.filter((p) => isSuperAdmin || !ADMIN_ONLY.has(p));
 
-  if (!open) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/55 flex items-start justify-center pt-[14vh] px-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onOpenChange(false);
-      }}
-    >
-      <div
-        className="w-full max-w-lg rounded-panel border border-border bg-surface overflow-hidden"
-        style={{ boxShadow: "var(--shadow-float)" }}
-      >
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent size="md" className="overflow-hidden p-0 sm:max-w-lg sm:-translate-y-12">
         <Command label={t.commandPlaceholder}>
           <div className="border-b border-border px-3.5 py-2.5">
             <Command.Input
@@ -109,7 +113,7 @@ export function CommandPalette({ open, onOpenChange, onNavigate, onOpenNewEntry 
               <Command.Item
                 value={t.commandToggleLang}
                 onSelect={() => {
-                  setLang(lang === "ar" ? "en" : "ar");
+                  void setLang(lang === "ar" ? "en" : "ar");
                   onOpenChange(false);
                 }}
               >
@@ -136,7 +140,7 @@ export function CommandPalette({ open, onOpenChange, onNavigate, onOpenNewEntry 
             </Command.Group>
           </Command.List>
         </Command>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

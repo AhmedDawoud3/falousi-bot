@@ -1,6 +1,6 @@
 import type { InputHTMLAttributes, KeyboardEvent, MouseEvent } from "react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useLanguage } from "@/i18n/index.jsx";
+import { useLanguage } from "@/i18n";
 import { cn } from "@/lib/utils";
 import type { SelectOption } from "@/types/domain";
 import { IconCheck, IconChevron, IconClose, IconPlus } from "./Icons";

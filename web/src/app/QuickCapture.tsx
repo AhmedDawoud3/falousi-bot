@@ -1,31 +1,37 @@
 import { lazy, Suspense, useRef, useState } from "react";
 import { toast } from "sonner";
-import { api, emitEntryRemoved, sendAudio, sendImage } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconClose } from "../ui/Icons.jsx";
-import { shortId } from "../ui/money.js";
-import { Button } from "../ui/ui.jsx";
-import { QuickCaptureForm } from "./QuickCaptureForm.jsx";
-import { announceSavedEntry } from "./saveFeedback.js";
+import { api, emitEntryRemoved, sendAudio, sendImage } from "@/api/api";
+import { BorderBeam } from "@/components/aceternity";
+import { useLanguage } from "@/i18n";
+import type { Entry, Friend } from "@/types/domain";
+import { IconClose } from "@/ui/Icons";
+import { shortId } from "@/ui/money";
+import { Button } from "@/ui/ui";
+import { QuickCaptureForm } from "./QuickCaptureForm";
+import { announceSavedEntry, type SavedResponse } from "./saveFeedback";
+import type { WavRecorderHandle } from "./wav";
 
 const QuestionControls = lazy(() =>
-  import("./QuestionControls.jsx").then((m) => ({ default: m.QuestionControls })),
+  import("./QuestionControls").then((m) => ({ default: m.QuestionControls })),
 );
 const QuickCaptureReply = lazy(() =>
-  import("./QuickCaptureReply.jsx").then((m) => ({ default: m.QuickCaptureReply })),
+  import("./QuickCaptureReply").then((m) => ({ default: m.QuickCaptureReply })),
 );
 
 const DRAFT_STORAGE_KEY = "falousi.captureDraft";
 
-function loadTextDraft() {
+function loadTextDraft(): { id: string; text: string } {
   try {
-    const parsed = JSON.parse(localStorage.getItem(DRAFT_STORAGE_KEY) || "null");
+    const parsed = JSON.parse(localStorage.getItem(DRAFT_STORAGE_KEY) || "null") as {
+      id?: string;
+      text?: string;
+    } | null;
     if (parsed?.text?.trim()) return { id: parsed.id || shortId(), text: parsed.text };
   } catch {}
   return { id: shortId(), text: "" };
 }
 
-function saveTextDraft(text, id) {
+function saveTextDraft(text: string, id: string): void {
   try {
     if (String(text || "").trim())
       localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({ id, text }));
@@ -33,10 +39,41 @@ function saveTextDraft(text, id) {
   } catch {}
 }
 
-function clearTextDraft() {
+function clearTextDraft(): void {
   try {
     localStorage.removeItem(DRAFT_STORAGE_KEY);
   } catch {}
+}
+
+type WebkitWindow = Window & typeof globalThis & { webkitAudioContext?: typeof AudioContext };
+
+export interface QuestionInfo {
+  type?: string;
+  has_pending?: boolean;
+  choices?: string[];
+  seed?: string;
+}
+
+export interface ReplyBoxState {
+  text: string;
+  heard: string;
+  undo: { run_id?: string } | null;
+  entry: Entry | null;
+  understood: Record<string, unknown> | null;
+  question: QuestionInfo | null;
+  choices: string[];
+  undone?: boolean;
+}
+
+export interface QuickCaptureProps {
+  pending?: string;
+  pendingChoices?: string[];
+  pendingType?: string;
+  friends?: Friend[];
+  readsScreenshots?: boolean;
+  onOpenForm?: () => void;
+  onEditEntry?: (entry: Entry, field?: string) => void;
+  onAfterAction?: (res?: unknown) => void;
 }
 
 export function QuickCapture({
@@ -48,29 +85,35 @@ export function QuickCapture({
   onOpenForm,
   onEditEntry,
   onAfterAction,
-}) {
+}: QuickCaptureProps) {
   const { lang, t, tr } = useLanguage();
   const [draft, setDraft] = useState(loadTextDraft);
   const text = draft.text;
+  const [focused, setFocused] = useState(false);
   const [busyMode, setBusyMode] = useState("");
   const busy = Boolean(busyMode);
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
-  const [failedVoice, setFailedVoice] = useState(null);
-  const [replyBox, setReplyBox] = useState(null);
+  const [failedVoice, setFailedVoice] = useState<{
+    blob: Blob;
+    seconds: number;
+    id: string;
+  } | null>(null);
+  const [replyBox, setReplyBox] = useState<ReplyBoxState | null>(null);
   const [missingAmount, setMissingAmount] = useState("");
 
-  const recorderRef = useRef(null);
-  const fileRef = useRef(null);
-  const actionDraftRef = useRef({ text: "", id: "" });
+  const recorderRef = useRef<WavRecorderHandle | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const actionDraftRef = useRef<{ text: string; id: string }>({ text: "", id: "" });
   const canMic = Boolean(
     typeof navigator !== "undefined" &&
       navigator.mediaDevices?.getUserMedia &&
       typeof window !== "undefined" &&
-      (window.AudioContext || window.webkitAudioContext),
+      (typeof window.AudioContext === "function" ||
+        typeof (window as WebkitWindow).webkitAudioContext === "function"),
   );
 
-  function updateText(nextText) {
+  function updateText(nextText: string) {
     setDraft((prev) => {
       if (prev.text === nextText) return prev;
       const next = { id: shortId(), text: nextText };
@@ -79,7 +122,16 @@ export function QuickCapture({
     });
   }
 
-  function applyResponse(res) {
+  function applyResponse(
+    res:
+      | (SavedResponse & {
+          reply?: string;
+          heard?: string;
+          question?: QuestionInfo;
+          choices?: string[];
+        })
+      | null,
+  ) {
     if (res?.entry) {
       announceSavedEntry(res, t, tr, { showToast: false });
     }
@@ -98,10 +150,10 @@ export function QuickCapture({
     onAfterAction?.(res);
   }
 
-  async function submitText(rawText, { fromInput = false } = {}) {
+  async function submitText(rawText: string, { fromInput = false } = {}) {
     const clean = String(rawText || "").trim();
     if (!clean || busy) return;
-    let draftId;
+    let draftId: string;
     if (fromInput) {
       draftId = draft.id;
     } else {
@@ -130,7 +182,7 @@ export function QuickCapture({
     }
   }
 
-  async function submitMissingAmount(questionInfo) {
+  async function submitMissingAmount(questionInfo?: QuestionInfo | null) {
     const clean = String(missingAmount || "").trim();
     if (!clean || busy) return;
     const payload =
@@ -183,7 +235,7 @@ export function QuickCapture({
     setFailedVoice(null);
     try {
       setRecSeconds(0);
-      const { startWavRecording } = await import("./wav.js");
+      const { startWavRecording } = await import("./wav");
       const rec = await startWavRecording({ onTick: (s) => setRecSeconds(s) });
       recorderRef.current = rec;
       setRecording(true);
@@ -201,21 +253,22 @@ export function QuickCapture({
     setRecSeconds(0);
   }
 
-  async function handleImageFile(file) {
+  async function handleImageFile(file?: File | null) {
     if (!file || busy) return;
     setBusyMode("reading");
     try {
       const res = await sendImage(file);
       applyResponse(res);
     } catch (err) {
-      toast.error(err?.message === "image" ? t.chatUi.imageInvalid : t.chatUi.imageFailed);
+      const msg = err instanceof Error ? err.message : "";
+      toast.error(msg === "image" ? t.chatUi.imageInvalid : t.chatUi.imageFailed);
     } finally {
       setBusyMode("");
       if (fileRef.current) fileRef.current.value = "";
     }
   }
 
-  async function handleUndo(runId, entryId) {
+  async function handleUndo(runId?: string, entryId?: string) {
     if (!runId) return;
     try {
       await api(`runs/${encodeURIComponent(runId)}/undo`, { method: "POST" });
@@ -274,7 +327,12 @@ export function QuickCapture({
         </div>
       )}
 
-      <div className="bg-surface border border-border rounded-panel p-2.5 sm:px-3.5 sm:py-2.5">
+      <div
+        onFocusCapture={() => setFocused(true)}
+        onBlurCapture={() => setFocused(false)}
+        className="relative overflow-hidden bg-surface border border-border rounded-panel p-2.5 sm:px-3.5 sm:py-2.5 shadow-card transition-colors focus-within:border-brand/60"
+      >
+        <BorderBeam active={focused || recording} size={140} duration={7} />
         <QuickCaptureForm
           recording={recording}
           recSeconds={recSeconds}
@@ -315,7 +373,7 @@ export function QuickCapture({
                 type="button"
                 onClick={() => setFailedVoice(null)}
                 aria-label={t.close}
-                className="p-1 text-faint hover:text-ink pressable"
+                className="p-1 text-faint hover:text-ink pressable cursor-pointer"
               >
                 <IconClose />
               </button>

@@ -31,6 +31,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import type { ReactElement } from "react";
 
 interface IconProps {
   className?: string;
@@ -150,3 +151,19 @@ export const IconShield = ({ className = "w-4 h-4" }: IconProps) => (
 export const IconLogOut = ({ className = "w-4 h-4" }: IconProps) => (
   <LogOut className={className} strokeWidth={STROKE} aria-hidden="true" />
 );
+
+export const NAV_ICONS: Record<string, (props: IconProps) => ReactElement> = {
+  home: IconHome,
+  entries: IconEntries,
+  categories: IconSliders,
+  charts: IconCharts,
+  planner: IconPlanner,
+  investments: IconInvestments,
+  people: IconPeople,
+  chat: IconChat,
+  inbox: IconInbox,
+  import: IconImport,
+  traces: IconTraces,
+  admin: IconShield,
+  settings: IconSettings,
+};

@@ -1,6 +1,36 @@
-import { useLanguage } from "../i18n/index.jsx";
-import { egp } from "../ui/money.js";
-import { Badge, Button, HelpPopover, Input, MoneyValue, Panel, ProgressBar } from "../ui/ui.jsx";
+import type { FormEvent } from "react";
+import { AnimatedNumber, BorderBeam, SpotlightCard } from "@/components/aceternity";
+import { useLanguage } from "@/i18n";
+import type { HomeData } from "@/types/api";
+import type { TabId } from "@/types/domain";
+import { egp } from "@/ui/money";
+import { Badge, Button, HelpPopover, Input, MoneyValue, ProgressBar } from "@/ui/ui";
+
+export interface HomeHeroCardProps {
+  data: HomeData;
+  // biome-ignore lint/suspicious/noExplicitAny: dynamic backend guidance payload
+  guidance: Record<string, any>;
+  isIncomeMode: boolean;
+  isEmptyPool: boolean;
+  remainingPt: number;
+  budgetPt: number;
+  usedPt: number;
+  totalLiquidPt?: number;
+  overBudget: boolean;
+  overProjected: boolean;
+  ratioTone: string;
+  openHelp: string;
+  setOpenHelp: (updater: (prev: string) => string) => void;
+  formulaHelpText: string;
+  lastsHelpText: string;
+  insightHelpText: string;
+  openingInput: string;
+  setOpeningInput: (val: string) => void;
+  savingOpening: boolean;
+  handleStartingBalance: (e: FormEvent) => void;
+  onOpenNewEntry: () => void;
+  onNavigate: (tab: TabId) => void;
+}
 
 export function HomeHeroCard({
   data,
@@ -25,13 +55,24 @@ export function HomeHeroCard({
   handleStartingBalance,
   onOpenNewEntry,
   onNavigate,
-}) {
+}: HomeHeroCardProps) {
   const { t, tr } = useLanguage();
   const statusTone = overBudget ? "negative" : overProjected ? "warning" : "positive";
   const pctUsed = budgetPt > 0 ? Math.round((usedPt / budgetPt) * 100) : 0;
+  const beamColor = overBudget
+    ? "var(--negative)"
+    : overProjected
+      ? "var(--warning)"
+      : "var(--brand)";
+  const spotColor = overBudget
+    ? "color-mix(in oklch, var(--negative) 10%, transparent)"
+    : overProjected
+      ? "color-mix(in oklch, var(--warning) 10%, transparent)"
+      : "color-mix(in oklch, var(--brand) 12%, transparent)";
 
   return (
-    <Panel padding="p-0" className="overflow-hidden">
+    <SpotlightCard spotlightColor={spotColor} className="overflow-hidden">
+      <BorderBeam colorFrom={beamColor} duration={11} size={200} />
       <div className="p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex flex-wrap items-center gap-2">
@@ -94,14 +135,13 @@ export function HomeHeroCard({
         ) : (
           <div className="space-y-4">
             <div className="flex items-baseline gap-2.5 flex-wrap pt-0.5">
-              <span
-                className={`text-4xl sm:text-[42px] font-bold tracking-tight num leading-none ${
+              <AnimatedNumber
+                value={remainingPt}
+                format={(v) => egp(Math.round(v))}
+                className={`text-4xl sm:text-[42px] font-bold tracking-tight leading-none ${
                   overBudget ? "text-negative" : "text-ink"
                 }`}
-                dir="ltr"
-              >
-                {egp(remainingPt)}
-              </span>
+              />
               <span className="text-sm font-medium text-muted">{t.egp}</span>
             </div>
 
@@ -188,7 +228,7 @@ export function HomeHeroCard({
           <button
             type="button"
             onClick={() => onNavigate("inbox")}
-            className="text-xs text-muted hover:text-ink shrink-0 pressable"
+            className="text-xs text-muted hover:text-ink shrink-0 pressable cursor-pointer"
           >
             {t.nav.inbox}{" "}
             <span className="inline-block rtl:rotate-180" aria-hidden="true">
@@ -197,6 +237,6 @@ export function HomeHeroCard({
           </button>
         </div>
       )}
-    </Panel>
+    </SpotlightCard>
   );
 }

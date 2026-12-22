@@ -6,16 +6,23 @@
 
 const TARGET_SAMPLE_RATE = 16000;
 
-export function supportsMicRecording() {
+type WebkitWindow = Window & typeof globalThis & { webkitAudioContext?: typeof AudioContext };
+
+export function supportsMicRecording(): boolean {
   return Boolean(
     typeof navigator !== "undefined" &&
       navigator.mediaDevices?.getUserMedia &&
       typeof window !== "undefined" &&
-      (window.AudioContext || window.webkitAudioContext),
+      (typeof window.AudioContext === "function" ||
+        typeof (window as WebkitWindow).webkitAudioContext === "function"),
   );
 }
 
-function downsample(samples, sourceRate, targetRate = TARGET_SAMPLE_RATE) {
+function downsample(
+  samples: Float32Array,
+  sourceRate: number,
+  targetRate = TARGET_SAMPLE_RATE,
+): Float32Array {
   if (sourceRate === targetRate) return samples;
   const ratio = sourceRate / targetRate;
   const outputLength = Math.max(1, Math.round(samples.length / ratio));
@@ -34,7 +41,7 @@ function downsample(samples, sourceRate, targetRate = TARGET_SAMPLE_RATE) {
   return result;
 }
 
-export function encodePcmWav(chunks, sourceSampleRate) {
+export function encodePcmWav(chunks: Float32Array[], sourceSampleRate: number): Blob {
   let totalLength = 0;
   for (const chunk of chunks) totalLength += chunk.length;
 
@@ -50,7 +57,7 @@ export function encodePcmWav(chunks, sourceSampleRate) {
   const buffer = new ArrayBuffer(44 + dataBytes);
   const view = new DataView(buffer);
 
-  const writeAscii = (pos, text) => {
+  const writeAscii = (pos: number, text: string) => {
     for (let i = 0; i < text.length; i += 1) {
       view.setUint8(pos + i, text.charCodeAt(i));
     }
@@ -60,13 +67,13 @@ export function encodePcmWav(chunks, sourceSampleRate) {
   view.setUint32(4, 36 + dataBytes, true);
   writeAscii(8, "WAVE");
   writeAscii(12, "fmt ");
-  view.setUint32(16, 16, true); // PCM chunk length
-  view.setUint16(20, 1, true); // PCM format
-  view.setUint16(22, 1, true); // Mono
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
   view.setUint32(24, TARGET_SAMPLE_RATE, true);
   view.setUint32(28, TARGET_SAMPLE_RATE * 2, true);
-  view.setUint16(32, 2, true); // Block align
-  view.setUint16(34, 16, true); // Bits per sample
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
   writeAscii(36, "data");
   view.setUint32(40, dataBytes, true);
 
@@ -80,7 +87,16 @@ export function encodePcmWav(chunks, sourceSampleRate) {
   return new Blob([buffer], { type: "audio/wav" });
 }
 
-export async function startWavRecording({ onTick } = {}) {
+export interface WavRecorderHandle {
+  stop: () => Promise<{ blob: Blob; seconds: number }>;
+  cancel: () => Promise<void>;
+}
+
+export async function startWavRecording({
+  onTick,
+}: {
+  onTick?: (seconds: number) => void;
+} = {}): Promise<WavRecorderHandle> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: {
       channelCount: 1,
@@ -89,11 +105,12 @@ export async function startWavRecording({ onTick } = {}) {
     },
   });
 
-  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  const AudioCtx = window.AudioContext || (window as WebkitWindow).webkitAudioContext;
+  if (!AudioCtx) throw new Error("AudioContext unavailable");
   const context = new AudioCtx();
   const source = context.createMediaStreamSource(stream);
   const processor = context.createScriptProcessor(4096, 1, 1);
-  const chunks = [];
+  const chunks: Float32Array[] = [];
   const startedAt = Date.now();
   let stopped = false;
 

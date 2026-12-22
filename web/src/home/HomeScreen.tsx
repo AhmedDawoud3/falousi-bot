@@ -1,4 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import {
+  type ChangeEvent,
+  type FormEvent,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
 import { toast } from "sonner";
 import {
   api,
@@ -9,12 +17,14 @@ import {
   onEntryRemoved,
   onEntrySaved,
   uploadRestore,
-} from "../api/api.js";
-import { QuickCapture } from "../app/QuickCapture.jsx";
-import { ChartLegend } from "../charts/ChartWidgets.jsx";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconPlus } from "../ui/Icons.jsx";
-import { egp, egpNumber } from "../ui/money.js";
+} from "@/api/api";
+import { QuickCapture } from "@/app/QuickCapture";
+import { ChartLegend } from "@/charts/ChartWidgets";
+import { useLanguage } from "@/i18n";
+import type { HomeData } from "@/types/api";
+import type { Entry, TabId } from "@/types/domain";
+import { IconPlus } from "@/ui/Icons";
+import { egp, egpNumber } from "@/ui/money";
 import {
   Button,
   EmptyState,
@@ -24,16 +34,15 @@ import {
   Panel,
   PanelHeader,
   SkeletonRows,
-} from "../ui/ui.jsx";
+} from "@/ui/ui";
+import { type BurnPoint, HomeBurnChart } from "./HomeBurnChart";
+import { HomeHeroCard } from "./HomeHeroCard";
+import { HomeAccountsPanel, HomeRecentAndGoals } from "./HomeListsSection";
+import { buildHomeHelpTexts, HomeRestorePanel, type RestoreResult } from "./HomeRestoreAndHelp";
 
 const EditEntrySheet = lazy(() =>
-  import("../entries/EntrySheet.jsx").then((m) => ({ default: m.EditEntrySheet })),
+  import("@/entries/EntrySheet").then((m) => ({ default: m.EditEntrySheet })),
 );
-
-import { HomeBurnChart } from "./HomeBurnChart.jsx";
-import { HomeHeroCard } from "./HomeHeroCard.jsx";
-import { HomeAccountsPanel, HomeRecentAndGoals } from "./HomeListsSection.jsx";
-import { buildHomeHelpTexts, HomeRestorePanel } from "./HomeRestoreAndHelp.jsx";
 
 const HOME_INVALIDATE_TAGS = [
   "home",
@@ -48,17 +57,23 @@ const HOME_INVALIDATE_TAGS = [
   "restore",
 ];
 
-export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
+export interface HomeScreenProps {
+  onNavigate: (tab: TabId) => void;
+  onOpenNewEntry: () => void;
+  onHomeLoaded?: (home: HomeData) => void;
+}
+
+export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }: HomeScreenProps) {
   const { lang, t, tr } = useLanguage();
-  const initialHome = getCached("home")?.data || null;
-  const [home, setHome] = useState(() => initialHome);
+  const initialHome = (getCached<HomeData>("home")?.data ?? null) as HomeData | null;
+  const [home, setHome] = useState<HomeData | null>(() => initialHome);
   const [loading, setLoading] = useState(() => !initialHome);
   const [error, setError] = useState("");
-  const [editingEntry, setEditingEntry] = useState(null);
+  const [editingEntry, setEditingEntry] = useState<Entry | null>(null);
   const [editFocus, setEditFocus] = useState("");
-  const [enrichedIds, setEnrichedIds] = useState({});
+  const [enrichedIds, setEnrichedIds] = useState<Record<string, boolean>>({});
   const [restoring, setRestoring] = useState(false);
-  const [restoreResult, setRestoreResult] = useState(null);
+  const [restoreResult, setRestoreResult] = useState<RestoreResult | null>(null);
   const [openingInput, setOpeningInput] = useState("");
   const [savingOpening, setSavingOpening] = useState(false);
   const [openHelp, setOpenHelp] = useState("");
@@ -66,7 +81,7 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
   const load = useCallback(async () => {
     try {
       setError("");
-      const h = await api("home");
+      const h = await api<HomeData>("home");
       setHome(h);
       onHomeLoaded?.(h);
     } catch {
@@ -77,10 +92,10 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
   }, [onHomeLoaded, t.loadFailed]);
 
   useEffect(() => {
-    load();
+    void load();
     return onDataChanged((e) => {
       if (dataChangedMatches(e, HOME_INVALIDATE_TAGS)) {
-        load();
+        void load();
       }
     });
   }, [load]);
@@ -92,7 +107,8 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
           ? {
               ...prev,
               count:
-                (prev.count || 0) + ((prev.recent || []).some((e) => e.id === entry.id) ? 0 : 1),
+                (Number(prev.count) || 0) +
+                ((prev.recent || []).some((e) => e.id === entry.id) ? 0 : 1),
               recent: [entry, ...(prev.recent || []).filter((e) => e.id !== entry.id)],
             }
           : prev,
@@ -128,13 +144,13 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
     };
   }, []);
 
-  async function handleRestoreFile(e) {
+  async function handleRestoreFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file || restoring) return;
     setRestoring(true);
     try {
-      const res = await uploadRestore(file);
+      const res = (await uploadRestore(file)) as RestoreResult;
       setRestoreResult(res);
       const total = Object.values(res?.counts || {}).reduce((a, b) => a + b, 0);
       toast.success(t.restoreUi.done(total));
@@ -160,12 +176,12 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
     return (
       <div className="space-y-5">
         <PageHeader title={t.nav.home} />
-        <ErrorBlock message={error} onRetry={load} />
+        <ErrorBlock message={error} onRetry={() => void load()} />
       </div>
     );
   }
 
-  async function setPaceStart(val) {
+  async function setPaceStart(val: string) {
     try {
       await api("settings", { method: "PATCH", body: { pace_start: val || "" } });
     } catch {
@@ -173,7 +189,7 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
     }
   }
 
-  async function handleStartingBalance(e) {
+  async function handleStartingBalance(e: FormEvent) {
     e.preventDefault();
     const parsed = Number(openingInput);
     if (openingInput === "" || Number.isNaN(parsed) || parsed < 0 || savingOpening) return;
@@ -188,17 +204,18 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
     }
   }
 
-  const data = home || {};
+  const data: HomeData = home || {};
   const isIncomeMode = data.mode === "income";
   const isEmptyPool = isIncomeMode && data.pool_state === "empty";
-  const guidance = data.guidance || {};
+  // biome-ignore lint/suspicious/noExplicitAny: dynamic backend guidance payload
+  const guidance = (data.guidance || {}) as Record<string, any>;
   const budgetPt = data.budget_pt || 0;
   const usedPt = data.used_pt || 0;
   const remainingPt = data.remaining_pt || 0;
   const overBudget = remainingPt < 0;
   const overProjected = !isIncomeMode && budgetPt > 0 && (guidance.projected_pt || 0) > budgetPt;
 
-  const formula = data.formula || {};
+  const formula = (data.formula || {}) as Record<string, unknown>;
   const {
     formulaHelpText,
     paceHelpText,
@@ -223,30 +240,34 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
 
   const activeGoals = (data.goals || []).filter((g) => g.status === "active").slice(0, 4);
   const recent = (data.recent || []).slice(0, 5);
-  const pastDays = data.on_track?.days || [];
-  const futureDays = !isEmptyPool ? data.on_track?.future || [] : [];
+  // biome-ignore lint/suspicious/noExplicitAny: dynamic on_track days payload
+  const onTrack = (data.on_track || {}) as Record<string, any>;
+  const pastDays: Array<Record<string, unknown>> = onTrack.days || [];
+  const futureDays: Array<Record<string, unknown>> = !isEmptyPool ? onTrack.future || [] : [];
   const todayIdx = pastDays.length - 1;
   const todayKey =
-    pastDays.length > 0 ? pastDays[todayIdx].label || String(pastDays[todayIdx].day) : null;
-  const burnSeries = [
+    pastDays.length > 0 ? String(pastDays[todayIdx].label || pastDays[todayIdx].day || "") : null;
+  const burnSeries: BurnPoint[] = [
     ...pastDays.map((d, idx) => ({
-      day: d.label || String(d.day),
-      actual: egpNumber(d.used_pt),
-      pacePast: isEmptyPool ? null : egpNumber(d.pace_pt),
+      day: String(d.label || d.day || ""),
+      actual: egpNumber(d.used_pt as number),
+      pacePast: isEmptyPool ? null : egpNumber(d.pace_pt as number),
       paceFuture:
-        !isEmptyPool && idx === todayIdx && futureDays.length > 0 ? egpNumber(d.pace_pt) : null,
+        !isEmptyPool && idx === todayIdx && futureDays.length > 0
+          ? egpNumber(d.pace_pt as number)
+          : null,
     })),
     ...futureDays.map((f) => ({
-      day: f.label || String(f.day),
+      day: String(f.label || f.day || ""),
       actual: null,
       pacePast: null,
-      paceFuture: egpNumber(f.pace_pt),
+      paceFuture: egpNumber(f.pace_pt as number),
     })),
   ];
   const paceSentence = !isEmptyPool
-    ? (lang === "ar" ? data.on_track?.pace_sentence_ar : data.on_track?.pace_sentence_en) || ""
+    ? String((lang === "ar" ? onTrack.pace_sentence_ar : onTrack.pace_sentence_en) || "")
     : "";
-  const paceStatus = data.on_track?.pace_status || "even";
+  const paceStatus = String(onTrack.pace_status || "even");
 
   const ratioTone = overBudget
     ? "negative"
@@ -274,9 +295,9 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
       />
 
       <QuickCapture
-        pending={data.pending || ""}
-        pendingChoices={data.pending_choices || []}
-        pendingType={data.pending_type || ""}
+        pending={String(data.pending || "")}
+        pendingChoices={(data.pending_choices as string[]) || []}
+        pendingType={String(data.pending_type || "")}
         friends={data.friends || []}
         readsScreenshots={Boolean(data.reads_screenshots)}
         onOpenForm={onOpenNewEntry}
@@ -293,13 +314,16 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
         handleRestoreFile={handleRestoreFile}
       />
 
-      {isIncomeMode && (data.unsplit_count || 0) > 0 && (
+      {isIncomeMode && (Number(data.unsplit_count) || 0) > 0 && (
         <div
           className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-panel border bg-warning-soft text-warning-ink text-sm"
           style={{ borderColor: "var(--warning-border)" }}
         >
           <span>
-            {t.incomeUi.unsplitBanner(`${egp(data.unsplit_pt)} ${t.egp}`, data.unsplit_count)}
+            {t.incomeUi.unsplitBanner(
+              `${egp(Number(data.unsplit_pt) || 0)} ${t.egp}`,
+              data.unsplit_count,
+            )}
           </span>
           <Button size="xs" variant="secondary" onClick={() => onNavigate("planner")}>
             {t.incomeUi.split}
@@ -307,7 +331,7 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
         </div>
       )}
 
-      {/* Primary Free-to-Spend Position Hero */}
+      {/* Primary Free-to-Spend Position Hero (Aceternity SpotlightCard + BorderBeam + AnimatedNumber) */}
       <HomeHeroCard
         data={data}
         guidance={guidance}
@@ -342,7 +366,7 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
               <button
                 type="button"
                 onClick={() => onNavigate("charts")}
-                className="text-xs text-muted hover:text-ink shrink-0"
+                className="text-xs text-muted hover:text-ink shrink-0 cursor-pointer"
               >
                 {t.nav.charts}
               </button>
@@ -371,23 +395,23 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
               ]}
             />
             <div className="flex flex-wrap items-center gap-2">
-              {!isEmptyPool && data.on_track?.start_date && (
+              {!isEmptyPool && Boolean(onTrack.start_date) && (
                 <label className="inline-flex items-center gap-1.5 text-xs text-muted">
                   <span>{t.paceStartFrom}</span>
                   <input
                     type="date"
                     dir="ltr"
-                    value={data.on_track.start_date}
-                    min={data.on_track.default_start_date || undefined}
-                    max={data.on_track.today_date || undefined}
-                    onChange={(e) => setPaceStart(e.target.value)}
+                    value={String(onTrack.start_date)}
+                    min={(onTrack.default_start_date as string) || undefined}
+                    max={(onTrack.today_date as string) || undefined}
+                    onChange={(e) => void setPaceStart(e.target.value)}
                     aria-label={t.paceStartFrom}
                     className="h-7 px-1.5 rounded-control border border-control bg-surface text-ink text-xs num"
                   />
                 </label>
               )}
-              {!isEmptyPool && data.on_track?.custom_start && (
-                <Button size="xs" variant="ghost" onClick={() => setPaceStart("")}>
+              {!isEmptyPool && Boolean(onTrack.custom_start) && (
+                <Button size="xs" variant="ghost" onClick={() => void setPaceStart("")}>
                   {t.paceReset}
                 </Button>
               )}

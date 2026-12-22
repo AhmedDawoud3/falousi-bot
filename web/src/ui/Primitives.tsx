@@ -25,7 +25,7 @@ import {
   Textarea as UiTextarea,
   type TextareaProps as UiTextareaProps,
 } from "@/components/ui";
-import { useLanguage } from "@/i18n/index.jsx";
+import { useLanguage } from "@/i18n";
 import { cn } from "@/lib/utils";
 import type { SelectOption, TabItem } from "@/types/domain";
 import { egp, splitCategoryParts } from "./money";

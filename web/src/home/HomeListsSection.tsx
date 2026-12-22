@@ -1,6 +1,8 @@
-import { merchantName } from "../categories/merchantLabel.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { egp, entryWhen, kindTone } from "../ui/money.js";
+import { merchantName } from "@/categories/merchantLabel";
+import { useLanguage } from "@/i18n";
+import type { HomeData } from "@/types/api";
+import type { Account, Entry, Goal, TabId } from "@/types/domain";
+import { egp, entryWhen, kindTone } from "@/ui/money";
 import {
   Badge,
   Button,
@@ -11,7 +13,7 @@ import {
   Panel,
   PanelHeader,
   ProgressBar,
-} from "../ui/ui.jsx";
+} from "@/ui/ui";
 
 export function HomeAccountsPanel({
   data,
@@ -22,6 +24,15 @@ export function HomeAccountsPanel({
   setOpenHelp,
   liquidHelpText,
   onNavigate,
+}: {
+  data: HomeData;
+  liquidAccounts: Account[];
+  investmentAccounts: Account[];
+  totalLiquidPt: number;
+  openHelp: string;
+  setOpenHelp: (updater: (prev: string) => string) => void;
+  liquidHelpText: string;
+  onNavigate: (tab: TabId) => void;
 }) {
   const { t, tr } = useLanguage();
   return (
@@ -51,7 +62,7 @@ export function HomeAccountsPanel({
             <div key={acc.id} className="py-2.5 flex items-center justify-between gap-3">
               <div className="min-w-0 flex items-center gap-2">
                 <span className="text-sm font-medium text-ink truncate">{tr(acc.name)}</span>
-                {acc.is_default && <Badge tone="neutral">{t.defaultAccount}</Badge>}
+                {Boolean(acc.is_default) && <Badge tone="neutral">{t.defaultAccount}</Badge>}
               </div>
               <MoneyValue
                 pt={acc.balance_pt || 0}
@@ -69,7 +80,7 @@ export function HomeAccountsPanel({
             <span>{t.investmentsAccounts}</span>
             {data.investments_pt != null && (
               <span className="inline-flex items-center gap-1.5">
-                {data.investments_at_cost && <Badge tone="neutral">{t.atCost}</Badge>}
+                {Boolean(data.investments_at_cost) && <Badge tone="neutral">{t.atCost}</Badge>}
                 <MoneyValue pt={data.investments_pt} className="text-xs font-semibold text-ink" />
               </span>
             )}
@@ -90,7 +101,7 @@ export function HomeAccountsPanel({
                   </div>
                   {hasVal ? (
                     <MoneyValue
-                      pt={acc.value_pt ?? acc.balance_pt}
+                      pt={acc.value_pt ?? acc.balance_pt ?? 0}
                       className="text-sm font-semibold text-ink shrink-0"
                     />
                   ) : (
@@ -108,13 +119,20 @@ export function HomeAccountsPanel({
           </div>
         </div>
       )}
-      {data.bank_snapshot?.balance_pt != null && (
+      {Boolean((data.bank_snapshot as { balance_pt?: number } | undefined)?.balance_pt != null) && (
         <div className="mt-2 pt-2 border-t border-rule/60 text-xs text-faint leading-relaxed">
-          {t.smsUi.cashFootnote(
-            egp(data.bank_snapshot.estimated_cash_pt || 0),
-            egp(data.bank_snapshot.balance_pt),
-            data.bank_snapshot.date || "",
-          )}
+          {(() => {
+            const snap = data.bank_snapshot as {
+              estimated_cash_pt?: number;
+              balance_pt?: number;
+              date?: string;
+            };
+            return t.smsUi.cashFootnote(
+              egp(snap.estimated_cash_pt || 0),
+              egp(snap.balance_pt || 0),
+              snap.date || "",
+            );
+          })()}
         </div>
       )}
       <div className="mt-auto pt-3 border-t border-rule flex items-center justify-between gap-3">
@@ -129,7 +147,7 @@ export function HomeAccountsPanel({
         <button
           type="button"
           onClick={() => onNavigate("settings")}
-          className="text-xs text-muted hover:text-ink"
+          className="text-xs text-muted hover:text-ink cursor-pointer"
         >
           {t.nav.settings}
         </button>
@@ -146,6 +164,14 @@ export function HomeRecentAndGoals({
   setEditingEntry,
   onNavigate,
   onOpenNewEntry,
+}: {
+  data: HomeData;
+  recent: Entry[];
+  activeGoals: Goal[];
+  enrichedIds: Record<string, boolean>;
+  setEditingEntry: (entry: Entry) => void;
+  onNavigate: (tab: TabId) => void;
+  onOpenNewEntry: () => void;
 }) {
   const { lang, t, tr } = useLanguage();
   return (
@@ -157,9 +183,9 @@ export function HomeRecentAndGoals({
             <button
               type="button"
               onClick={() => onNavigate("entries")}
-              className="text-xs font-medium text-brand hover:underline"
+              className="text-xs font-medium text-brand hover:underline cursor-pointer"
             >
-              {t.viewAllEntries} ({data.count ?? recent.length})
+              {t.viewAllEntries} ({String(data.count ?? recent.length)})
             </button>
           }
         />
@@ -168,7 +194,7 @@ export function HomeRecentAndGoals({
             {recent.map((entry) => {
               const isInflow =
                 entry.kind === "income" || entry.kind === "from_person" || entry.kind === "refund";
-              const myPt = entry.my_share_pt ?? entry.amount_pt;
+              const myPt = entry.my_share_pt ?? entry.amount_pt ?? 0;
               const note = entry.note ? tr(entry.note) : "";
               const hasMerchant = Boolean(
                 entry.merchant || entry.merchant_name_en || entry.merchant_name_ar,
@@ -183,7 +209,8 @@ export function HomeRecentAndGoals({
                     lang,
                   )
                 : "";
-              const primaryLabel = note || merchant || t.kinds[entry.kind] || entry.kind;
+              const primaryLabel =
+                note || merchant || (entry.kind ? t.kinds[entry.kind] : "") || entry.kind || "—";
               const showMerchantBadge =
                 merchant &&
                 note &&
@@ -194,7 +221,7 @@ export function HomeRecentAndGoals({
                   key={entry.id}
                   type="button"
                   onClick={() => setEditingEntry(entry)}
-                  className="w-full py-2.5 px-1 -mx-1 rounded-control hover:bg-raised/70 text-start flex items-center justify-between gap-3 transition-colors pressable"
+                  className="w-full py-2.5 px-1 -mx-1 rounded-control hover:bg-raised/70 text-start flex items-center justify-between gap-3 transition-colors pressable cursor-pointer"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -206,7 +233,7 @@ export function HomeRecentAndGoals({
                           <bdi>{merchant}</bdi>
                         </Badge>
                       )}
-                      {entry.kind !== "free" && (
+                      {entry.kind && entry.kind !== "free" && (
                         <Badge tone={kindTone(entry.kind)}>{t.kinds[entry.kind]}</Badge>
                       )}
                     </div>
@@ -235,7 +262,7 @@ export function HomeRecentAndGoals({
                     </div>
                     {myPt !== entry.amount_pt && (
                       <div className="text-xs text-faint num whitespace-nowrap" dir="ltr">
-                        / {egp(entry.amount_pt)}
+                        / {egp(entry.amount_pt ?? 0)}
                       </div>
                     )}
                   </div>
@@ -262,7 +289,7 @@ export function HomeRecentAndGoals({
             <button
               type="button"
               onClick={() => onNavigate("planner")}
-              className="text-xs text-muted hover:text-ink"
+              className="text-xs text-muted hover:text-ink cursor-pointer"
             >
               {t.nav.planner}
             </button>
@@ -289,7 +316,7 @@ export function HomeRecentAndGoals({
                     <span>
                       {egp(saved)} / {egp(price)} {t.egp}
                     </span>
-                    {goal.ready_month && <span dir="ltr">{goal.ready_month}</span>}
+                    {Boolean(goal.ready_month) && <span dir="ltr">{String(goal.ready_month)}</span>}
                   </div>
                 </div>
               );
