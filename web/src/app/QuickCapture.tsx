@@ -107,7 +107,7 @@ export function QuickCapture({
   const actionDraftRef = useRef<{ text: string; id: string }>({ text: "", id: "" });
   const canMic = Boolean(
     typeof navigator !== "undefined" &&
-      navigator.mediaDevices?.getUserMedia &&
+      typeof navigator.mediaDevices?.getUserMedia === "function" &&
       typeof window !== "undefined" &&
       (typeof window.AudioContext === "function" ||
         typeof (window as WebkitWindow).webkitAudioContext === "function"),

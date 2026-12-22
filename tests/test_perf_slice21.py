@@ -36,8 +36,8 @@ def _parse_server_timing(header):
 
 
 def test_web_bundle_splits_lazy_screens_and_main_chunk_under_350kb():
-    app_src = (ROOT / "web" / "src" / "App.jsx").read_text(encoding="utf-8")
-    home_src = (ROOT / "web" / "src" / "home" / "HomeScreen.jsx").read_text(encoding="utf-8")
+    app_src = (ROOT / "web" / "src" / "App.tsx").read_text(encoding="utf-8")
+    home_src = (ROOT / "web" / "src" / "home" / "HomeScreen.tsx").read_text(encoding="utf-8")
 
     for lazy_screen in (
         "ChartsScreen",
@@ -51,7 +51,7 @@ def test_web_bundle_splits_lazy_screens_and_main_chunk_under_350kb():
             f"{lazy_screen} not lazy"
         )
     assert "<Suspense" in app_src
-    assert 'from "./home/HomeScreen.jsx"' in app_src
+    assert 'from "@/home/HomeScreen"' in app_src or 'from "./home/HomeScreen"' in app_src
     assert re.search(r"lazy\(\s*\(\)\s*=>\s*import\([^)]*EntriesScreen", app_src)
     assert 'from "recharts"' not in home_src
 

@@ -19,6 +19,7 @@ format:
 
 typecheck:
     uv run ty check falousi function_app.py
+    npm --prefix web run typecheck
 
 test:
     uv run pytest

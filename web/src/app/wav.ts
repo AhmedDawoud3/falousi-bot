@@ -11,7 +11,7 @@ type WebkitWindow = Window & typeof globalThis & { webkitAudioContext?: typeof A
 export function supportsMicRecording(): boolean {
   return Boolean(
     typeof navigator !== "undefined" &&
-      navigator.mediaDevices?.getUserMedia &&
+      typeof navigator.mediaDevices?.getUserMedia === "function" &&
       typeof window !== "undefined" &&
       (typeof window.AudioContext === "function" ||
         typeof (window as WebkitWindow).webkitAudioContext === "function"),

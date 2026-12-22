@@ -14,8 +14,8 @@ I18N_DIR = Path(__file__).resolve().parent.parent / "web" / "src" / "i18n"
 
 def _load_i18n_schema() -> dict:
     """Import static en/ar dictionaries via Node ESM so parity checks need no node_modules."""
-    en_uri = (I18N_DIR / "en.js").as_uri()
-    ar_uri = (I18N_DIR / "ar.js").as_uri()
+    en_uri = (I18N_DIR / "en.ts").as_uri()
+    ar_uri = (I18N_DIR / "ar.ts").as_uri()
     script = (
         f'import {{ en }} from "{en_uri}";\n'
         f'import {{ ar }} from "{ar_uri}";\n'

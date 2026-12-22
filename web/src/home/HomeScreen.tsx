@@ -22,7 +22,7 @@ import { QuickCapture } from "@/app/QuickCapture";
 import { ChartLegend } from "@/charts/ChartWidgets";
 import { useLanguage } from "@/i18n";
 import type { HomeData } from "@/types/api";
-import type { Entry, TabId } from "@/types/domain";
+import type { Entry, Merchant, TabId } from "@/types/domain";
 import { IconPlus } from "@/ui/Icons";
 import { egp, egpNumber } from "@/ui/money";
 import {
@@ -473,7 +473,7 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }: HomeScr
                 [
                   ...(data.merchants || []),
                   ...(data.recent || []).map((e) => e.receipt?.merchant || e.merchant),
-                ].filter(Boolean),
+                ].filter((m): m is string | Merchant => Boolean(m)),
               ),
             )}
             people={data.people || []}

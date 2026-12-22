@@ -534,8 +534,8 @@ def test_receipt_editor_shows_bank_charge_mismatch_for_sms():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[2]
-    editor = (root / "web" / "src" / "entries" / "ReceiptEditor.jsx").read_text(encoding="utf-8")
-    i18n = (root / "web" / "src" / "i18n" / "en.js").read_text(encoding="utf-8")
+    editor = (root / "web" / "src" / "entries" / "ReceiptEditor.tsx").read_text(encoding="utf-8")
+    i18n = (root / "web" / "src" / "i18n" / "en.ts").read_text(encoding="utf-8")
 
     assert 'entry?.source === "sms"' in editor or 'source === "sms"' in editor
     assert "bankMismatch" in editor
