@@ -1,50 +1,49 @@
 # DESIGN.md
 
-Visual and interaction design contract for Falousi (`web/` + `web/public/login.css`), rebuilt from first principles around bilingual Arabic RTL / English LTR clarity, fast <5s mobile logging, and high-trust personal ledger arithmetic.
+Visual and interaction design contract for Falousi (`web/`), rebuilt around UI/UX science (WCAG 2.1 AA+ / APCA Lc≥60–90 contrast, layered neutral surfaces, 8pt spatial rhythm, 12px typography floor, Hick's & Fitts's laws, Doherty threshold motion, and bilingual Arabic RTL / English LTR clarity).
 
-## 1. Visual Identity & Color Tokens
+## 1. Visual Identity & Color Tokens ("Precision Financial Workbench")
 
-"Cairo Paper & Ink Ledger":
-- **Achromatic chrome, deliberate data hue:** Navigation, containers, and primary actions use neutral stone/obsidian surfaces and high-contrast ink. Color is reserved for financial data series, pace status, and interactive focus rings.
-- **Data Brand Accent (Nile Emerald):** `#0d6b62` (light) / `#48c9b8` (dark). Never purple/indigo gradients.
+- **Achromatic chrome, deliberate data hue:** Navigation, containers, and primary actions use neutral alabaster/obsidian surfaces and high-contrast ink. Color is reserved for financial data series, pace status, and focus rings.
 - **Light Mode (`[data-theme="light"]`):**
-  - Ground: `#f6f6f4` (warm ledger paper)
-  - Surface: `#ffffff` | Raised/well: `#f0f0ed` | Active nav pill: `#e7e7e3`
-  - Borders: `--border: #e3e3de`, `--rule: #ededeb`, `--control: #c9c9c3`
-  - Ink tiers (>= 4.5:1): `--ink: #111210`, `--muted: #525550`, `--faint: #666862`
-  - Primary Action: `#141513` with `#ffffff` label
-  - Semantic Status: `--positive: #157347` (soft `#e4f7ec` / `#093b23`), `--warning: #92400e` (`#fef6db` / `#682e08`), `--negative: #b91c1c` (`#feeceb` / `#7a1414`)
+  - Ground: `#f5f5f2` | Surface: `#ffffff` | Raised: `#efefeb` | Elevated: `#ffffff` | Active: `#e6e7e2`
+  - Borders: `--border: #e2e3dd`, `--rule: #ecece7`, `--control: #c6c8c0`
+  - Ink tiers (AA+): `--ink: #111311`, `--muted: #4b504b`, `--faint: #5e635d`
+  - Primary Action: `--primary: #121412` / `--on-primary: #ffffff`
+  - Brand (Nile Emerald): `--brand: #0a6b60` / `--on-brand: #ffffff` (6.4:1), `--brand-soft: #e3f4f0` / `--brand-ink: #074740` (9.4:1)
+  - Semantic Status: `--positive: #137345` (`--on-positive: #ffffff`, soft `#e2f6eb` / `#0a4227`), `--warning: #9a4708` (soft `#fef5da` / `#663006`, border `#f3cf7a`), `--negative: #b91c24` (`--on-negative: #ffffff`, soft `#fdeaea` / `#7a1218`)
 - **Dark Mode (`[data-theme="dark"]`, default):**
-  - Ground: `#0a0b0a` (true neutral obsidian — zero navy/slate tint)
-  - Surface: `#131413` | Raised/well: `#1c1e1c` | Active nav pill: `#242624`
-  - Borders: `--border: #232523`, `--rule: #1a1c1a`, `--control: #3a3d3a`
-  - Ink tiers (>= 4.5:1): `--ink: #f4f4f1`, `--muted: #b0b3ae`, `--faint: #8f938d`
-  - Primary Action: `#f4f4f1` with `#0a0b0a` label
-  - Semantic Status: `--positive: #3fc07a` (soft `#13291d` / `#6ee09f`), `--warning: #e5a93b` (`#2a2110` / `#f3c46b`), `--negative: #e85d68` (`#2c1618` / `#f58e96`)
+  - Ground: `#0b0d0c` | Surface: `#131615` | Raised: `#1b1f1d` | Elevated: `#222725` | Active: `#272d2a`
+  - Borders: `--border: #252a27`, `--rule: #1c201e`, `--control: #3a413d`
+  - Ink tiers (AA+): `--ink: #f3f5f3`, `--muted: #adb4af`, `--faint: #8b938e`
+  - Primary Action: `--primary: #f3f5f3` / `--on-primary: #0b0d0c`
+  - Brand (Nile Emerald): `--brand: #3fd0bc` / `--on-brand: #05201c` (10.6:1), `--brand-soft: #0f2c28` / `--brand-ink: #7ae5d6` (10.2:1)
+  - Semantic Status: `--positive: #3cc47c` (`--on-positive: #052113`, soft `#112a1d` / `#72e3a4`), `--warning: #e8ae3f` (soft `#2b2110` / `#f5cc73`, border `#5f4719`), `--negative: #f06a74` (`--on-negative: #1f0608`, soft `#2e1518` / `#f8989f`)
 
-## 2. Self-Hosted Typography & Numeric Precision
+## 2. Self-Hosted Typography, Type Floor & BiDi Rules
 
-Strict `Content-Security-Policy` (`default-src 'self'`) prohibits third-party CDNs. Fonts are self-hosted inside the app bundle (`@fontsource/*`) and `web/public/fonts/`:
-- **Primary UI & Arabic/English Text:** `IBM Plex Sans Arabic`, `IBM Plex Sans`, system sans fallback (weights `400`, `500`, `600`, `700`; bold `700` reserved primarily for headline monetary answers).
-- **Tabular Figures, Codes & IDs:** `IBM Plex Mono` (`font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1`).
+Strict `Content-Security-Policy` (`default-src 'self'`, `script-src 'self'`) prohibits third-party CDNs and inline `<script>` tags.
+- **Anti-FOUC bootstrap:** External `web/public/boot.js` (`<script src="/boot.js"></script>` in `<head>`) synchronously applies saved `lang`, `dir`, `data-theme`, and `meta[name="theme-color"]` before first paint.
+- **Primary UI & Arabic/English Text:** `IBM Plex Sans Arabic` (`arabic` + `latin` weights `400`, `500`, `600`, `700`; duplicate `ibm-plex-sans/latin-*` imports removed).
+- **Tabular Figures, Codes & IDs:** `IBM Plex Mono` (`400`, `500`, `600`; `font-variant-numeric: tabular-nums lining-nums`).
+- **12px Typography Floor:** All standard UI DOM text is `>= 12px` (`text-xs` minimum; compact `10–11px` labels allowed strictly inside dense React Flow canvas node badges).
 - **Direction & BiDi Rules:**
   - Arabic defaults to `<html lang="ar" dir="rtl">`; English switches immediately to `<html lang="en" dir="ltr">`.
-  - All numeric columns are right-aligned (`text-align: right` in LTR / `dir="ltr"` isolated `tabular-nums` alignment inside cells), ISO dates (`YYYY-MM-DD`) wrapped in LRI/PDI isolates (`\u2066...\u2069`) or `dir="ltr"` spans.
-  - Hierarchical categories (`A › B`) render part-by-part inside `<bdi>` nodes.
+  - Hierarchical categories (`A › B`) and directional arrows (`→`, `↗`) flip cleanly in RTL via `inline-block rtl:rotate-180`.
+  - Numeric values and ISO dates (`YYYY-MM-DD`) isolate cleanly with `<bdi dir="ltr">`.
 
-## 3. Spatial Architecture, Craft & Mobile Platform Layer
+## 3. Navigation, Layout Hierarchy & Accessibility Contracts
 
-- **Open-Plane Workspace Shell:** 236px sticky sidebar on desktop (open plane over `--ground`, 1px structural rule, 3 logical navigation groups: Daily & Analysis, Wealth & Planning, Agent & System, plus quick utility triggers). On phone (`< 768px`), collapses into a clean 52px top bar + accessible slide drawer + bottom dock strip for fast one-handed access without obscuring page content.
-- **Tight Bimodal Radii:** `8px` panels (`--radius-panel`), `6px` inputs & buttons (`--radius-control`), full pills (`999px`) only for compact status chips and segmented thumbs. Zero drop-shadow noise on flat bordered cards; subtle shadows restricted strictly to floating menus, sheets, and dialogs.
-- **Author-Grade Iconography:** Unified `1.5px` stroke inline SVG set (`Icons.jsx`), never emojis or decorative tinted boxes on KPI tiles.
-- **Mobile-Native Mechanics:**
-  - `viewport-fit=cover` and `interactive-widget=resizes-content` + dynamic `theme-color` meta sync.
-  - `100dvh` workspace shell height, `overscroll-behavior: none` root and `contain` inside sheets/drawers.
-  - `16px` input font minimum on touch (`@media (pointer: coarse)`) to prevent iOS Safari focus auto-zoom.
-  - `@media (hover: hover) and (pointer: fine)` wrapping hover styles, instant `:active` press tactile response (`120ms cubic-bezier(0.22, 1, 0.36, 1)`), and `-webkit-tap-highlight-color: transparent`.
+- **Desktop (`248px` sticky sidebar):** Brand header + primary full-width **`+ New Entry`** button + `⌘K` search pill; **Core** (`Home`, `Entries`, `Charts`, `Planner`), **Organize** (`Categories`, `Investments`, `People`, `Chat`), and a hairline-separated **Footer Utility Strip** (`Inbox` with live badge, `Import`, super-admin `Traces`/`Admin`, `Settings`, user/sign-out, lang/theme toggles). Nav items trigger hover/focus chunk + API prefetch (`prefetchRoute`).
+- **Mobile (`< 768px`):** Outer `pt-safe` header wrapping an inner `h-[52px]` bar (44×44px menu & search buttons, no duplicate top `+ New`) + 5-slot thumb-zone **Bottom Dock** (`Home`, `Entries`, elevated primary **`+`** pill, `Planner`, `More` drawer trigger with live inbox dot), all `>= 44px` tap targets.
+- **Home Hero:** Single unmistakable focal point — eyebrow mode/pace badge, oversized tabular remaining EGP figure (`text-4xl sm:text-[42px]`), 8px semantic progress bar with inline spent/budget totals, and a 3-metric hairline footer strip (Daily safe pace, Days left / Runway, Liquid balance) aligned to logical start in both RTL and LTR.
+- **Surfaces, Radii & Motion:** `12px` panels (`--radius-panel`), `8px` controls (`--radius-control`), subtle `--shadow-card` / `--shadow-float` elevation, hairline CSS-grid `DividedStrip` (`gap-px bg-rule`), snappy motion (`120ms` fast / `150ms` view fade & sheet entrance), and `.skeleton-shimmer` loading placeholders (with `prefers-reduced-motion` respected).
+- **Overlays & ARIA:**
+  - `HelpPopover`: `w-5 h-5` visible dot with `-inset-2.5` touch hit area, closes on `Escape` and outside `pointerdown`.
+  - `Sheet`: portaled to `document.body`, locks `document.body.style.overflow`, traps `Tab`/`Shift+Tab` focus and restores focus on close, localized `aria-label={t.close}`.
+  - No nested interactive controls inside `role="button"`; destructive confirmations use accessible inline controls (`bg-negative text-on-negative`), never `window.confirm()`.
 
-## 4. Data Integrity & Security Constraints
+## 4. Speed & Privacy Constraints
 
-- **Direct Backend Schema Fidelity:** UI components consume real backend JSON responses directly (with zero translation adapters).
-- **Plaintext Rendering & Trace Isolation:** User notes, AI responses, receipts, and inbound emails always render as escaped text (no unsafe HTML injection). Agent traces never call `/api/translate`.
-- **Reversible Mutations & Capture Speed:** Quick Capture accepts typed text, 16 kHz mono WAV voice notes, and clipboard/file receipt screenshots from every core workflow, surfacing pending confirmations inline.
+- **Zero disk persistence of financial data:** Client SWR cache (`web/src/api/cache.js`) lives strictly in JS memory (`Map`), with generation-guarded `clearApiCache()` on 401 and sign-out.
+- **Code-splitting budgets:** `react` (+ `clsx`) isolated from lazy `clerk`, `xyflow`, and `charts-vendor` chunks; Home renders a zero-dependency interactive SVG `HomeBurnChart` (~7.3 kB raw / 2.8 kB gz) with zero Recharts import; Service Worker `v4` uses cache-first for immutable `/assets/*`.
