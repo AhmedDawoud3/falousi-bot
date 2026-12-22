@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
 import re
 import time
@@ -38,9 +40,59 @@ from falousi.api.request_scope import (
 )
 from falousi.api.route_table import build_route_table
 from falousi.api.settings_routes import SettingsRoutesMixin
-from falousi.api.static_files import is_static_path
+from falousi.api.static_files import _etag_matches, accepts_gzip, is_static_path
 from falousi.api.static_webhook_routes import StaticWebhookRoutesMixin
+from falousi.domain import dates
 from falousi.storage import store as store_mod
+
+_GZIP_MIN_BYTES = 512
+_RESPONSE_CACHE_MAX = 128
+_RESPONSE_CACHE_TTL_S = 30.0
+_RESPONSE_CACHE_TABLES: dict[str, tuple[str, ...]] = {
+    "home": (
+        "transactions",
+        "accounts",
+        "categories",
+        "merchants",
+        "valuations",
+        "trades",
+        "plans",
+        "allocations",
+        "goals",
+        "people",
+        "proposals",
+        "state",
+    ),
+    "entries": (
+        "transactions",
+        "accounts",
+        "categories",
+        "merchants",
+        "people",
+        "state",
+    ),
+}
+_CACHE_BUST_PREFIXES = ("friends", "admin/", "auth/", "settings")
+
+
+def _finalize_json_response(response: Response, headers: dict[str, Any]) -> Response:
+    """Attach weak ETag, private Cache-Control/Vary, 304 check, and optional gzip."""
+    etag = f'W/"{hashlib.sha256(response.body).hexdigest()[:16]}"'
+    meta = {
+        "ETag": etag,
+        "Cache-Control": "private, no-cache",
+        "Vary": "Accept-Encoding, Authorization, Cookie",
+    }
+    if _etag_matches(headers, etag):
+        return Response(304, b"", headers=response.headers | meta)
+    out_headers = dict(response.headers) | meta
+    out_body = response.body
+    if len(out_body) >= _GZIP_MIN_BYTES and accepts_gzip(headers):
+        out_body = gzip.compress(out_body, compresslevel=5)
+        out_headers["Content-Encoding"] = "gzip"
+    return Response(
+        response.status, out_body, headers=out_headers, content_type=response.content_type
+    )
 
 
 class WebApi(
@@ -129,6 +181,15 @@ class WebApi(
         self._static_cache = {}
         self._dashboard_cache = {}
         self._dashboard_cache_version = -1
+        self._response_cache: dict[tuple[Any, ...], tuple[float, bytes]] = {}
+        compiled = [
+            (re.compile(pattern), handlers) for pattern, handlers in build_route_table(self)
+        ]
+        self._compiled_routes = compiled
+        self._route_cache: tuple[Any, list[tuple[re.Pattern[str], dict[str, Any]]]] = (
+            self._default_agent,
+            compiled,
+        )
 
     def handle(
         self,
@@ -152,6 +213,15 @@ class WebApi(
                     response = self._api(method, clean_path[4:], query, headers, body, now)
             else:
                 response = self._static(norm_path, headers)
+        if (
+            method == "GET"
+            and not is_static_path(clean_path)
+            and clean_path != "login"
+            and response.status == 200
+            and response.body
+            and response.content_type.startswith("application/json")
+        ):
+            response = _finalize_json_response(response, headers)
         total_ms = (time.perf_counter_ns() - started) / 1_000_000
         store_ms = counts[1] / 1_000_000
         secured = self._secured(response)
@@ -194,20 +264,99 @@ class WebApi(
         last_uid.set(user["id"])
         token = active_scope.set(scope)
         try:
-            for pattern, handlers in self._routes():
-                match = re.fullmatch(pattern, route)
-                if match and method in handlers:
-                    try:
-                        return handlers[method](
-                            *match.groups(), query=query, headers=headers, body=body, now=now
-                        )
-                    except Invalid as error:
-                        return _json({"error": str(error)}, 400)
-                    except ResourceNotFoundError:
-                        return _empty(404)
-            return _empty(404)
+            return self._dispatch_route(user["id"], method, route, query, headers, body, now)
         finally:
             active_scope.reset(token)
+
+    def _get_compiled_routes(self) -> list[tuple[re.Pattern[str], dict[str, Any]]]:
+        if "_routes" in self.__dict__ or type(self)._routes is not WebApi._routes:
+            return [(re.compile(pattern), handlers) for pattern, handlers in self._routes()]
+        cached_agent, compiled = self._route_cache
+        agent = self.agent
+        if agent is not cached_agent:
+            compiled = [
+                (re.compile(pattern), handlers) for pattern, handlers in build_route_table(self)
+            ]
+            self._compiled_routes = compiled
+            self._route_cache = (agent, compiled)
+        return compiled
+
+    def _response_cache_key(
+        self, user_id: str, route: str, query: dict[str, Any], now: datetime
+    ) -> tuple[Any, ...] | None:
+        tables = _RESPONSE_CACHE_TABLES.get(route)
+        if tables is None:
+            return None
+        store = self.store
+        version = (
+            store.table_version(*tables)
+            if hasattr(store, "table_version")
+            else getattr(store, "_write_version", 0)
+        )
+        query_tuple = tuple(sorted((str(k), str(v)) for k, v in (query or {}).items()))
+        return (user_id, route, query_tuple, now.astimezone(dates.TZ).date().isoformat(), version)
+
+    def _cached_response(self, key: tuple[Any, ...] | None) -> Response | None:
+        if key is None:
+            return None
+        entry = self._response_cache.get(key)
+        if entry is None:
+            return None
+        expires_at, payload = entry
+        if time.monotonic() >= expires_at:
+            self._response_cache.pop(key, None)
+            return None
+        return Response(200, payload, content_type="application/json; charset=utf-8")
+
+    def _store_response(self, key: tuple[Any, ...] | None, response: Response) -> None:
+        if (
+            key is None
+            or response.status != 200
+            or not response.body
+            or not response.content_type.startswith("application/json")
+        ):
+            return
+        if len(self._response_cache) >= _RESPONSE_CACHE_MAX:
+            self._response_cache.clear()
+        self._response_cache[key] = (time.monotonic() + _RESPONSE_CACHE_TTL_S, response.body)
+
+    def _dispatch_route(
+        self,
+        user_id: str,
+        method: str,
+        route: str,
+        query: dict[str, Any],
+        headers: dict[str, Any],
+        body: bytes,
+        now: datetime,
+    ) -> Response:
+        cache_key = (
+            self._response_cache_key(user_id, route, query, now) if method == "GET" else None
+        )
+        cached = self._cached_response(cache_key)
+        if cached is not None:
+            return cached
+        for pattern, handlers in self._get_compiled_routes():
+            match = pattern.fullmatch(route)
+            if not match or method not in handlers:
+                continue
+            try:
+                response = handlers[method](
+                    *match.groups(), query=query, headers=headers, body=body, now=now
+                )
+            except Invalid as error:
+                return _json({"error": str(error)}, 400)
+            except ResourceNotFoundError:
+                return _empty(404)
+            if method != "GET" and route.startswith(_CACHE_BUST_PREFIXES):
+                self._response_cache.clear()
+            elif (
+                cache_key is not None
+                and self._response_cache_key(user_id, route, query, now) == cache_key
+            ):
+                self._store_response(cache_key, response)
+            return response
+        return _empty(404)
 
     def _routes(self) -> list[tuple[str, dict[str, Any]]]:
         return build_route_table(self)

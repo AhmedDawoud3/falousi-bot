@@ -6,9 +6,12 @@ import hashlib
 import hmac
 import textwrap
 from datetime import datetime, timedelta
+from functools import lru_cache
 from typing import Any
 
 import jwt
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import serialization
 
 COOKIE_DAYS = 30
 COOKIE_NAME = "falousi_session"
@@ -24,6 +27,18 @@ def normalize_pem_key(raw_key: str) -> str:
         return cleaned
     wrapped = "\n".join(textwrap.wrap("".join(cleaned.split()), 64))
     return f"-----BEGIN PUBLIC KEY-----\n{wrapped}\n-----END PUBLIC KEY-----"
+
+
+@lru_cache(maxsize=8)
+def _cached_rsa_key(raw_key: str) -> Any:
+    """Normalize and parse an RSA PEM public key once per key string."""
+    pem = normalize_pem_key(raw_key)
+    if not pem:
+        return None
+    try:
+        return serialization.load_pem_public_key(pem.encode("ascii"))
+    except (ValueError, TypeError, UnsupportedAlgorithm):
+        return None
 
 
 def extract_clerk_token(headers: dict[str, Any]) -> str:
@@ -67,13 +82,13 @@ def verify_clerk_jwt(
     expected_azp: str = "",
 ) -> dict[str, str] | None:
     """Statelessly verify a Clerk RS256 JWT against `public_key` at `now`."""
-    pem = normalize_pem_key(public_key)
-    if not token or not pem:
+    key = _cached_rsa_key(public_key)
+    if not token or key is None:
         return None
     try:
         payload = jwt.decode(
             token,
-            pem,
+            key,
             algorithms=["RS256"],
             options={
                 "verify_aud": False,

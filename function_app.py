@@ -9,6 +9,7 @@ import hmac
 import json
 import logging
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import cache
 from typing import TYPE_CHECKING, Any
@@ -81,6 +82,21 @@ def _build_work_payload(
     return job
 
 
+def _make_trace_offloader(pending_work: dict[str, Any]) -> Callable[[dict[str, Any]], bool]:
+    """Return a callback that merges an offloaded trace into `pending_work` if under 48 KB."""
+
+    def enqueue_trace(payload: dict[str, Any]) -> bool:
+        candidate = dict(pending_work) | {"save_trace": payload, "trace": payload["id"]}
+        if "job" not in candidate:
+            candidate["job"] = "save_trace"
+        if len(json.dumps(candidate, ensure_ascii=False).encode("utf-8")) > 48_000:
+            return False
+        pending_work.update(candidate)
+        return True
+
+    return enqueue_trace
+
+
 def queue_work(
     d: Deps,
     work: func.Out[str],
@@ -108,46 +124,53 @@ def telegram_webhook(req: func.HttpRequest, work: func.Out[str]) -> func.HttpRes
         from falousi.telegram import handle_update
 
         d = deps()
-        with trace.request(d.traces, "telegram", "message") as traced:
-            if not secret_matches(
-                req.headers.get("X-Telegram-Bot-Api-Secret-Token", ""), d.webhook_secret
-            ):
-                trace.outsider("bad_secret")
-                return func.HttpResponse(status_code=200)
+        pending_work: dict[str, Any] = {}
+        enqueue_trace = _make_trace_offloader(pending_work)
+        try:
+            with trace.request(d.traces, "telegram", "message", offload=enqueue_trace) as traced:
+                if not secret_matches(
+                    req.headers.get("X-Telegram-Bot-Api-Secret-Token", ""), d.webhook_secret
+                ):
+                    trace.outsider("bad_secret")
+                    return func.HttpResponse(status_code=200)
 
-            job: dict[str, Any] = {}
-            resolved_uid = "owner"
+                resolved_uid = "owner"
 
-            def on_user(user: dict[str, Any]) -> None:
-                nonlocal resolved_uid
-                resolved_uid = str(user.get("id") or "owner")
+                def on_user(user: dict[str, Any]) -> None:
+                    nonlocal resolved_uid
+                    resolved_uid = str(user.get("id") or "owner")
 
-            def on_ask(question: str) -> str:
-                job["question"] = question
-                return messages.ASK_QUEUED
+                def on_ask(question: str) -> str:
+                    pending_work["question"] = question
+                    return messages.ASK_QUEUED
 
-            traced.root.input = update = json.loads(req.get_body())
-            with (
-                d.core.collecting_income() as income,
-                d.core.collecting_spending() as spending,
-                d.core.collecting_enrich() as enrich,
-            ):
-                handle_update(
-                    update,
-                    d.core,
-                    d.telegram,
-                    d.listen,
-                    d.chat_id,
-                    datetime.now(UTC),
-                    on_ask if d.agent else None,
-                    d.read_photo,
-                    d.read_sms,
-                    d.agent.on_button if d.agent else None,
-                    users=getattr(d, "users", None),
-                    resolve_user=getattr(d, "for_user", None),
-                    on_user_resolved=on_user,
-                )
-            queue_work(d, work, job, income, spending, enrich, user_id=resolved_uid)
+                traced.root.input = update = json.loads(req.get_body())
+                with (
+                    d.core.collecting_income() as income,
+                    d.core.collecting_spending() as spending,
+                    d.core.collecting_enrich() as enrich,
+                ):
+                    handle_update(
+                        update,
+                        d.core,
+                        d.telegram,
+                        d.listen,
+                        d.chat_id,
+                        datetime.now(UTC),
+                        on_ask if d.agent else None,
+                        d.read_photo,
+                        d.read_sms,
+                        d.agent.on_button if d.agent else None,
+                        users=getattr(d, "users", None),
+                        resolve_user=getattr(d, "for_user", None),
+                        on_user_resolved=on_user,
+                    )
+                _build_work_payload(d, pending_work, income, spending, enrich, user_id=resolved_uid)
+                if pending_work:
+                    pending_work["trace"] = traced.id
+        finally:
+            if pending_work:
+                work.set(json.dumps(pending_work, ensure_ascii=False))
     except Exception as error:
         log.error("webhook failed: %s", type(error).__name__)
     return func.HttpResponse(status_code=200)
@@ -307,15 +330,7 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
         }
         pending_work: dict[str, Any] = {}
         trace_timing: dict[str, Any] = {}
-
-        def enqueue_trace(payload: dict[str, Any]) -> bool:
-            candidate = dict(pending_work) | {"save_trace": payload, "trace": payload["id"]}
-            if "job" not in candidate:
-                candidate["job"] = "save_trace"
-            if len(json.dumps(candidate, ensure_ascii=False).encode("utf-8")) > 48_000:
-                return False
-            pending_work.update(candidate)
-            return True
+        enqueue_trace = _make_trace_offloader(pending_work)
 
         with (
             trace.request(
@@ -338,10 +353,23 @@ def web(req: func.HttpRequest, work: func.Out[str]) -> func.HttpResponse:
             elif not traced.redacted:
                 if clean_path not in ("login", "api/restore", "api/inbound/sms"):
                     sent["body"] = trace.body(headers.get("content-type"), body)
-                shown = trace.body(answer.content_type, answer.body)
-                traced.root.output = {"status": answer.status, "body": shown}
-                if isinstance(shown, dict):
-                    trace.searchable(shown.get("reply"))
+                if (
+                    req.method == "GET"
+                    and answer.status in (200, 304)
+                    and not traced.worth_saving()
+                ):
+                    traced.root.output = {"status": answer.status, "bytes": len(answer.body)}
+                else:
+                    if answer.headers.get("Content-Encoding") == "gzip":
+                        traced.root.output = {
+                            "status": answer.status,
+                            "body": {"bytes": len(answer.body), "encoding": "gzip"},
+                        }
+                    else:
+                        shown = trace.body(answer.content_type, answer.body)
+                        traced.root.output = {"status": answer.status, "body": shown}
+                        if isinstance(shown, dict):
+                            trace.searchable(shown.get("reply"))
             else:
                 traced.root.output = {"status": answer.status}
             req_uid = getattr(d.web, "last_authenticated_user_id", "owner")

@@ -69,15 +69,10 @@ def request(
         if traced.worth_saving():
             started = time.perf_counter_ns()
             try:
-                slow_threshold = getattr(sink, "SLOW_SAVE_MS", 100.0)
                 queued = False
-                if (
-                    offload is not None
-                    and not traced.outsider
-                    and getattr(sink, "last_save_ms", 0.0) > slow_threshold
-                ):
+                if offload is not None and not traced.outsider:
                     prepared = sink.prepare(traced)
-                    payload = sink.offload_payload(prepared)
+                    payload = None if prepared.get("media") else sink.offload_payload(prepared)
                     if payload is not None and offload(payload):
                         took = round((time.perf_counter_ns() - started) / 1_000_000, 2)
                         queued = True

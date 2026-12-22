@@ -179,7 +179,11 @@ class AgentRoutesMixin(_ApiHost):
         row = self.traces.row(tid)
         root = None if row.get("status") == "outsider" else self.traces.tree(tid)["root"]
         parent_summary = self._load_parent_summary(str(row.get("parent") or ""))
-        children = self.traces.children(tid) if hasattr(self.traces, "children") else []
+        children = (
+            self.traces.children(tid, parent_created_utc=str(row.get("created_utc") or ""))
+            if hasattr(self.traces, "children")
+            else []
+        )
         extra = {
             "writes": json.loads(row.get("writes") or "[]"),
             "corrections": json.loads(row.get("corrections") or "[]"),
