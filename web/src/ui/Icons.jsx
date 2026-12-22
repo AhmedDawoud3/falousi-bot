@@ -14,23 +14,18 @@ const BASE = {
 
 export function BrandMark({ className = "w-5 h-5" }) {
   return (
-    <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-      <rect
-        x="2.5"
-        y="2.5"
-        width="19"
-        height="19"
-        rx="5"
-        stroke="currentColor"
-        strokeWidth="1.75"
-      />
-      <path
-        d="M7.5 15.5V9.5a1 1 0 0 1 1-1h7M7.5 12h6"
-        stroke="var(--brand)"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
-      <circle cx="16" cy="15" r="1.5" fill="var(--brand)" />
+    <svg viewBox="0 0 32 32" className={className} fill="none" aria-hidden="true">
+      <rect width="32" height="32" rx="8" fill="#0b0d0c" stroke="#252a27" strokeWidth="1" />
+      <g transform="scale(0.0625)">
+        <path d="M153 180h114c-10 8-18 17-24 27h-64v166h-26V180z" fill="#3fd0bc" />
+        <path d="M179 286h78a57 57 0 1 1 52 27H179v-27z" fill="#3fd0bc" />
+        <path
+          d="M284 256c0-15 11-26 25-26 14 0 25 11 25 26 0 7-2 13-6 17h-38c-4-4-6-10-6-17z"
+          fill="#0b0d0c"
+        />
+        <circle cx="309" cy="158" r="20" fill="#3fd0bc" />
+        <polygon points="179,313 218,313 248,286 209,286" fill="#0a6b60" />
+      </g>
     </svg>
   );
 }

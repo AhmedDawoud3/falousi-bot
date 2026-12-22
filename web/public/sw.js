@@ -1,4 +1,4 @@
-const SHELL = "falousi-shell-v4";
+const SHELL = "falousi-shell-v5";
 const SHELL_URLS = ["/", "/manifest.webmanifest", "/icon.svg", "/icon-180.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {

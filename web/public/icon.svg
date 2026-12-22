@@ -1,10 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-100 -100 200 200">
-  <rect x="-100" y="-100" width="200" height="200" fill="#0d6b62"/>
-  <g fill="none" stroke="#d7ebe6" stroke-width="1.6">
-    <ellipse rx="72" ry="24"/><ellipse rx="72" ry="24" transform="rotate(30)"/><ellipse rx="72" ry="24" transform="rotate(60)"/>
-    <ellipse rx="72" ry="24" transform="rotate(90)"/><ellipse rx="72" ry="24" transform="rotate(120)"/><ellipse rx="72" ry="24" transform="rotate(150)"/>
-    <circle r="72"/>
-  </g>
-  <circle r="26" fill="#0d6b62" stroke="#d7ebe6" stroke-width="1.6"/>
-  <text y="15" text-anchor="middle" font-family="sans-serif" font-size="40" font-weight="700" fill="#ffffff">ج</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" fill="#0b0d0c"/>
+  <!-- Left vertical F stem + angled top bar -->
+  <path d="M153 180h114c-10 8-18 17-24 27h-64v166h-26V180z" fill="#3fd0bc"/>
+  <!-- Solid closed Arabic ف loop + lower connecting bridge -->
+  <path d="M179 286h78a57 57 0 1 1 52 27H179v-27z" fill="#3fd0bc"/>
+  <!-- Crisp flat-bottom inner loop cutout matching Concept A -->
+  <path d="M284 256c0-15 11-26 25-26 14 0 25 11 25 26 0 7-2 13-6 17h-38c-4-4-6-10-6-17z" fill="#0b0d0c"/>
+  <!-- Circular dot centered directly above the ف loop -->
+  <circle cx="309" cy="158" r="20" fill="#3fd0bc"/>
+  <!-- Crisp deep-teal diagonal facet on the lower connecting bridge -->
+  <polygon points="179,313 218,313 248,286 209,286" fill="#0a6b60"/>
 </svg>
