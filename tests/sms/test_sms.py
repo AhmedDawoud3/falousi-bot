@@ -152,6 +152,7 @@ def test_same_amount_logged_by_voice_asks_before_saving(world, bank, store):  # 
     assert len(live(store)) == 1
     world.deliver({"text": COFFEE_SMS})
     world.type("أيوه")
+    store.bust_cache("transactions")
     assert sorted(row["source"] for row in live(store)) == ["sms", "voice"]
 
 

@@ -376,6 +376,7 @@ def test_emoji_reaction_and_emoji_text_confirm_pending_without_model_call(world,
     reply = world.react(ask_msg_id, [{"type": "emoji", "emoji": "❤"}])
     assert reply and "تمام. 2,200 ج على «شحن عداد»." in reply
     assert world.model_calls == calls
+    store.bust_cache("transactions")
     assert len(store.rows("transactions", "deleted eq false")) == 1
     assert store.get("state", "pending") is None
 
@@ -401,4 +402,5 @@ def test_emoji_reaction_and_emoji_text_confirm_pending_without_model_call(world,
     calls = world.model_calls
     assert world.type("❤️") == "تمام. دخل 10,600 ج."
     assert world.model_calls == calls
+    store.bust_cache("transactions")
     assert len(store.rows("transactions", "deleted eq false")) == 3
