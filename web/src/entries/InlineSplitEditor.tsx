@@ -1,27 +1,62 @@
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { api } from "../api/api.js";
-import { IconCheck, IconClose, IconPlus, IconTrash } from "../ui/Icons.jsx";
-import { egp, fromEgpInput } from "../ui/money.js";
-import { Button, Input } from "../ui/ui.jsx";
-import { buildReceiptPayload, parseUnitPt, receiptFromEntry } from "./receiptDraft.js";
+import { api } from "@/api/api";
+import type { Dict, Entry } from "@/types/domain";
+import { IconCheck, IconClose, IconPlus, IconTrash } from "@/ui/Icons";
+import { egp, fromEgpInput } from "@/ui/money";
+import { Button, Input } from "@/ui/ui";
+import type { ReceiptRecord } from "./entryCategories";
+import {
+  buildReceiptPayload,
+  parseUnitPt,
+  type ReceiptDraft,
+  type ReceiptPayload,
+  receiptFromEntry,
+} from "./receiptDraft";
 
-function initialRows(entry) {
-  const rec = entry?.receipt;
+interface SplitRow {
+  id: string;
+  name: string;
+  original: string;
+  item_key: string;
+  qty: string;
+  category: string;
+  category_id: string;
+  amountInput: string;
+}
+
+interface CategorizeLineRes {
+  id?: string;
+  category?: string;
+  category_id?: string;
+}
+
+export interface InlineSplitEditorProps {
+  entry: Entry;
+  categories?: string[];
+  tr: (v: unknown) => string;
+  t: Dict;
+  onSaveSplit?: (fallbackCategory: string, receipt: ReceiptPayload) => void | Promise<void>;
+  onClose?: () => void;
+}
+
+function initialRows(entry?: Entry | null): SplitRow[] {
+  const rec = entry?.receipt as ReceiptRecord | undefined;
   if (Array.isArray(rec?.lines) && rec.lines.length > 0) {
     return rec.lines.map((ln, idx) => {
+      const qtyNum = Number(ln.qty) > 0 ? Number(ln.qty) : 1;
       const pt =
         ln.pt != null
           ? Number(ln.pt)
           : ln.unit_pt != null
-            ? Math.round(Number(ln.unit_pt) * (Number(ln.qty) > 0 ? Number(ln.qty) : 1))
+            ? Math.round(Number(ln.unit_pt) * qtyNum)
             : null;
       return {
         id: ln.id || `l${idx + 1}`,
         name: ln.name || ln.original || "",
         original: ln.original ?? ln.name ?? "",
         item_key: ln.item_key || "",
-        qty: String(Number(ln.qty) > 0 ? Number(ln.qty) : 1),
+        qty: String(qtyNum),
         category: ln.category || "",
         category_id: ln.category_id || "",
         amountInput: pt != null ? fromEgpInput(pt) : "",
@@ -42,15 +77,22 @@ function initialRows(entry) {
   ];
 }
 
-export function InlineSplitEditor({ entry, categories = [], tr, t, onSaveSplit, onClose }) {
-  const [rows, setRows] = useState(() => initialRows(entry));
+export function InlineSplitEditor({
+  entry,
+  categories = [],
+  tr,
+  t,
+  onSaveSplit,
+  onClose,
+}: InlineSplitEditorProps) {
+  const [rows, setRows] = useState<SplitRow[]>(() => initialRows(entry));
   const [fallbackCat, setFallbackCat] = useState(entry?.category || "");
   const [busy, setBusy] = useState(false);
 
   const baseDraft = useMemo(() => receiptFromEntry(entry), [entry]);
   const entryTotalPt = Math.abs(entry?.amount_pt || entry?.my_share_pt || 0);
   const extrasPt = useMemo(() => {
-    const rec = entry?.receipt;
+    const rec = entry?.receipt as ReceiptRecord | undefined;
     if (!rec) return 0;
     return (
       (Number(rec.vat_pt) || 0) +
@@ -72,7 +114,7 @@ export function InlineSplitEditor({ entry, categories = [], tr, t, onSaveSplit, 
   const remainderPt = entryTotalPt - allocPt;
   const exceeds = entryTotalPt > 0 && allocPt > entryTotalPt;
 
-  function updateRow(idx, patch) {
+  function updateRow(idx: number, patch: Partial<SplitRow>) {
     setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
   }
 
@@ -92,11 +134,11 @@ export function InlineSplitEditor({ entry, categories = [], tr, t, onSaveSplit, 
     ]);
   }
 
-  function removeRow(idx) {
+  function removeRow(idx: number) {
     setRows((prev) => prev.filter((_, i) => i !== idx));
   }
 
-  function buildDraft() {
+  function buildDraft(): ReceiptDraft {
     const cleanLines = rows
       .filter((r) => r.name?.trim() || r.category?.trim() || parseUnitPt(r.amountInput) != null)
       .map((r, idx) => {
@@ -122,20 +164,23 @@ export function InlineSplitEditor({ entry, categories = [], tr, t, onSaveSplit, 
       buildDraft(),
       entry?.merchant || "",
       entry?.time || "",
-      entry?.receipt,
+      (entry?.receipt as ReceiptRecord | undefined) || null,
     );
     if (!payload.lines.length) return;
     setBusy(true);
     try {
-      const res = await api(`entries/${encodeURIComponent(entry.id)}/categorize`, {
-        method: "POST",
-        body: {
-          note: entry?.note || "",
-          merchant: entry?.merchant || "",
-          kind: entry?.kind || "free",
-          receipt: payload,
+      const res = await api<{ lines?: CategorizeLineRes[]; category?: string }>(
+        `entries/${encodeURIComponent(entry.id)}/categorize`,
+        {
+          method: "POST",
+          body: {
+            note: entry?.note || "",
+            merchant: entry?.merchant || "",
+            kind: entry?.kind || "free",
+            receipt: payload,
+          },
         },
-      });
+      );
       if (Array.isArray(res?.lines)) {
         const byId = new Map(res.lines.map((ln) => [ln.id, ln]));
         setRows((prev) =>
@@ -162,7 +207,7 @@ export function InlineSplitEditor({ entry, categories = [], tr, t, onSaveSplit, 
         buildDraft(),
         entry?.merchant || "",
         entry?.time || "",
-        entry?.receipt,
+        (entry?.receipt as ReceiptRecord | undefined) || null,
       );
       await onSaveSplit?.(fallbackCat.trim(), payload);
     } finally {

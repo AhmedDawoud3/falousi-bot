@@ -1,25 +1,94 @@
 import { lazy, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { api, emitEntryRemoved, emitEntrySaved, openTrace } from "../api/api.js";
-import { useCurrentUser } from "../auth/AuthContext.jsx";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconTrash } from "../ui/Icons.jsx";
-import { egp, entrySavedAt, entryWhen, fromEgpInput } from "../ui/money.js";
-import { Badge, Button, Sheet } from "../ui/ui.jsx";
-import { EditEntryExtras } from "./EditEntryExtras.jsx";
-import { EditEntryFields } from "./EditEntryFields.jsx";
+import { api, emitEntryRemoved, emitEntrySaved, openTrace } from "@/api/api";
+import { useCurrentUser } from "@/auth/AuthContext";
+import { useLanguage } from "@/i18n";
+import type { Account, Entry, Friend, Goal, PersonItem, ShareItem } from "@/types/domain";
+import { IconTrash } from "@/ui/Icons";
+import { egp, entrySavedAt, entryWhen, fromEgpInput } from "@/ui/money";
+import { Badge, Button, Sheet } from "@/ui/ui";
+import { EditEntryExtras } from "./EditEntryExtras";
+import {
+  type CategoryOptionItem,
+  EditEntryFields,
+  type MemorySuggestion,
+  type MerchantOptionItem,
+} from "./EditEntryFields";
+import type { ReceiptRecord } from "./entryCategories";
 import {
   buildReceiptPayload,
   computeReceiptTotalPt,
+  type ReceiptDraft,
   receiptFromEntry,
   receiptHasContent,
   receiptHasPricedOrFees,
-} from "./receiptDraft.js";
-import { ShareListEditor } from "./SharesFields.jsx";
+} from "./receiptDraft";
+import { type ShareDraftRow, ShareListEditor } from "./SharesFields";
 
 const ReceiptEditor = lazy(() =>
-  import("./ReceiptEditor.jsx").then((m) => ({ default: m.ReceiptEditor })),
+  import("./ReceiptEditor").then((m) => ({ default: m.ReceiptEditor })),
 );
+
+interface ShareWithName extends ShareItem {
+  name?: string;
+}
+
+interface SuggestResponse {
+  result?: { suggestion?: MemorySuggestion | null };
+  suggestion?: MemorySuggestion | null;
+}
+
+interface ApplySuggestionResponse {
+  entry?: Entry;
+  memory_rule?: { label?: string };
+  run_id?: string;
+}
+
+interface CategorizeResponse {
+  category?: string;
+  lines?: Array<{ id?: string; category?: string; category_id?: string }>;
+}
+
+interface ReimburseResponse {
+  candidates?: Entry[];
+  undo?: { run_id?: string };
+}
+
+interface SaveEntryResponse {
+  entry?: Entry;
+  memory_saved?: { summary?: string };
+  mismatch_pt?: number;
+  receipt_total_pt?: number;
+}
+
+export interface EditEntrySheetProps {
+  entry: Entry | null;
+  focusField?: string;
+  accounts?: Account[];
+  categories?: Array<CategoryOptionItem | string>;
+  merchants?: Array<MerchantOptionItem | string>;
+  people?: PersonItem[];
+  friends?: Friend[];
+  goals?: Goal[];
+  onClose?: () => void;
+  onSaved?: (entry?: Entry) => void;
+}
+
+function hasSuggestionAction(sug: MemorySuggestion | null | undefined): boolean {
+  if (!sug || typeof sug !== "object") return false;
+  return Boolean(
+    sug.note ||
+      sug.merchant_id ||
+      sug.merchant ||
+      sug.merchant_name ||
+      sug.merchant_name_en ||
+      sug.merchant_name_ar ||
+      sug.category_id ||
+      sug.category ||
+      sug.category_name ||
+      sug.kind,
+  );
+}
 
 export function EditEntrySheet({
   entry,
@@ -32,7 +101,7 @@ export function EditEntrySheet({
   goals = [],
   onClose,
   onSaved,
-}) {
+}: EditEntrySheetProps) {
   const { t } = useLanguage();
   const { currentUser } = useCurrentUser();
   const isSuperAdmin = !currentUser || currentUser.role === "super_admin";
@@ -51,8 +120,8 @@ export function EditEntrySheet({
   const [time, setTime] = useState("");
   const [splitOn, setSplitOn] = useState(false);
   const [paidBy, setPaidBy] = useState("me");
-  const [shares, setShares] = useState([]);
-  const [receiptDraft, setReceiptDraft] = useState(() => receiptFromEntry(null));
+  const [shares, setShares] = useState<ShareDraftRow[]>([]);
+  const [receiptDraft, setReceiptDraft] = useState<ReceiptDraft>(() => receiptFromEntry(null));
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [receiptTouched, setReceiptTouched] = useState(false);
   const [smsTextOpen, setSmsTextOpen] = useState(false);
@@ -60,12 +129,12 @@ export function EditEntrySheet({
   const [busy, setBusy] = useState(false);
   const [catBusy, setCatBusy] = useState(false);
   const [suggestBusy, setSuggestBusy] = useState(false);
-  const [liveSuggestion, setLiveSuggestion] = useState(null);
+  const [liveSuggestion, setLiveSuggestion] = useState<MemorySuggestion | null>(null);
   const [suggestionDismissed, setSuggestionDismissed] = useState(false);
-  const [reimburseCands, setReimburseCands] = useState([]);
+  const [reimburseCands, setReimburseCands] = useState<Entry[]>([]);
   const loadedIdRef = useRef("");
-  const formRef = useRef(null);
-  const receiptRef = useRef(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const receiptRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!entry) {
@@ -75,11 +144,11 @@ export function EditEntrySheet({
     if (entry.id === loadedIdRef.current) return;
     loadedIdRef.current = entry.id;
 
+    const entryShares = Array.isArray(entry.shares) ? (entry.shares as ShareWithName[]) : [];
     const isPaidByOther =
       entry.amount_pt === 0 &&
       (entry.my_share_pt || 0) > 0 &&
-      Array.isArray(entry.shares) &&
-      entry.shares.some((s) => s.pt < 0);
+      entryShares.some((s) => (s.pt || 0) < 0);
     setAmount(fromEgpInput(isPaidByOther ? entry.my_share_pt : entry.amount_pt));
     setNote(entry.note || "");
     setMerchant(entry.merchant || entry.receipt?.merchant || "");
@@ -89,21 +158,17 @@ export function EditEntrySheet({
     const eKind = entry.kind || "free";
     const eAcc = entry.account || accounts[0]?.id || "";
     setKind(eKind);
-    setGoalId(entry.goal_id || "");
+    setGoalId(typeof entry.goal_id === "string" ? entry.goal_id : "");
     setAccount(eAcc);
     setToAccount(entry.to_account || accounts.find((a) => a.id !== eAcc && !a.archived)?.id || "");
-    const firstShare =
-      Array.isArray(entry.shares) && entry.shares.length > 0 ? entry.shares[0] : null;
+    const firstShare = entryShares.length > 0 ? entryShares[0] : null;
     setPerson(firstShare ? firstShare.name || firstShare.person || "" : "");
-    const canSplit =
-      ["free", "fixed", "goal"].includes(eKind) &&
-      Array.isArray(entry.shares) &&
-      entry.shares.length > 0;
+    const canSplit = ["free", "fixed", "goal"].includes(eKind) && entryShares.length > 0;
     setSplitOn(canSplit);
     setPaidBy(isPaidByOther ? "other" : "me");
     setShares(
       canSplit
-        ? entry.shares.map((s) => ({
+        ? entryShares.map((s) => ({
             person: s.name || s.person || "",
             amount: fromEgpInput(Math.abs(s.pt || 0)),
           }))
@@ -132,10 +197,10 @@ export function EditEntrySheet({
 
   useEffect(() => {
     if (!entry?.id) return;
-    if (!["free", "fixed", "income", "from_person"].includes(entry.kind)) return;
+    if (!["free", "fixed", "income", "from_person"].includes(entry.kind || "")) return;
     if (entry.reimbursed_by || entry.reimbursed_of) return;
     let active = true;
-    api(`entries/${encodeURIComponent(entry.id)}/reimburse`)
+    api<ReimburseResponse>(`entries/${encodeURIComponent(entry.id)}/reimburse`)
       .then((res) => {
         if (active) setReimburseCands(res?.candidates || []);
       })
@@ -151,12 +216,12 @@ export function EditEntrySheet({
       if (focusField === "receipt") {
         setReceiptOpen(true);
         receiptRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        const lineInput = receiptRef.current?.querySelector(
+        const lineInput = receiptRef.current?.querySelector<HTMLElement>(
           '[data-receipt-line-name="first"], input',
         );
         lineInput?.focus();
       } else {
-        formRef.current?.querySelector(`[data-edit-field="${focusField}"]`)?.focus();
+        formRef.current?.querySelector<HTMLElement>(`[data-edit-field="${focusField}"]`)?.focus();
       }
     }, 60);
     return () => window.clearTimeout(timer);
@@ -166,35 +231,26 @@ export function EditEntrySheet({
   const receiptHasPriced = useMemo(() => receiptHasPricedOrFees(receiptDraft), [receiptDraft]);
 
   if (!entry) return null;
+  const activeEntry = entry;
 
   const canSpendMeta = ["free", "fixed", "goal", "refund"].includes(kind);
-  const activeSuggestion = suggestionDismissed
-    ? null
-    : liveSuggestion ||
-      (entry.memory_suggestion && Object.keys(entry.memory_suggestion).length
-        ? entry.memory_suggestion
-        : null);
+  const entrySuggestion =
+    activeEntry.memory_suggestion && Object.keys(activeEntry.memory_suggestion).length
+      ? (activeEntry.memory_suggestion as MemorySuggestion)
+      : null;
+  const activeSuggestion = suggestionDismissed ? null : liveSuggestion || entrySuggestion;
 
-  function hasSuggestionAction(sug) {
-    if (!sug || typeof sug !== "object") return false;
-    return Boolean(
-      sug.note ||
-        sug.merchant_id ||
-        sug.merchant ||
-        sug.merchant_name ||
-        sug.merchant_name_en ||
-        sug.merchant_name_ar ||
-        sug.category_id ||
-        sug.category ||
-        sug.category_name ||
-        sug.kind,
-    );
-  }
+  const categoryNames = categories.map((c) =>
+    typeof c === "string" ? c : String(c.name || c.value || c.id || ""),
+  );
 
   async function suggestMemory() {
     setSuggestBusy(true);
     try {
-      const res = await api(`entries/${encodeURIComponent(entry.id)}/suggest`, { method: "POST" });
+      const res = await api<SuggestResponse>(
+        `entries/${encodeURIComponent(activeEntry.id)}/suggest`,
+        { method: "POST" },
+      );
       const sug = res?.result?.suggestion || res?.suggestion || null;
       if (hasSuggestionAction(sug)) {
         setLiveSuggestion(sug);
@@ -209,14 +265,17 @@ export function EditEntrySheet({
     }
   }
 
-  async function applySuggestion(rememberAsRule) {
+  async function applySuggestion(rememberAsRule: boolean) {
     if (!activeSuggestion) return;
     setSuggestBusy(true);
     try {
-      const res = await api(`entries/${encodeURIComponent(entry.id)}/apply-suggestion`, {
-        method: "POST",
-        body: { suggestion: activeSuggestion, remember_as_rule: Boolean(rememberAsRule) },
-      });
+      const res = await api<ApplySuggestionResponse>(
+        `entries/${encodeURIComponent(activeEntry.id)}/apply-suggestion`,
+        {
+          method: "POST",
+          body: { suggestion: activeSuggestion, remember_as_rule: Boolean(rememberAsRule) },
+        },
+      );
       const updated = res?.entry;
       if (updated) {
         emitEntrySaved(updated);
@@ -230,14 +289,15 @@ export function EditEntrySheet({
       setLiveSuggestion(null);
       setSuggestionDismissed(true);
       const rLabel = res?.memory_rule?.label;
+      const runId = res?.run_id;
       toast.success(rLabel ? t.rememberUi.appliedRemembered(rLabel) : t.rememberUi.applied, {
         duration: 4500,
-        action: res?.run_id
+        action: runId
           ? {
               label: t.undo,
               onClick: async () => {
                 try {
-                  await api(`runs/${encodeURIComponent(res.run_id)}/undo`, { method: "POST" });
+                  await api(`runs/${encodeURIComponent(runId)}/undo`, { method: "POST" });
                   onSaved?.();
                 } catch {
                   toast.error(t.chatUi.failed);
@@ -254,7 +314,7 @@ export function EditEntrySheet({
     }
   }
 
-  function handleReceiptChange(nextDraft) {
+  function handleReceiptChange(nextDraft: ReceiptDraft) {
     setReceiptDraft(nextDraft);
     setReceiptTouched(true);
   }
@@ -262,10 +322,13 @@ export function EditEntrySheet({
   async function suggestCategory() {
     setCatBusy(true);
     try {
-      const res = await api(`entries/${encodeURIComponent(entry.id)}/categorize`, {
-        method: "POST",
-        body: { note: note.trim(), merchant: merchant.trim(), kind },
-      });
+      const res = await api<CategorizeResponse>(
+        `entries/${encodeURIComponent(activeEntry.id)}/categorize`,
+        {
+          method: "POST",
+          body: { note: note.trim(), merchant: merchant.trim(), kind },
+        },
+      );
       if (res?.category) {
         setCategory(res.category);
       } else {
@@ -281,11 +344,19 @@ export function EditEntrySheet({
   async function categorizeReceiptLines() {
     setCatBusy(true);
     try {
-      const payload = buildReceiptPayload(receiptDraft, merchant, time, entry.receipt);
-      const res = await api(`entries/${encodeURIComponent(entry.id)}/categorize`, {
-        method: "POST",
-        body: { note: note.trim(), merchant: merchant.trim(), kind, receipt: payload },
-      });
+      const payload = buildReceiptPayload(
+        receiptDraft,
+        merchant,
+        time,
+        (activeEntry.receipt as ReceiptRecord | undefined) || null,
+      );
+      const res = await api<CategorizeResponse>(
+        `entries/${encodeURIComponent(activeEntry.id)}/categorize`,
+        {
+          method: "POST",
+          body: { note: note.trim(), merchant: merchant.trim(), kind, receipt: payload },
+        },
+      );
       if (Array.isArray(res?.lines)) {
         const byId = new Map(res.lines.map((ln) => [ln.id, ln]));
         handleReceiptChange({
@@ -306,13 +377,16 @@ export function EditEntrySheet({
     }
   }
 
-  async function linkReimburse(cand) {
+  async function linkReimburse(cand: Entry) {
     setBusy(true);
     try {
-      const res = await api(`entries/${encodeURIComponent(entry.id)}/reimburse`, {
-        method: "POST",
-        body: { other_id: cand.id },
-      });
+      const res = await api<ReimburseResponse>(
+        `entries/${encodeURIComponent(activeEntry.id)}/reimburse`,
+        {
+          method: "POST",
+          body: { other_id: cand.id },
+        },
+      );
       const runId = res?.undo?.run_id;
       toast.success(t.smsUi.reimburseLinked, {
         duration: 4500,
@@ -339,10 +413,10 @@ export function EditEntrySheet({
     }
   }
 
-  async function save(e) {
+  async function save(e?: { preventDefault?: () => void }) {
     e?.preventDefault?.();
     const lines = receiptDraft?.lines || [];
-    if ((receiptTouched || entry.receipt) && lines.some((l) => !(Number(l.qty) > 0))) {
+    if ((receiptTouched || activeEntry.receipt) && lines.some((l) => !(Number(l.qty) > 0))) {
       toast.error(t.chatUi.failed);
       return;
     }
@@ -356,7 +430,7 @@ export function EditEntrySheet({
         : [];
       const includeReceipt =
         canSpendMeta &&
-        (Boolean(entry.receipt) || receiptTouched || receiptHasContent(receiptDraft));
+        (Boolean(activeEntry.receipt) || receiptTouched || receiptHasContent(receiptDraft));
       const body = {
         amount: Number(amount) || 0,
         note: note.trim(),
@@ -372,22 +446,30 @@ export function EditEntrySheet({
         ...(kind === "to_person" || kind === "from_person" ? { person: person.trim() } : {}),
         ...(canSplit ? { shares: cleanShares, paid_by: splitOn ? paidBy : "me" } : {}),
         ...(includeReceipt
-          ? { receipt: buildReceiptPayload(receiptDraft, merchant, time, entry.receipt) }
+          ? {
+              receipt: buildReceiptPayload(
+                receiptDraft,
+                merchant,
+                time,
+                (activeEntry.receipt as ReceiptRecord | undefined) || null,
+              ),
+            }
           : {}),
       };
-      const res = await api(`entries/${encodeURIComponent(entry.id)}`, {
+      const res = await api<SaveEntryResponse>(`entries/${encodeURIComponent(activeEntry.id)}`, {
         method: "PATCH",
         body,
       });
       if (res?.entry) emitEntrySaved(res.entry);
       if (res?.memory_saved?.summary) toast.success(res.memory_saved.summary);
+      const mismatchPt = Number(res?.mismatch_pt) || 0;
       const showMismatch =
-        res?.mismatch_pt > 0 || (entry?.source === "screenshot" && Boolean(res?.mismatch_pt));
+        mismatchPt > 0 || (activeEntry.source === "screenshot" && Boolean(res?.mismatch_pt));
       if (showMismatch) {
         const recTotal = res.receipt_total_pt ?? receiptTotalPt;
         const entryPt = res.entry?.amount_pt ?? Math.round((Number(amount) || 0) * 100);
         toast.warning(
-          entry?.source === "sms"
+          activeEntry.source === "sms"
             ? t.receiptUi.bankMismatch(egp(recTotal), egp(entryPt))
             : t.receiptUi.mismatchWarning(egp(receiptDraft?.statedTotalPt ?? entryPt)),
         );
@@ -407,7 +489,7 @@ export function EditEntrySheet({
       return;
     }
     setBusy(true);
-    const removedEntry = entry;
+    const removedEntry = activeEntry;
     try {
       await api(`entries/${encodeURIComponent(removedEntry.id)}`, { method: "DELETE" });
       emitEntryRemoved(removedEntry.id);
@@ -439,15 +521,18 @@ export function EditEntrySheet({
   const lineCount = (receiptDraft?.lines || []).filter(
     (l) => l.name?.trim() || l.unitInput !== "",
   ).length;
+  const traceId = typeof activeEntry.trace === "string" ? activeEntry.trace : "";
+  const enrichTraceId =
+    typeof activeEntry.enrich_trace === "string" ? activeEntry.enrich_trace : "";
 
   return (
     <Sheet
       variant="drawer"
       size="lg"
-      open={Boolean(entry)}
+      open={Boolean(activeEntry)}
       onClose={onClose}
       title={t.edit}
-      subtitle={entry.logged ? entrySavedAt(entry, t.savedAt) : entryWhen(entry)}
+      subtitle={activeEntry.logged ? entrySavedAt(activeEntry, t.savedAt) : entryWhen(activeEntry)}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button variant={confirmDelete ? "danger" : "ghost"} disabled={busy} onClick={remove}>
@@ -468,21 +553,23 @@ export function EditEntrySheet({
       <form ref={formRef} onSubmit={save} className="space-y-4">
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone="neutral">{t.kinds[kind] || kind}</Badge>
-          {entry.source === "sms" && <Badge tone="brand">{t.bankSmsBadge}</Badge>}
-          {entry.sms_matched && <Badge tone="positive">{t.matchedBadge}</Badge>}
-          {(entry.reimbursed_by || entry.reimbursed_of) && (
+          {activeEntry.source === "sms" && <Badge tone="brand">{t.bankSmsBadge}</Badge>}
+          {Boolean(activeEntry.sms_matched) && <Badge tone="positive">{t.matchedBadge}</Badge>}
+          {Boolean(activeEntry.reimbursed_by || activeEntry.reimbursed_of) && (
             <Badge tone="positive">{t.reimbursedBadge}</Badge>
           )}
-          {entry.estimated && <Badge tone="warning">{t.estimated}</Badge>}
-          {entry.import_id && <Badge tone="neutral">{t.importUi.imported_badge}</Badge>}
-          {isSuperAdmin && (entry.trace || entry.enrich_trace) && (
+          {Boolean(activeEntry.estimated) && <Badge tone="warning">{t.estimated}</Badge>}
+          {Boolean(activeEntry.import_id) && (
+            <Badge tone="neutral">{t.importUi.imported_badge}</Badge>
+          )}
+          {isSuperAdmin && (traceId || enrichTraceId) && (
             <div className="flex items-center gap-2.5 ms-auto text-xs">
-              {entry.trace && (
+              {traceId && (
                 <button
                   type="button"
                   onClick={() => {
                     onClose?.();
-                    openTrace(entry.trace);
+                    openTrace(traceId);
                   }}
                   className="text-brand hover:underline"
                 >
@@ -492,12 +579,12 @@ export function EditEntrySheet({
                   </span>
                 </button>
               )}
-              {entry.enrich_trace && entry.enrich_trace !== entry.trace && (
+              {enrichTraceId && enrichTraceId !== traceId && (
                 <button
                   type="button"
                   onClick={() => {
                     onClose?.();
-                    openTrace(entry.enrich_trace);
+                    openTrace(enrichTraceId);
                   }}
                   className="text-brand hover:underline"
                 >
@@ -512,7 +599,7 @@ export function EditEntrySheet({
         </div>
 
         <EditEntryFields
-          entry={entry}
+          entry={activeEntry}
           amount={amount}
           setAmount={setAmount}
           kind={kind}
@@ -574,9 +661,9 @@ export function EditEntrySheet({
         )}
 
         <EditEntryExtras
-          entry={entry}
+          entry={activeEntry}
           canSpendMeta={canSpendMeta}
-          categories={categories}
+          categories={categoryNames}
           receiptRef={receiptRef}
           receiptOpen={receiptOpen}
           setReceiptOpen={setReceiptOpen}

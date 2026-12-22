@@ -1,17 +1,52 @@
-import { memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { openTrace } from "../api/api.js";
-import { useCurrentUser } from "../auth/AuthContext.jsx";
-import { merchantName } from "../categories/merchantLabel.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconCheck, IconTrash } from "../ui/Icons.jsx";
-import { egp, entryTime, kindTone } from "../ui/money.js";
-import { Badge, Button, CategoryPath, MoneyValue, Panel } from "../ui/ui.jsx";
-import { entryCategorySlices } from "./entryCategories.js";
+import {
+  type ComponentType,
+  type Dispatch,
+  memo,
+  type SetStateAction,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { openTrace } from "@/api/api";
+import { useCurrentUser } from "@/auth/AuthContext";
+import { merchantName } from "@/categories/merchantLabel";
+import { useLanguage } from "@/i18n";
+import type { Dict, Entry, Language, ShareItem } from "@/types/domain";
+import { IconCheck, IconTrash } from "@/ui/Icons";
+import { egp, entryTime, kindTone } from "@/ui/money";
+import { Badge, Button, CategoryPath, MoneyValue, Panel } from "@/ui/ui";
+import type { InlineCategoryPopoverProps, InlineReceiptPreviewProps } from "./EntriesExtras";
+import { entryCategorySlices, type ReceiptRecord } from "./entryCategories";
+import type { ReceiptPayload } from "./receiptDraft";
 
 const INITIAL_VISIBLE = 40;
 const LOAD_MORE_STEP = 60;
 
-function entryAttribution(entry) {
+interface ShareWithName extends ShareItem {
+  name?: string;
+}
+
+interface EntryAttribution {
+  isRule: boolean;
+  reasons: string[];
+  fields: string[];
+  traceId: string;
+}
+
+export interface GroupedDay {
+  date: string;
+  items: Entry[];
+}
+
+export interface DayTotal {
+  date: string;
+  free_pt: number;
+  count?: number;
+}
+
+function entryAttribution(entry: Entry): EntryAttribution | null {
   const isRule =
     entry.memory_source === "rule" ||
     entry.category_source === "rule" ||
@@ -19,21 +54,30 @@ function entryAttribution(entry) {
   const hasSuggested = Boolean(
     entry.memory_reason ||
       entry.category_reason ||
-      ["ai", "llm", "memory"].includes(entry.category_source),
+      ["ai", "llm", "memory"].includes(entry.category_source || ""),
   );
   if (!isRule && !hasSuggested) return null;
   const reasons = [entry.memory_reason, entry.category_reason]
-    .filter(Boolean)
+    .filter((v): v is string => typeof v === "string" && Boolean(v))
     .filter((v, i, a) => a.indexOf(v) === i);
   const fields = Array.isArray(entry.memory_fields)
-    ? entry.memory_fields
+    ? entry.memory_fields.map(String)
     : entry.memory_fields && typeof entry.memory_fields === "object"
-      ? Object.keys(entry.memory_fields)
+      ? Object.keys(entry.memory_fields as Record<string, unknown>)
       : [];
-  return { isRule, reasons, fields, traceId: entry.enrich_trace || entry.trace || "" };
+  const enrichTrace = typeof entry.enrich_trace === "string" ? entry.enrich_trace : "";
+  const trace = typeof entry.trace === "string" ? entry.trace : "";
+  return { isRule, reasons, fields, traceId: enrichTrace || trace };
 }
 
-function WhyPopover({ info, isSuperAdmin, t, onClose }) {
+interface WhyPopoverProps {
+  info: EntryAttribution;
+  isSuperAdmin: boolean;
+  t: Dict;
+  onClose: () => void;
+}
+
+function WhyPopover({ info, isSuperAdmin, t, onClose }: WhyPopoverProps) {
   return (
     <div
       onClick={(ev) => ev.stopPropagation()}
@@ -86,6 +130,40 @@ function WhyPopover({ info, isSuperAdmin, t, onClose }) {
   );
 }
 
+interface EntryRowProps {
+  entry: Entry;
+  selectMode: boolean;
+  isChecked: boolean;
+  isExpanded: boolean;
+  isEditingCat: boolean;
+  isConfirmDel: boolean;
+  isEnriched: boolean;
+  isWhyOpen: boolean;
+  accountMap: Record<string, string>;
+  allCategoryChoices: string[];
+  isSuperAdmin: boolean;
+  lang: Language;
+  t: Dict;
+  tr: (v: unknown) => string;
+  toggleSelected: (id: string) => void;
+  setExpandedIds: Dispatch<SetStateAction<Record<string, boolean>>>;
+  setCatEditId: Dispatch<SetStateAction<string>>;
+  setConfirmDeleteId: Dispatch<SetStateAction<string>>;
+  setEditFocus: Dispatch<SetStateAction<string>>;
+  setEditingEntry: Dispatch<SetStateAction<Entry | null>>;
+  setWhyId: Dispatch<SetStateAction<string>>;
+  quickDelete: (entry: Entry) => void;
+  saveInlineCategory: (entry: Entry, category: string) => void | Promise<void>;
+  saveInlineSplit: (
+    entry: Entry,
+    fallbackCategory: string,
+    receipt: ReceiptPayload,
+  ) => void | Promise<void>;
+  suggestInlineCategory: (entry: Entry) => string | Promise<string>;
+  InlineReceiptPreview: ComponentType<InlineReceiptPreviewProps>;
+  InlineCategoryPopover: ComponentType<InlineCategoryPopoverProps>;
+}
+
 const EntryRow = memo(function EntryRow({
   entry,
   selectMode,
@@ -114,10 +192,10 @@ const EntryRow = memo(function EntryRow({
   suggestInlineCategory,
   InlineReceiptPreview,
   InlineCategoryPopover,
-}) {
-  const isInflow =
-    entry.kind === "income" || entry.kind === "from_person" || entry.kind === "refund";
-  const myPt = entry.my_share_pt ?? entry.amount_pt;
+}: EntryRowProps) {
+  const kind = entry.kind || "free";
+  const isInflow = kind === "income" || kind === "from_person" || kind === "refund";
+  const myPt = entry.my_share_pt ?? entry.amount_pt ?? 0;
   const timeStr = entryTime(entry);
   const receiptCount = entry.receipt?.lines?.length || 0;
   const hasMerchant = Boolean(entry.merchant || entry.merchant_name_en || entry.merchant_name_ar);
@@ -132,21 +210,23 @@ const EntryRow = memo(function EntryRow({
       )
     : "";
   const note = entry.note ? tr(entry.note) : "";
-  const primaryLabel = note || merchant || t.kinds[entry.kind] || entry.kind;
+  const primaryLabel = note || merchant || t.kinds[kind] || kind;
   const showMerchantBadge =
     merchant &&
     note &&
     merchant.toLowerCase() !== note.toLowerCase() &&
     (entry.merchant || "").toLowerCase() !== note.toLowerCase();
-  const accountLabel = tr(accountMap[entry.account] || entry.account || "");
+  const accountLabel = entry.account ? tr(accountMap[entry.account] || entry.account) : "";
   const toAccountLabel = entry.to_account
     ? tr(accountMap[entry.to_account] || entry.to_account)
     : "";
-  const canCategorize = ["free", "fixed", "goal", "refund"].includes(entry.kind);
+  const canCategorize = ["free", "fixed", "goal", "refund"].includes(kind);
   const catInfo = canCategorize
     ? entryCategorySlices(entry)
     : { slices: [], hasSplit: false, hasUncategorized: false };
   const attr = entryAttribution(entry);
+  const shares = (entry.shares || []) as ShareWithName[];
+  const categoryConfidence = Number(entry.category_confidence) || 0;
   const openEntryOrToggle = () => {
     if (selectMode) {
       toggleSelected(entry.id);
@@ -188,15 +268,13 @@ const EntryRow = memo(function EntryRow({
                   <bdi>{merchant}</bdi>
                 </Badge>
               )}
-              {entry.kind !== "free" && (
-                <Badge tone={kindTone(entry.kind)}>{t.kinds[entry.kind] || entry.kind}</Badge>
-              )}
+              {kind !== "free" && <Badge tone={kindTone(kind)}>{t.kinds[kind] || kind}</Badge>}
               {entry.source === "sms" && <Badge tone="brand">{t.bankSmsBadge}</Badge>}
-              {entry.sms_matched && <Badge tone="positive">{t.matchedBadge}</Badge>}
-              {(entry.reimbursed_by || entry.reimbursed_of) && (
+              {Boolean(entry.sms_matched) && <Badge tone="positive">{t.matchedBadge}</Badge>}
+              {Boolean(entry.reimbursed_by || entry.reimbursed_of) && (
                 <Badge tone="positive">{t.reimbursedBadge}</Badge>
               )}
-              {entry.shares?.length > 0 && <Badge tone="neutral">{t.splitBadge}</Badge>}
+              {shares.length > 0 && <Badge tone="neutral">{t.splitBadge}</Badge>}
             </button>
             {receiptCount > 0 && (
               <button
@@ -270,12 +348,10 @@ const EntryRow = memo(function EntryRow({
                 </button>
               )
             )}
-            {entry.category_needs_review && (
+            {Boolean(entry.category_needs_review) && (
               <Badge tone="warning">
                 {t.entriesUi.quick.needsReview}
-                {entry.category_confidence
-                  ? ` ${Math.round(entry.category_confidence * 100)}%`
-                  : ""}
+                {categoryConfidence > 0 ? ` ${Math.round(categoryConfidence * 100)}%` : ""}
               </Badge>
             )}
             {attr && (
@@ -306,8 +382,8 @@ const EntryRow = memo(function EntryRow({
                 )}
               </span>
             )}
-            {entry.shares?.length > 0 && (
-              <span>· {entry.shares.map((s) => tr(s.name || s.person)).join(" · ")}</span>
+            {shares.length > 0 && (
+              <span>· {shares.map((s) => tr(s.name || s.person)).join(" · ")}</span>
             )}
           </div>
         </div>
@@ -355,7 +431,7 @@ const EntryRow = memo(function EntryRow({
 
       {isExpanded && entry.receipt && (
         <Suspense fallback={null}>
-          <InlineReceiptPreview receipt={entry.receipt} tr={tr} t={t} />
+          <InlineReceiptPreview receipt={entry.receipt as ReceiptRecord} tr={tr} t={t} />
         </Suspense>
       )}
 
@@ -376,6 +452,37 @@ const EntryRow = memo(function EntryRow({
     </div>
   );
 });
+
+export interface EntriesListProps {
+  groupedDays: GroupedDay[];
+  dayTotals: Record<string, DayTotal>;
+  hasFilters: boolean;
+  resetKey?: string;
+  selectMode: boolean;
+  selectedSet: Set<string>;
+  expandedIds: Record<string, boolean>;
+  catEditId: string;
+  confirmDeleteId: string;
+  accountMap: Record<string, string>;
+  allCategoryChoices: string[];
+  enrichedIds: Record<string, boolean>;
+  toggleSelected: (id: string) => void;
+  setExpandedIds: Dispatch<SetStateAction<Record<string, boolean>>>;
+  setCatEditId: Dispatch<SetStateAction<string>>;
+  setConfirmDeleteId: Dispatch<SetStateAction<string>>;
+  setEditFocus: Dispatch<SetStateAction<string>>;
+  setEditingEntry: Dispatch<SetStateAction<Entry | null>>;
+  quickDelete: (entry: Entry) => void;
+  saveInlineCategory: (entry: Entry, category: string) => void | Promise<void>;
+  saveInlineSplit: (
+    entry: Entry,
+    fallbackCategory: string,
+    receipt: ReceiptPayload,
+  ) => void | Promise<void>;
+  suggestInlineCategory: (entry: Entry) => string | Promise<string>;
+  InlineReceiptPreview: ComponentType<InlineReceiptPreviewProps>;
+  InlineCategoryPopover: ComponentType<InlineCategoryPopoverProps>;
+}
 
 export function EntriesList({
   groupedDays,
@@ -402,13 +509,13 @@ export function EntriesList({
   suggestInlineCategory,
   InlineReceiptPreview,
   InlineCategoryPopover,
-}) {
+}: EntriesListProps) {
   const { lang, t, tr } = useLanguage();
   const { currentUser } = useCurrentUser();
   const isSuperAdmin = !currentUser || currentUser.role === "super_admin";
   const [whyId, setWhyId] = useState("");
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE);
-  const sentinelRef = useRef(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset windowing whenever filters or month change
   useEffect(() => {
@@ -418,7 +525,7 @@ export function EntriesList({
   const { visibleGroups, remainingCount } = useMemo(() => {
     let remaining = visibleLimit;
     let total = 0;
-    const out = [];
+    const out: Array<{ date: string; items: Entry[]; totalCount: number }> = [];
     for (const group of groupedDays) {
       total += group.items.length;
       if (remaining <= 0) continue;

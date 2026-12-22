@@ -1,6 +1,56 @@
-import { fromEgpInput } from "../ui/money.js";
+import type { Entry } from "@/types/domain";
+import { fromEgpInput } from "@/ui/money";
+import type { ReceiptLineInput, ReceiptRecord } from "./entryCategories";
 
-export function parseUnitPt(text) {
+export interface ReceiptLineDraft {
+  id: string;
+  name: string;
+  original: string;
+  item_key: string;
+  qty: string;
+  unitInput: string;
+  amountInput?: string;
+  category: string;
+  category_id: string;
+}
+
+export interface ReceiptDraft {
+  storeType: string;
+  payment: string;
+  vat: string;
+  service: string;
+  delivery: string;
+  discount: string;
+  statedTotalPt: number | null;
+  lines: ReceiptLineDraft[];
+}
+
+export interface ReceiptPayloadLine {
+  id: string;
+  name: string;
+  original: string;
+  item_key: string;
+  qty: number;
+  unit_pt: number | null;
+  category: string;
+  category_id: string;
+}
+
+export interface ReceiptPayload {
+  merchant: string;
+  store_type: string;
+  time: string;
+  payment: string;
+  source: string;
+  vat_pt: number;
+  service_pt: number;
+  delivery_pt: number;
+  discount_pt: number;
+  stated_total_pt: number | null;
+  lines: ReceiptPayloadLine[];
+}
+
+export function parseUnitPt(text: unknown): number | null {
   const raw = String(text ?? "").trim();
   if (!raw) return null;
   const num = Number(raw);
@@ -8,8 +58,11 @@ export function parseUnitPt(text) {
   return Math.round(num * 100);
 }
 
-export function toLineState(raw, idx) {
-  const qty = Number(raw?.qty) > 0 ? Number(raw.qty) : 1;
+export function toLineState(
+  raw: ReceiptLineInput | null | undefined,
+  idx: number,
+): ReceiptLineDraft {
+  const qty = Number(raw?.qty) > 0 ? Number(raw?.qty) : 1;
   const unitPt =
     raw?.unit_pt !== undefined
       ? raw.unit_pt
@@ -31,8 +84,8 @@ export function toLineState(raw, idx) {
   };
 }
 
-export function receiptFromEntry(entry) {
-  const rec = entry?.receipt || null;
+export function receiptFromEntry(entry?: Entry | null): ReceiptDraft {
+  const rec = (entry?.receipt as ReceiptRecord | undefined) || null;
   const statedTotalPt = rec
     ? rec.stated_total_pt !== undefined
       ? rec.stated_total_pt
@@ -52,7 +105,7 @@ export function receiptFromEntry(entry) {
   };
 }
 
-export function receiptHasPricedOrFees(draft) {
+export function receiptHasPricedOrFees(draft?: ReceiptDraft | null): boolean {
   if (!draft) return false;
   const hasLinePrice = (draft.lines || []).some((l) => parseUnitPt(l.unitInput) != null);
   const hasFees = Boolean(
@@ -64,7 +117,7 @@ export function receiptHasPricedOrFees(draft) {
   return hasLinePrice || hasFees;
 }
 
-export function receiptHasContent(draft) {
+export function receiptHasContent(draft?: ReceiptDraft | null): boolean {
   if (!draft) return false;
   return Boolean(
     draft.storeType?.trim() ||
@@ -74,7 +127,7 @@ export function receiptHasContent(draft) {
   );
 }
 
-export function computeReceiptTotalPt(draft) {
+export function computeReceiptTotalPt(draft?: ReceiptDraft | null): number {
   if (!draft) return 0;
   const linesSum = (draft.lines || []).reduce((sum, line) => {
     const unitPt = parseUnitPt(line.unitInput);
@@ -89,8 +142,13 @@ export function computeReceiptTotalPt(draft) {
   return Math.max(0, linesSum + extras);
 }
 
-export function buildReceiptPayload(draft, merchant = "", time = "", baseReceipt = null) {
-  const cleanLines = (draft?.lines || [])
+export function buildReceiptPayload(
+  draft?: ReceiptDraft | null,
+  merchant = "",
+  time = "",
+  baseReceipt: ReceiptRecord | null = null,
+): ReceiptPayload {
+  const cleanLines: ReceiptPayloadLine[] = (draft?.lines || [])
     .filter(
       (l) =>
         l.name?.trim() ||

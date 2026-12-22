@@ -1,8 +1,42 @@
-import { Suspense } from "react";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconChevron } from "../ui/Icons.jsx";
-import { egp, fromEgpInput } from "../ui/money.js";
-import { Badge, Button } from "../ui/ui.jsx";
+import {
+  type ComponentType,
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+  Suspense,
+} from "react";
+import { useLanguage } from "@/i18n";
+import type { Entry } from "@/types/domain";
+import { IconChevron } from "@/ui/Icons";
+import { egp, fromEgpInput } from "@/ui/money";
+import { Badge, Button } from "@/ui/ui";
+import type { ReceiptEditorProps } from "./ReceiptEditor";
+import type { ReceiptDraft } from "./receiptDraft";
+
+export interface EditEntryExtrasProps {
+  entry: Entry;
+  canSpendMeta: boolean;
+  categories: string[];
+  receiptRef: RefObject<HTMLDivElement>;
+  receiptOpen: boolean;
+  setReceiptOpen: Dispatch<SetStateAction<boolean>>;
+  lineCount: number;
+  receiptHasPriced: boolean;
+  receiptTotalPt: number;
+  receiptDraft: ReceiptDraft;
+  amount: string;
+  entryCategory: string;
+  catBusy: boolean;
+  onCategorizeLines: () => void;
+  onReceiptChange: (next: ReceiptDraft) => void;
+  onAmountChange: (val: string) => void;
+  ReceiptEditor: ComponentType<ReceiptEditorProps>;
+  reimburseCands: Entry[];
+  busy: boolean;
+  onLinkReimburse: (cand: Entry) => void;
+  smsTextOpen: boolean;
+  setSmsTextOpen: Dispatch<SetStateAction<boolean>>;
+}
 
 export function EditEntryExtras({
   entry,
@@ -27,8 +61,10 @@ export function EditEntryExtras({
   onLinkReimburse,
   smsTextOpen,
   setSmsTextOpen,
-}) {
+}: EditEntryExtrasProps) {
   const { t, tr } = useLanguage();
+  const smsText = typeof entry.sms_text === "string" ? entry.sms_text : "";
+
   return (
     <>
       {canSpendMeta && (
@@ -82,7 +118,7 @@ export function EditEntryExtras({
             <div key={c.id} className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <span className="text-ink font-medium truncate block">
-                  {tr(c.note || c.merchant || t.kinds[c.kind])}
+                  {tr(c.note || c.merchant || t.kinds[c.kind || ""])}
                 </span>
                 <span className="text-faint num" dir="ltr">
                   {c.date} · {egp(c.amount_pt)} {t.egp}
@@ -102,7 +138,7 @@ export function EditEntryExtras({
         </div>
       )}
 
-      {entry.sms_text && (
+      {smsText && (
         <div className="rounded-panel border border-border bg-ground/40">
           <button
             type="button"
@@ -119,7 +155,7 @@ export function EditEntryExtras({
               className="px-3.5 pb-3 pt-1 text-xs text-ink whitespace-pre-wrap break-words border-t border-border"
               dir="auto"
             >
-              {entry.sms_text}
+              {smsText}
             </div>
           )}
         </div>

@@ -1,9 +1,28 @@
 import { useMemo, useState } from "react";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconPlus, IconTrash } from "../ui/Icons.jsx";
-import { egp } from "../ui/money.js";
-import { Button, Field, Input } from "../ui/ui.jsx";
-import { computeReceiptTotalPt, parseUnitPt, receiptHasPricedOrFees } from "./receiptDraft.js";
+import { useLanguage } from "@/i18n";
+import type { Entry } from "@/types/domain";
+import { IconPlus, IconTrash } from "@/ui/Icons";
+import { egp } from "@/ui/money";
+import { Button, Field, Input } from "@/ui/ui";
+import {
+  computeReceiptTotalPt,
+  parseUnitPt,
+  type ReceiptDraft,
+  type ReceiptLineDraft,
+  receiptHasPricedOrFees,
+} from "./receiptDraft";
+
+export interface ReceiptEditorProps {
+  entry?: Entry | null;
+  value?: ReceiptDraft | null;
+  onChange?: (next: ReceiptDraft) => void;
+  entryAmountPt?: number;
+  entryCategory?: string;
+  catBusy?: boolean;
+  onCategorizeLines?: () => void;
+  onSyncAmount?: (pt: number) => void;
+  categories?: string[];
+}
 
 export function ReceiptEditor({
   entry,
@@ -15,9 +34,9 @@ export function ReceiptEditor({
   onCategorizeLines,
   onSyncAmount,
   categories = [],
-}) {
+}: ReceiptEditorProps) {
   const { t } = useLanguage();
-  const draft = useMemo(
+  const draft = useMemo<ReceiptDraft>(
     () =>
       value || {
         storeType: "",
@@ -41,14 +60,14 @@ export function ReceiptEditor({
       draft.discount,
   );
   const [extrasOpen, setExtrasOpen] = useState(hasExtras);
-  const [qtyOpen, setQtyOpen] = useState({});
+  const [qtyOpen, setQtyOpen] = useState<Record<string | number, boolean>>({});
 
   const computedTotalPt = useMemo(() => computeReceiptTotalPt(draft), [draft]);
   const hasPriced = useMemo(() => receiptHasPricedOrFees(draft), [draft]);
 
   const isSms = entry?.source === "sms";
   const isScreenshot = entry?.source === "screenshot";
-  const bankTotalPt = isSms ? entry.amount_pt : null;
+  const bankTotalPt = isSms ? (entry?.amount_pt ?? null) : null;
   const mismatch =
     !isSms &&
     hasPriced &&
@@ -67,16 +86,16 @@ export function ReceiptEditor({
     computedTotalPt > 0 &&
     (isScreenshot ? computedTotalPt !== entryAmountPt : computedTotalPt > entryAmountPt);
 
-  function patchDraft(patch) {
+  function patchDraft(patch: Partial<ReceiptDraft>) {
     onChange?.({ ...draft, ...patch });
   }
 
-  function updateLine(idx, patch) {
+  function updateLine(idx: number, patch: Partial<ReceiptLineDraft>) {
     const next = (draft.lines || []).map((line, i) => (i === idx ? { ...line, ...patch } : line));
     patchDraft({ lines: next });
   }
 
-  function updateLineAmount(idx, rawVal) {
+  function updateLineAmount(idx: number, rawVal: string) {
     const line = (draft.lines || [])[idx];
     const amtPt = parseUnitPt(rawVal);
     const qty = Math.max(0.01, Number(line?.qty) || 1);
@@ -84,8 +103,17 @@ export function ReceiptEditor({
     updateLine(idx, { amountInput: rawVal, unitInput });
   }
 
-  function updateLineQtyOrUnit(idx, patch) {
-    const cur = (draft.lines || [])[idx] || {};
+  function updateLineQtyOrUnit(idx: number, patch: Partial<ReceiptLineDraft>) {
+    const cur = (draft.lines || [])[idx] || {
+      id: "",
+      name: "",
+      original: "",
+      item_key: "",
+      qty: "1",
+      unitInput: "",
+      category: "",
+      category_id: "",
+    };
     const merged = { ...cur, ...patch };
     const unitPt = parseUnitPt(merged.unitInput);
     const qty = Math.max(0, Number(merged.qty) || 0);
@@ -93,7 +121,7 @@ export function ReceiptEditor({
     updateLine(idx, { ...patch, amountInput });
   }
 
-  function stepQty(idx, delta) {
+  function stepQty(idx: number, delta: number) {
     const curLine = (draft.lines || [])[idx];
     const cur = Number(curLine?.qty) || 1;
     const updated = Math.max(1, Math.round((cur + delta) * 100) / 100);
@@ -101,7 +129,7 @@ export function ReceiptEditor({
   }
 
   function addLine() {
-    const next = [
+    const next: ReceiptLineDraft[] = [
       ...(draft.lines || []),
       {
         id: `l${(draft.lines || []).length + 1}`,
@@ -118,7 +146,7 @@ export function ReceiptEditor({
     patchDraft({ lines: next });
   }
 
-  function removeLine(idx) {
+  function removeLine(idx: number) {
     patchDraft({ lines: (draft.lines || []).filter((_, i) => i !== idx) });
   }
 
@@ -146,10 +174,11 @@ export function ReceiptEditor({
                 : computedLine != null
                   ? String(computedLine / 100)
                   : "";
-            const showQtyRow = qty !== 1 || Boolean(qtyOpen[line.id || idx]);
+            const lineKey = line.id || idx;
+            const showQtyRow = qty !== 1 || Boolean(qtyOpen[lineKey]);
             return (
               <div
-                key={line.id || idx}
+                key={lineKey}
                 className="rounded-panel border border-border bg-ground/60 p-3 space-y-2"
               >
                 <div className="flex flex-wrap sm:flex-nowrap items-start gap-2">
@@ -194,7 +223,7 @@ export function ReceiptEditor({
                     onClick={() =>
                       setQtyOpen((prev) => ({
                         ...prev,
-                        [line.id || idx]: !prev[line.id || idx],
+                        [lineKey]: !prev[lineKey],
                       }))
                     }
                     className="h-9 px-2 rounded-control border border-border bg-surface text-xs text-muted hover:text-ink shrink-0"
@@ -376,7 +405,7 @@ export function ReceiptEditor({
               </span>
             ) : mismatch ? (
               <span className="text-warning font-medium">
-                {t.receiptUi.receiptSaid(egp(draft.statedTotalPt))}
+                {t.receiptUi.receiptSaid(egp(draft.statedTotalPt ?? 0))}
               </span>
             ) : exceedsEntry ? (
               <span className="text-negative font-medium">

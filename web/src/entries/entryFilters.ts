@@ -1,32 +1,67 @@
-import { entryCategorySlices } from "./entryCategories.js";
+import type { Entry, ShareItem } from "@/types/domain";
+import { entryCategorySlices, type ReceiptRecord } from "./entryCategories";
 
 const CAT_KINDS = new Set(["free", "fixed", "goal", "refund"]);
 
-export function matchesSourceFilter(entry, sourceFilter) {
+interface ShareWithName extends ShareItem {
+  name?: string;
+}
+
+export interface EntryFilterParams {
+  quickFilter: string;
+  kindFilter: string;
+  accountFilter: string;
+  sourceFilter: string;
+  catFilter: string;
+  search: string;
+  accountMap: Record<string, string>;
+  tr: (v: unknown) => string;
+}
+
+export interface EntrySummary {
+  spentPt: number;
+  incomePt: number;
+  freePt: number;
+  count: number;
+}
+
+export function matchesSourceFilter(entry: Entry, sourceFilter: string): boolean {
   if (sourceFilter === "all") return true;
   if (sourceFilter === "sms") return entry.source === "sms" || Boolean(entry.sms_matched);
   if (sourceFilter === "screenshot") return entry.source === "screenshot";
   if (sourceFilter === "import") return Boolean(entry.import_id);
   return !entry.import_id && entry.source !== "sms" && entry.source !== "screenshot";
 }
-export function matchesQuickFilter(entry, quick) {
+
+export function matchesQuickFilter(entry: Entry, quick: string): boolean {
   if (quick === "all") return true;
   if (quick === "uncategorized") {
-    return CAT_KINDS.has(entry.kind) && entryCategorySlices(entry).hasUncategorized;
+    return CAT_KINDS.has(entry.kind || "") && entryCategorySlices(entry).hasUncategorized;
   }
   if (quick === "needs_review") {
     return Boolean(entry.category_needs_review);
   }
-  if (quick === "expenses") return ["free", "fixed", "goal"].includes(entry.kind);
+  if (quick === "expenses") return ["free", "fixed", "goal"].includes(entry.kind || "");
   if (quick === "income") return entry.kind === "income";
-  if (quick === "receipt") return (entry.receipt?.lines?.length || 0) > 0;
+  if (quick === "receipt")
+    return ((entry.receipt as ReceiptRecord | undefined)?.lines?.length || 0) > 0;
   if (quick === "sms") return entry.source === "sms" || Boolean(entry.sms_matched);
   return true;
 }
+
 export function filterEntries(
-  entries,
-  { quickFilter, kindFilter, accountFilter, sourceFilter, catFilter, search, accountMap, tr },
-) {
+  entries: Entry[],
+  {
+    quickFilter,
+    kindFilter,
+    accountFilter,
+    sourceFilter,
+    catFilter,
+    search,
+    accountMap,
+    tr,
+  }: EntryFilterParams,
+): Entry[] {
   const q = search.trim().toLowerCase();
   return entries.filter((e) => {
     if (!matchesQuickFilter(e, quickFilter)) return false;
@@ -48,12 +83,14 @@ export function filterEntries(
       }
     }
     if (q) {
-      const lineText = (e.receipt?.lines || []).flatMap((ln) => [
+      const rec = e.receipt as ReceiptRecord | undefined;
+      const lineText = (rec?.lines || []).flatMap((ln) => [
         ln.name,
         ln.original,
         ln.category,
         tr(ln.category),
       ]);
+      const accName = e.account ? accountMap[e.account] : "";
       const hay = [
         e.note,
         tr(e.note),
@@ -61,9 +98,9 @@ export function filterEntries(
         tr(e.merchant),
         e.category,
         tr(e.category),
-        accountMap[e.account],
-        tr(accountMap[e.account]),
-        ...(e.shares || []).map((s) => `${s.name} ${s.person}`),
+        accName,
+        tr(accName),
+        ...(e.shares || []).map((s) => `${(s as ShareWithName).name ?? ""} ${s.person ?? ""}`),
         ...lineText,
       ]
         .filter(Boolean)
@@ -75,7 +112,7 @@ export function filterEntries(
   });
 }
 
-export function summarizeEntries(filtered) {
+export function summarizeEntries(filtered: Entry[]): EntrySummary {
   let spentPt = 0;
   let incomePt = 0;
   let freePt = 0;

@@ -1,6 +1,28 @@
-import { IconPlus, IconTrash } from "../ui/Icons.jsx";
-import { egp } from "../ui/money.js";
-import { Button, Input } from "../ui/ui.jsx";
+import type { Dispatch, SetStateAction } from "react";
+import type { Dict, Friend, PersonItem } from "@/types/domain";
+import { IconPlus, IconTrash } from "@/ui/Icons";
+import { egp } from "@/ui/money";
+import { Button, Input } from "@/ui/ui";
+
+export interface ShareDraftRow {
+  person: string;
+  amount: string;
+  paid?: boolean;
+}
+
+export interface ShareListEditorProps {
+  splitOn: boolean;
+  setSplitOn: Dispatch<SetStateAction<boolean>>;
+  paidBy: string;
+  setPaidBy: Dispatch<SetStateAction<string>>;
+  others: ShareDraftRow[];
+  setOthers: Dispatch<SetStateAction<ShareDraftRow[]>>;
+  parsedAmount: number;
+  people?: PersonItem[];
+  friends?: Friend[];
+  datalistId?: string;
+  t: Dict;
+}
 
 export function ShareListEditor({
   splitOn,
@@ -14,11 +36,11 @@ export function ShareListEditor({
   friends = [],
   datalistId,
   t,
-}) {
+}: ShareListEditorProps) {
   const othersTotal = others.reduce((acc, o) => acc + (Number(o.amount) || 0), 0);
   const myShare = paidBy === "other" ? parsedAmount : Math.max(0, parsedAmount - othersTotal);
 
-  function pickFriendChip(handle) {
+  function pickFriendChip(handle: string) {
     const mention = `@${handle}`;
     setOthers((prev) => {
       const emptyIdx = prev.findIndex((row) => !String(row.person || "").trim());
@@ -131,9 +153,9 @@ export function ShareListEditor({
             <div className="flex flex-wrap items-center gap-1.5 pt-1">
               {friends.map((fr) => (
                 <button
-                  key={fr.friend_id || fr.handle}
+                  key={String(fr.friend_id || fr.handle || fr.id || "")}
                   type="button"
-                  onClick={() => pickFriendChip(fr.handle)}
+                  onClick={() => pickFriendChip(String(fr.handle || ""))}
                   className="px-2 py-0.5 rounded-chip border border-border bg-surface hover:border-brand text-xs text-ink"
                   dir="ltr"
                 >

@@ -1,13 +1,25 @@
 import { lazy, Suspense, useState } from "react";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconCheck, IconClose, IconTrash } from "../ui/Icons.jsx";
-import { egp } from "../ui/money.js";
-import { Button, Input, Panel } from "../ui/ui.jsx";
-import { entryCategorySlices } from "./entryCategories.js";
+import { useLanguage } from "@/i18n";
+import type { Dict, Entry } from "@/types/domain";
+import { IconCheck, IconClose, IconTrash } from "@/ui/Icons";
+import { egp } from "@/ui/money";
+import { Button, Input, Panel } from "@/ui/ui";
+import { entryCategorySlices, type ReceiptRecord } from "./entryCategories";
+import type { ReceiptPayload } from "./receiptDraft";
 
 const InlineSplitEditor = lazy(() =>
-  import("./InlineSplitEditor.jsx").then((m) => ({ default: m.InlineSplitEditor })),
+  import("./InlineSplitEditor").then((m) => ({ default: m.InlineSplitEditor })),
 );
+
+export interface BulkActionBarProps {
+  selectedCount: number;
+  categories?: string[];
+  onBulkCategorize?: (category: string) => void;
+  onBulkAiCategorize?: () => void;
+  onBulkDelete?: () => void;
+  onClearSelection?: () => void;
+  busy?: boolean;
+}
 
 export function BulkActionBar({
   selectedCount,
@@ -17,7 +29,7 @@ export function BulkActionBar({
   onBulkDelete,
   onClearSelection,
   busy = false,
-}) {
+}: BulkActionBarProps) {
   const { t, tr } = useLanguage();
   const [cat, setCat] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -100,6 +112,17 @@ export function BulkActionBar({
   );
 }
 
+export interface InlineCategoryPopoverProps {
+  entry: Entry;
+  categories?: string[];
+  tr: (v: unknown) => string;
+  t: Dict;
+  onPick?: (cat: string) => void | Promise<void>;
+  onSaveSplit?: (fallbackCategory: string, receipt: ReceiptPayload) => void | Promise<void>;
+  onSuggest?: () => string | Promise<string>;
+  onClose?: () => void;
+}
+
 export function InlineCategoryPopover({
   entry,
   categories = [],
@@ -109,14 +132,14 @@ export function InlineCategoryPopover({
   onSaveSplit,
   onSuggest,
   onClose,
-}) {
-  const [mode, setMode] = useState(() =>
+}: InlineCategoryPopoverProps) {
+  const [mode, setMode] = useState<"single" | "split">(() =>
     entryCategorySlices(entry).hasSplit ? "split" : "single",
   );
   const [val, setVal] = useState(entry?.category || "");
   const [busy, setBusy] = useState(false);
 
-  async function apply(nextCat) {
+  async function apply(nextCat: string) {
     setBusy(true);
     try {
       await onPick?.(nextCat);
@@ -129,6 +152,7 @@ export function InlineCategoryPopover({
     <div
       className="mt-2 rounded-control border border-border bg-ground/80 p-2.5 space-y-2"
       onClick={(ev) => ev.stopPropagation()}
+      onKeyDown={(ev) => ev.stopPropagation()}
     >
       <div className="flex items-center justify-between gap-2">
         <div className="inline-flex rounded-control border border-border bg-surface p-0.5 text-xs">
@@ -236,27 +260,40 @@ export function InlineCategoryPopover({
   );
 }
 
-export function InlineReceiptPreview({ receipt, tr, t }) {
+export interface InlineReceiptPreviewProps {
+  receipt?: ReceiptRecord | null;
+  tr: (v: unknown) => string;
+  t: Dict;
+}
+
+export function InlineReceiptPreview({ receipt, tr, t }: InlineReceiptPreviewProps) {
   const lines = receipt?.lines || [];
   if (!receipt || lines.length === 0) return null;
 
-  const extras = [
-    [t.receiptUi.vat, receipt.vat_pt || 0],
-    [t.receiptUi.service, receipt.service_pt || 0],
-    [t.receiptUi.delivery, receipt.delivery_pt || 0],
-    [t.receiptUi.discount, -(receipt.discount_pt || 0)],
-  ].filter(([, pt]) => pt !== 0);
+  const extras: Array<[string, number]> = (
+    [
+      [t.receiptUi.vat, Number(receipt.vat_pt) || 0],
+      [t.receiptUi.service, Number(receipt.service_pt) || 0],
+      [t.receiptUi.delivery, Number(receipt.delivery_pt) || 0],
+      [t.receiptUi.discount, -(Number(receipt.discount_pt) || 0)],
+    ] as Array<[string, number]>
+  ).filter(([, pt]) => pt !== 0);
 
   return (
     <div
       className="mt-2 rounded-control border border-rule bg-ground/60 px-3 py-2 space-y-1 text-xs"
       onClick={(ev) => ev.stopPropagation()}
+      onKeyDown={(ev) => ev.stopPropagation()}
     >
       {lines.map((ln, idx) => {
         const lineName = tr(ln.name || ln.original || "");
         const qty = Number(ln.qty) > 0 ? Number(ln.qty) : 1;
         const linePt =
-          ln.pt != null ? ln.pt : ln.unit_pt != null ? Math.round(ln.unit_pt * qty) : null;
+          ln.pt != null
+            ? Number(ln.pt)
+            : ln.unit_pt != null
+              ? Math.round(Number(ln.unit_pt) * qty)
+              : null;
         return (
           <div key={ln.id || idx} className="flex items-center justify-between gap-2 text-muted">
             <div className="flex items-center gap-1.5 min-w-0">

@@ -1,9 +1,23 @@
 import { toast } from "sonner";
-import { api } from "../api/api.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { IconDownload, IconImport, IconPlus } from "../ui/Icons.jsx";
-import { egp, formatNumber } from "../ui/money.js";
-import { Button, DividedStrip, PageHeader } from "../ui/ui.jsx";
+import { api } from "@/api/api";
+import { useLanguage } from "@/i18n";
+import type { TabId } from "@/types/domain";
+import { IconDownload, IconImport, IconPlus } from "@/ui/Icons";
+import { egp, formatNumber } from "@/ui/money";
+import { Button, DividedStrip, PageHeader } from "@/ui/ui";
+import type { EntrySummary } from "./entryFilters";
+
+export interface EntriesHeaderProps {
+  filteredCount: number;
+  uncategorizedCount: number;
+  categorizing: boolean;
+  setCategorizing: (val: boolean) => void;
+  month: string;
+  showUndoToast: (label: string, runId?: string) => void;
+  onNavigate: (tab: TabId) => void;
+  onOpenNewEntry: () => void;
+  summary: EntrySummary;
+}
 
 export function EntriesHeader({
   filteredCount,
@@ -15,7 +29,7 @@ export function EntriesHeader({
   onNavigate,
   onOpenNewEntry,
   summary,
-}) {
+}: EntriesHeaderProps) {
   const { t } = useLanguage();
   return (
     <>
@@ -33,11 +47,14 @@ export function EntriesHeader({
                 onClick={async () => {
                   setCategorizing(true);
                   try {
-                    const res = await api("entries/categorize", {
-                      method: "POST",
-                      body: { month: month || "all" },
-                    });
-                    if (res?.count > 0) {
+                    const res = await api<{ count?: number; undo?: { run_id?: string } }>(
+                      "entries/categorize",
+                      {
+                        method: "POST",
+                        body: { month: month || "all" },
+                      },
+                    );
+                    if ((res?.count ?? 0) > 0) {
                       showUndoToast(t.categorizedCount(res.count), res?.undo?.run_id);
                     } else {
                       toast.message(t.categorizeNone);

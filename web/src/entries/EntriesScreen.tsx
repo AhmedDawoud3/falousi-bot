@@ -10,48 +10,78 @@ import {
   onEntryEnriched,
   onEntryRemoved,
   onEntrySaved,
-} from "../api/api.js";
-import { merchantName } from "../categories/merchantLabel.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { entryTime } from "../ui/money.js";
-import { Button, EmptyState, ErrorBlock, Panel, SkeletonRows } from "../ui/ui.jsx";
-import { EntriesFilterBar } from "./EntriesFilterBar.jsx";
-import { EntriesHeader } from "./EntriesHeader.jsx";
-import { EntriesList } from "./EntriesList.jsx";
-import { entryCategorySlices } from "./entryCategories.js";
-import { filterEntries, summarizeEntries } from "./entryFilters.js";
+} from "@/api/api";
+import { merchantName } from "@/categories/merchantLabel";
+import { useLanguage } from "@/i18n";
+import type { DashboardData, EntriesResponse, HomeData } from "@/types/api";
+import type { Account, Entry, Goal, PersonItem, TabId } from "@/types/domain";
+import { entryTime } from "@/ui/money";
+import { Button, EmptyState, ErrorBlock, Panel, SkeletonRows } from "@/ui/ui";
+import type { MerchantOptionItem } from "./EditEntryFields";
+import { EntriesFilterBar, type MerchantFilterOption } from "./EntriesFilterBar";
+import { EntriesHeader } from "./EntriesHeader";
+import { type DayTotal, EntriesList, type GroupedDay } from "./EntriesList";
+import { entryCategorySlices } from "./entryCategories";
+import { filterEntries, summarizeEntries } from "./entryFilters";
+import type { ReceiptPayload } from "./receiptDraft";
 
 const EditEntrySheet = lazy(() =>
-  import("./EntrySheet.jsx").then((m) => ({ default: m.EditEntrySheet })),
+  import("./EntrySheet").then((m) => ({ default: m.EditEntrySheet })),
 );
 const BulkActionBar = lazy(() =>
-  import("./EntriesExtras.jsx").then((m) => ({ default: m.BulkActionBar })),
+  import("./EntriesExtras").then((m) => ({ default: m.BulkActionBar })),
 );
 const InlineCategoryPopover = lazy(() =>
-  import("./EntriesExtras.jsx").then((m) => ({ default: m.InlineCategoryPopover })),
+  import("./EntriesExtras").then((m) => ({ default: m.InlineCategoryPopover })),
 );
 const InlineReceiptPreview = lazy(() =>
-  import("./EntriesExtras.jsx").then((m) => ({ default: m.InlineReceiptPreview })),
+  import("./EntriesExtras").then((m) => ({ default: m.InlineReceiptPreview })),
 );
 
-export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
+interface EntriesHomePayload extends HomeData {
+  merchant_items?: MerchantOptionItem[];
+}
+
+interface EntriesDashboardPayload extends DashboardData {
+  months?: string[];
+}
+
+interface MutationResult {
+  entry?: Entry;
+  count?: number;
+  updated?: number;
+  deleted?: number;
+  category?: string;
+  undo?: { run_id?: string };
+}
+
+export interface EntriesScreenProps {
+  onOpenNewEntry: () => void;
+  onNavigate: (tab: TabId) => void;
+}
+
+export function EntriesScreen({ onOpenNewEntry, onNavigate }: EntriesScreenProps) {
   const { lang, t, tr } = useLanguage();
-  const initialEntries = getCached("entries")?.data || null;
-  const initialHome = getCached("home")?.data || null;
-  const initialDash = getCached("dashboard")?.data || null;
+  const initialEntries = getCached<EntriesResponse>("entries")?.data || null;
+  const initialHome = getCached<EntriesHomePayload>("home")?.data || null;
+  const initialDash = getCached<EntriesDashboardPayload>("dashboard")?.data || null;
   const [selectedMonth, setSelectedMonth] = useState("");
   const [resolvedMonth, setResolvedMonth] = useState(() => initialEntries?.month || "");
   const month = selectedMonth || resolvedMonth;
-  const [monthsList, setMonthsList] = useState(() => initialDash?.months || []);
-  const [entries, setEntries] = useState(() => initialEntries?.entries || []);
-  const [dayTotals, setDayTotals] = useState(() =>
+  const [monthsList, setMonthsList] = useState<string[]>(() => initialDash?.months || []);
+  const [entries, setEntries] = useState<Entry[]>(() => initialEntries?.entries || []);
+  const [dayTotals, setDayTotals] = useState<Record<string, DayTotal>>(() =>
     Object.fromEntries((initialEntries?.days || []).map((d) => [d.date, d])),
   );
-  const [accounts, setAccounts] = useState(() => initialHome?.accounts || []);
-  const [categories, setCategories] = useState(() => initialHome?.categories || []);
-  const [merchantItems, setMerchantItems] = useState(() => initialHome?.merchant_items || []);
-  const [people, setPeople] = useState(() => initialHome?.people || []);
-  const [goals, setGoals] = useState(() => initialHome?.goals || []);
+  const [accounts, setAccounts] = useState<Account[]>(() => initialHome?.accounts || []);
+  const [categories, setCategories] = useState<string[]>(
+    () => (initialHome?.categories as unknown as string[]) || [],
+  );
+  const [merchantItems, setMerchantItems] = useState<MerchantOptionItem[]>(
+    () => initialHome?.merchant_items || [],
+  );
+  const [people, setPeople] = useState<PersonItem[]>(() => initialHome?.people || []);
+  const [goals, setGoals] = useState<Goal[]>(() => initialHome?.goals || []);
   const [search, setSearch] = useState("");
   const [quickFilter, setQuickFilter] = useState("all");
   const [kindFilter, setKindFilter] = useState("all");
@@ -62,14 +92,14 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [loading, setLoading] = useState(() => !initialEntries);
   const [error, setError] = useState("");
-  const [editingEntry, setEditingEntry] = useState(null);
+  const [editingEntry, setEditingEntry] = useState<Entry | null>(null);
   const [editFocus, setEditFocus] = useState("");
-  const [enrichedIds, setEnrichedIds] = useState({});
+  const [enrichedIds, setEnrichedIds] = useState<Record<string, boolean>>({});
   const [categorizing, setCategorizing] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [expandedIds, setExpandedIds] = useState({});
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [catEditId, setCatEditId] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState("");
 
@@ -77,7 +107,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
     () =>
       entries.filter(
         (e) =>
-          ["free", "fixed", "goal", "refund"].includes(e.kind) &&
+          ["free", "fixed", "goal", "refund"].includes(e.kind || "") &&
           entryCategorySlices(e).hasUncategorized,
       ).length,
     [entries],
@@ -92,15 +122,15 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
       setError("");
       const q = selectedMonth ? `?month=${encodeURIComponent(selectedMonth)}` : "";
       const [entRes, homeRes, dashRes] = await Promise.all([
-        api(`entries${q}`),
-        api("home").catch(() => null),
-        api("dashboard").catch(() => null),
+        api<EntriesResponse>(`entries${q}`),
+        api<EntriesHomePayload>("home").catch(() => null),
+        api<EntriesDashboardPayload>("dashboard").catch(() => null),
       ]);
       setEntries(entRes?.entries || []);
       setDayTotals(Object.fromEntries((entRes?.days || []).map((d) => [d.date, d])));
       if (!selectedMonth && entRes?.month) setResolvedMonth(entRes.month);
       if (homeRes?.accounts) setAccounts(homeRes.accounts);
-      if (homeRes?.categories) setCategories(homeRes.categories);
+      if (homeRes?.categories) setCategories(homeRes.categories as unknown as string[]);
       if (homeRes?.merchant_items) setMerchantItems(homeRes.merchant_items);
       if (homeRes?.people) setPeople(homeRes.people);
       if (homeRes?.goals) setGoals(homeRes.goals);
@@ -164,7 +194,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
   );
 
   const allCategoryChoices = useMemo(() => {
-    const s = new Set(categories);
+    const s = new Set<string>(categories);
     for (const e of entries) {
       if (e.category) s.add(e.category);
       for (const ln of e.receipt?.lines || []) {
@@ -174,9 +204,9 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
     return Array.from(s).sort();
   }, [categories, entries]);
 
-  const merchantOptions = useMemo(() => {
-    const byKey = new Map();
-    const knownNames = new Set();
+  const merchantOptions = useMemo<MerchantFilterOption[]>(() => {
+    const byKey = new Map<string, MerchantFilterOption>();
+    const knownNames = new Set<string>();
     for (const m of merchantItems) {
       if (!m) continue;
       const id = String(m.id || m.key || "").trim();
@@ -266,12 +296,13 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
     setSourceFilter("all");
   }
 
-  const groupedDays = useMemo(() => {
-    const groups = new Map();
+  const groupedDays = useMemo<GroupedDay[]>(() => {
+    const groups = new Map<string, Entry[]>();
     for (const entry of filtered) {
       const day = entry.date || "";
-      if (!groups.has(day)) groups.set(day, []);
-      groups.get(day).push(entry);
+      const list = groups.get(day);
+      if (list) list.push(entry);
+      else groups.set(day, [entry]);
     }
     return Array.from(groups.entries())
       .sort(([a], [b]) => b.localeCompare(a))
@@ -283,11 +314,11 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
-  const toggleSelected = useCallback((id) => {
+  const toggleSelected = useCallback((id: string) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }, []);
 
-  function showUndoToast(label, runId) {
+  function showUndoToast(label: string, runId?: string) {
     if (!runId) return;
     toast.success(label, {
       duration: 5000,
@@ -304,7 +335,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
     });
   }
 
-  async function quickDelete(entry) {
+  async function quickDelete(entry: Entry) {
     if (confirmDeleteId !== entry.id) {
       setConfirmDeleteId(entry.id);
       return;
@@ -332,9 +363,9 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
     }
   }
 
-  async function saveInlineCategory(entry, category) {
+  async function saveInlineCategory(entry: Entry, category: string) {
     try {
-      const res = await api(`entries/${encodeURIComponent(entry.id)}`, {
+      const res = await api<MutationResult>(`entries/${encodeURIComponent(entry.id)}`, {
         method: "PATCH",
         body: { category },
       });
@@ -345,9 +376,9 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
     }
   }
 
-  async function saveInlineSplit(entry, fallbackCategory, receipt) {
+  async function saveInlineSplit(entry: Entry, fallbackCategory: string, receipt: ReceiptPayload) {
     try {
-      const res = await api(`entries/${encodeURIComponent(entry.id)}`, {
+      const res = await api<MutationResult>(`entries/${encodeURIComponent(entry.id)}`, {
         method: "PATCH",
         body: { category: fallbackCategory, receipt },
       });
@@ -359,11 +390,11 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
     }
   }
 
-  async function handleBulkCategorize(category) {
+  async function handleBulkCategorize(category: string) {
     if (!selectedIds.length) return;
     setBulkBusy(true);
     try {
-      const res = await api("entries/bulk", {
+      const res = await api<MutationResult>("entries/bulk", {
         method: "POST",
         body: { action: "categorize", ids: selectedIds, category },
       });
@@ -384,7 +415,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
     if (!selectedIds.length) return;
     setBulkBusy(true);
     try {
-      const res = await api("entries/bulk", {
+      const res = await api<MutationResult>("entries/bulk", {
         method: "POST",
         body: { action: "categorize", ids: selectedIds },
       });
@@ -398,9 +429,9 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
     }
   }
 
-  async function suggestInlineCategory(entry) {
+  async function suggestInlineCategory(entry: Entry): Promise<string> {
     try {
-      const res = await api(`entries/${encodeURIComponent(entry.id)}/categorize`, {
+      const res = await api<MutationResult>(`entries/${encodeURIComponent(entry.id)}/categorize`, {
         method: "POST",
       });
       if (!res?.category) toast.message(t.categorizeNone);
@@ -415,7 +446,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
     if (!selectedIds.length) return;
     setBulkBusy(true);
     try {
-      const res = await api("entries/bulk", {
+      const res = await api<MutationResult>("entries/bulk", {
         method: "POST",
         body: { action: "delete", ids: selectedIds },
       });
@@ -429,7 +460,7 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
     }
   }
 
-  const quickChips = [
+  const quickChips: Array<[string, string]> = [
     ["all", t.entriesUi.quick.all],
     ["uncategorized", t.entriesUi.quick.uncategorized],
     [
@@ -444,7 +475,13 @@ export function EntriesScreen({ onOpenNewEntry, onNavigate }) {
 
   const merchantsList = useMemo(
     () =>
-      Array.from(new Set(entries.map((e) => e.receipt?.merchant || e.merchant).filter(Boolean))),
+      Array.from(
+        new Set(
+          entries
+            .map((e) => e.receipt?.merchant || e.merchant)
+            .filter((v): v is string => Boolean(v)),
+        ),
+      ),
     [entries],
   );
 

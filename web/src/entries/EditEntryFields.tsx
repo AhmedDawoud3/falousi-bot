@@ -1,14 +1,61 @@
-import { useMemo } from "react";
-import { merchantName, merchantSecondary } from "../categories/merchantLabel.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { Combobox } from "../ui/Combobox.jsx";
-import { Badge, Button, Field, Input, Select } from "../ui/ui.jsx";
-import { KINDS } from "./EntrySheet.jsx";
-import { RememberRuleBuilder } from "./RememberRuleBuilder.jsx";
+import { type InputHTMLAttributes, useMemo } from "react";
+import {
+  type MerchantLabelLike,
+  merchantName,
+  merchantSecondary,
+} from "@/categories/merchantLabel";
+import { useLanguage } from "@/i18n";
+import type {
+  Account,
+  Dict,
+  Entry,
+  Goal,
+  Language,
+  PersonItem,
+  SelectOption,
+} from "@/types/domain";
+import { Combobox } from "@/ui/Combobox";
+import { Badge, Button, Field, Input, Select } from "@/ui/ui";
+import { KINDS } from "./EntrySheet";
+import { RememberRuleBuilder } from "./RememberRuleBuilder";
 
-export function toMerchantOptions(items = [], lang = "ar") {
-  const seen = new Set();
-  const out = [];
+export interface MerchantOptionItem extends MerchantLabelLike {
+  id?: string;
+  aliases?: string[];
+}
+
+export interface CategoryOptionItem {
+  id?: string;
+  name?: string;
+  value?: string;
+}
+
+export interface EntrySelectOption extends SelectOption {
+  id: string;
+}
+
+export interface MemorySuggestion {
+  note?: string;
+  merchant_id?: string;
+  merchant?: string;
+  merchant_name?: string;
+  merchant_name_en?: string;
+  merchant_name_ar?: string;
+  category_id?: string;
+  category?: string;
+  category_name?: string;
+  kind?: string;
+  confidence?: number;
+  reasoning?: string;
+  [key: string]: unknown;
+}
+
+export function toMerchantOptions(
+  items: Array<MerchantOptionItem | string> = [],
+  lang: Language | string = "ar",
+): EntrySelectOption[] {
+  const seen = new Set<string>();
+  const out: EntrySelectOption[] = [];
   for (const item of items || []) {
     if (!item) continue;
     const isStr = typeof item === "string";
@@ -25,15 +72,18 @@ export function toMerchantOptions(items = [], lang = "ar") {
       !isStr ? item.name_ar : "",
       id,
       ...aliases,
-    ].filter(Boolean);
+    ].filter((k): k is string => Boolean(k));
     out.push({ value: label, label, secondary: merchantSecondary(item, lang), keywords, id });
   }
   return out;
 }
 
-export function toCategoryOptions(items = [], tr) {
-  const seen = new Set();
-  const out = [];
+export function toCategoryOptions(
+  items: Array<CategoryOptionItem | string> = [],
+  tr?: (v: unknown) => string,
+): EntrySelectOption[] {
+  const seen = new Set<string>();
+  const out: EntrySelectOption[] = [];
   for (const item of items || []) {
     if (!item) continue;
     const isStr = typeof item === "string";
@@ -45,14 +95,30 @@ export function toCategoryOptions(items = [], tr) {
       value,
       label,
       secondary: label !== value ? value : "",
-      keywords: [value, label, !isStr ? item.id : ""].filter(Boolean),
+      keywords: [value, label, !isStr ? item.id : ""].filter((k): k is string => Boolean(k)),
       id: isStr ? "" : String(item.id || "").trim(),
     });
   }
   return out;
 }
 
-function SuggestionBanner({ suggestion, lang, t, busy, onAccept, onDismiss }) {
+interface SuggestionBannerProps {
+  suggestion: MemorySuggestion | null;
+  lang: Language | string;
+  t: Dict;
+  busy: boolean;
+  onAccept: (rememberAsRule: boolean) => void;
+  onDismiss: () => void;
+}
+
+function SuggestionBanner({
+  suggestion,
+  lang,
+  t,
+  busy,
+  onAccept,
+  onDismiss,
+}: SuggestionBannerProps) {
   if (!suggestion) return null;
   const r = t.rememberUi;
   const merchantText =
@@ -68,22 +134,25 @@ function SuggestionBanner({ suggestion, lang, t, busy, onAccept, onDismiss }) {
         suggestion.merchant_name_en ||
         "";
   const parts = [
-    suggestion.note ? [r.outNote, suggestion.note] : null,
-    merchantText ? [r.outMerchant, merchantText] : null,
+    suggestion.note ? ([r.outNote, suggestion.note] as const) : null,
+    merchantText ? ([r.outMerchant, merchantText] as const) : null,
     suggestion.category || suggestion.category_name || suggestion.category_id
-      ? [r.outCategory, suggestion.category || suggestion.category_name || suggestion.category_id]
+      ? ([
+          r.outCategory,
+          suggestion.category || suggestion.category_name || suggestion.category_id,
+        ] as const)
       : null,
-    suggestion.kind ? [r.outKind, t.kinds[suggestion.kind] || suggestion.kind] : null,
-  ].filter(Boolean);
+    suggestion.kind ? ([r.outKind, t.kinds[suggestion.kind] || suggestion.kind] as const) : null,
+  ].filter((p): p is readonly [string, string] => p !== null);
   if (parts.length === 0) return null;
+
+  const confidence = Number(suggestion.confidence) || 0;
 
   return (
     <div className="sm:col-span-2 rounded-panel border border-brand/30 bg-brand/5 p-3 space-y-2 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-medium text-ink">{r.suggestionTitle}</span>
-        {suggestion.confidence > 0 && (
-          <Badge tone="brand">{Math.round(suggestion.confidence * 100)}%</Badge>
-        )}
+        {confidence > 0 && <Badge tone="brand">{Math.round(confidence * 100)}%</Badge>}
       </div>
       <div className="flex flex-wrap gap-1.5">
         {parts.map(([label, val]) => (
@@ -122,6 +191,53 @@ function SuggestionBanner({ suggestion, lang, t, busy, onAccept, onDismiss }) {
       </div>
     </div>
   );
+}
+
+const dataEditField = (field: string) =>
+  ({ "data-edit-field": field }) as InputHTMLAttributes<HTMLInputElement>;
+
+export interface EditEntryFieldsProps {
+  entry: Entry;
+  amount: string;
+  setAmount: (val: string) => void;
+  kind: string;
+  setKind: (val: string) => void;
+  note: string;
+  setNote: (val: string) => void;
+  merchant: string;
+  setMerchant: (val: string) => void;
+  merchantId: string;
+  setMerchantId?: (val: string) => void;
+  category: string;
+  setCategory: (val: string) => void;
+  categoryId: string;
+  setCategoryId?: (val: string) => void;
+  merchants: Array<MerchantOptionItem | string>;
+  categories: Array<CategoryOptionItem | string>;
+  catBusy: boolean;
+  onSuggestCategory: () => void;
+  suggestBusy: boolean;
+  onSuggestMemory: () => void;
+  suggestion: MemorySuggestion | null;
+  onAcceptSuggestion: (rememberAsRule: boolean) => void;
+  onDismissSuggestion: () => void;
+  onRuleSaved: () => void;
+  goalId: string;
+  setGoalId: (val: string) => void;
+  goals: Goal[];
+  account: string;
+  setAccount: (val: string) => void;
+  accounts: Account[];
+  toAccount: string;
+  setToAccount: (val: string) => void;
+  person: string;
+  setPerson: (val: string) => void;
+  people: PersonItem[];
+  date: string;
+  setDate: (val: string) => void;
+  time: string;
+  setTime: (val: string) => void;
+  canSpendMeta: boolean;
 }
 
 export function EditEntryFields({
@@ -166,13 +282,16 @@ export function EditEntryFields({
   time,
   setTime,
   canSpendMeta,
-}) {
+}: EditEntryFieldsProps) {
   const { t, tr, lang } = useLanguage();
   const r = t.rememberUi;
   const merchantOptions = useMemo(() => toMerchantOptions(merchants, lang), [merchants, lang]);
   const categoryOptions = useMemo(() => toCategoryOptions(categories, tr), [categories, tr]);
   const rawNote = String(entry?.raw_note || "").trim();
   const showRawRef = Boolean(rawNote) && rawNote !== note.trim();
+  const categoryConfidence = Number(entry.category_confidence) || 0;
+  const categoryReason = typeof entry.category_reason === "string" ? entry.category_reason : "";
+  const categoryNeedsReview = Boolean(entry.category_needs_review);
 
   return (
     <>
@@ -240,14 +359,14 @@ export function EditEntryFields({
               value={merchant}
               onChange={(val, opt) => {
                 setMerchant(val);
-                setMerchantId?.(opt?.id || "");
+                setMerchantId?.(typeof opt?.id === "string" ? opt.id : "");
               }}
               options={merchantOptions}
               placeholder={r.merchantPlaceholder}
               createLabel={r.createOption}
               emptyText={r.noMatches}
               clearable
-              inputProps={{ "data-edit-field": "merchant" }}
+              inputProps={dataEditField("merchant")}
             />
           </Field>
         )}
@@ -262,14 +381,14 @@ export function EditEntryFields({
                 value={category}
                 onChange={(val, opt) => {
                   setCategory(val);
-                  setCategoryId?.(opt?.id || "");
+                  setCategoryId?.(typeof opt?.id === "string" ? opt.id : "");
                 }}
                 options={categoryOptions}
                 placeholder={r.categoryPlaceholder}
                 createLabel={r.createOption}
                 emptyText={r.noMatches}
                 clearable
-                inputProps={{ "data-edit-field": "category" }}
+                inputProps={dataEditField("category")}
               />
               <Button
                 type="button"
@@ -292,18 +411,18 @@ export function EditEntryFields({
                 {suggestBusy ? "…" : r.suggestBtn}
               </Button>
             </div>
-            {(entry.category_source || entry.category_reason || entry.category_needs_review) && (
+            {(entry.category_source || categoryReason || categoryNeedsReview) && (
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-faint">
                 {entry.category_source && <Badge tone="neutral">{entry.category_source}</Badge>}
-                {entry.category_confidence > 0 && (
-                  <Badge tone={entry.category_needs_review ? "warning" : "brand"}>
-                    {Math.round(entry.category_confidence * 100)}%
+                {categoryConfidence > 0 && (
+                  <Badge tone={categoryNeedsReview ? "warning" : "brand"}>
+                    {Math.round(categoryConfidence * 100)}%
                   </Badge>
                 )}
-                {entry.category_needs_review && (
+                {categoryNeedsReview && (
                   <Badge tone="warning">{t.entriesUi.quick.needsReview}</Badge>
                 )}
-                {entry.category_reason && <span className="truncate">{entry.category_reason}</span>}
+                {categoryReason && <span className="truncate">{categoryReason}</span>}
               </div>
             )}
           </Field>

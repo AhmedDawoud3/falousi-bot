@@ -1,16 +1,52 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { api } from "../api/api.js";
-import { announceSavedEntry } from "../app/saveFeedback.js";
-import { useLanguage } from "../i18n/index.jsx";
-import { Combobox } from "../ui/Combobox.jsx";
-import { isoTimeCairo, isoTodayCairo, shortId } from "../ui/money.js";
-import { Button, Field, Input, Select, Sheet } from "../ui/ui.jsx";
-import { toCategoryOptions, toMerchantOptions } from "./EditEntryFields.jsx";
-import { KINDS } from "./EntrySheet.jsx";
-import { ShareListEditor } from "./SharesFields.jsx";
+import { api } from "@/api/api";
+import { announceSavedEntry, type SavedResponse } from "@/app/saveFeedback";
+import { useLanguage } from "@/i18n";
+import type { Account, Dict, Friend, Goal, PersonItem } from "@/types/domain";
+import { Combobox } from "@/ui/Combobox";
+import { isoTimeCairo, isoTodayCairo, shortId } from "@/ui/money";
+import { Button, Field, Input, Select, Sheet } from "@/ui/ui";
+import {
+  type CategoryOptionItem,
+  type MerchantOptionItem,
+  toCategoryOptions,
+  toMerchantOptions,
+} from "./EditEntryFields";
+import { KINDS } from "./EntrySheet";
+import { type ShareDraftRow, ShareListEditor } from "./SharesFields";
 
-function previewSummary(match, tr, t) {
+interface PreviewMatch {
+  actions?: {
+    note?: string;
+    merchant_name?: string;
+    merchant_id?: string;
+    category_name?: string;
+    kind?: string;
+  };
+}
+
+interface PreviewResponse {
+  match?: PreviewMatch | null;
+}
+
+interface MerchantsResponse {
+  merchants?: MerchantOptionItem[];
+}
+
+export interface EntryFormSheetProps {
+  open: boolean;
+  onClose?: () => void;
+  accounts?: Account[];
+  categories?: Array<CategoryOptionItem | string>;
+  merchants?: Array<MerchantOptionItem | string>;
+  goals?: Goal[];
+  people?: PersonItem[];
+  friends?: Friend[];
+  onSaved?: (res: SavedResponse) => void;
+}
+
+function previewSummary(match: PreviewMatch | null, tr: (v: unknown) => string, t: Dict): string {
   const acts = match?.actions || {};
   const parts = [
     acts.note || "",
@@ -21,7 +57,10 @@ function previewSummary(match, tr, t) {
   return parts.join(" · ");
 }
 
-function previewHasChange(match, cur) {
+function previewHasChange(
+  match: PreviewMatch | null,
+  cur: { note: string; merchant: string; merchantId: string; category: string; kind: string },
+): boolean {
   const a = match?.actions || {};
   return Boolean(
     (a.note && a.note !== cur.note.trim()) ||
@@ -42,7 +81,7 @@ export function EntryFormSheet({
   people = [],
   friends = [],
   onSaved,
-}) {
+}: EntryFormSheetProps) {
   const { t, tr, lang } = useLanguage();
   const r = t.rememberUi;
   const defaultAccount = useMemo(
@@ -55,7 +94,7 @@ export function EntryFormSheet({
   const [note, setNote] = useState("");
   const [merchant, setMerchant] = useState("");
   const [merchantId, setMerchantId] = useState("");
-  const [loadedMerchants, setLoadedMerchants] = useState([]);
+  const [loadedMerchants, setLoadedMerchants] = useState<MerchantOptionItem[]>([]);
   const [category, setCategory] = useState("");
   const [goalId, setGoalId] = useState("");
   const [person, setPerson] = useState("");
@@ -65,10 +104,10 @@ export function EntryFormSheet({
   const [time, setTime] = useState(isoTimeCairo);
   const [splitOn, setSplitOn] = useState(false);
   const [paidBy, setPaidBy] = useState("me");
-  const [others, setOthers] = useState([]);
+  const [others, setOthers] = useState<ShareDraftRow[]>([]);
   const [showMore, setShowMore] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [previewMatch, setPreviewMatch] = useState(null);
+  const [previewMatch, setPreviewMatch] = useState<PreviewMatch | null>(null);
   const lastQueryRef = useRef("");
 
   useEffect(() => {
@@ -96,7 +135,7 @@ export function EntryFormSheet({
   useEffect(() => {
     if (!open || merchants.length > 0 || loadedMerchants.length > 0) return;
     let active = true;
-    api("merchants")
+    api<MerchantsResponse>("merchants")
       .then((res) => {
         if (active && Array.isArray(res?.merchants)) setLoadedMerchants(res.merchants);
       })
@@ -136,7 +175,7 @@ export function EntryFormSheet({
     let active = true;
     const timer = window.setTimeout(() => {
       lastQueryRef.current = key;
-      api("memories/preview", { method: "POST", body: payload })
+      api<PreviewResponse>("memories/preview", { method: "POST", body: payload })
         .then((res) => {
           if (active) setPreviewMatch(res?.match || null);
         })
@@ -160,12 +199,12 @@ export function EntryFormSheet({
     setPreviewMatch(null);
   }
 
-  async function submit(e) {
-    e.preventDefault();
+  async function submit(e?: FormEvent | { preventDefault?: () => void }) {
+    e?.preventDefault?.();
     if (!parsedAmount || parsedAmount <= 0) return;
     setBusy(true);
     try {
-      const res = await api("entries", {
+      const res = await api<SavedResponse>("entries", {
         method: "POST",
         body: {
           id: shortId(),
@@ -283,7 +322,7 @@ export function EntryFormSheet({
                 value={merchant}
                 onChange={(val, opt) => {
                   setMerchant(val);
-                  setMerchantId(opt?.id || "");
+                  setMerchantId(typeof opt?.id === "string" ? opt.id : "");
                 }}
                 options={merchantOptions}
                 placeholder={r.merchantPlaceholder}

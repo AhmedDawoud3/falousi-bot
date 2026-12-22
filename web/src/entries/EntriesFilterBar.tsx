@@ -1,6 +1,46 @@
-import { useLanguage } from "../i18n/index.jsx";
-import { IconSearch, IconSliders } from "../ui/Icons.jsx";
-import { Badge, Button, Input, Panel, Select } from "../ui/ui.jsx";
+import type { Dispatch, SetStateAction } from "react";
+import { useLanguage } from "@/i18n";
+import type { Account } from "@/types/domain";
+import { IconSearch, IconSliders } from "@/ui/Icons";
+import { Badge, Button, Input, Panel, Select } from "@/ui/ui";
+
+export interface MerchantFilterOption {
+  value: string;
+  label: string;
+  names?: Set<string>;
+}
+
+export interface EntriesFilterBarProps {
+  search: string;
+  setSearch: (val: string) => void;
+  month: string;
+  setMonth: (val: string) => void;
+  monthsList: string[];
+  filtersOpen: boolean;
+  setFiltersOpen: Dispatch<SetStateAction<boolean>>;
+  advancedActiveCount: number;
+  selectMode: boolean;
+  setSelectMode: Dispatch<SetStateAction<boolean>>;
+  setSelectedIds: Dispatch<SetStateAction<string[]>>;
+  quickChips: Array<[string, string]>;
+  quickFilter: string;
+  setQuickFilter: (val: string) => void;
+  hasFilters: boolean;
+  clearAllFilters: () => void;
+  kindFilter: string;
+  setKindFilter: (val: string) => void;
+  catFilter: string;
+  setCatFilter: (val: string) => void;
+  allCategoryChoices: string[];
+  accountFilter: string;
+  setAccountFilter: (val: string) => void;
+  accounts: Account[];
+  merchantFilter: string;
+  setMerchantFilter: (val: string) => void;
+  merchantOptions?: MerchantFilterOption[];
+  sourceFilter: string;
+  setSourceFilter: (val: string) => void;
+}
 
 export function EntriesFilterBar({
   search,
@@ -32,7 +72,7 @@ export function EntriesFilterBar({
   merchantOptions = [],
   sourceFilter,
   setSourceFilter,
-}) {
+}: EntriesFilterBarProps) {
   const { t, tr } = useLanguage();
   return (
     <Panel padding="p-3.5" className="space-y-3">
@@ -117,7 +157,7 @@ export function EntriesFilterBar({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-2.5 border-t border-rule">
           <Select compact value={kindFilter} onChange={(e) => setKindFilter(e.target.value)}>
             <option value="all">{t.allKinds}</option>
-            {Object.entries(t.kinds).map(([k, label]) => (
+            {Object.entries(t.kinds as Record<string, string>).map(([k, label]) => (
               <option key={k} value={k}>
                 {label}
               </option>
