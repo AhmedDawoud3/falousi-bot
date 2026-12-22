@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from collections.abc import Callable
 from contextlib import suppress
@@ -19,19 +20,30 @@ from azure.core.exceptions import (
 from azure.data.tables import TableServiceClient, UpdateMode
 
 from falousi import trace
+from falousi.storage.cache import (
+    CACHEABLE_FILTERS,
+    EPHEMERAL_STATE_PREFIXES,
+    cache_evict_table,
+    cache_get,
+    cache_pop,
+    cache_set,
+)
 from falousi.storage.friends import FRIENDS_TABLE
 from falousi.storage.tables import (
     BATCH,
     CACHED_TABLES,
+    DYNAMIC_CACHE_SECONDS,
+    DYNAMIC_CACHED_TABLES,
     PARTITIONS,
     SHARED_MERCHANTS_PK,
     TABLE_CACHE_SECONDS,
     TRANSACTION_DEFAULTS,
-    _read_timing,
     default_azure_credential,
     delete_all_entities,
     delete_partition_entities,
     partition_for,
+    record_storage_read,
+    table_ttl,
     time_key,
     timing_reads,
     transaction_row,
@@ -43,6 +55,8 @@ OPTIONAL_TABLES = frozenset({"catrules", "memories"})
 __all__ = [
     "BATCH",
     "CACHED_TABLES",
+    "DYNAMIC_CACHED_TABLES",
+    "DYNAMIC_CACHE_SECONDS",
     "PARTITIONS",
     "SHARED_MERCHANTS_PK",
     "TABLE_CACHE_SECONDS",
@@ -52,6 +66,8 @@ __all__ = [
     "delete_all_entities",
     "delete_partition_entities",
     "partition_for",
+    "record_storage_read",
+    "table_ttl",
     "time_key",
     "timing_reads",
     "transaction_row",
@@ -107,6 +123,8 @@ class Store:
         service: Any,
         user_id: str = "owner",
         tables: dict[str, Any] | None = None,
+        *,
+        _root: Store | None = None,
     ) -> None:
         self.service = service
         self.user_id = user_id or "owner"
@@ -115,15 +133,29 @@ class Store:
             if tables is not None
             else {name: service.get_table_client(name) for name in PARTITIONS}
         )
-        self._table_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+        self._lock = threading.Lock()
+        self._root: Store = _root if _root is not None else self
+        self._user_stores: dict[str, Store] = {}
+        self._shared_merchants_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+        self._table_cache: dict[tuple[str, str], tuple[float, list[dict[str, Any]]]] = {}
+        self._get_cache: dict[tuple[str, str], tuple[float, dict[str, Any] | None]] = {}
+        self._table_versions: dict[str, int] = {}
         self._write_version = 0
 
     def for_user(self, user_id: str) -> Store:
-        """Return a partition-isolated Store sharing the underlying TableClient connections."""
+        """Return a cached partition-isolated Store sharing TableClient connections."""
         target = user_id or "owner"
         if target == self.user_id:
             return self
-        return Store(self.service, user_id=target, tables=self.tables)
+        root = self._root
+        if target == root.user_id:
+            return root
+        with root._lock:
+            cached = root._user_stores.get(target)
+            if cached is None:
+                cached = Store(root.service, user_id=target, tables=root.tables, _root=root)
+                root._user_stores[target] = cached
+            return cached
 
     def partition_key(self, table: str) -> str:
         """Return the active `PartitionKey` for `table`."""
@@ -133,13 +165,30 @@ class Store:
         pk = self.partition_key(table)
         return f"PartitionKey eq '{pk}' and ({where})" if where else f"PartitionKey eq '{pk}'"
 
+    def table_version(self, *tables: str) -> tuple[int, ...]:
+        """Return monotonic per-table write version counters for cache keying."""
+        with self._lock:
+            return tuple(self._table_versions.get(name, 0) for name in tables)
+
     def bust_cache(self, table: str | None = None) -> None:
         """Drop per-instance cached rows for one table or all cached tables after a write."""
-        self._write_version += 1
-        if table is None:
-            self._table_cache.clear()
-        else:
-            self._table_cache.pop(table, None)
+        with self._lock:
+            self._write_version += 1
+            if table is None:
+                for name in PARTITIONS:
+                    self._table_versions[name] = self._table_versions.get(name, 0) + 1
+            else:
+                self._table_versions[table] = self._table_versions.get(table, 0) + 1
+        cache_evict_table(self._table_cache, table, self._lock)
+        cache_evict_table(self._get_cache, table, self._lock)
+        if table is None or table == "merchants":
+            cache_pop(self._root._shared_merchants_cache, "shared", lock=self._root._lock)
+
+    def _after_write(self, table: str, row: str) -> None:
+        if table == "state" and row.startswith(EPHEMERAL_STATE_PREFIXES):
+            cache_pop(self._get_cache, (table, row), lock=self._lock)
+            return
+        self.bust_cache(table)
 
     def create_tables(self) -> None:
         """Create all ledger, user, and friends tables locally when using Azurite."""
@@ -193,27 +242,64 @@ class Store:
             "store_type": str(fields.get("store_type") or cur.get("store_type") or ""),
         }
         self.tables["merchants"].upsert_entity(shared)
+        cache_pop(self._root._shared_merchants_cache, "shared", lock=self._root._lock)
 
     def delete_shared_merchant(self, row: str) -> None:
         """Delete a row from the shared merchant catalog if present."""
         with suppress(ResourceNotFoundError):
             self.tables["merchants"].delete_entity(SHARED_MERCHANTS_PK, row)
+        cache_pop(self._root._shared_merchants_cache, "shared", lock=self._root._lock)
 
     def shared_merchants(self) -> list[dict[str, Any]]:
         """Read shared merchant facts (`name`, `name_en`, `name_ar`, `aliases`, `store_type`)."""
+        hit, cached = cache_get(
+            self._root._shared_merchants_cache,
+            "shared",
+            float(TABLE_CACHE_SECONDS),
+            self._root._lock,
+        )
+        if hit and cached is not None:
+            return [dict(row) for row in cached]
         by_key: dict[str, dict[str, Any]] = {}
-        for pk in ("m", SHARED_MERCHANTS_PK):
-            for raw in self.tables["merchants"].query_entities(f"PartitionKey eq '{pk}'"):
-                clean = _catalog_entry(raw)
-                if clean:
-                    by_key[clean["RowKey"]] = clean
-        return list(by_key.values())
+        started = time.perf_counter_ns()
+        try:
+            for pk in ("m", SHARED_MERCHANTS_PK):
+                for raw in self.tables["merchants"].query_entities(f"PartitionKey eq '{pk}'"):
+                    clean = _catalog_entry(raw)
+                    if clean:
+                        by_key[clean["RowKey"]] = clean
+        finally:
+            record_storage_read(time.perf_counter_ns() - started)
+        result = list(by_key.values())
+        cache_set(
+            self._root._shared_merchants_cache,
+            "shared",
+            [dict(row) for row in result],
+            self._root._lock,
+        )
+        return result
 
     def get(self, table: str, row: str) -> dict[str, Any] | None:
+        ttl = table_ttl(table)
+        key = (table, row)
+        if ttl > 0:
+            hit, cached = cache_get(self._get_cache, key, ttl, self._lock)
+            if hit:
+                return dict(cached) if cached is not None else None
+        started = time.perf_counter_ns()
         try:
-            return self.tables[table].get_entity(self.partition_key(table), row)
+            result: dict[str, Any] | None = self.tables[table].get_entity(
+                self.partition_key(table), row
+            )
         except ResourceNotFoundError:
-            return None
+            result = None
+        finally:
+            record_storage_read(time.perf_counter_ns() - started)
+        if ttl > 0:
+            cache_set(
+                self._get_cache, key, dict(result) if result is not None else None, self._lock
+            )
+        return result
 
     def _with_table(self, table: str, fn: Callable[[], Any]) -> Any:
         try:
@@ -236,7 +322,7 @@ class Store:
         )
         if table == "merchants":
             self._sync_shared_merchant(row, fields, replace_aliases=replace_aliases)
-        self.bust_cache(table)
+        self._after_write(table, row)
 
     def put(
         self, table: str, row: str, fields: dict[str, Any], *, replace_aliases: bool = False
@@ -251,7 +337,7 @@ class Store:
         )
         if table == "merchants":
             self._sync_shared_merchant(row, fields, replace_aliases=replace_aliases)
-        self.bust_cache(table)
+        self._after_write(table, row)
 
     def change(
         self,
@@ -297,12 +383,15 @@ class Store:
         self.bust_cache(table)
 
     def rows(self, table: str, where: str | None = None) -> list[dict[str, Any]]:
-        if not where and table in CACHED_TABLES:
-            cached = self._table_cache.get(table)
-            if cached and time.monotonic() - cached[0] < TABLE_CACHE_SECONDS:
-                return [dict(row) for row in cached[1]]
-        timing = _read_timing.get()
-        started = time.perf_counter_ns() if timing is not None else 0
+        norm_where = where or ""
+        ttl = table_ttl(table)
+        cacheable = ttl > 0 and norm_where in CACHEABLE_FILTERS
+        key = (table, norm_where)
+        if cacheable:
+            hit, cached = cache_get(self._table_cache, key, ttl, self._lock)
+            if hit and cached is not None:
+                return [row.copy() for row in cached]
+        started = time.perf_counter_ns()
         try:
             result = list(self.tables[table].query_entities(self._filter(table, where)))
         except ResourceNotFoundError:
@@ -310,19 +399,16 @@ class Store:
                 raise
             result = []
         finally:
-            if timing is not None:
-                timing[0] += 1
-                timing[1] += time.perf_counter_ns() - started
-        if not where and table in CACHED_TABLES:
-            self._table_cache[table] = (time.monotonic(), [dict(row) for row in result])
+            record_storage_read(time.perf_counter_ns() - started)
+        if cacheable:
+            cache_set(self._table_cache, key, [dict(row) for row in result], self._lock)
         return result
 
     def has_rows(
         self, table: str, predicate: Callable[[dict[str, Any]], bool] | None = None
     ) -> bool:
         """True when this user's partition in `table` holds at least one matching entity."""
-        timing = _read_timing.get()
-        started = time.perf_counter_ns() if timing is not None else 0
+        started = time.perf_counter_ns()
         query = self._filter(table)
         try:
             if predicate is None:
@@ -346,9 +432,7 @@ class Store:
                 raise
             return False
         finally:
-            if timing is not None:
-                timing[0] += 1
-                timing[1] += time.perf_counter_ns() - started
+            record_storage_read(time.perf_counter_ns() - started)
 
     def claim(self, channel: str, message_id: Any) -> bool:
         """True for first delivery of a message for this user, False on duplicates."""
@@ -357,6 +441,7 @@ class Store:
             self.tables["state"].create_entity(
                 {"PartitionKey": self.partition_key("state"), "RowKey": key}
             )
+            cache_pop(self._get_cache, ("state", key), lock=self._lock)
             trace.write("state", key, "claim")
             return True
         except ResourceExistsError:
@@ -390,14 +475,18 @@ class Store:
 
     def newest_transactions(self, count: int) -> list[dict[str, Any]]:
         """Fetch at most `count` newest non-deleted transactions in this user's partition."""
-        return list(
-            islice(
-                self.tables["transactions"].query_entities(
-                    self._filter("transactions", "deleted eq false"), results_per_page=count
-                ),
-                count,
+        started = time.perf_counter_ns()
+        try:
+            return list(
+                islice(
+                    self.tables["transactions"].query_entities(
+                        self._filter("transactions", "deleted eq false"), results_per_page=count
+                    ),
+                    count,
+                )
             )
-        )
+        finally:
+            record_storage_read(time.perf_counter_ns() - started)
 
     def transactions_since(self, epoch_ms: int) -> list[dict[str, Any]]:
         """Fetch non-deleted transactions created at or after `epoch_ms`."""

@@ -6,11 +6,16 @@ import contextlib
 import hashlib
 import re
 import secrets
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
 from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
+
+from falousi.storage.cache import DIRECTORY_CACHE_SECONDS, cache_get, cache_pop, cache_set
+from falousi.storage.tables import record_storage_read
 
 USERS_TABLE = "users"
 OWNER_ID = "owner"
@@ -93,6 +98,15 @@ class UserDirectory:
         self.service = service
         self.table = service.get_table_client(USERS_TABLE)
         self._created = False
+        self._lock = threading.Lock()
+        self._user_cache: dict[str, tuple[float, dict[str, Any] | None]] = {}
+        self._idx_cache: dict[tuple[str, str], tuple[float, dict[str, Any] | None]] = {}
+
+    def _invalidate(self, pk: str, rk: str) -> None:
+        if pk == "u":
+            cache_pop(self._user_cache, rk, lock=self._lock)
+        else:
+            cache_pop(self._idx_cache, (pk, rk), lock=self._lock)
 
     def _run(self, fn: Any) -> Any:
         try:
@@ -107,19 +121,36 @@ class UserDirectory:
     def _get(self, pk: str, rk: str) -> dict[str, Any] | None:
         if not rk:
             return None
+        if pk == "u":
+            hit, cached = cache_get(self._user_cache, rk, DIRECTORY_CACHE_SECONDS, self._lock)
+        else:
+            hit, cached = cache_get(self._idx_cache, (pk, rk), DIRECTORY_CACHE_SECONDS, self._lock)
+        if hit:
+            return dict(cached) if cached is not None else None
+        started = time.perf_counter_ns()
         try:
-            return dict(self.table.get_entity(pk, rk))
+            result: dict[str, Any] | None = dict(self.table.get_entity(pk, rk))
         except ResourceNotFoundError:
-            return None
+            result = None
+        finally:
+            record_storage_read(time.perf_counter_ns() - started)
+        stored = dict(result) if result is not None else None
+        if pk == "u":
+            cache_set(self._user_cache, rk, stored, self._lock)
+        else:
+            cache_set(self._idx_cache, (pk, rk), stored, self._lock)
+        return result
 
     def _upsert(self, pk: str, rk: str, fields: dict[str, Any]) -> None:
         self._run(lambda: self.table.upsert_entity({"PartitionKey": pk, "RowKey": rk} | fields))
+        self._invalidate(pk, rk)
 
     def _delete(self, pk: str, rk: str) -> None:
         if not rk:
             return
         with contextlib.suppress(ResourceNotFoundError):
             self.table.delete_entity(pk, rk)
+        self._invalidate(pk, rk)
 
     def get(self, user_id: str) -> dict[str, Any] | None:
         """Fetch one user by internal `user_id`."""
@@ -223,7 +254,9 @@ class UserDirectory:
                         {"PartitionKey": "handle", "RowKey": cleaned, "user_id": user_id}
                     )
                 )
+                self._invalidate("handle", cleaned)
             except ResourceExistsError as err:
+                self._invalidate("handle", cleaned)
                 holder = self._get("handle", cleaned)
                 if not holder or holder.get("user_id") != user_id:
                     raise ValueError("handle_taken") from err
@@ -425,8 +458,11 @@ class UserDirectory:
 
     def list_users(self) -> list[dict[str, Any]]:
         """List all user records (`owner` first, then newest first)."""
+        started = time.perf_counter_ns()
         try:
             rows = [_clean_user(dict(r)) for r in self.table.query_entities("PartitionKey eq 'u'")]
         except ResourceNotFoundError:
             return []
+        finally:
+            record_storage_read(time.perf_counter_ns() - started)
         return sorted(rows, key=lambda u: (0 if u["id"] == OWNER_ID else 1, u["created_utc"]))

@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import contextlib
+import threading
+import time
 from datetime import datetime
 from typing import Any
 
 from azure.core.exceptions import ResourceNotFoundError
+
+from falousi.storage.cache import DIRECTORY_CACHE_SECONDS, cache_get, cache_pop, cache_set
+from falousi.storage.tables import record_storage_read
 
 FRIENDS_TABLE = "friends"
 _REQUEST_KEYS = (
@@ -45,6 +50,8 @@ class FriendDirectory:
         self.service = service
         self.table = service.get_table_client(FRIENDS_TABLE)
         self._created = False
+        self._lock = threading.Lock()
+        self._friends_cache: dict[tuple[str, str] | str, tuple[float, Any]] = {}
 
     def _run(self, fn: Any) -> Any:
         try:
@@ -59,24 +66,45 @@ class FriendDirectory:
     def _get(self, pk: str, rk: str) -> dict[str, Any] | None:
         if not pk or not rk:
             return None
+        key = (pk, rk)
+        hit, cached = cache_get(self._friends_cache, key, DIRECTORY_CACHE_SECONDS, self._lock)
+        if hit:
+            return dict(cached) if cached is not None else None
+        started = time.perf_counter_ns()
         try:
-            return dict(self.table.get_entity(pk, rk))
+            result: dict[str, Any] | None = dict(self.table.get_entity(pk, rk))
         except ResourceNotFoundError:
-            return None
+            result = None
+        finally:
+            record_storage_read(time.perf_counter_ns() - started)
+        cache_set(
+            self._friends_cache, key, dict(result) if result is not None else None, self._lock
+        )
+        return result
 
     def _query(self, pk: str) -> list[dict[str, Any]]:
+        hit, cached = cache_get(self._friends_cache, pk, DIRECTORY_CACHE_SECONDS, self._lock)
+        if hit and cached is not None:
+            return [dict(r) for r in cached]
+        started = time.perf_counter_ns()
         try:
-            return [dict(r) for r in self.table.query_entities(f"PartitionKey eq '{pk}'")]
+            rows = [dict(r) for r in self.table.query_entities(f"PartitionKey eq '{pk}'")]
         except ResourceNotFoundError:
-            return []
+            rows = []
+        finally:
+            record_storage_read(time.perf_counter_ns() - started)
+        cache_set(self._friends_cache, pk, [dict(r) for r in rows], self._lock)
+        return rows
 
     def _upsert(self, pk: str, rk: str, fields: dict[str, Any]) -> None:
         self._run(lambda: self.table.upsert_entity({"PartitionKey": pk, "RowKey": rk} | fields))
+        cache_pop(self._friends_cache, (pk, rk), pk, lock=self._lock)
 
     def _delete(self, pk: str, rk: str) -> None:
         if pk and rk:
             with contextlib.suppress(ResourceNotFoundError):
                 self.table.delete_entity(pk, rk)
+            cache_pop(self._friends_cache, (pk, rk), pk, lock=self._lock)
 
     def get_friend(self, user_id: str, friend_id: str) -> dict[str, Any] | None:
         row = self._get(f"fr:{user_id}", friend_id)

@@ -587,6 +587,7 @@ def test_telegram_backup_command_and_restore_flow(store, traces, monkeypatch):
         ).encode(),
     )
     function_app.telegram_webhook.build().get_user_function()(req_cb, w.work)
+    store.bust_cache()  # fixture `store` is separate from `function_app.deps().store`
     assert len(store.rows("transactions")) == 1
     assert len(store.rows("accounts")) == 1
     assert w.edited_markups

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import threading
 from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -14,7 +15,30 @@ from azure.core.exceptions import ResourceNotFoundError
 
 from falousi.domain import dates
 
-_read_timing: ContextVar[list[int] | None] = ContextVar("store_read_timing", default=None)
+
+class _ReadCounter:
+    """Thread-safe `[calls, elapsed_ns]` counter for per-request storage RTT tracking."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._calls = 0
+        self._elapsed_ns = 0
+
+    def record(self, elapsed_ns: int) -> None:
+        with self._lock:
+            self._calls += 1
+            self._elapsed_ns += max(0, elapsed_ns)
+
+    def __getitem__(self, index: int) -> int:
+        with self._lock:
+            if index == 0:
+                return self._calls
+            if index == 1:
+                return self._elapsed_ns
+        raise IndexError(index)
+
+
+_read_timing: ContextVar[_ReadCounter | None] = ContextVar("store_read_timing", default=None)
 
 
 @lru_cache(maxsize=1)
@@ -25,10 +49,17 @@ def default_azure_credential() -> Any:
     return DefaultAzureCredential()
 
 
+def record_storage_read(elapsed_ns: int) -> None:
+    """Record one storage read RTT (in nanoseconds) into the active timing context."""
+    counter = _read_timing.get()
+    if counter is not None:
+        counter.record(elapsed_ns)
+
+
 @contextmanager
-def timing_reads() -> Generator[list[int]]:
-    """Record `[calls, elapsed_ns]` for `Store.rows` calls inside this block."""
-    counts = [0, 0]
+def timing_reads() -> Generator[_ReadCounter]:
+    """Record thread-safe `[calls, elapsed_ns]` for storage reads inside this block."""
+    counts = _ReadCounter()
     token = _read_timing.set(counts)
     try:
         yield counts
@@ -62,9 +93,34 @@ PARTITIONS = {
 SHARED_MERCHANTS_PK = "mc"
 BATCH = 100
 TABLE_CACHE_SECONDS = 600
+DYNAMIC_CACHE_SECONDS = 30.0
 CACHED_TABLES = frozenset(
     {"accounts", "categories", "merchants", "prices", "valuations", "catrules", "memories"}
 )
+DYNAMIC_CACHED_TABLES = frozenset(
+    {
+        "state",
+        "people",
+        "goals",
+        "plans",
+        "paths",
+        "trades",
+        "allocations",
+        "lessons",
+        "proposals",
+        "agentnotes",
+        "transactions",
+    }
+)
+
+
+def table_ttl(table: str) -> float:
+    """Return the in-memory cache TTL in seconds for `table` (0.0 disables caching)."""
+    if table in CACHED_TABLES:
+        return float(TABLE_CACHE_SECONDS)
+    if table in DYNAMIC_CACHED_TABLES:
+        return DYNAMIC_CACHE_SECONDS
+    return 0.0
 
 
 def partition_for(user_id: str, table: str) -> str:
