@@ -27,8 +27,8 @@ import {
 const EditEntrySheet = lazy(() =>
   import("../entries/EntrySheet.jsx").then((m) => ({ default: m.EditEntrySheet })),
 );
-const HomeBurnChart = lazy(() => import("./HomeBurnChart.jsx"));
 
+import { HomeBurnChart } from "./HomeBurnChart.jsx";
 import { HomeHeroCard } from "./HomeHeroCard.jsx";
 import { HomeAccountsPanel, HomeRecentAndGoals } from "./HomeListsSection.jsx";
 import { buildHomeHelpTexts, HomeRestorePanel } from "./HomeRestoreAndHelp.jsx";
@@ -383,20 +383,14 @@ export function HomeScreen({ onNavigate, onOpenNewEntry, onHomeLoaded }) {
             </div>
           </div>
           {burnSeries.length > 0 ? (
-            <Suspense
-              fallback={
-                <div className="h-[220px] w-full animate-pulse rounded-control bg-subtle" />
-              }
-            >
-              <HomeBurnChart
-                burnSeries={burnSeries}
-                todayKey={todayKey}
-                todayIdx={todayIdx}
-                futureDays={futureDays}
-                isEmptyPool={isEmptyPool}
-                t={t}
-              />
-            </Suspense>
+            <HomeBurnChart
+              burnSeries={burnSeries}
+              todayKey={todayKey}
+              todayIdx={todayIdx}
+              futureDays={futureDays}
+              isEmptyPool={isEmptyPool}
+              t={t}
+            />
           ) : (
             <EmptyState message={t.noEntries} />
           )}
